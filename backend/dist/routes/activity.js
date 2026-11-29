@@ -10,7 +10,7 @@ import { ActivityDeletionService } from '../services/ActivityDeletionService.js'
 import { DeviceTelemetryService } from '../services/DeviceTelemetryService.js';
 import { EmployeeActivityDetailsService } from '../services/EmployeeActivityDetailsService.js';
 import { UserActivityTrackingService } from '../services/UserActivityTrackingService.js';
-import { today } from '../lib/dates.js';
+import { formatDateTime24, today } from '../lib/dates.js';
 export const activityRouter = Router();
 function requireDevice(req, _res, next) {
     ActivityService.deviceFromToken(String(req.header('x-device-token') ?? ''))
@@ -480,9 +480,7 @@ activityRouter.get('/login-history/export', asyncHandler(async (req, res) => {
         const dt = new Date(val);
         if (Number.isNaN(dt.getTime()))
             return val;
-        const d = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' }).format(dt).replace(/\//g, '-');
-        const t = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }).format(dt);
-        return `${d} ${t}`;
+        return formatDateTime24(dt);
     };
     const formatWorkingDur = (mins) => {
         const h = Math.floor(mins / 60);

@@ -33,12 +33,12 @@ export interface DailyScore {
   breakdown: ScoreCategory[];
 }
 
-/** "09:30 AM - 10:00 AM" -> 570 (minutes after midnight of the window start). */
+/** "09:30 - 10:00" (24-hour) -> 570 (minutes after midnight of the window start). Legacy "09:30 AM" labels are still understood. */
 function slotStartMinutes(hours: string): number {
-  const match = /(\d{1,2}):(\d{2})\s*(AM|PM)/i.exec(hours);
+  const match = /(\d{1,2}):(\d{2})(?:\s*(AM|PM))?/i.exec(hours);
   if (!match) return 0;
-  let hour = Number(match[1]) % 12;
-  if (match[3].toUpperCase() === 'PM') hour += 12;
+  let hour = Number(match[1]);
+  if (match[3]) hour = (hour % 12) + (match[3].toUpperCase() === 'PM' ? 12 : 0);
   return hour * 60 + Number(match[2]);
 }
 
@@ -55,13 +55,13 @@ export interface TimelineCheckpointItem {
 }
 
 export const TIMELINE_SLOTS = [
-  { timeSlot: 'morning_briefing', label: 'Morning Briefing & Task Acknowledgement', hours: '09:30 AM - 10:00 AM' },
-  { timeSlot: '10am_12pm', label: 'Morning Store Operations & Inspection', hours: '10:00 AM - 12:00 PM' },
-  { timeSlot: '12pm_2pm', label: 'Midday Operations & Customer Flow', hours: '12:00 PM - 02:00 PM' },
-  { timeSlot: '2pm_4pm', label: 'Afternoon Stock Movement & Replenishment', hours: '02:00 PM - 04:00 PM' },
-  { timeSlot: '4pm_6pm', label: 'Evening Peak Hours & Break Monitoring', hours: '04:00 PM - 06:00 PM' },
-  { timeSlot: '6pm_8pm', label: 'Closing Preparations & Pending Task Review', hours: '06:00 PM - 08:00 PM' },
-  { timeSlot: 'night_closing', label: 'Night Closing Reconciliation & Handover', hours: '08:00 PM - 09:30 PM' },
+  { timeSlot: 'morning_briefing', label: 'Morning Briefing & Task Acknowledgement', hours: '09:30 - 10:00' },
+  { timeSlot: '10am_12pm', label: 'Morning Store Operations & Inspection', hours: '10:00 - 12:00' },
+  { timeSlot: '12pm_2pm', label: 'Midday Operations & Customer Flow', hours: '12:00 - 14:00' },
+  { timeSlot: '2pm_4pm', label: 'Afternoon Stock Movement & Replenishment', hours: '14:00 - 16:00' },
+  { timeSlot: '4pm_6pm', label: 'Evening Peak Hours & Break Monitoring', hours: '16:00 - 18:00' },
+  { timeSlot: '6pm_8pm', label: 'Closing Preparations & Pending Task Review', hours: '18:00 - 20:00' },
+  { timeSlot: 'night_closing', label: 'Night Closing Reconciliation & Handover', hours: '20:00 - 21:30' },
 ];
 
 export const MASTER_SOP_TEMPLATES = [
@@ -1001,7 +1001,7 @@ export const MASTER_SOP_TEMPLATES = [
     timeSlot: 'morning',
     taskOrder: 1,
     title: 'Report to assigned counter on time & verify opening float',
-    description: 'Report to assigned cash counter by 09:30 AM and count initial opening float in the cash drawer.',
+    description: 'Report to assigned cash counter by 09:30 and count initial opening float in the cash drawer.',
     priority: 'critical',
     requiresEvidence: 0,
     evidenceType: null,
@@ -1563,7 +1563,7 @@ export const MASTER_SOP_TEMPLATES = [
     timeSlot: 'morning',
     taskOrder: 1,
     title: 'Report to unloading bay & check parcel sorting area',
-    description: 'Clock in at 09:30 AM, wear warehouse safety gear, and inspect unloading pallet jacks and hand carts.',
+    description: 'Clock in at 09:30, wear warehouse safety gear, and inspect unloading pallet jacks and hand carts.',
     priority: 'medium',
     requiresEvidence: 0,
     evidenceType: null,

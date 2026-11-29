@@ -19,7 +19,7 @@ import {
 } from '../components/ui';
 import { Icon } from '../components/icons';
 import { InstallAppButton } from '../components/InstallAppButton';
-import { cx, formatDate, formatDateTime, minutesToHours, todayDateString } from '../lib/format';
+import { cx, formatDate, formatDateTime, formatTime, minutesToHours, todayDateString } from '../lib/format';
 
 interface ReportHistoryEntry {
   id: number;
@@ -718,7 +718,7 @@ export default function DailyReports() {
                     </span>
                     {suggestions?.attendance?.check_in_at && (
                       <span className="ml-2 text-ink-400">
-                        (Checked in at {new Date(suggestions.attendance.check_in_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})
+                        (Checked in at {formatTime(suggestions.attendance.check_in_at)})
                       </span>
                     )}
                   </div>
@@ -1047,7 +1047,7 @@ export default function DailyReports() {
                         <td className="px-4 py-3 text-ink-700">{emp.managerName ?? '—'}</td>
                         <td className="px-4 py-3 text-xs text-ink-600">
                           {emp.checkInAt
-                            ? new Date(emp.checkInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                            ? formatTime(emp.checkInAt)
                             : 'Active employee'}
                         </td>
                         <td className="px-4 py-3">

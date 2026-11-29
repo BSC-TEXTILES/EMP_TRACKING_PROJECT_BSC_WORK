@@ -127,7 +127,7 @@ export function TimelinePanel({ employees }: { employees: PickerEmployee[] }) {
               <h2 className="text-lg font-bold text-ink-900">Activity Timeline — 7 Shift Checkpoints</h2>
             </div>
             <p className="mt-1 text-xs text-ink-500">
-              Verified operational checkpoints logged across store trading hours (09:30 AM – 09:30 PM).
+              Verified operational checkpoints logged across store trading hours (09:30 – 21:30).
             </p>
           </div>
 

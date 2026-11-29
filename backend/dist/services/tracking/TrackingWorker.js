@@ -12,6 +12,9 @@ import { recordSystemEvent } from './TrackingAgentService.js';
 import { TrackingConfig, compareVersions } from './TrackingConfig.js';
 import { canSeeOthers, deviceLive, devicesByEmployee, trackingScope } from './TrackingQueryService.js';
 import { emitTracking, trackingAudit, trackingWatchers } from './trackingAudit.js';
+import { alertHistory, openAlert } from './trackingAlerts.js';
+/** An open agent session longer than this is flagged as unusual (forgotten sign-out / stuck agent). */
+const LONG_SESSION_HOURS = 16;
 const gzip = promisify(zlib.gzip);
 let sweeping = false;
 /** Root folder for retention archives (sibling of the uploads folder). */
@@ -51,13 +54,16 @@ export const TrackingWorker = {
                 await execute(`UPDATE tracking_sessions SET ended_at = last_seen_at, end_reason = 'heartbeat_lost'
            WHERE device_id = ? AND ended_at IS NULL`, [deviceId]);
                 await recordSystemEvent({ deviceId, employeeId }, 'device_offline', 'Device disconnected', `${row.device_name} stopped sending heartbeats`, last);
-                void emitTracking(employeeId, 'tracking:alert', {
-                    kind: 'device_offline', severity: 'warning', deviceId,
-                    message: `${row.full_name}: tracking agent on ${row.device_name} disconnected.`,
+                // Not a logout: the session is closed as "heartbeat_lost" and re-opens on the next heartbeat.
+                await openAlert({
+                    employeeId, deviceId, kind: 'device_offline', severity: 'warning', key: String(deviceId), openedAt: last,
+                    message: `${row.full_name}: tracking agent on ${row.device_name} stopped sending heartbeats.`,
                 });
+                void emitTracking(employeeId, 'tracking:update', { reason: 'offline', deviceId });
                 await notifyIfWorking(employeeId, String(row.full_name), String(row.device_name), deviceId);
             }
             await TrackingWorker.notifySyncFailures();
+            await TrackingWorker.flagLongSessions();
             return changed;
         }
         finally {
@@ -75,6 +81,10 @@ export const TrackingWorker = {
               OR (s.pending_events > 0 AND (s.last_sync_at IS NULL OR s.last_sync_at < DATE_SUB(NOW(3), INTERVAL 30 MINUTE))))`);
         for (const row of rows) {
             const employeeId = Number(row.employee_id);
+            await openAlert({
+                employeeId, deviceId: Number(row.device_id), kind: 'sync_failure', severity: 'warning', key: String(row.device_id),
+                message: `${row.device_name}: ${row.pending_events} event(s) not synchronised for over 30 minutes${row.last_sync_error ? ` (${String(row.last_sync_error).slice(0, 120)})` : ''}.`,
+            });
             const recipients = await trackingWatchers(employeeId);
             if (!recipients.length)
                 continue;
@@ -88,6 +98,24 @@ export const TrackingWorker = {
                 dedupeKey: `tracking-sync:${row.device_id}:${today()}`,
             }).catch(() => undefined);
         }
+    },
+    /** Flags open sessions that have run unusually long; resolves the flag once they end. */
+    async flagLongSessions() {
+        const rows = await query(`SELECT s.id, s.employee_id, s.device_id, s.started_at, e.full_name, d.device_name
+       FROM tracking_sessions s
+       JOIN employees e ON e.id = s.employee_id
+       JOIN employee_devices d ON d.id = s.device_id AND d.status = 'active'
+       WHERE s.ended_at IS NULL AND s.started_at < DATE_SUB(NOW(3), INTERVAL ${LONG_SESSION_HOURS} HOUR)
+         AND s.last_seen_at > DATE_SUB(NOW(3), INTERVAL 10 MINUTE)`).catch(() => []);
+        for (const row of rows) {
+            await openAlert({
+                employeeId: Number(row.employee_id), deviceId: Number(row.device_id), kind: 'long_session', severity: 'info', key: String(row.id),
+                message: `${row.full_name} has been signed in on ${row.device_name} for more than ${LONG_SESSION_HOURS} hours without a logout.`,
+            });
+        }
+        await execute(`UPDATE tracking_alerts a JOIN tracking_sessions s ON a.dedupe_key = CONCAT('long_session:', s.id)
+       SET a.resolved_at = NOW(3), a.resolution = 'Session ended'
+       WHERE a.resolved_at IS NULL AND s.ended_at IS NOT NULL`).catch(() => undefined);
     },
     /** Records currently needing attention, within the viewer's scope. */
     async alerts(user) {
@@ -131,7 +159,7 @@ export const TrackingWorker = {
         }
         const order = { critical: 0, warning: 1, info: 2 };
         alerts.sort((a, b) => order[a.severity] - order[b.severity] || a.employeeName.localeCompare(b.employeeName));
-        return { generatedAt: new Date().toISOString(), alerts };
+        return { generatedAt: new Date().toISOString(), alerts, history: await alertHistory(scope, 7) };
     },
     /**
      * Retention: rows older than each location's retention period are written to a

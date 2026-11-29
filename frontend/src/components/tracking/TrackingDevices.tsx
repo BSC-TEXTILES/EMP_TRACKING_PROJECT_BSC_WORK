@@ -1,15 +1,29 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge, Card, EmptyState, Field, Modal, Skeleton } from '../ui';
 import { Icon } from '../icons';
 import { api, downloadFile, errorMessage } from '../../lib/api';
 import { useDebounced } from '../../lib/hooks';
 import { useToast } from '../../contexts/ToastContext';
-import { ago, istDateTime, type DeviceInfo, type OverviewResponse } from '../../lib/tracking';
+import { useSocketEvent } from '../../contexts/RealtimeContext';
+import { ago, istDateTime, istTime, istToday, type DeviceInfo, type OverviewResponse } from '../../lib/tracking';
+import { istDateOf } from '../../lib/format';
 
 type DeviceRow = DeviceInfo & { status: string; employeeName: string; employeeCode: string; locationCode: string | null };
 interface InstallerSignature { releaseGrade: boolean; signer: string | null; issuer: string | null; timestamped: boolean; problems: string[] }
 interface AgentInfo { installerVersion: string | null; sha256: string | null; signature: InstallerSignature | null }
+interface HistoryEntry { id: number; action: string; at: string | null; employeeName: string | null; employeeCode: string | null; actorName: string | null; reassignedFrom: number | null; agentVersion: string | null }
+const HISTORY_LABEL: Record<string, string> = {
+  'tracking.device_enrolled': 'Registered (enrolled)', 'tracking.device_revoked': 'Revoked by administrator',
+  'tracking.device_unenrolled': 'Agent uninstalled', 'tracking.notice_acknowledged': 'Monitoring notice acknowledged',
+};
+
+/** HH:mm:ss for today, otherwise DD-MM-YYYY HH:mm:ss (IST), plus a relative hint. */
+function when(value: string | null | undefined) {
+  if (!value) return 'Never';
+  return `${istDateOf(value) === istToday() ? istTime(value) : istDateTime(value)} (${ago(value)})`;
+}
+
 interface PendingCode { id: number; employee_id: number; code_hint: string; expires_at: string; created_at: string; full_name: string; employee_code: string; created_by_name: string | null }
 
 export function TrackingDevices({ canManage }: { canManage: boolean }) {
@@ -22,6 +36,8 @@ export function TrackingDevices({ canManage }: { canManage: boolean }) {
   const [revoking, setRevoking] = useState<DeviceRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [agentInfo, setAgentInfo] = useState<AgentInfo | null>(null);
+  const [historyFor, setHistoryFor] = useState<DeviceRow | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[] | null>(null);
 
   useEffect(() => {
     api.get<AgentInfo>('/tracking/agent/info').then(setAgentInfo).catch(() => setAgentInfo(null));
@@ -42,6 +58,27 @@ export function TrackingDevices({ canManage }: { canManage: boolean }) {
   }, [canManage]);
 
   useEffect(() => { void load(); }, [load]);
+
+  // Live: connection/sync state changes are pushed by the server; refresh (debounced).
+  const debounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const refreshSoon = useCallback(() => { clearTimeout(debounce.current); debounce.current = setTimeout(() => void load(), 2000); }, [load]);
+  useSocketEvent('tracking:update', refreshSoon);
+  useSocketEvent('tracking:alert', refreshSoon);
+  useEffect(() => {
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, 60_000);
+    return () => { clearInterval(timer); clearTimeout(debounce.current); };
+  }, [load]);
+
+  const openHistory = async (device: DeviceRow) => {
+    setHistoryFor(device);
+    setHistory(null);
+    try {
+      setHistory((await api.get<{ history: HistoryEntry[] }>(`/tracking/devices/${device.deviceId}/history`)).history);
+    } catch (e) {
+      toast.error(errorMessage(e));
+      setHistory([]);
+    }
+  };
 
   const revoke = async () => {
     if (!revoking) return;
@@ -136,7 +173,7 @@ export function TrackingDevices({ canManage }: { canManage: boolean }) {
                   <th className="px-4 py-2.5">Employee</th><th className="px-3 py-2.5">Device</th><th className="px-3 py-2.5">Agent</th>
                   <th className="px-3 py-2.5">Connection</th><th className="px-3 py-2.5">Last heartbeat</th><th className="px-3 py-2.5">Last sync</th>
                   <th className="px-3 py-2.5 text-right">Pending</th><th className="px-3 py-2.5 text-right">Failures</th><th className="px-3 py-2.5">Problem</th>
-                  {canManage && <th className="px-4 py-2.5 text-right">Action</th>}
+                  <th className="px-4 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-ink-100">
@@ -152,16 +189,15 @@ export function TrackingDevices({ canManage }: { canManage: boolean }) {
                       {d.status !== 'active' ? <Badge>Revoked</Badge> : d.online ? <Badge tone="success">Connected</Badge> : <Badge tone="danger">Offline</Badge>}
                       {d.status === 'active' && !d.noticeAcknowledgedAt && <div className="mt-1 text-xs text-amber-700">Notice not acknowledged</div>}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2.5" title={istDateTime(d.lastHeartbeatAt)}>{d.lastHeartbeatAt ? ago(d.lastHeartbeatAt) : 'Never'}</td>
-                    <td className="whitespace-nowrap px-3 py-2.5" title={istDateTime(d.lastSyncAt)}>{d.lastSyncAt ? ago(d.lastSyncAt) : 'Never'}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs" title={istDateTime(d.lastHeartbeatAt)}>{when(d.lastHeartbeatAt)}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs" title={istDateTime(d.lastSyncAt)}>{when(d.lastSyncAt)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{d.pendingEvents}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{d.connectionFailures}</td>
                     <td className="max-w-[220px] px-3 py-2.5 text-xs text-amber-700">{d.syncError ?? (d.extensionSeenAt ? '' : <span className="text-ink-400">No browser connector</span>)}</td>
-                    {canManage && (
-                      <td className="px-4 py-2.5 text-right">
-                        {d.status === 'active' && <button type="button" className="btn-ghost btn-sm text-red-600" onClick={() => setRevoking(d)}>Revoke</button>}
-                      </td>
-                    )}
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                      <button type="button" className="btn-ghost btn-sm" onClick={() => void openHistory(d)}>History</button>
+                      {canManage && d.status === 'active' && <button type="button" className="btn-ghost btn-sm text-red-600" onClick={() => setRevoking(d)}>Revoke</button>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -169,6 +205,26 @@ export function TrackingDevices({ canManage }: { canManage: boolean }) {
           </div>
         )}
       </Card>
+
+      <Modal open={Boolean(historyFor)} onClose={() => setHistoryFor(null)} title="Device registration history"
+        description={historyFor ? `${historyFor.deviceName} — currently ${historyFor.status === 'active' ? `assigned to ${historyFor.employeeName}` : 'revoked'}` : undefined}
+        footer={<button type="button" className="btn-secondary" onClick={() => setHistoryFor(null)}>Close</button>}>
+        {!history ? <Skeleton lines={4} /> : history.length === 0 ? <p className="text-sm text-ink-500">No registration events recorded for this device.</p> : (
+          <ol className="space-y-2 text-sm">
+            {history.map((h) => (
+              <li key={h.id} className="rounded-lg border border-ink-100 px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-ink-900">{HISTORY_LABEL[h.action] ?? h.action}{h.reassignedFrom ? <Badge tone="warning" className="ml-2">Reassigned</Badge> : null}</span>
+                  <span className="font-mono text-xs text-ink-500">{istDateTime(h.at)}</span>
+                </div>
+                <div className="text-xs text-ink-600">
+                  {h.employeeName ? `Employee: ${h.employeeName} (${h.employeeCode})` : ''}{h.actorName ? ` · by ${h.actorName}` : ''}{h.agentVersion ? ` · agent ${h.agentVersion}` : ''}
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+      </Modal>
 
       <EnrollmentDialog open={enrollOpen} onClose={() => { setEnrollOpen(false); void load(); }} />
 

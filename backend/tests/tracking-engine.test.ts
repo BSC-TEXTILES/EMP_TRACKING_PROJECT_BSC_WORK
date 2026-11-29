@@ -236,9 +236,17 @@ describe('dashboard and employee details', () => {
     const res = await agents.admin.get(`/api/tracking/employees/${people.bel.id}?date=${workDate}`);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     const s = res.body.summary;
-    expect(s.activeSeconds).toBe(360);
-    expect(s.idleSeconds).toBe(300);
+    // Recorded figures; a connected device may add a separately reported, capped live part.
+    const liveA = s.live?.state === 'active' ? s.live.seconds : 0;
+    const liveI = s.live?.state === 'idle' ? s.live.seconds : 0;
+    if (s.live) expect(s.live.seconds).toBeLessThanOrEqual(s.live.maxSeconds);
+    expect(s.activeSeconds - liveA).toBe(360);
+    expect(s.idleSeconds - liveI).toBe(360); // 300 s idle + 60 s locked: idle includes locked time
     expect(s.lockedSeconds).toBe(60);
+    expect(s.totalSeconds).toBe(s.activeSeconds + s.idleSeconds);
+    expect(s.firstLoginAt).toBe(at(t0, 0));
+    expect(s.logoutState).toBe('logged_in');
+    expect(s.lastLogoutAt).toBeNull();
     expect(s.trackedSeconds).toBe(720);
     expect(s.observedSpanSeconds).toBe(960);
     expect(s.offlineSeconds).toBe(240);
@@ -266,9 +274,16 @@ describe('dashboard and employee details', () => {
     const all = await agents.admin.get(`/api/tracking/overview?date=${workDate}&pageSize=100&search=${suffix}`);
     expect(all.status).toBe(200);
     const byId = Object.fromEntries(all.body.items.map((i: { id: number }) => [i.id, i]));
-    expect(byId[people.bel.id]).toMatchObject({ status: 'idle', activeSeconds: 360, idleSeconds: 300, locationCode: 'BEL' });
-    expect(byId[people.dav.id]).toMatchObject({ status: 'active', activeSeconds: 180, locationCode: 'DAV' });
-    expect(byId[people.shi.id]).toMatchObject({ status: 'not_installed', activeSeconds: 0, locationCode: 'SHI' });
+    const recorded = (i: { activeSeconds: number; idleSeconds: number; live: { state: string; seconds: number } | null }) => ({
+      active: i.activeSeconds - (i.live?.state === 'active' ? i.live.seconds : 0),
+      idle: i.idleSeconds - (i.live?.state === 'idle' ? i.live.seconds : 0),
+    });
+    expect(byId[people.bel.id]).toMatchObject({ status: 'idle', locationCode: 'BEL', logoutState: 'logged_in', logoutAt: null });
+    expect(recorded(byId[people.bel.id])).toEqual({ active: 360, idle: 360 });
+    expect(byId[people.bel.id].totalSeconds).toBe(byId[people.bel.id].activeSeconds + byId[people.bel.id].idleSeconds);
+    expect(byId[people.dav.id]).toMatchObject({ status: 'active', locationCode: 'DAV' });
+    expect(recorded(byId[people.dav.id]).active).toBe(180);
+    expect(byId[people.shi.id]).toMatchObject({ status: 'not_installed', activeSeconds: 0, totalSeconds: 0, hasData: false, live: null, locationCode: 'SHI' });
     expect(byId[people.bel.id].loginAt).toBe(at(t0, 0));
     const davOnly = await agents.admin.get(`/api/tracking/overview?date=${workDate}&location=DAV&search=${suffix}`);
     expect(davOnly.body.items.every((i: { locationCode: string }) => i.locationCode === 'DAV')).toBe(true);
@@ -334,7 +349,7 @@ describe('reports', () => {
     expect(res.headers['content-type']).toContain('spreadsheetml');
     const book = new ExcelJS.Workbook();
     await book.xlsx.load(res.body as Buffer);
-    expect(book.worksheets.map((w) => w.name)).toEqual(['Report', 'Daily Summary', 'Applications', 'Websites', 'Sessions', 'Missing Data', 'Devices']);
+    expect(book.worksheets.map((w) => w.name)).toEqual(['Report', 'Daily Summary', 'Applications', 'Websites', 'Sessions', 'Missing Data', 'Sync Failures', 'Devices']);
     const summary = book.getWorksheet('Daily Summary')!;
     const header = (summary.getRow(1).values as string[]);
     let found = false;
@@ -343,9 +358,14 @@ describe('reports', () => {
       const v = row.values as unknown[];
       if (v[header.indexOf('Employee ID')] === `TRK-BEL-${suffix}`) {
         found = true;
+        // Reports contain recorded data only (no live extrapolation).
         expect(v[header.indexOf('Active (seconds)')]).toBe(360);
-        expect(v[header.indexOf('Idle (seconds)')]).toBe(300);
+        expect(v[header.indexOf('Idle (seconds)')]).toBe(360);
+        expect(v[header.indexOf('Total (seconds)')]).toBe(720);
         expect(v[header.indexOf('Data Completeness %')]).toBe(75);
+        expect(String(v[header.indexOf('Date')])).toMatch(/^\d{2}-\d{2}-\d{4}$/);
+        expect(String(v[header.indexOf('Login Time')])).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+        expect(v[header.indexOf('Logout Time')]).toBe('Currently logged in');
       }
       expect(v[header.indexOf('Location')]).toBe('BEL');
     });
@@ -408,7 +428,13 @@ describe('background worker and device lifecycle', () => {
     const session = await queryOne<{ end_reason: string }>('SELECT end_reason FROM tracking_sessions WHERE client_session_id = ?', [S1]);
     expect(session?.end_reason).toBe('heartbeat_lost');
     const list = await agents.admin.get(`/api/tracking/overview?search=${suffix}`);
-    expect(list.body.items.find((i: { id: number }) => i.id === people.bel.id).status).toBe('offline');
+    const belRow = list.body.items.find((i: { id: number }) => i.id === people.bel.id);
+    expect(belRow.status).toBe('offline');
+    // A lost heartbeat is never reported as a logout.
+    expect(belRow).toMatchObject({ logoutState: 'disconnected', logoutAt: null, live: null });
+    expect(belRow.disconnectedAt).toBeTruthy();
+    const alert = await queryOne<{ id: number; resolved_at: string | null }>("SELECT id, resolved_at FROM tracking_alerts WHERE dedupe_key = ?", [`device_offline:${bel.deviceId}`]);
+    expect(alert?.resolved_at).toBeNull();
 
     await heartbeat(bel.token, { sessionId: S1 });
     const back = await queryOne<{ agent_state: string }>('SELECT agent_state FROM tracking_device_status WHERE device_id = ?', [bel.deviceId]);
@@ -417,13 +443,26 @@ describe('background worker and device lifecycle', () => {
     expect(reopened?.ended_at).toBeNull();
     const events = await query<{ event_type: string }>("SELECT event_type FROM tracking_events WHERE device_id = ? AND source = 'system' ORDER BY id", [bel.deviceId]);
     expect(events.map((e) => e.event_type)).toEqual(['device_offline', 'device_online']);
+    const resolved = await queryOne<{ resolved_at: string | null; resolution: string }>("SELECT resolved_at, resolution FROM tracking_alerts WHERE dedupe_key = ?", [`device_offline:${bel.deviceId}`]);
+    expect(resolved?.resolved_at).toBeTruthy();
+    expect(resolved?.resolution).toBe('Device reconnected');
   });
 
   it('reports alerts for offline/unregistered devices within scope', async () => {
     const res = await agents.admin.get('/api/tracking/alerts');
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body.alerts)).toBe(true);
+    const offlineAlert = res.body.history.find((h: { kind: string; employeeId: number }) => h.kind === 'device_offline' && h.employeeId === people.bel.id);
+    expect(offlineAlert).toMatchObject({ resolution: 'Device reconnected', acknowledgedAt: null });
     expect((await agents.bel.get('/api/tracking/alerts')).status).toBe(403);
+    // A DAV location admin cannot see or acknowledge a BEL alert.
+    const davView = await agents.davadmin.get('/api/tracking/alerts');
+    expect(davView.body.history.some((h: { employeeId: number }) => h.employeeId === people.bel.id)).toBe(false);
+    expect((await agents.davadmin.post(`/api/tracking/alerts/${offlineAlert.id}/acknowledge`).set('Origin', ORIGIN).send({})).status).toBe(404);
+    const ack = await agents.admin.post(`/api/tracking/alerts/${offlineAlert.id}/acknowledge`).set('Origin', ORIGIN).send({});
+    expect(ack.status, JSON.stringify(ack.body)).toBe(200);
+    const after = await agents.admin.get('/api/tracking/alerts');
+    expect(after.body.history.find((h: { id: number }) => h.id === offlineAlert.id).acknowledgedAt).toBeTruthy();
   });
 
   it('blocks reassignment of a device to another employee without an administrator code', async () => {

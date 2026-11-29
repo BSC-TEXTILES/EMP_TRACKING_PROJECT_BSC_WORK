@@ -106,7 +106,7 @@ export function ActivityErrorTracking() {
 
   const handleTriggerTestError = async () => {
     try {
-      const testErr = new Error(`Manual Test Crash: Diagnostic verification at ${new Date().toLocaleTimeString()}`);
+      const testErr = new Error(`Manual Test Crash: Diagnostic verification at ${formatDateTime(new Date().toISOString())} IST`);
       testErr.name = 'DiagnosticTestError';
       const success = await trackError(testErr, {
         module: 'ErrorTrackingTestSuite',

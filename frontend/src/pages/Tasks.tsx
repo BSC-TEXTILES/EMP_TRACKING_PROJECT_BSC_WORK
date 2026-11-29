@@ -1728,10 +1728,10 @@ function CreateTaskModal({
   };
 
   const timeSlots = [
-    { id: 'morning', label: 'Morning Slot', hours: '09:30 - 11:00 AM', icon: 'clock', desc: 'Opening, counter setup & cash float' },
-    { id: 'operations', label: 'Store Operations', hours: '11:00 AM - 05:00 PM', icon: 'building', desc: 'Active floor, customer service & sales' },
-    { id: 'evening', label: 'Evening Slot', hours: '05:00 - 08:00 PM', icon: 'activity', desc: 'Peak footfall, restock & register' },
-    { id: 'closing', label: 'Night Closing', hours: '08:00 - 09:30 PM', icon: 'lock', desc: 'Day-end tally, security & closing' },
+    { id: 'morning', label: 'Morning Slot', hours: '09:30 - 11:00', icon: 'clock', desc: 'Opening, counter setup & cash float' },
+    { id: 'operations', label: 'Store Operations', hours: '11:00 - 17:00', icon: 'building', desc: 'Active floor, customer service & sales' },
+    { id: 'evening', label: 'Evening Slot', hours: '17:00 - 20:00', icon: 'activity', desc: 'Peak footfall, restock & register' },
+    { id: 'closing', label: 'Night Closing', hours: '20:00 - 21:30', icon: 'lock', desc: 'Day-end tally, security & closing' },
   ];
 
   const priorities = [

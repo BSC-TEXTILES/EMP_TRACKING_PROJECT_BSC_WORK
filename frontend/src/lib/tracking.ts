@@ -1,6 +1,7 @@
 // Types and formatting for User Activity Tracking. All times are stored in UTC by
-// the server and always displayed in Asia/Kolkata (IST), whatever the viewer's
-// device timezone is.
+// the server and always displayed in Asia/Kolkata (IST) as 24-hour HH:mm:ss with
+// DD-MM-YYYY dates, whatever the viewer's device timezone is.
+import { formatDate, formatDateTime, formatTime, istDateOf, shiftDate, todayDateString } from './format';
 
 export type LiveStatus = 'active' | 'idle' | 'locked' | 'offline' | 'not_installed' | 'disabled';
 
@@ -16,12 +17,22 @@ export interface OverviewItem {
   locationName: string | null;
   device: { id: number; name: string; os: string; agentVersion: string | null; online: boolean } | null;
   deviceCount: number;
+  /** Agent session login (actual start; may be on the previous day). */
   loginAt: string | null;
-  hrmsLoginAt: string | null;
+  /** Agent-recorded logout; null unless the employee actually logged out. */
   logoutAt: string | null;
+  /** Last contact when the heartbeat was lost (not a logout). */
+  disconnectedAt: string | null;
+  logoutState: LogoutState;
+  hrmsLoginAt: string | null;
+  hrmsLogoutAt: string | null;
+  /** Active + idle (idle includes locked). Includes `live` seconds when present. */
+  totalSeconds: number;
   activeSeconds: number;
   idleSeconds: number;
   lockedSeconds: number;
+  sessionSeconds: number;
+  live: LiveExtension | null;
   hasData: boolean;
   lastActivityAt: string | null;
   status: LiveStatus;
@@ -32,13 +43,18 @@ export interface OverviewItem {
   trackingEnabled: boolean;
 }
 
+export type LogoutState = 'logged_out' | 'logged_in' | 'disconnected' | 'continued' | 'none';
+/** Clearly identified live part: time since the last uploaded interval, from the server clock. */
+export interface LiveExtension { state: 'active' | 'idle'; seconds: number; maxSeconds: number }
+
 export interface OverviewResponse {
   date: string;
   today: string;
+  isToday: boolean;
   serverTime: string;
   counts: Record<'all' | 'active' | 'idle' | 'locked' | 'offline' | 'not_installed' | 'sync_error' | 'disabled', number>;
   locations: { id: number; code: string; name: string; count: number }[];
-  totals: { activeSeconds: number; idleSeconds: number };
+  totals: { activeSeconds: number; idleSeconds: number; totalSeconds: number };
   items: OverviewItem[];
   pagination: { page: number; pageSize: number; total: number; totalPages: number };
 }
@@ -75,6 +91,7 @@ export interface DeviceInfo {
 export interface DetailsResponse {
   date: string;
   today: string;
+  isToday: boolean;
   serverTime: string;
   employee: {
     id: number; employeeCode: string; fullName: string; photoUrl: string | null; designation: string | null;
@@ -86,38 +103,36 @@ export interface DetailsResponse {
   };
   devices: (DeviceInfo & { registrationStatus: string; registeredAt: string | null; revokedAt: string | null; revokedReason: string | null; outdated: boolean })[];
   summary: {
-    hasData: boolean; firstLoginAt: string | null; lastLogoutAt: string | null; stillSignedIn: boolean; sessionSeconds: number;
-    activeSeconds: number; idleSeconds: number; lockedSeconds: number; sessionCount: number;
+    hasData: boolean; firstLoginAt: string | null; lastLogoutAt: string | null; disconnectedAt: string | null; logoutState: LogoutState;
+    stillSignedIn: boolean; hrmsFirstLoginAt: string | null; sessionSeconds: number;
+    totalSeconds: number; activeSeconds: number; idleSeconds: number; lockedSeconds: number; live: LiveExtension | null; sessionCount: number;
+    firstActivityAt: string | null; lastActivityAt: string | null;
     longestActive: { start: string; end: string; seconds: number } | null;
     longestIdle: { start: string; end: string; seconds: number } | null;
     observedSpanSeconds: number; trackedSeconds: number; offlineSeconds: number; completenessPercent: number | null; idleThresholdSeconds: number;
   };
   applications: { app: string; process?: string | null; activeSeconds: number; idleSeconds: number; firstUsedAt: string; lastUsedAt: string }[];
   websites: { browser: string; domain: string; activeSeconds: number; visits: number; firstVisitedAt: string; lastVisitedAt: string }[];
-  sessions: { id: number; device: string; startedAt: string | null; endedAt: string | null; lastSeenAt: string | null; seconds: number; endReason: string | null; open: boolean }[];
+  sessions: { id: number; device: string; startedAt: string | null; endedAt: string | null; lastSeenAt: string | null; seconds: number; endReason: string | null; disconnected: boolean; open: boolean }[];
   gaps: { start: string; end: string; seconds: number; reason: string }[];
   timeline: { at: string; type: string; title: string; detail: string | null; seconds?: number; source: string }[];
   timelineTruncated: boolean;
+  syncHistory: { batchId: string; deviceId: number; device: string; events: number; accepted: number; duplicates: number; rejected: number; attempts: number; oldestEventAt: string | null; newestEventAt: string | null; replay: boolean; receivedAt: string | null }[];
 }
 
 export const IST = 'Asia/Kolkata';
-const time = new Intl.DateTimeFormat('en-US', { timeZone: IST, hour: '2-digit', minute: '2-digit', hour12: true });
-const timeSeconds = new Intl.DateTimeFormat('en-US', { timeZone: IST, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
-const dateTime = new Intl.DateTimeFormat('en-GB', { timeZone: IST, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
-const dateOnly = new Intl.DateTimeFormat('en-GB', { timeZone: IST, day: '2-digit', month: '2-digit', year: 'numeric' });
 
 const valid = (value?: string | null) => (value ? !Number.isNaN(new Date(value).getTime()) : false);
-export const istTime = (value?: string | null) => (valid(value) ? time.format(new Date(value!)).toUpperCase() : '—');
-export const istTimeSeconds = (value?: string | null) => (valid(value) ? timeSeconds.format(new Date(value!)).toUpperCase() : '—');
-export const istDateTime = (value?: string | null) => (valid(value) ? dateTime.format(new Date(value!)).replace(/\//g, '-').replace(/am|pm/, (m) => m.toUpperCase()) : '—');
-export const istDateLabel = (date: string) => {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    const [y, m, d] = date.split('-');
-    return `${d}-${m}-${y}`;
-  }
-  const dt = new Date(`${date}T12:00:00+05:30`);
-  return Number.isNaN(dt.getTime()) ? date : dateOnly.format(dt).replace(/\//g, '-');
-};
+/** HH:mm:ss (24-hour, IST). */
+export const istTime = (value?: string | null) => (valid(value) ? formatTime(value) : '—');
+export const istTimeSeconds = istTime;
+/** DD-MM-YYYY HH:mm:ss (24-hour, IST). */
+export const istDateTime = (value?: string | null) => (valid(value) ? formatDateTime(value) : '—');
+/** HH:mm:ss, or DD-MM-YYYY HH:mm:ss when the instant is not on `onDate` (e.g. a login on the previous day). */
+export const istTimeOn = (value: string | null | undefined, onDate: string) => (
+  !valid(value) ? '—' : istDateOf(value!) === onDate ? formatTime(value) : formatDateTime(value)
+);
+export const istDateLabel = (date: string) => formatDate(date);
 
 /** Formats duration into e.g. "10 Hours 30 Minutes", "9 Hours", or "45 Minutes" */
 export function formatWorkingDuration(secondsOrMinutes?: number | null, unit: 'seconds' | 'minutes' = 'seconds'): string {
@@ -137,14 +152,11 @@ export function formatWorkingDuration(secondsOrMinutes?: number | null, unit: 's
 
 /** Today's business date in IST (YYYY-MM-DD). */
 export function istToday(): string {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: IST, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  return parts;
+  return todayDateString();
 }
 
 export function shiftIsoDate(date: string, days: number): string {
-  const d = new Date(`${date}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
+  return shiftDate(date, days);
 }
 
 export function duration(seconds?: number | null): string {

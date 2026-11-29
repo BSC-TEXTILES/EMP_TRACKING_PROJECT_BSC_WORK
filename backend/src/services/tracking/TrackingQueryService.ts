@@ -158,62 +158,146 @@ export function employeeLiveStatus(devices: DeviceLive[], settings: TrackingSett
   return { status: state === 'idle' ? 'idle' : state === 'locked' ? 'locked' : state === 'active' ? 'active' : 'offline', primary };
 }
 
-/** Observed active/idle/locked seconds per employee per date (the single source for every view and report). */
+/**
+ * Observed active/idle/locked seconds per employee per IST date — the single source for
+ * every view and report. Intervals are clipped at IST midnight, so an interval (or a
+ * session) that crosses midnight is split between the two days by its actual overlap.
+ */
 export async function dayStats(employeeIds: number[] | null, from: string, to: string): Promise<Map<number, Map<string, DayStats>>> {
   const scope = inList(employeeIds, 'employee_id');
-  const rows = await query<Record<string, unknown>>(
-    `SELECT employee_id, DATE_FORMAT(work_date, '%Y-%m-%d') AS d,
-            SUM(CASE WHEN event_type = 'activity' AND state = 'active' THEN duration_seconds ELSE 0 END) AS active_s,
-            SUM(CASE WHEN event_type = 'activity' AND state = 'idle' THEN duration_seconds ELSE 0 END) AS idle_s,
-            SUM(CASE WHEN event_type = 'activity' AND state = 'locked' THEN duration_seconds ELSE 0 END) AS locked_s,
-            MIN(CASE WHEN source <> 'web' AND event_type IN ('activity','session_start','agent_start') THEN started_at END) AS first_seen,
-            MAX(CASE WHEN event_type = 'activity' THEN ended_at WHEN source <> 'web' AND event_type IN ('session_end','agent_stop','lock') THEN started_at END) AS last_seen,
-            MAX(CASE WHEN event_type = 'activity' AND state = 'active' THEN ended_at END) AS last_active
-     FROM tracking_events
-     WHERE work_date BETWEEN ? AND ? AND ${scope.sql}
-     GROUP BY employee_id, work_date`,
-    [from, to, ...scope.params],
-  );
   const out = new Map<number, Map<string, DayStats>>();
+  if (employeeIds !== null && employeeIds.length === 0) return out;
+  for (const date of dateList(from, to)) {
+    const { start, end } = dayBounds(date);
+    // Intervals are at most ~65 min long, so only rows whose start date is this day or the
+    // previous one can overlap it; the work_date filter keeps the query on its index.
+    const rows = await query<Record<string, unknown>>(
+      `SELECT employee_id,
+              SUM(CASE WHEN state = 'active' THEN TIMESTAMPDIFF(MICROSECOND, GREATEST(started_at, ?), LEAST(ended_at, ?)) ELSE 0 END) / 1000000 AS active_s,
+              SUM(CASE WHEN state = 'idle' THEN TIMESTAMPDIFF(MICROSECOND, GREATEST(started_at, ?), LEAST(ended_at, ?)) ELSE 0 END) / 1000000 AS idle_s,
+              SUM(CASE WHEN state = 'locked' THEN TIMESTAMPDIFF(MICROSECOND, GREATEST(started_at, ?), LEAST(ended_at, ?)) ELSE 0 END) / 1000000 AS locked_s,
+              MIN(GREATEST(started_at, ?)) AS first_seen,
+              MAX(LEAST(ended_at, ?)) AS last_seen,
+              MAX(CASE WHEN state = 'active' THEN LEAST(ended_at, ?) END) AS last_active
+       FROM tracking_events
+       WHERE event_type = 'activity' AND work_date BETWEEN ? AND ? AND started_at < ? AND ended_at > ? AND ${scope.sql}
+       GROUP BY employee_id`,
+      [start, end, start, end, start, end, start, end, end, addDays(date, -1), date, end, start, ...scope.params],
+    );
+    for (const row of rows) {
+      const id = Number(row.employee_id);
+      if (!out.has(id)) out.set(id, new Map());
+      out.get(id)!.set(date, {
+        activeSeconds: Math.max(0, Math.round(Number(row.active_s ?? 0))),
+        idleSeconds: Math.max(0, Math.round(Number(row.idle_s ?? 0))),
+        lockedSeconds: Math.max(0, Math.round(Number(row.locked_s ?? 0))),
+        firstSeenAt: iso(row.first_seen),
+        lastSeenAt: iso(row.last_seen),
+        lastActiveAt: iso(row.last_active),
+      });
+    }
+  }
+  return out;
+}
+
+export interface SessionRow {
+  id: number;
+  employeeId: number;
+  deviceId: number;
+  deviceName: string;
+  startedAt: string;
+  endedAt: string | null;
+  lastSeenAt: string;
+  endReason: string | null;
+}
+
+/** Agent sessions that overlap an IST date (including ones started the previous day). */
+export async function sessionsOverlapping(employeeIds: number[] | null, date: string): Promise<Map<number, SessionRow[]>> {
+  const out = new Map<number, SessionRow[]>();
+  if (employeeIds !== null && employeeIds.length === 0) return out;
+  const scope = inList(employeeIds, 's.employee_id');
+  const { start, end } = dayBounds(date);
+  const rows = await query<Record<string, unknown>>(
+    `SELECT s.id, s.employee_id, s.device_id, d.device_name, s.started_at, s.ended_at, s.last_seen_at, s.end_reason
+     FROM tracking_sessions s JOIN employee_devices d ON d.id = s.device_id
+     WHERE s.started_at < ? AND COALESCE(s.ended_at, s.last_seen_at) >= ? AND ${scope.sql}
+     ORDER BY s.started_at, s.id`,
+    [end, start, ...scope.params],
+  );
   for (const row of rows) {
     const id = Number(row.employee_id);
-    if (!out.has(id)) out.set(id, new Map());
-    out.get(id)!.set(String(row.d), {
-      activeSeconds: Number(row.active_s ?? 0),
-      idleSeconds: Number(row.idle_s ?? 0),
-      lockedSeconds: Number(row.locked_s ?? 0),
-      firstSeenAt: iso(row.first_seen),
-      lastSeenAt: iso(row.last_seen),
-      lastActiveAt: iso(row.last_active),
+    if (!out.has(id)) out.set(id, []);
+    out.get(id)!.push({
+      id: Number(row.id),
+      employeeId: id,
+      deviceId: Number(row.device_id),
+      deviceName: String(row.device_name ?? 'Computer'),
+      startedAt: iso(row.started_at)!,
+      endedAt: iso(row.ended_at),
+      lastSeenAt: iso(row.last_seen_at)!,
+      endReason: (row.end_reason as string | null) ?? null,
     });
   }
   return out;
 }
 
-export async function sessionStats(employeeIds: number[] | null, from: string, to: string): Promise<Map<number, Map<string, SessionStats>>> {
-  const scope = inList(employeeIds, 'employee_id');
-  const rows = await query<Record<string, unknown>>(
-    `SELECT employee_id, DATE_FORMAT(work_date, '%Y-%m-%d') AS d, COUNT(*) AS n, MIN(started_at) AS first_start,
-            MAX(COALESCE(ended_at, last_seen_at)) AS last_end, SUM(ended_at IS NULL) AS open_n,
-            SUM(GREATEST(0, TIMESTAMPDIFF(SECOND, started_at, COALESCE(ended_at, last_seen_at)))) AS total_s
-     FROM tracking_sessions
-     WHERE work_date BETWEEN ? AND ? AND ${scope.sql}
-     GROUP BY employee_id, work_date`,
-    [from, to, ...scope.params],
-  );
-  const out = new Map<number, Map<string, SessionStats>>();
-  for (const row of rows) {
-    const id = Number(row.employee_id);
-    if (!out.has(id)) out.set(id, new Map());
-    out.get(id)!.set(String(row.d), {
-      count: Number(row.n),
-      firstStartAt: iso(row.first_start),
-      lastEndAt: iso(row.last_end),
-      open: Number(row.open_n ?? 0),
-      totalSeconds: Number(row.total_s ?? 0),
-    });
+/** Session end reasons that are NOT a logout: the device simply stopped reporting. */
+const NOT_A_LOGOUT = new Set(['heartbeat_lost']);
+
+export type LogoutState = 'logged_out' | 'logged_in' | 'disconnected' | 'continued' | 'none';
+
+export interface LoginSummary {
+  /** Actual start of the first session overlapping the day (may be on the previous day). */
+  loginAt: string | null;
+  /** Actual logout recorded by the agent (session_end / uninstall / revoke) — never inferred. */
+  logoutAt: string | null;
+  /** Last contact before the heartbeat was lost (not a logout). */
+  disconnectedAt: string | null;
+  logoutState: LogoutState;
+  /** Signed-in wall-clock seconds inside this day (sessions clipped to the day and to "now"). */
+  sessionSeconds: number;
+  sessionCount: number;
+}
+
+/**
+ * Login/logout for one employee and day from recorded sessions only.
+ *  - logged_in:    a session is still open and the day is today
+ *  - continued:    historical day whose last session was still open at the day's end
+ *  - disconnected: the last session closed because heartbeats stopped (no logout event)
+ *  - logged_out:   every session ended with a real end event; logoutAt is that event
+ */
+export function summariseLogins(sessions: SessionRow[], date: string, nowMs = Date.now()): LoginSummary {
+  if (sessions.length === 0) return { loginAt: null, logoutAt: null, disconnectedAt: null, logoutState: 'none', sessionSeconds: 0, sessionCount: 0 };
+  const { start, end } = dayBounds(date);
+  const dayStart = parseUtc(start)!.getTime();
+  const dayEnd = parseUtc(end)!.getTime();
+  const isToday = date === today();
+  const ms = (v: string | null) => (v ? Date.parse(v) : Number.NaN);
+  let sessionSeconds = 0;
+  for (const s of sessions) {
+    const from = Math.max(ms(s.startedAt), dayStart);
+    const until = Math.min(s.endedAt ? ms(s.endedAt) : (isToday ? nowMs : ms(s.lastSeenAt)), dayEnd, nowMs);
+    if (until > from) sessionSeconds += Math.round((until - from) / 1000);
   }
-  return out;
+  const loginAt = sessions.map((s) => s.startedAt).sort()[0] ?? null;
+  const open = sessions.filter((s) => !s.endedAt);
+  const ended = sessions.filter((s) => s.endedAt).sort((a, b) => ms(a.endedAt) - ms(b.endedAt));
+  const lastEnded = ended[ended.length - 1] ?? null;
+  let logoutState: LogoutState;
+  let logoutAt: string | null = null;
+  let disconnectedAt: string | null = null;
+  if (open.length > 0) {
+    logoutState = isToday ? 'logged_in' : 'continued';
+  } else if (lastEnded && ms(lastEnded.endedAt) >= dayEnd) {
+    logoutState = 'continued';
+  } else if (lastEnded && NOT_A_LOGOUT.has(lastEnded.endReason ?? '')) {
+    logoutState = 'disconnected';
+    disconnectedAt = lastEnded.endedAt;
+  } else {
+    logoutState = 'logged_out';
+    logoutAt = lastEnded?.endedAt ?? null;
+  }
+  return { loginAt, logoutAt, disconnectedAt, logoutState, sessionSeconds, sessionCount: sessions.length };
 }
 
 /** First HRMS web sign-in / last sign-out per employee per date (Asia/Kolkata day). */
@@ -222,14 +306,18 @@ async function hrmsLogins(employeeIds: number[] | null, from: string, to: string
   const start = dayBounds(from).start;
   const end = dayBounds(to).end;
   const rows = await query<Record<string, unknown>>(
-    `SELECT employee_id, DATE_FORMAT(CONVERT_TZ(login_at, '+00:00', '+05:30'), '%Y-%m-%d') AS d, MIN(login_at) AS first_login, MAX(logout_at) AS last_logout
+    `SELECT employee_id, DATE_FORMAT(CONVERT_TZ(login_at, '+00:00', '+05:30'), '%Y-%m-%d') AS d, MIN(login_at) AS first_login,
+            MAX(logout_at) AS last_logout, SUM(logout_at IS NULL) AS open_n
      FROM employee_login_audit
      WHERE login_at >= ? AND login_at < ? AND ${scope.sql}
      GROUP BY employee_id, d`,
     [start, end, ...scope.params],
   ).catch(() => []);
   const out = new Map<string, { firstLogin: string | null; lastLogout: string | null }>();
-  for (const row of rows) out.set(`${row.employee_id}|${row.d}`, { firstLogin: iso(row.first_login), lastLogout: iso(row.last_logout) });
+  for (const row of rows) {
+    // A day with a still-open web session has no final sign-out yet.
+    out.set(`${row.employee_id}|${row.d}`, { firstLogin: iso(row.first_login), lastLogout: Number(row.open_n ?? 0) > 0 ? null : iso(row.last_logout) });
+  }
   return out;
 }
 
@@ -256,6 +344,34 @@ export async function devicesByEmployee(employeeIds: number[] | null, includeRev
   return out;
 }
 
+export interface LiveExtension { state: 'active' | 'idle'; seconds: number; maxSeconds: number }
+
+/**
+ * Live (not yet uploaded) time for a connected device: the seconds between the end of the
+ * last recorded interval and the server's current time, in the device's current heartbeat
+ * state. It is capped at the offline threshold so a stalled upload is never extrapolated,
+ * and it is reported separately so every figure stays traceable (recorded + live part).
+ */
+export function liveExtension(
+  primary: DeviceLive | null,
+  settings: TrackingSettings,
+  lastRecordedEnd: string | null,
+  openSessionStart: string | null,
+  date: string,
+  nowMs = Date.now(),
+): LiveExtension | null {
+  if (date !== today() || !primary?.online || !settings.trackingEnabled) return null;
+  const state = primary.activityState === 'active' ? 'active'
+    : primary.activityState === 'idle' || primary.activityState === 'locked' ? 'idle' : null;
+  if (!state) return null;
+  const base = Date.parse(lastRecordedEnd ?? openSessionStart ?? '');
+  if (Number.isNaN(base)) return null;
+  const dayStart = parseUtc(dayBounds(date).start)!.getTime();
+  const maxSeconds = settings.offlineAfterSeconds;
+  const seconds = Math.max(0, Math.min(maxSeconds, Math.round((nowMs - Math.max(base, dayStart)) / 1000)));
+  return { state, seconds, maxSeconds };
+}
+
 export interface OverviewFilters {
   date?: string;
   location?: string;
@@ -271,8 +387,24 @@ export interface OverviewItem {
   id: number; employeeCode: string; fullName: string; photoUrl: string | null; designation: string | null; department: string | null;
   locationId: number | null; locationCode: string | null; locationName: string | null;
   device: { id: number; name: string; os: string; agentVersion: string | null; online: boolean } | null;
-  deviceCount: number; loginAt: string | null; loginSource: 'device' | null; hrmsLoginAt: string | null; logoutAt: string | null;
-  activeSeconds: number; idleSeconds: number; lockedSeconds: number; hasData: boolean; lastActivityAt: string | null;
+  deviceCount: number;
+  /** Device (agent) session login — the actual session start, possibly on the previous day. */
+  loginAt: string | null;
+  logoutAt: string | null;
+  disconnectedAt: string | null;
+  logoutState: LogoutState;
+  /** HRMS web sign-in/out, shown only as a labelled fallback when there is no device session. */
+  hrmsLoginAt: string | null;
+  hrmsLogoutAt: string | null;
+  /** Active + idle (idle includes locked-screen time). Includes the live part when present. */
+  totalSeconds: number;
+  activeSeconds: number;
+  idleSeconds: number;
+  lockedSeconds: number;
+  sessionSeconds: number;
+  live: LiveExtension | null;
+  hasData: boolean;
+  lastActivityAt: string | null;
   status: LiveStatus; currentApp: string | null; currentDomain: string | null; lastHeartbeatAt: string | null;
   syncError: string | null; trackingEnabled: boolean;
 }
@@ -282,7 +414,11 @@ const STATUS_FILTERS = ['all', 'active', 'idle', 'locked', 'offline', 'not_insta
 export const TrackingQueryService = {
   async overview(user: AuthUser, filters: OverviewFilters) {
     if (!canSeeOthers(user)) throw ApiError.forbidden('You do not have access to organisation activity tracking.');
-    const date = validDate(filters.date);
+    const todayDate = today();
+    const requested = validDate(filters.date, todayDate);
+    // A future date has no activity; never present today's live data under another date.
+    const date = requested > todayDate ? todayDate : requested;
+    const isToday = date === todayDate;
     const scope = await trackingScope(user);
     const scopeSql = inList(scope, 'e.id');
     const allowedLocations = await allowedLocationIds(user);
@@ -298,7 +434,7 @@ export const TrackingQueryService = {
     );
     const ids = employees.map((row) => Number(row.id));
     const [stats, sessions, logins, devices] = await Promise.all([
-      dayStats(ids, date, date), sessionStats(ids, date, date), hrmsLogins(ids, date, date), devicesByEmployee(ids),
+      dayStats(ids, date, date), sessionsOverlapping(ids, date), hrmsLogins(ids, date, date), devicesByEmployee(ids),
     ]);
     const settingsCache = new Map<number | null, TrackingSettings>();
     const settingsFor = async (locationId: number | null) => {
@@ -314,15 +450,18 @@ export const TrackingQueryService = {
       const live = (devices.get(id) ?? []).map((d) => deviceLive(d, settings, now));
       const { status, primary } = employeeLiveStatus(live, settings);
       const day = stats.get(id)?.get(date);
-      const session = sessions.get(id)?.get(date);
+      const daySessions = sessions.get(id) ?? [];
+      const loginInfo = summariseLogins(daySessions, date, now);
       const login = logins.get(`${id}|${date}`);
       const syncError = live.map((d) => d.syncError).find(Boolean) ?? null;
-      const loginAt = session?.firstStartAt ?? day?.firstSeenAt ?? null;
-      const liveActiveAt = primary?.online && primary.activityState === 'active' ? primary.lastHeartbeatAt : null;
-      const lastActivity = [day?.lastActiveAt, date === today() ? liveActiveAt : null].filter(Boolean).sort().pop() ?? null;
-      const sessionActive = (session && session.open > 0 && (day?.activeSeconds ?? 0) === 0) ? Math.min(session.totalSeconds, 3600) : 0;
-      const totalActive = (day?.activeSeconds ?? 0) || sessionActive;
-      const hasData = Boolean(day || (session && session.count > 0) || primary?.online);
+      const openSession = daySessions.find((s) => !s.endedAt && s.deviceId === primary?.deviceId);
+      const extension = liveExtension(primary, settings, day?.lastSeenAt ?? null, openSession?.startedAt ?? null, date, now);
+      const activeSeconds = (day?.activeSeconds ?? 0) + (extension?.state === 'active' ? extension.seconds : 0);
+      const idleSeconds = (day?.idleSeconds ?? 0) + (day?.lockedSeconds ?? 0) + (extension?.state === 'idle' ? extension.seconds : 0);
+      const liveActiveAt = isToday && primary?.online && primary.activityState === 'active' ? primary.lastHeartbeatAt : null;
+      const lastActivity = [day?.lastActiveAt, liveActiveAt].filter(Boolean).sort().pop() ?? null;
+      // Only agent-recorded activity or sessions count as tracking data (HRMS page views do not).
+      const hasData = Boolean(day || daySessions.length > 0 || extension);
       items.push({
         id,
         employeeCode: String(row.employee_code),
@@ -335,32 +474,39 @@ export const TrackingQueryService = {
         locationName: (row.location_name as string | null) ?? null,
         device: primary ? { id: primary.deviceId, name: primary.deviceName, os: [primary.osName, primary.osVersion].filter(Boolean).join(' '), agentVersion: primary.agentVersion, online: primary.online } : null,
         deviceCount: live.length,
-        loginAt,
-        loginSource: session?.firstStartAt ? 'device' : day?.firstSeenAt ? 'device' : null,
+        loginAt: loginInfo.loginAt,
+        logoutAt: loginInfo.logoutAt,
+        disconnectedAt: loginInfo.disconnectedAt,
+        logoutState: loginInfo.logoutState,
         hrmsLoginAt: login?.firstLogin ?? null,
-        logoutAt: session && session.open === 0 ? session.lastEndAt : null,
-        activeSeconds: totalActive,
-        idleSeconds: day?.idleSeconds ?? 0,
+        hrmsLogoutAt: login?.lastLogout ?? null,
+        totalSeconds: activeSeconds + idleSeconds,
+        activeSeconds,
+        idleSeconds,
         lockedSeconds: day?.lockedSeconds ?? 0,
+        sessionSeconds: loginInfo.sessionSeconds,
+        live: extension,
         hasData,
         lastActivityAt: lastActivity,
         status,
-        currentApp: status === 'active' || status === 'idle' ? primary?.currentApp ?? null : null,
-        currentDomain: status === 'active' || status === 'idle' ? primary?.currentDomain ?? null : null,
+        currentApp: isToday && (status === 'active' || status === 'idle') ? primary?.currentApp ?? null : null,
+        currentDomain: isToday && (status === 'active' || status === 'idle') ? primary?.currentDomain ?? null : null,
         lastHeartbeatAt: primary?.lastHeartbeatAt ?? null,
         syncError,
         trackingEnabled: settings.trackingEnabled,
       });
     }
 
-    const locationCodes = new Map<string, number>();
-    for (const item of items) if (item.locationCode) locationCodes.set(item.locationCode, (locationCodes.get(item.locationCode) ?? 0) + 1);
     const locationFilter = (filters.location ?? 'all').toUpperCase();
     const search = (filters.search ?? '').trim().toLowerCase();
     const searched = items.filter((item) => !search
       || item.fullName.toLowerCase().includes(search)
       || item.employeeCode.toLowerCase().includes(search)
-      || (item.device?.name ?? '').toLowerCase().includes(search));
+      || (item.device?.name ?? '').toLowerCase().includes(search)
+      || (item.locationCode ?? '').toLowerCase() === search
+      || (item.locationName ?? '').toLowerCase().includes(search));
+    const locationCodes = new Map<string, number>();
+    for (const item of searched) if (item.locationCode) locationCodes.set(item.locationCode, (locationCodes.get(item.locationCode) ?? 0) + 1);
     const byLocation = locationFilter === 'ALL' ? searched : searched.filter((item) => item.locationCode === locationFilter);
     const counts = {
       all: byLocation.length,
@@ -387,19 +533,22 @@ export const TrackingQueryService = {
         case 'code': return str(a.employeeCode, b.employeeCode);
         case 'location': return str(a.locationCode, b.locationCode) || str(a.fullName, b.fullName);
         case 'device': return str(a.device?.name, b.device?.name);
-        case 'login': return time(a.loginAt, b.loginAt);
+        case 'login': return time(a.loginAt ?? a.hrmsLoginAt, b.loginAt ?? b.hrmsLoginAt);
+        case 'logout': return time(a.logoutAt ?? a.disconnectedAt, b.logoutAt ?? b.disconnectedAt);
+        case 'total': return a.totalSeconds - b.totalSeconds;
         case 'active': return a.activeSeconds - b.activeSeconds;
         case 'idle': return a.idleSeconds - b.idleSeconds;
         case 'lastActivity': return time(a.lastActivityAt, b.lastActivityAt);
         default: return (statusRank[a.status] - statusRank[b.status]) || str(a.fullName, b.fullName);
       }
     };
-    filtered.sort((a, b) => cmp(a, b) * dir);
+    filtered.sort((a, b) => (cmp(a, b) * dir) || a.fullName.localeCompare(b.fullName));
     const pageSize = Math.min(100, Math.max(5, Number(filters.pageSize) || 25));
     const total = filtered.length;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(totalPages, Math.max(1, Number(filters.page) || 1));
 
+    // Only locations configured in the database and permitted to this user are listed.
     const locations = (await query<{ id: number; code: string; name: string }>(
       "SELECT id, code, name FROM locations WHERE code <> 'ALL' ORDER BY FIELD(code,'BEL','DAV','SHI','HQ'), name",
     )).filter((loc) => allowedLocations === null || allowedLocations.includes(Number(loc.id)))
@@ -407,13 +556,15 @@ export const TrackingQueryService = {
 
     return {
       date,
-      today: today(),
+      today: todayDate,
+      isToday,
       serverTime: new Date(now).toISOString(),
       counts,
       locations,
       totals: {
         activeSeconds: byLocation.reduce((sum, i) => sum + i.activeSeconds, 0),
         idleSeconds: byLocation.reduce((sum, i) => sum + i.idleSeconds, 0),
+        totalSeconds: byLocation.reduce((sum, i) => sum + i.totalSeconds, 0),
       },
       items: filtered.slice((page - 1) * pageSize, page * pageSize),
       pagination: { page, pageSize, total, totalPages },
@@ -422,7 +573,9 @@ export const TrackingQueryService = {
 
   async employeeDetails(user: AuthUser, employeeId: number, dateRaw: unknown, ip?: string) {
     await assertEmployeeAccess(user, employeeId, 'activity');
-    const date = validDate(dateRaw);
+    const todayDate = today();
+    const requested = validDate(dateRaw, todayDate);
+    const date = requested > todayDate ? todayDate : requested;
     const employee = await queryOne<Record<string, unknown>>(
       `SELECT e.id, e.employee_code, e.full_name, e.email, e.photo_url, e.status, e.location_id, l.code AS location_code, l.name AS location_name,
               dp.name AS department_name, dg.title AS designation_title, m.full_name AS manager_name
@@ -440,13 +593,14 @@ export const TrackingQueryService = {
     const activeDevices = allDevices.filter((d) => d.status === 'active');
     const liveActive = activeDevices.map((d) => deviceLive(d, settings));
     const { status, primary } = employeeLiveStatus(liveActive, settings);
-    const day = await buildDay(employeeId, date, settings, primary);
+    const [day, sync] = await Promise.all([buildDay(employeeId, date, settings, primary), syncHistory(employeeId, 50)]);
     if (user.id !== employeeId) {
       await trackingAudit(user.id, 'tracking.details_viewed', employeeId, 'employee', employeeId, { date }, ip);
     }
     return {
       date,
-      today: today(),
+      today: todayDate,
+      isToday: date === todayDate,
       serverTime: new Date().toISOString(),
       employee: {
         id: Number(employee.id),
@@ -478,6 +632,7 @@ export const TrackingQueryService = {
         outdated: Boolean(row.agent_version && compareVer(String(row.agent_version), settings.minimumAgentVersion) < 0),
       })),
       ...day,
+      syncHistory: sync,
     };
   },
 };
@@ -492,65 +647,57 @@ function compareVer(a: string, b: string): number {
 interface Interval { start: number; end: number; state: 'active' | 'idle' | 'locked'; app: string | null; process: string | null; browser: string | null; domain: string | null; deviceId: number | null }
 
 /**
- * Everything about one employee on one date, derived only from recorded rows:
- * summary, application and website usage, sessions, gaps and the timeline.
+ * Everything about one employee on one IST date, derived only from recorded rows:
+ * summary, application and website usage, sessions, gaps and the timeline. Intervals that
+ * cross midnight are clipped to the day. Nothing is estimated except the clearly flagged
+ * live part (time since the last uploaded interval for a connected device, today only).
  */
-export async function buildDay(employeeId: number, date: string, settings: TrackingSettings, primary?: DeviceLive | null) {
+export async function buildDay(employeeId: number, date: string, settings: TrackingSettings, primary?: DeviceLive | null, nowMs = Date.now()) {
   const bounds = dayBounds(date);
-  const isToday = date === today();
-  const hasLiveConnection = isToday && Boolean(primary?.online);
+  const dayStart = parseUtc(bounds.start)!.getTime();
+  const dayEnd = parseUtc(bounds.end)!.getTime();
 
   const intervalsRaw = await query<Record<string, unknown>>(
     `SELECT started_at, ended_at, state, app_name, process_name, browser, domain, device_id, event_type
      FROM tracking_events
-     WHERE employee_id = ? AND (work_date = ? OR (started_at < ? AND COALESCE(ended_at, started_at) >= ?)) AND event_type IN ('activity','web')
+     WHERE employee_id = ? AND event_type IN ('activity','web') AND started_at < ? AND ended_at > ?
      ORDER BY started_at, id`,
-    [employeeId, date, bounds.end, bounds.start],
+    [employeeId, bounds.end, bounds.start],
   );
   const pointRaw = await query<Record<string, unknown>>(
     `SELECT event_type, source, started_at, ended_at, duration_seconds, app_name, detail, device_id
      FROM tracking_events
-     WHERE employee_id = ? AND (work_date = ? OR (started_at < ? AND COALESCE(ended_at, started_at) >= ?)) AND event_type NOT IN ('activity','web')
+     WHERE employee_id = ? AND event_type NOT IN ('activity','web') AND started_at >= ? AND started_at < ?
      ORDER BY started_at, id
      LIMIT 3000`,
-    [employeeId, date, bounds.end, bounds.start],
+    [employeeId, bounds.start, bounds.end],
   );
-  const sessionRows = await query<Record<string, unknown>>(
-    `SELECT s.id, s.started_at, s.ended_at, s.last_seen_at, s.end_reason, d.device_name
-     FROM tracking_sessions s JOIN employee_devices d ON d.id = s.device_id
-     WHERE s.employee_id = ? AND (s.work_date = ? OR (s.started_at < ? AND COALESCE(s.ended_at, s.last_seen_at) >= ?))
-     ORDER BY s.started_at`,
-    [employeeId, date, bounds.end, bounds.start],
-  );
-  if (sessionRows.length === 0 && hasLiveConnection && primary) {
-    sessionRows.push({
-      id: 0,
-      started_at: primary.lastHeartbeatAt,
-      ended_at: null,
-      last_seen_at: primary.lastHeartbeatAt,
-      end_reason: null,
-      device_name: primary.deviceName,
-    });
-  }
+  const sessionRows = (await sessionsOverlapping([employeeId], date)).get(employeeId) ?? [];
   const logins = await query<Record<string, unknown>>(
     'SELECT login_at, logout_at, browser, os, logout_reason FROM employee_login_audit WHERE employee_id = ? AND login_at >= ? AND login_at < ? ORDER BY login_at',
     [employeeId, bounds.start, bounds.end],
   ).catch(() => []);
 
   const ms = (value: unknown) => parseUtc(String(value))?.getTime() ?? 0;
+  const clipStart = (value: unknown) => Math.max(ms(value), dayStart);
+  const clipEnd = (value: unknown) => Math.min(ms(value), dayEnd);
   const activity: Interval[] = intervalsRaw
     .filter((row) => row.event_type === 'activity')
     .map((row) => ({
-      start: ms(row.started_at), end: ms(row.ended_at), state: row.state as Interval['state'],
+      start: clipStart(row.started_at), end: clipEnd(row.ended_at), state: row.state as Interval['state'],
       app: (row.app_name as string | null) ?? null, process: (row.process_name as string | null) ?? null, browser: (row.browser as string | null) ?? null, domain: (row.domain as string | null) ?? null,
       deviceId: row.device_id ? Number(row.device_id) : null,
-    }));
+    }))
+    .filter((i) => i.end > i.start);
   const webOnly = intervalsRaw.filter((row) => row.event_type === 'web').map((row) => ({
-    start: ms(row.started_at), end: ms(row.ended_at), browser: (row.browser as string | null) ?? null, domain: (row.domain as string | null) ?? null,
-  }));
+    start: clipStart(row.started_at), end: clipEnd(row.ended_at), browser: (row.browser as string | null) ?? null, domain: (row.domain as string | null) ?? null,
+  })).filter((w) => w.end > w.start);
 
   const total = { active: 0, idle: 0, locked: 0 };
-  for (const i of activity) total[i.state] += Math.round((i.end - i.start) / 1000);
+  for (const i of activity) total[i.state] += (i.end - i.start) / 1000;
+  total.active = Math.round(total.active);
+  total.idle = Math.round(total.idle);
+  total.locked = Math.round(total.locked);
 
   // Continuous runs of one state (gaps of up to 10 s are treated as continuous).
   const runs: { state: Interval['state']; start: number; end: number }[] = [];
@@ -617,24 +764,29 @@ export async function buildDay(employeeId: number, date: string, settings: Track
   }
   for (const w of webOnly) { addSite(w.browser, w.domain, w.start, w.end); sites.get(`${w.browser ?? ''}|${w.domain}`)!.visits += 1; }
 
+  const isToday = date === today();
   const sessions = sessionRows.map((row) => {
-    const start = ms(row.started_at);
-    const end = row.ended_at ? ms(row.ended_at) : ms(row.last_seen_at);
+    const start = ms(row.startedAt);
+    const end = row.endedAt ? ms(row.endedAt) : (isToday ? nowMs : ms(row.lastSeenAt));
     return {
-      id: Number(row.id),
-      device: String(row.device_name),
-      startedAt: iso(row.started_at),
-      endedAt: iso(row.ended_at),
-      lastSeenAt: iso(row.last_seen_at),
+      id: row.id,
+      device: row.deviceName,
+      startedAt: row.startedAt,
+      endedAt: row.endedAt,
+      lastSeenAt: row.lastSeenAt,
+      /** Full session length (not clipped to the day), using the server clock for an open session. */
       seconds: Math.max(0, Math.round((end - start) / 1000)),
-      endReason: (row.end_reason as string | null) ?? null,
-      open: !row.ended_at,
+      endReason: row.endReason,
+      /** True when the session ended because heartbeats stopped — not a logout. */
+      disconnected: NOT_A_LOGOUT.has(row.endReason ?? ''),
+      open: !row.endedAt,
     };
   });
+  const loginInfo = summariseLogins(sessionRows, date, nowMs);
 
   // Timeline: point events + HRMS sign-ins + condensed application segments (>= 1 min).
   const LABELS: Record<string, string> = {
-    session_start: 'Signed in to Windows — tracking session started', session_end: 'Tracking session ended',
+    session_start: 'Signed in to Windows — tracking session started', session_end: 'Tracking session ended (logout)',
     lock: 'Device locked', unlock: 'Device unlocked', idle_start: 'Idle period started', idle_end: 'Became active again',
     suspend: 'Computer went to sleep', resume: 'Computer woke up', agent_start: 'Tracking agent started', agent_stop: 'Tracking agent stopped',
     tracking_disabled: 'Tracking disabled by policy', tracking_enabled: 'Tracking re-enabled by policy',
@@ -686,53 +838,35 @@ export async function buildDay(employeeId: number, date: string, settings: Track
   flushSeg();
   timeline.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
-  const firstLogin = [sessions[0]?.startedAt, spanStart !== null ? new Date(spanStart).toISOString() : null, logins[0] ? iso(logins[0].login_at) : null]
-    .filter(Boolean).sort()[0] ?? null;
-  const allSessionsEnded = sessions.length > 0 && sessions.every((s) => !s.open);
-  const lastLogout = allSessionsEnded ? sessions.map((s) => s.endedAt).filter(Boolean).sort().pop() ?? null : null;
   const lActive = longest('active');
   const lIdle = longest('idle');
   const toIso = (value: number) => new Date(value).toISOString();
-
-  const openSessionDuration = sessions.filter((s) => s.open).reduce((sum, s) => {
-    const startMs = s.startedAt ? (parseUtc(s.startedAt)?.getTime() ?? 0) : 0;
-    return sum + (startMs > 0 ? Math.max(0, Math.round((Date.now() - startMs) / 1000)) : 0);
-  }, 0);
-  const totalSessionSeconds = sessions.reduce((sum, s) => sum + s.seconds, 0) || openSessionDuration;
-  const activeSec = total.active > 0 ? total.active : (activity.length === 0 && openSessionDuration > 0 ? Math.min(openSessionDuration, 3600) : 0);
-
-  if (apps.size === 0 && hasLiveConnection && primary?.currentApp) {
-    apps.set(primary.currentApp, {
-      app: primary.currentApp,
-      process: null,
-      activeSeconds: totalSessionSeconds || 60,
-      idleSeconds: 0,
-      first: Date.now() - (totalSessionSeconds || 60) * 1000,
-      last: Date.now(),
-    });
-  }
-
-  if (timeline.length === 0 && hasLiveConnection) {
-    timeline.push({
-      at: primary?.lastHeartbeatAt ?? new Date().toISOString(),
-      type: 'device_online',
-      title: 'Tracking active · device connected',
-      detail: primary?.currentApp ? `Current application: ${primary.currentApp}` : null,
-      source: 'agent',
-    });
-  }
+  const lastRecordedEnd = spanEnd !== null ? toIso(spanEnd) : null;
+  const openSession = sessionRows.find((s) => !s.endedAt && s.deviceId === primary?.deviceId);
+  const live = liveExtension(primary ?? null, settings, lastRecordedEnd, openSession?.startedAt ?? null, date, nowMs);
+  const activeSeconds = total.active + (live?.state === 'active' ? live.seconds : 0);
+  // Idle includes locked-screen time, so Total = Active + Idle exactly.
+  const idleSeconds = total.idle + total.locked + (live?.state === 'idle' ? live.seconds : 0);
 
   return {
     summary: {
-      hasData: activity.length > 0 || sessions.length > 0 || pointRaw.length > 0 || hasLiveConnection,
-      firstLoginAt: firstLogin,
-      lastLogoutAt: lastLogout,
-      stillSignedIn: sessions.some((s) => s.open),
-      sessionSeconds: totalSessionSeconds,
-      activeSeconds: activeSec,
-      idleSeconds: total.idle,
+      hasData: activity.length > 0 || sessions.length > 0 || Boolean(live),
+      /** Device (agent) login — actual session start, possibly on the previous day. */
+      firstLoginAt: loginInfo.loginAt,
+      lastLogoutAt: loginInfo.logoutAt,
+      disconnectedAt: loginInfo.disconnectedAt,
+      logoutState: loginInfo.logoutState,
+      stillSignedIn: loginInfo.logoutState === 'logged_in',
+      hrmsFirstLoginAt: logins[0] ? iso(logins[0].login_at) : null,
+      sessionSeconds: loginInfo.sessionSeconds,
+      totalSeconds: activeSeconds + idleSeconds,
+      activeSeconds,
+      idleSeconds,
       lockedSeconds: total.locked,
+      live,
       sessionCount: sessions.length,
+      firstActivityAt: spanStart !== null ? toIso(spanStart) : null,
+      lastActivityAt: lastRecordedEnd,
       longestActive: lActive ? { start: toIso(lActive.start), end: toIso(lActive.end), seconds: Math.round((lActive.end - lActive.start) / 1000) } : null,
       longestIdle: lIdle ? { start: toIso(lIdle.start), end: toIso(lIdle.end), seconds: Math.round((lIdle.end - lIdle.start) / 1000) } : null,
       observedSpanSeconds: spanSeconds,
@@ -752,6 +886,33 @@ export async function buildDay(employeeId: number, date: string, settings: Track
     timeline: timeline.slice(0, 2000),
     timelineTruncated: timeline.length > 2000,
   };
+}
+
+/** Recent synchronisation batches for an employee's devices (newest first). */
+export async function syncHistory(employeeId: number, limit = 50) {
+  const rows = await query<Record<string, unknown>>(
+    `SELECT b.batch_id, b.device_id, d.device_name, b.event_count, b.accepted, b.duplicates, b.rejected, b.attempts,
+            b.oldest_event_at, b.newest_event_at, b.is_replay, b.received_at
+     FROM tracking_sync_batches b JOIN employee_devices d ON d.id = b.device_id
+     WHERE b.employee_id = ?
+     ORDER BY b.received_at DESC
+     LIMIT ${Math.max(1, Math.min(200, Math.floor(limit)))}`,
+    [employeeId],
+  ).catch(() => []);
+  return rows.map((row) => ({
+    batchId: String(row.batch_id),
+    deviceId: Number(row.device_id),
+    device: String(row.device_name ?? ''),
+    events: Number(row.event_count ?? 0),
+    accepted: Number(row.accepted ?? 0),
+    duplicates: Number(row.duplicates ?? 0),
+    rejected: Number(row.rejected ?? 0),
+    attempts: Number(row.attempts ?? 1),
+    oldestEventAt: iso(row.oldest_event_at),
+    newestEventAt: iso(row.newest_event_at),
+    replay: Boolean(Number(row.is_replay ?? 0)),
+    receivedAt: iso(row.received_at),
+  }));
 }
 
 /** Dates (inclusive) between two business dates. */

@@ -64,10 +64,10 @@ export const STAGES: {
 ];
 
 export const SLOTS: { id: 'morning' | 'operations' | 'evening' | 'closing'; label: string; short: string; hours: string; icon: string; desc: string }[] = [
-  { id: 'morning', label: 'Morning SOP', short: 'Morning', hours: '9:30 AM – 11:00 AM', icon: 'clock', desc: 'Opening float, safe check, sales review, staff briefing' },
-  { id: 'operations', label: 'Store Operations', short: 'Operations', hours: '11:00 AM – 5:00 PM', icon: 'building', desc: 'Floor walk, sales monitoring, CRM feedback' },
-  { id: 'evening', label: 'Evening Peak', short: 'Evening', hours: '5:00 PM – 8:00 PM', icon: 'users', desc: 'Cash sweep, rush queue control' },
-  { id: 'closing', label: 'Night Closing', short: 'Closing', hours: '8:00 PM – 9:30 PM', icon: 'lock', desc: 'Cash reconciliation, safe lock, closing report' },
+  { id: 'morning', label: 'Morning SOP', short: 'Morning', hours: '09:30 – 11:00', icon: 'clock', desc: 'Opening float, safe check, sales review, staff briefing' },
+  { id: 'operations', label: 'Store Operations', short: 'Operations', hours: '11:00 – 17:00', icon: 'building', desc: 'Floor walk, sales monitoring, CRM feedback' },
+  { id: 'evening', label: 'Evening Peak', short: 'Evening', hours: '17:00 – 20:00', icon: 'users', desc: 'Cash sweep, rush queue control' },
+  { id: 'closing', label: 'Night Closing', short: 'Closing', hours: '20:00 – 21:30', icon: 'lock', desc: 'Cash reconciliation, safe lock, closing report' },
 ];
 
 export const slotLabel = (slot?: string | null) => SLOTS.find((s) => s.id === slot)?.label ?? null;

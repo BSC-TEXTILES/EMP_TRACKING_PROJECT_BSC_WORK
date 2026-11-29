@@ -9,6 +9,7 @@ import { localDate, toSql } from '../../lib/dates.js';
 import { assertEmployeeAccess } from '../../lib/scope.js';
 import { TrackingConfig, compareVersions } from './TrackingConfig.js';
 import { emitTracking, trackingAudit } from './trackingAudit.js';
+import { resolveAlerts } from './trackingAlerts.js';
 export const DEVICE_TOKEN_PREFIX = 'bsct_';
 const TOKEN_TTL_DAYS = 730;
 const TOKEN_ROTATE_WITHIN_DAYS = 30;
@@ -352,20 +353,28 @@ export const TrackingAgentService = {
         const app = settings.appTrackingEnabled ? clip(input.currentApp, 160) : null;
         const domain = settings.websiteTrackingEnabled ? cleanDomain(input.currentDomain) : null;
         const extensionSeen = input.extensionSeenAt ? toSql(new Date(Date.parse(input.extensionSeenAt) + skew)) : null;
+        // Heartbeats can arrive out of order (retries, slow networks). A heartbeat older than the
+        // newest one already applied still proves connectivity, but must not overwrite the newer
+        // live state. A device clock that jumped back by more than 10 minutes is treated as reset.
+        const sentAt = toSql(new Date(Date.parse(input.sentAt)));
+        const FRESH = `(last_heartbeat_sent_at IS NULL OR VALUES(last_heartbeat_sent_at) >= last_heartbeat_sent_at
+                    OR VALUES(last_heartbeat_sent_at) < DATE_SUB(last_heartbeat_sent_at, INTERVAL 10 MINUTE))`;
+        const fresh = (column) => `${column} = IF(${FRESH}, VALUES(${column}), ${column})`;
         await execute(`INSERT INTO tracking_device_status (device_id, employee_id, agent_version, agent_state, activity_state, current_app, current_browser, current_domain,
-                                           os_version, ip, last_heartbeat_at, pending_events, dropped_events, agent_sync_failures, last_sync_error,
+                                           os_version, ip, last_heartbeat_at, last_heartbeat_sent_at, pending_events, dropped_events, agent_sync_failures, last_sync_error,
                                            last_sync_error_at, clock_skew_ms, extension_seen_at, went_offline_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(3), ?, ?, ?, ?, IF(? IS NULL, NULL, NOW(3)), ?, ?, NULL)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(3), ?, ?, ?, ?, ?, IF(? IS NULL, NULL, NOW(3)), ?, ?, NULL)
        ON DUPLICATE KEY UPDATE employee_id = VALUES(employee_id), agent_version = COALESCE(VALUES(agent_version), agent_version),
-         agent_state = VALUES(agent_state), activity_state = VALUES(activity_state), current_app = VALUES(current_app),
-         current_browser = VALUES(current_browser), current_domain = VALUES(current_domain), os_version = COALESCE(VALUES(os_version), os_version),
-         ip = VALUES(ip), last_heartbeat_at = NOW(3), pending_events = VALUES(pending_events), dropped_events = VALUES(dropped_events),
-         agent_sync_failures = VALUES(agent_sync_failures),
-         last_sync_error_at = IF(VALUES(agent_sync_failures) = 0 OR VALUES(last_sync_error) IS NULL, NULL, COALESCE(IF(last_sync_error <=> VALUES(last_sync_error), last_sync_error_at, NULL), NOW(3))),
-         last_sync_error = IF(VALUES(agent_sync_failures) = 0, NULL, VALUES(last_sync_error)),
-         clock_skew_ms = VALUES(clock_skew_ms), extension_seen_at = COALESCE(VALUES(extension_seen_at), extension_seen_at), went_offline_at = NULL`, [
+         ${fresh('agent_state')}, ${fresh('activity_state')}, ${fresh('current_app')}, ${fresh('current_browser')}, ${fresh('current_domain')},
+         os_version = COALESCE(VALUES(os_version), os_version),
+         ip = VALUES(ip), last_heartbeat_at = NOW(3), ${fresh('pending_events')}, ${fresh('dropped_events')},
+         last_sync_error_at = IF(${FRESH}, IF(VALUES(agent_sync_failures) = 0 OR VALUES(last_sync_error) IS NULL, NULL, COALESCE(IF(last_sync_error <=> VALUES(last_sync_error), last_sync_error_at, NULL), NOW(3))), last_sync_error_at),
+         last_sync_error = IF(${FRESH}, IF(VALUES(agent_sync_failures) = 0, NULL, VALUES(last_sync_error)), last_sync_error),
+         ${fresh('agent_sync_failures')},
+         clock_skew_ms = VALUES(clock_skew_ms), extension_seen_at = COALESCE(VALUES(extension_seen_at), extension_seen_at), went_offline_at = NULL,
+         last_heartbeat_sent_at = IF(${FRESH}, VALUES(last_heartbeat_sent_at), last_heartbeat_sent_at)`, [
             device.deviceId, device.employeeId, clip(input.agentVersion, 20), paused ? 'disabled' : 'running', state, app,
-            clip(input.currentBrowser, 60), domain, clip(input.osVersion, 60), ip ?? null, input.pendingEvents, input.droppedEvents,
+            clip(input.currentBrowser, 60), domain, clip(input.osVersion, 60), ip ?? null, sentAt, input.pendingEvents, input.droppedEvents,
             input.syncFailures, clip(input.lastError, 255), clip(input.lastError, 255), Math.max(-2_000_000_000, Math.min(2_000_000_000, skew)), extensionSeen,
         ]);
         await execute('INSERT INTO tracking_heartbeats (device_id, employee_id, activity_state, pending_events, agent_version) VALUES (?, ?, ?, ?, ?)', [device.deviceId, device.employeeId, state, input.pendingEvents, clip(input.agentVersion, 20)]);
@@ -382,6 +391,7 @@ export const TrackingAgentService = {
         if (cameBack) {
             await recordSystemEvent(device, 'device_online', 'Device reconnected', previous.went_offline_at
                 ? `Offline since ${new Date(`${previous.went_offline_at.replace(' ', 'T')}Z`).toISOString()}` : null);
+            await resolveAlerts('device_offline', String(device.deviceId), 'Device reconnected');
             void emitTracking(device.employeeId, 'tracking:alert', { kind: 'device_online', severity: 'info', deviceId: device.deviceId });
         }
         if (!previous || cameBack || previous.activity_state !== state || previous.current_app !== app) {
@@ -561,6 +571,8 @@ export const TrackingAgentService = {
             const reasons = rejected.reduce((acc, r) => { acc[r.reason] = (acc[r.reason] ?? 0) + 1; return acc; }, {});
             console.warn(`[tracking] device ${device.deviceId}: ${rejected.length} event(s) rejected`, reasons);
         }
+        if (rejected.length === 0)
+            await resolveAlerts('sync_failure', String(device.deviceId), 'Upload succeeded');
         if (accepted > 0)
             void emitTracking(device.employeeId, 'tracking:update', { reason: 'events', deviceId: device.deviceId, accepted });
         void ip;

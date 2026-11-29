@@ -9,7 +9,9 @@ import { TrackingConfig, settingsPatchSchema } from '../services/tracking/Tracki
 import { TrackingQueryService, canSeeOthers, deviceLive, trackingScope } from '../services/tracking/TrackingQueryService.js';
 import { TrackingReportService } from '../services/tracking/TrackingReportService.js';
 import { TrackingWorker } from '../services/tracking/TrackingWorker.js';
+import { acknowledgeAlert } from '../services/tracking/trackingAlerts.js';
 import { assertEmployeeAccess } from '../lib/scope.js';
+import { toIso } from '../lib/dates.js';
 export const trackingRouter = Router();
 function deviceToken(req) {
     const auth = req.header('authorization');
@@ -100,6 +102,12 @@ trackingRouter.get('/overview', asyncHandler(async (req, res) => {
 trackingRouter.get('/alerts', asyncHandler(async (req, res) => {
     res.json(await TrackingWorker.alerts(currentUser(req)));
 }));
+trackingRouter.post('/alerts/:id/acknowledge', asyncHandler(async (req, res) => {
+    const user = currentUser(req);
+    if (!canSeeOthers(user))
+        throw ApiError.forbidden('You do not have access to tracking alerts.');
+    res.json(await acknowledgeAlert(user, intParam(req.params.id), await trackingScope(user), clientIp(req)));
+}));
 trackingRouter.get('/employees/:id', asyncHandler(async (req, res) => {
     res.json(await TrackingQueryService.employeeDetails(currentUser(req), intParam(req.params.id), req.query.date, clientIp(req)));
 }));
@@ -137,6 +145,44 @@ trackingRouter.get('/devices', asyncHandler(async (req, res) => {
         });
     }
     res.json({ devices, canManage: user.permissions.includes('activity.devices.manage') });
+}));
+/** Registration audit trail for one device: enrolment, reassignment between employees, revocation, uninstall. */
+trackingRouter.get('/devices/:id/history', asyncHandler(async (req, res) => {
+    const user = currentUser(req);
+    const deviceId = intParam(req.params.id);
+    const device = await query("SELECT employee_id FROM employee_devices WHERE id = ? AND registered_via = 'enrollment'", [deviceId]);
+    if (!device.length)
+        throw ApiError.notFound('Device not found.');
+    await assertEmployeeAccess(user, Number(device[0].employee_id), 'activity');
+    const rows = await query(`SELECT a.id, a.action, a.created_at, a.detail, a.target_employee_id, t.full_name AS employee_name, t.employee_code, actor.full_name AS actor_name
+       FROM activity_audit_logs a
+       LEFT JOIN employees t ON t.id = a.target_employee_id
+       LEFT JOIN employees actor ON actor.id = a.actor_id
+       WHERE a.entity_type = 'employee_device' AND a.entity_id = ?
+       ORDER BY a.created_at DESC, a.id DESC
+       LIMIT 200`, [deviceId]);
+    res.json({
+        history: rows.map((row) => {
+            let detail = {};
+            try {
+                detail = typeof row.detail === 'string' ? JSON.parse(row.detail) : row.detail ?? {};
+            }
+            catch {
+                detail = {};
+            }
+            return {
+                id: Number(row.id),
+                action: String(row.action),
+                at: toIso(row.created_at),
+                employeeId: row.target_employee_id ? Number(row.target_employee_id) : null,
+                employeeName: row.employee_name ?? null,
+                employeeCode: row.employee_code ?? null,
+                actorName: row.actor_name ?? null,
+                reassignedFrom: detail.reassignedFrom ? Number(detail.reassignedFrom) : null,
+                agentVersion: detail.agentVersion ?? null,
+            };
+        }),
+    });
 }));
 trackingRouter.post('/devices/:id/revoke', asyncHandler(async (req, res) => {
     res.json(await TrackingAgentService.revokeDevice(currentUser(req), intParam(req.params.id), clientIp(req)));

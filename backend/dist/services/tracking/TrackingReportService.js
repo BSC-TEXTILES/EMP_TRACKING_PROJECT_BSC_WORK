@@ -3,23 +3,25 @@ import PDFDocument from 'pdfkit';
 import { query } from '../../db/index.js';
 import { ApiError } from '../../lib/http.js';
 import { allowedLocationIds, assertEmployeeAccess } from '../../lib/scope.js';
+import { dayBounds, formatDateDDMMYYYY, formatDateTime24, formatTime24, localDate } from '../../lib/dates.js';
 import { TrackingConfig } from './TrackingConfig.js';
-import { buildDay, canSeeOthers, dateList, dayStats, deviceLive, devicesByEmployee, employeeLiveStatus, trackingScope, validRange } from './TrackingQueryService.js';
+import { buildDay, canSeeOthers, dateList, dayStats, deviceLive, devicesByEmployee, employeeLiveStatus, sessionsOverlapping, trackingScope, validRange } from './TrackingQueryService.js';
 import { trackingAudit } from './trackingAudit.js';
 const TZ = 'Asia/Kolkata';
 const MAX_EMPLOYEE_DAYS = 2500;
+/** DD-MM-YYYY HH:mm:ss (24-hour, IST) — identical to the dashboard. */
 function fmtDateTime(value) {
+    return value ? formatDateTime24(value) : '';
+}
+/** HH:mm:ss (24-hour, IST). Prefixed with the date when it falls on another day than `onDate`. */
+function fmtTime(value, onDate) {
     if (!value)
         return '';
-    const d = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(value)).replace(/\//g, '-');
-    const t = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: true }).format(new Date(value));
-    return `${d} ${t}`;
+    if (onDate && localDate(new Date(value)) !== onDate)
+        return formatDateTime24(value);
+    return formatTime24(value);
 }
-function fmtTime(value) {
-    if (!value)
-        return '';
-    return new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: true }).format(new Date(value));
-}
+const fmtDate = (date) => formatDateDDMMYYYY(date);
 export function fmtDuration(seconds) {
     const s = Math.max(0, Math.round(seconds ?? 0));
     const h = Math.floor(s / 3600);
@@ -79,6 +81,17 @@ async function collect(user, request) {
      LEFT JOIN designations dg ON dg.id = e.designation_id
      WHERE e.id IN (${ids.map(() => '?').join(',')}) ORDER BY FIELD(l.code,'BEL','DAV','SHI','HQ'), e.full_name`, ids);
     const [stats, devices] = await Promise.all([dayStats(ids, from, to), devicesByEmployee(ids, true)]);
+    // Days on which a session was open (even without uploaded activity) are reported too.
+    const sessionDays = new Set();
+    for (const date of dates) {
+        for (const [id] of await sessionsOverlapping(ids, date))
+            sessionDays.add(`${id}|${date}`);
+    }
+    const syncRows = await query(`SELECT b.employee_id, b.batch_id, d.device_name, b.event_count, b.accepted, b.duplicates, b.rejected, b.attempts, b.received_at
+     FROM tracking_sync_batches b JOIN employee_devices d ON d.id = b.device_id
+     WHERE b.received_at >= ? AND b.received_at < ? AND (b.rejected > 0 OR b.attempts > 1)
+       AND b.employee_id IN (${ids.map(() => '?').join(',')})
+     ORDER BY b.received_at`, [dayBounds(from).start, dayBounds(to).end, ...ids]).catch(() => []);
     const employees = [];
     for (const row of info) {
         const id = Number(row.id);
@@ -88,7 +101,8 @@ async function collect(user, request) {
         const days = [];
         for (const date of dates) {
             // Days with no recorded activity are still listed so missing data is visible.
-            days.push({ date, day: stats.get(id)?.has(date) ? await buildDay(id, date, settings) : null });
+            const hasDay = stats.get(id)?.has(date) || sessionDays.has(`${id}|${date}`);
+            days.push({ date, day: hasDay ? await buildDay(id, date, settings) : null });
         }
         employees.push({
             id,
@@ -103,10 +117,34 @@ async function collect(user, request) {
             devices: deviceRows.map((d) => deviceLive(d, settings)),
             deviceRows,
             days,
+            syncFailures: syncRows.filter((r) => Number(r.employee_id) === id).map((r) => ({
+                batchId: String(r.batch_id), device: String(r.device_name ?? ''), events: Number(r.event_count ?? 0), accepted: Number(r.accepted ?? 0),
+                duplicates: Number(r.duplicates ?? 0), rejected: Number(r.rejected ?? 0), attempts: Number(r.attempts ?? 1), receivedAt: String(r.received_at ?? ''),
+            })),
         });
     }
     return { employees, scopeLabel };
 }
+/** Logout cell: only a recorded logout shows a time; other states are named, never invented. */
+function logoutText(s, date) {
+    if (!s)
+        return '';
+    switch (s.logoutState) {
+        case 'logged_out': return fmtTime(s.lastLogoutAt, date);
+        case 'logged_in': return 'Currently logged in';
+        case 'continued': return 'Session continued past midnight';
+        case 'disconnected': return `Disconnected (last seen ${fmtTime(s.disconnectedAt, date)})`;
+        default: return '';
+    }
+}
+function sessionEndText(x, date) {
+    if (x.open)
+        return 'Currently logged in';
+    if (x.disconnected)
+        return `Disconnected (last seen ${fmtTime(x.endedAt, date)})`;
+    return fmtTime(x.endedAt, date);
+}
+const loginText = (s, date) => (s?.firstLoginAt ? fmtTime(s.firstLoginAt, date) : '');
 const STATUS_LABEL = {
     active: 'Active', idle: 'Idle', locked: 'Locked', offline: 'Offline', not_installed: 'Agent not installed', disabled: 'Tracking disabled',
 };
@@ -147,12 +185,12 @@ async function excel(employees, meta) {
         ['Report', 'Employee Activity Tracking Report'],
         ['Organisation', 'BSC Textiles HRMS'],
         ['Scope', meta.scopeLabel],
-        ['Date range', meta.from === meta.to ? meta.from : `${meta.from} to ${meta.to}`],
+        ['Date range', meta.from === meta.to ? fmtDate(meta.from) : `${fmtDate(meta.from)} to ${fmtDate(meta.to)}`],
         ['Employees', String(employees.length)],
         ['Generated by', meta.generatedBy],
         ['Generated at', `${fmtDateTime(new Date().toISOString())} (Asia/Kolkata)`],
-        ['Time zone', 'All times are Asia/Kolkata (IST). Data is stored in UTC.'],
-        ['Data basis', 'Only activity observed by the registered tracking agent is reported. "Untracked" time inside the observed span means the device was asleep, offline or the agent was not running; it is never estimated.'],
+        ['Time zone', 'All times are Asia/Kolkata (IST), 24-hour HH:mm:ss; dates are DD-MM-YYYY. Data is stored in UTC.'],
+        ['Data basis', 'Only activity observed by the registered tracking agent is reported. Total = Active + Idle (idle includes locked-screen time). "Untracked" time means the device was asleep, offline or the agent was not running; it is never estimated. A logout time is shown only when the agent recorded a logout; a lost heartbeat is reported as "Disconnected".'],
     ];
     for (const [k, v] of aboutRows) {
         const r = about.addRow([k, v]);
@@ -163,11 +201,11 @@ async function excel(employees, meta) {
     header(summary, [
         { header: 'Employee ID', key: 'code', width: 14 }, { header: 'Employee Name', key: 'name', width: 26 },
         { header: 'Location', key: 'loc', width: 10 }, { header: 'Department', key: 'dept', width: 18 }, { header: 'Date', key: 'date', width: 12 },
-        { header: 'First Login', key: 'first', width: 12 }, { header: 'Last Logout', key: 'last', width: 12 },
-        { header: 'Session Time', key: 'session', width: 13 }, { header: 'Active', key: 'active', width: 11 }, { header: 'Idle', key: 'idle', width: 11 },
-        { header: 'Locked', key: 'locked', width: 11 }, { header: 'Untracked (offline)', key: 'offline', width: 18 },
+        { header: 'Login Time', key: 'first', width: 20 }, { header: 'Logout Time', key: 'last', width: 30 },
+        { header: 'Total Duration', key: 'total', width: 16 }, { header: 'Active Time', key: 'active', width: 16 }, { header: 'Idle Time (incl. locked)', key: 'idle', width: 20 },
+        { header: 'of which Locked', key: 'locked', width: 15 }, { header: 'Signed-in Span', key: 'session', width: 16 }, { header: 'Untracked (offline)', key: 'offline', width: 18 },
         { header: 'Data Completeness %', key: 'complete', width: 19 }, { header: 'Sessions', key: 'sessions', width: 10 },
-        { header: 'Active (seconds)', key: 'activeS', width: 15 }, { header: 'Idle (seconds)', key: 'idleS', width: 14 }, { header: 'Note', key: 'note', width: 34 },
+        { header: 'Total (seconds)', key: 'totalS', width: 15 }, { header: 'Active (seconds)', key: 'activeS', width: 15 }, { header: 'Idle (seconds)', key: 'idleS', width: 14 }, { header: 'Note', key: 'note', width: 34 },
     ]);
     const apps = book.addWorksheet('Applications');
     header(apps, [
@@ -184,13 +222,19 @@ async function excel(employees, meta) {
     const sessionsSheet = book.addWorksheet('Sessions');
     header(sessionsSheet, [
         { header: 'Employee ID', key: 'code', width: 14 }, { header: 'Employee Name', key: 'name', width: 26 }, { header: 'Date', key: 'date', width: 12 },
-        { header: 'Device', key: 'device', width: 22 }, { header: 'Started', key: 'start', width: 12 }, { header: 'Ended', key: 'end', width: 12 },
-        { header: 'Duration', key: 'dur', width: 12 }, { header: 'End Reason', key: 'reason', width: 22 },
+        { header: 'Device', key: 'device', width: 22 }, { header: 'Login', key: 'start', width: 20 }, { header: 'Logout', key: 'end', width: 30 },
+        { header: 'Duration', key: 'dur', width: 16 }, { header: 'End Reason', key: 'reason', width: 22 },
     ]);
     const gapsSheet = book.addWorksheet('Missing Data');
     header(gapsSheet, [
         { header: 'Employee ID', key: 'code', width: 14 }, { header: 'Employee Name', key: 'name', width: 26 }, { header: 'Date', key: 'date', width: 12 },
         { header: 'From', key: 'from', width: 12 }, { header: 'To', key: 'to', width: 12 }, { header: 'Duration', key: 'dur', width: 12 }, { header: 'Reason', key: 'reason', width: 34 },
+    ]);
+    const syncSheet = book.addWorksheet('Sync Failures');
+    header(syncSheet, [
+        { header: 'Employee ID', key: 'code', width: 14 }, { header: 'Employee Name', key: 'name', width: 26 }, { header: 'Device', key: 'device', width: 22 },
+        { header: 'Received', key: 'at', width: 20 }, { header: 'Batch', key: 'batch', width: 28 }, { header: 'Events', key: 'events', width: 8 },
+        { header: 'Accepted', key: 'accepted', width: 9 }, { header: 'Duplicates', key: 'dups', width: 10 }, { header: 'Rejected', key: 'rejected', width: 9 }, { header: 'Attempts', key: 'attempts', width: 9 },
     ]);
     const devicesSheet = book.addWorksheet('Devices');
     header(devicesSheet, [
@@ -203,24 +247,28 @@ async function excel(employees, meta) {
     for (const e of employees) {
         for (const { date, day } of e.days) {
             const s = day?.summary;
+            const dd = fmtDate(date);
             summary.addRow({
-                code: e.code, name: e.name, loc: e.locationCode, dept: e.department, date,
-                first: fmtTime(s?.firstLoginAt), last: s?.stillSignedIn ? 'Signed in' : fmtTime(s?.lastLogoutAt),
-                session: fmtDuration(s?.sessionSeconds), active: fmtDuration(s?.activeSeconds), idle: fmtDuration(s?.idleSeconds),
-                locked: fmtDuration(s?.lockedSeconds), offline: fmtDuration(s?.offlineSeconds),
-                complete: s?.completenessPercent ?? '', sessions: s?.sessionCount ?? 0, activeS: s?.activeSeconds ?? 0, idleS: s?.idleSeconds ?? 0,
-                note: !day ? (e.status === 'not_installed' ? 'Tracking agent not installed' : 'No tracking data recorded') : '',
+                code: e.code, name: e.name, loc: e.locationCode, dept: e.department, date: dd,
+                first: loginText(s, date), last: logoutText(s, date),
+                total: s ? fmtDuration(s.totalSeconds) : '', active: s ? fmtDuration(s.activeSeconds) : '', idle: s ? fmtDuration(s.idleSeconds) : '',
+                locked: s ? fmtDuration(s.lockedSeconds) : '', session: s ? fmtDuration(s.sessionSeconds) : '', offline: s ? fmtDuration(s.offlineSeconds) : '',
+                complete: s?.completenessPercent ?? '', sessions: s?.sessionCount ?? 0, totalS: s?.totalSeconds ?? '', activeS: s?.activeSeconds ?? '', idleS: s?.idleSeconds ?? '',
+                note: !day ? (e.status === 'not_installed' ? 'Tracking agent not installed' : 'No tracking data recorded') : s?.live ? 'Includes live time since the last upload' : '',
             });
             if (!day)
                 continue;
             for (const a of day.applications)
-                apps.addRow({ code: e.code, name: e.name, date, app: a.app, first: fmtTime(a.firstUsedAt), last: fmtTime(a.lastUsedAt), active: fmtDuration(a.activeSeconds), idle: fmtDuration(a.idleSeconds), activeS: a.activeSeconds });
+                apps.addRow({ code: e.code, name: e.name, date: dd, app: a.app, first: fmtTime(a.firstUsedAt), last: fmtTime(a.lastUsedAt), active: fmtDuration(a.activeSeconds), idle: fmtDuration(a.idleSeconds), activeS: a.activeSeconds });
             for (const w of day.websites)
-                sites.addRow({ code: e.code, name: e.name, date, browser: w.browser, domain: w.domain, first: fmtTime(w.firstVisitedAt), last: fmtTime(w.lastVisitedAt), active: fmtDuration(w.activeSeconds), visits: w.visits });
+                sites.addRow({ code: e.code, name: e.name, date: dd, browser: w.browser, domain: w.domain, first: fmtTime(w.firstVisitedAt), last: fmtTime(w.lastVisitedAt), active: fmtDuration(w.activeSeconds), visits: w.visits });
             for (const x of day.sessions)
-                sessionsSheet.addRow({ code: e.code, name: e.name, date, device: x.device, start: fmtTime(x.startedAt), end: x.open ? 'Open' : fmtTime(x.endedAt), dur: fmtDuration(x.seconds), reason: x.endReason ?? '' });
+                sessionsSheet.addRow({ code: e.code, name: e.name, date: dd, device: x.device, start: fmtTime(x.startedAt, date), end: sessionEndText(x, date), dur: fmtDuration(x.seconds), reason: (x.endReason ?? '').replace(/_/g, ' ') });
             for (const g of day.gaps)
-                gapsSheet.addRow({ code: e.code, name: e.name, date, from: fmtTime(g.start), to: fmtTime(g.end), dur: fmtDuration(g.seconds), reason: g.reason });
+                gapsSheet.addRow({ code: e.code, name: e.name, date: dd, from: fmtTime(g.start), to: fmtTime(g.end), dur: fmtDuration(g.seconds), reason: g.reason });
+        }
+        for (const f of e.syncFailures) {
+            syncSheet.addRow({ code: e.code, name: e.name, device: f.device, at: fmtDateTime(f.receivedAt), batch: f.batchId, events: f.events, accepted: f.accepted, dups: f.duplicates, rejected: f.rejected, attempts: f.attempts });
         }
         if (e.devices.length === 0) {
             devicesSheet.addRow({ code: e.code, name: e.name, loc: e.locationCode, device: 'No device registered', status: STATUS_LABEL[e.status] ?? e.status });
@@ -278,18 +326,18 @@ async function pdf(employees, meta) {
     const heading = (text, size = 11) => { ensure(30); doc.x = 32; doc.font('Helvetica-Bold').fontSize(size).fillColor(BRAND).text(text, 32, doc.y, { width }); doc.moveDown(0.25); };
     doc.font('Helvetica-Bold').fontSize(16).fillColor(BRAND).text('BSC Textiles HRMS — Employee Activity Tracking Report', 32, 32, { width });
     doc.font('Helvetica').fontSize(9).fillColor('#444444')
-        .text(`Scope: ${meta.scopeLabel}   ·   Range: ${meta.from === meta.to ? meta.from : `${meta.from} to ${meta.to}`}   ·   Employees: ${employees.length}`, { width })
-        .text(`Generated ${fmtDateTime(new Date().toISOString())} IST by ${meta.generatedBy}. Only activity observed by registered tracking agents is shown; untracked time is reported as such and never estimated.`, { width });
+        .text(`Scope: ${meta.scopeLabel}   ·   Range: ${meta.from === meta.to ? fmtDate(meta.from) : `${fmtDate(meta.from)} to ${fmtDate(meta.to)}`}   ·   Employees: ${employees.length}`, { width })
+        .text(`Generated ${fmtDateTime(new Date().toISOString())} IST by ${meta.generatedBy}. Times are IST, 24-hour. Only activity observed by registered tracking agents is shown; Total = Active + Idle (idle includes locked); untracked time is reported as such and never estimated.`, { width });
     doc.moveDown(0.8);
     if (employees.length === 0) {
         doc.font('Helvetica').fontSize(10).fillColor('#222222').text('No employees match this report scope.');
     }
     if (employees.length > 1) {
         heading('Overview');
-        table(['Employee ID', 'Name', 'Loc', 'Days with data', 'Active', 'Idle', 'Locked', 'Untracked', 'Status now'], [10, 22, 6, 10, 9, 9, 9, 9, 14], employees.map((e) => {
+        table(['Employee ID', 'Name', 'Loc', 'Days with data', 'Total', 'Active', 'Idle (incl. locked)', 'Untracked', 'Status now'], [10, 22, 6, 10, 10, 10, 11, 9, 14], employees.map((e) => {
             const ds = e.days.filter((d) => d.day);
             const sum = (k) => ds.reduce((a, d) => a + (d.day.summary[k] ?? 0), 0);
-            return [e.code, e.name, e.locationCode, `${ds.length}/${e.days.length}`, fmtDuration(sum('activeSeconds')), fmtDuration(sum('idleSeconds')), fmtDuration(sum('lockedSeconds')), fmtDuration(sum('offlineSeconds')), STATUS_LABEL[e.status] ?? e.status];
+            return [e.code, e.name, e.locationCode, `${ds.length}/${e.days.length}`, fmtDuration(sum('totalSeconds')), fmtDuration(sum('activeSeconds')), fmtDuration(sum('idleSeconds')), fmtDuration(sum('offlineSeconds')), STATUS_LABEL[e.status] ?? e.status];
         }));
     }
     for (const e of employees) {
@@ -300,10 +348,10 @@ async function pdf(employees, meta) {
             .text(`${e.designation || '—'} · ${e.department || '—'} · ${e.location || '—'} · Tracking status now: ${STATUS_LABEL[e.status] ?? e.status}`, 32, doc.y, { width });
         doc.moveDown(0.5);
         heading('Daily summary', 10);
-        table(['Date', 'First login', 'Last logout', 'Session', 'Active', 'Idle', 'Locked', 'Untracked', 'Complete', 'Sessions', 'Note'], [9, 8, 8, 8, 8, 8, 8, 8, 7, 6, 18], e.days.map(({ date, day }) => {
+        table(['Date', 'Login', 'Logout', 'Total', 'Active', 'Idle', 'Locked', 'Untracked', 'Complete', 'Sessions', 'Note'], [9, 11, 15, 8, 8, 8, 7, 8, 6, 6, 14], e.days.map(({ date, day }) => {
             const s = day?.summary;
-            return [date, fmtTime(s?.firstLoginAt), s?.stillSignedIn ? 'Signed in' : fmtTime(s?.lastLogoutAt), fmtDuration(s?.sessionSeconds), fmtDuration(s?.activeSeconds),
-                fmtDuration(s?.idleSeconds), fmtDuration(s?.lockedSeconds), fmtDuration(s?.offlineSeconds), s?.completenessPercent != null ? `${s.completenessPercent}%` : '',
+            return [fmtDate(date), loginText(s, date), logoutText(s, date), s ? fmtDuration(s.totalSeconds) : '', s ? fmtDuration(s.activeSeconds) : '',
+                s ? fmtDuration(s.idleSeconds) : '', s ? fmtDuration(s.lockedSeconds) : '', s ? fmtDuration(s.offlineSeconds) : '', s?.completenessPercent != null ? `${s.completenessPercent}%` : '',
                 String(s?.sessionCount ?? 0), !day ? (e.status === 'not_installed' ? 'Agent not installed' : 'No data recorded') : ''];
         }));
         const appTotals = new Map();
@@ -334,9 +382,9 @@ async function pdf(employees, meta) {
                 siteTotals.set(key, t);
             }
             for (const x of day.sessions)
-                sessionRows.push([date, x.device, fmtTime(x.startedAt), x.open ? 'Open' : fmtTime(x.endedAt), fmtDuration(x.seconds), x.endReason ?? '']);
+                sessionRows.push([fmtDate(date), x.device, fmtTime(x.startedAt, date), sessionEndText(x, date), fmtDuration(x.seconds), (x.endReason ?? '').replace(/_/g, ' ')]);
             for (const g of day.gaps)
-                gapRows.push([date, fmtTime(g.start), fmtTime(g.end), fmtDuration(g.seconds), g.reason]);
+                gapRows.push([fmtDate(date), fmtTime(g.start), fmtTime(g.end), fmtDuration(g.seconds), g.reason]);
         }
         if (appTotals.size) {
             heading('Application usage (observed active time)', 10);
@@ -348,7 +396,11 @@ async function pdf(employees, meta) {
         }
         if (sessionRows.length) {
             heading('Session history', 10);
-            table(['Date', 'Device', 'Started', 'Ended', 'Duration', 'End reason'], [10, 24, 10, 10, 10, 20], sessionRows.slice(0, 200));
+            table(['Date', 'Device', 'Login', 'Logout', 'Duration', 'End reason'], [10, 20, 14, 18, 10, 16], sessionRows.slice(0, 200));
+        }
+        if (e.syncFailures.length) {
+            heading('Synchronisation failures', 10);
+            table(['Received', 'Device', 'Batch', 'Events', 'Accepted', 'Duplicates', 'Rejected', 'Attempts'], [16, 18, 24, 7, 8, 9, 8, 8], e.syncFailures.slice(0, 100).map((f) => [fmtDateTime(f.receivedAt), f.device, f.batchId, String(f.events), String(f.accepted), String(f.duplicates), String(f.rejected), String(f.attempts)]));
         }
         if (gapRows.length) {
             heading('Missing data / offline periods', 10);

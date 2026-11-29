@@ -9,7 +9,7 @@ import { Avatar, Badge, Card, EmptyState, KeyValue, Modal, ProgressBar, Skeleton
 import { Icon } from '../components/icons';
 import { cx } from '../lib/format';
 import { ExportDialog, StatusPill } from '../components/tracking/common';
-import { ago, duration, istDateLabel, istDateTime, istTime, istToday, shiftIsoDate, type DetailsResponse } from '../lib/tracking';
+import { ago, duration, istDateLabel, istDateTime, istTime, istTimeOn, istToday, shiftIsoDate, type DetailsResponse } from '../lib/tracking';
 
 const TIMELINE_STYLE: Record<string, { dot: string; icon: string }> = {
   session_start: { dot: 'bg-emerald-500', icon: 'logOut' }, session_end: { dot: 'bg-ink-400', icon: 'logout' },
@@ -27,7 +27,9 @@ export default function TrackingEmployeeDetails() {
   const { id } = useParams();
   const employeeId = Number(id);
   const [params, setParams] = useSearchParams();
-  const date = params.get('date') || istToday();
+  const today = istToday();
+  const rawDate = params.get('date');
+  const date = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) && rawDate <= today ? rawDate : today;
   const { user, canAny, has } = useAuth();
   const toast = useToast();
   const [data, setData] = useState<DetailsResponse | null>(null);
@@ -37,7 +39,7 @@ export default function TrackingEmployeeDetails() {
   const [revoking, setRevoking] = useState<number | null>(null);
   const [timelineFilter, setTimelineFilter] = useState<'all' | 'events' | 'apps'>('all');
   const requestId = useRef(0);
-  const isToday = date === istToday();
+  const isToday = date === today;
   const canSeeOthers = canAny('activity.view.all', 'activity.view.team');
   useDocumentTitle(`${data?.employee.fullName ?? 'Employee'} · Activity Tracking`);
 
@@ -69,7 +71,11 @@ export default function TrackingEmployeeDetails() {
     return () => { clearInterval(timer); clearTimeout(debounce.current); };
   }, [isToday, load]);
 
-  const setDate = (value: string | null) => setParams((p) => { const n = new URLSearchParams(p); if (value) n.set('date', value); else n.delete('date'); return n; }, { replace: true });
+  const setDate = (value: string | null) => setParams((p) => {
+    const n = new URLSearchParams(p);
+    if (value && value < today) n.set('date', value); else n.delete('date');
+    return n;
+  }, { replace: true });
 
   const revoke = async () => {
     if (!revoking) return;
@@ -121,8 +127,10 @@ export default function TrackingEmployeeDetails() {
         </div>
         <div className="flex flex-wrap items-center gap-1">
           <button type="button" className="btn-secondary btn-sm" aria-label="Previous day" onClick={() => setDate(shiftIsoDate(date, -1))}><Icon name="chevronLeft" size={16} /></button>
-          <input type="date" className="input h-9 w-40" value={date} max={istToday()} onChange={(e) => setDate(e.target.value || null)} aria-label="Date" />
+          <input type="date" className="input h-9 w-40" value={date} max={today} onChange={(e) => setDate(e.target.value || null)} aria-label="Date" />
           <button type="button" className="btn-secondary btn-sm" aria-label="Next day" disabled={isToday} onClick={() => setDate(shiftIsoDate(date, 1))}><Icon name="chevronRight" size={16} /></button>
+          <button type="button" className={cx('btn-sm', isToday ? 'btn-secondary' : 'btn-ghost')} onClick={() => setDate(null)}>Today</button>
+          <button type="button" className={cx('btn-sm', date === shiftIsoDate(today, -1) ? 'btn-secondary' : 'btn-ghost')} onClick={() => setDate(shiftIsoDate(today, -1))}>Yesterday</button>
           <button type="button" className="btn-primary ml-1" onClick={() => setExportOpen(true)}><Icon name="download" size={16} /> Report</button>
         </div>
       </div>
@@ -141,7 +149,7 @@ export default function TrackingEmployeeDetails() {
           <KeyValue label="Assigned location" value={employee.locationName ? `${employee.locationName} (${employee.locationCode})` : '—'} />
           <KeyValue label="Registered devices" value={activeDevices.length ? activeDevices.map((d) => d.deviceName).join(', ') : 'None'} />
           <KeyValue label="Tracking agent version" value={primary?.agentVersion ? <>{primary.agentVersion}{primary.outdated && <Badge tone="warning" className="ml-2">Outdated</Badge>}</> : '—'} />
-          <KeyValue label="Current connection" value={primary ? (primary.online ? <span className="text-emerald-700">Connected · {ago(primary.lastHeartbeatAt)}</span> : <span className="text-red-600">Disconnected{primary.lastHeartbeatAt ? ` · last seen ${ago(primary.lastHeartbeatAt)}` : ''}</span>) : '—'} />
+          <KeyValue label="Current connection" value={primary ? (primary.online ? <span className="text-emerald-700">Connected · last heartbeat {istTime(primary.lastHeartbeatAt)}</span> : <span className="text-red-600">Disconnected{primary.lastHeartbeatAt ? ` · last seen ${istDateTime(primary.lastHeartbeatAt)}` : ''}</span>) : 'Agent not installed'} />
         </dl>
       </Section>
 
@@ -153,12 +161,14 @@ export default function TrackingEmployeeDetails() {
         ) : (
           <>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-              <Stat label="Login Time (12-hr)" value={istTime(summary.firstLoginAt)} />
-              <Stat label="Logout Time (12-hr)" value={summary.stillSignedIn ? 'Currently Logged In' : (summary.lastLogoutAt ? istTime(summary.lastLogoutAt) : 'Not Yet Logged Out')} hint={summary.stillSignedIn ? 'Session still open' : undefined} />
-              <Stat label="Total Working Duration" value={duration(summary.sessionSeconds)} hint={`${summary.sessionCount} session${summary.sessionCount === 1 ? '' : 's'}`} />
-              <Stat label="Observed Active" value={duration(summary.activeSeconds)} tone="success" />
-              <Stat label="Observed Idle" value={duration(summary.idleSeconds)} tone="warning" />
-              <Stat label="Locked" value={duration(summary.lockedSeconds)} />
+              <Stat label="Login Time" value={summary.firstLoginAt ? istTimeOn(summary.firstLoginAt, date) : '—'}
+                hint={summary.firstLoginAt ? 'Tracking agent session start' : summary.hrmsFirstLoginAt ? `HRMS web sign-in ${istTime(summary.hrmsFirstLoginAt)}` : 'No session recorded'} />
+              <Stat label="Logout Time" {...logoutStat(summary, date)} />
+              <Stat label="Total Duration" value={duration(summary.totalSeconds)} hint={summary.live ? `Active + idle · includes ${duration(summary.live.seconds)} live` : 'Active + idle'} />
+              <Stat label="Active Time" value={duration(summary.activeSeconds)} tone="success" />
+              <Stat label="Idle Time" value={duration(summary.idleSeconds)} tone="warning" hint={summary.lockedSeconds ? `incl. ${duration(summary.lockedSeconds)} locked` : `Idle after ${duration(summary.idleThresholdSeconds)} without input`} />
+              <Stat label="Signed-in Span" value={duration(summary.sessionSeconds)} hint={`${summary.sessionCount} session${summary.sessionCount === 1 ? '' : 's'} (within this day)`} />
+              <Stat label="Last Activity" value={summary.lastActivityAt ? istTime(summary.lastActivityAt) : '—'} hint="Last recorded interval" />
               <Stat label="Longest Active Run" value={summary.longestActive ? duration(summary.longestActive.seconds) : '—'} hint={summary.longestActive ? `${istTime(summary.longestActive.start)} – ${istTime(summary.longestActive.end)}` : undefined} />
               <Stat label="Longest Idle Run" value={summary.longestIdle ? duration(summary.longestIdle.seconds) : '—'} hint={summary.longestIdle ? `${istTime(summary.longestIdle.start)} – ${istTime(summary.longestIdle.end)}` : undefined} />
               <Stat label="Untracked / Offline" value={duration(summary.offlineSeconds)} hint="Within the observed span" tone={summary.offlineSeconds > 0 ? 'danger' : undefined} />
@@ -260,10 +270,18 @@ export default function TrackingEmployeeDetails() {
           <Section title="Sessions" flush>
             {data.sessions.length === 0 ? <EmptyState compact title="No tracking sessions" /> : (
               <TableWrap>
-                <thead><tr><th>Started</th><th>Ended</th><th className="text-right">Duration</th><th>Device</th></tr></thead>
+                <thead><tr><th>Login</th><th>Logout</th><th className="text-right">Duration</th><th>Device</th></tr></thead>
                 <tbody>
                   {data.sessions.map((s) => (
-                    <tr key={s.id}><td>{istTime(s.startedAt)}</td><td>{s.open ? <Badge tone="success">Open</Badge> : <span title={s.endReason ?? ''}>{istTime(s.endedAt)}<span className="block text-xs text-ink-500">{(s.endReason ?? '').replace(/_/g, ' ')}</span></span>}</td><td className="text-right tabular-nums">{duration(s.seconds)}</td><td className="text-xs">{s.device}</td></tr>
+                    <tr key={s.id}>
+                      <td className="font-mono">{istTimeOn(s.startedAt, date)}</td>
+                      <td>
+                        {s.open ? <Badge tone="success">{isToday ? 'Currently logged in' : 'Still open'}</Badge>
+                          : s.disconnected ? <span className="text-red-600" title="No logout was recorded; the computer stopped reporting">Disconnected<span className="block text-xs text-ink-500">last seen {istTimeOn(s.endedAt, date)}</span></span>
+                            : <span title={s.endReason ?? ''}><span className="font-mono">{istTimeOn(s.endedAt, date)}</span><span className="block text-xs text-ink-500">{(s.endReason ?? '').replace(/_/g, ' ')}</span></span>}
+                      </td>
+                      <td className="text-right tabular-nums">{duration(s.seconds)}</td><td className="text-xs">{s.device}</td>
+                    </tr>
                   ))}
                 </tbody>
               </TableWrap>
@@ -279,6 +297,27 @@ export default function TrackingEmployeeDetails() {
           </Section>
         </div>
       </div>
+
+      {/* Synchronisation history */}
+      <Section title="Synchronisation history" flush aside={<span className="text-xs text-ink-500">Latest 50 uploads from the agent</span>}>
+        {data.syncHistory.length === 0 ? <EmptyState compact title="No uploads received" description={activeDevices.length ? 'The agent has not uploaded any activity yet.' : 'No tracking device is registered.'} /> : (
+          <TableWrap>
+            <thead><tr><th>Received</th><th>Device</th><th className="text-right">Events</th><th className="text-right">Accepted</th><th className="text-right">Duplicates</th><th className="text-right">Rejected</th><th className="text-right">Attempts</th><th>Covers</th></tr></thead>
+            <tbody>
+              {data.syncHistory.map((b) => (
+                <tr key={`${b.deviceId}-${b.batchId}`}>
+                  <td className="font-mono text-xs">{istDateTime(b.receivedAt)}</td><td className="text-xs">{b.device}</td>
+                  <td className="text-right tabular-nums">{b.events}</td><td className="text-right tabular-nums">{b.accepted}</td>
+                  <td className="text-right tabular-nums text-ink-500">{b.duplicates}</td>
+                  <td className={cx('text-right tabular-nums', b.rejected > 0 && 'font-semibold text-red-600')}>{b.rejected}</td>
+                  <td className={cx('text-right tabular-nums', b.attempts > 1 && 'text-amber-700')}>{b.attempts}</td>
+                  <td className="font-mono text-xs text-ink-500">{b.oldestEventAt ? `${istTime(b.oldestEventAt)} – ${istTime(b.newestEventAt)}` : '—'}{b.replay && <Badge tone="info" className="ml-2">Replayed</Badge>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </TableWrap>
+        )}
+      </Section>
 
       {/* F. Device information */}
       <Section title="Device information" letter="F">
@@ -321,6 +360,16 @@ export default function TrackingEmployeeDetails() {
       </Modal>
     </div>
   );
+}
+
+function logoutStat(summary: DetailsResponse['summary'], date: string): { value: string; hint?: string; tone?: 'success' | 'danger' } {
+  switch (summary.logoutState) {
+    case 'logged_out': return { value: istTimeOn(summary.lastLogoutAt, date), hint: 'Logout recorded by the agent' };
+    case 'logged_in': return { value: 'Currently logged in', hint: 'Session still open', tone: 'success' };
+    case 'continued': return { value: 'Continued', hint: 'Session was still open at midnight' };
+    case 'disconnected': return { value: 'Disconnected', hint: `No logout recorded · last seen ${istTimeOn(summary.disconnectedAt, date)}`, tone: 'danger' };
+    default: return { value: '—', hint: 'No session recorded' };
+  }
 }
 
 function Section({ title, letter, aside, children, flush }: { title: string; letter?: string; aside?: ReactNode; children: ReactNode; flush?: boolean }) {

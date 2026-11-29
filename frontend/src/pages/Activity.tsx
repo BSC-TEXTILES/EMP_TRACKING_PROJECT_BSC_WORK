@@ -772,8 +772,8 @@ export default function Activity() {
                       <tr>
                         <th>Employee</th>
                         <th>Store Location</th>
-                        <th>Login Time (12-hr)</th>
-                        <th>Logout Time (12-hr)</th>
+                        <th>Login Time</th>
+                        <th>Logout Time</th>
                         <th>Total Working Duration</th>
                         <th>Browser & OS</th>
                         <th>Current Status</th>

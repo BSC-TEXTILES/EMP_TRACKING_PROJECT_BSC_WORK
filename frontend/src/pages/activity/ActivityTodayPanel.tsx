@@ -364,7 +364,7 @@ export function ActivityTodayPanel({
               className="input min-h-[85px] text-xs sm:text-sm"
               value={notes}
               onChange={(event) => onNotesChange(event.target.value)}
-              placeholder="e.g. Completed store floor walk, assisted billing rush between 5 PM and 8 PM, reconciled cash balance..."
+              placeholder="e.g. Completed store floor walk, assisted billing rush between 17:00 and 20:00, reconciled cash balance..."
             />
           </Field>
         </div>

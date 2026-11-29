@@ -119,19 +119,14 @@ export function toSqlTimestamp(value) {
     const date = parseUtc(value ?? null);
     return date ? toSql(date) : null;
 }
+/** DD-MM-YYYY HH:mm:ss (24-hour) in the organisation timezone. */
 export function formatLocal(value, zone = tz) {
     const date = parseUtc(value ?? null);
     if (!date)
         return '';
-    return new Intl.DateTimeFormat('en-GB', {
-        timeZone: zone,
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true,
-    }).format(date);
+    const p = zonedParts(date, zone);
+    const two = (n) => String(n).padStart(2, '0');
+    return `${two(p.day)}-${two(p.month)}-${p.year} ${two(p.hour)}:${two(p.minute)}:${two(p.second)}`;
 }
 export function formatDuration(totalMinutes) {
     const minutes = Math.max(0, Math.round(totalMinutes));
@@ -154,24 +149,22 @@ export function formatWorkingDuration(secondsOrMinutes, unit = 'seconds') {
     return `${minutes} Minute${minutes === 1 ? '' : 's'}`;
 }
 const IST_ZONE = 'Asia/Kolkata';
-const timeFormatter12 = new Intl.DateTimeFormat('en-US', { timeZone: IST_ZONE, hour: '2-digit', minute: '2-digit', hour12: true });
-const dateFormatterDDMMYYYY = new Intl.DateTimeFormat('en-GB', { timeZone: IST_ZONE, day: '2-digit', month: '2-digit', year: 'numeric' });
-/** Formats a timestamp into 12-hour AM/PM format (e.g. '09:00 AM', '07:30 PM') in Asia/Kolkata */
-export function formatTime12(value) {
+/**
+ * Formats a timestamp (or a bare "HH:mm[:ss]" wall-clock value) as 24-hour
+ * HH:mm:ss in Asia/Kolkata. This is the single time format used across the
+ * application, reports and exports. Returns '—' for empty/invalid values.
+ */
+export function formatTime24(value) {
     if (!value)
         return '—';
     const trimmed = typeof value === 'string' ? value.trim() : '';
-    if (/^\d{2}:\d{2}(:\d{2})?$/.test(trimmed)) {
-        const [hStr, mStr] = trimmed.split(':');
-        let h = parseInt(hStr, 10);
-        const ampm = h >= 12 ? 'PM' : 'AM';
-        h = h % 12 || 12;
-        return `${String(h).padStart(2, '0')}:${mStr} ${ampm}`;
-    }
+    const bare = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
+    if (bare)
+        return `${bare[1].padStart(2, '0')}:${bare[2]}:${bare[3] ?? '00'}`;
     const date = parseUtc(value);
     if (!date)
         return '—';
-    return timeFormatter12.format(date);
+    return localTime(date, IST_ZONE);
 }
 /** Formats a timestamp into DD-MM-YYYY in Asia/Kolkata */
 export function formatDateDDMMYYYY(value) {
@@ -185,7 +178,17 @@ export function formatDateDDMMYYYY(value) {
     const date = parseUtc(value);
     if (!date)
         return '—';
-    return dateFormatterDDMMYYYY.format(date).replace(/\//g, '-');
+    const [y, m, d] = localDate(date, IST_ZONE).split('-');
+    return `${d}-${m}-${y}`;
+}
+/** DD-MM-YYYY HH:mm:ss in Asia/Kolkata ('—' when empty). */
+export function formatDateTime24(value) {
+    if (!value)
+        return '—';
+    const date = parseUtc(value);
+    if (!date)
+        return '—';
+    return `${formatDateDDMMYYYY(date)} ${formatTime24(date)}`;
 }
 export function weekRange(dateStr) {
     const [y, m, d] = dateStr.split('-').map(Number);

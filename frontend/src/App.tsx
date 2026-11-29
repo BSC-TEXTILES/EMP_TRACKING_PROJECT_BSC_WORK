@@ -73,7 +73,7 @@ function RequireAdmin({ children }: { children: ReactNode }) {
     user && (
       ['super_admin', 'admin', 'hr', 'hr_manager', 'store_manager', 'department_manager', 'location_manager', 'manager'].includes(user.roleSlug) ||
       (user.roleLevel ?? 0) >= 40 ||
-      canAny('employees.view.team', 'employees.view.all', 'org.manage', 'roles.manage', 'settings.manage', 'audit.view', 'admin.dashboard')
+      canAny('employees.view.team', 'employees.view.all', 'activity.view.all', 'activity.view.team', 'org.manage', 'roles.manage', 'settings.manage', 'audit.view', 'admin.dashboard')
     )
   );
   if (!isAuthorized) return <Navigate to="/" replace />;

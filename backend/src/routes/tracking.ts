@@ -11,7 +11,9 @@ import { TrackingConfig, settingsPatchSchema } from '../services/tracking/Tracki
 import { TrackingQueryService, canSeeOthers, deviceLive, trackingScope } from '../services/tracking/TrackingQueryService.js';
 import { TrackingReportService } from '../services/tracking/TrackingReportService.js';
 import { TrackingWorker } from '../services/tracking/TrackingWorker.js';
+import { acknowledgeAlert } from '../services/tracking/trackingAlerts.js';
 import { assertEmployeeAccess } from '../lib/scope.js';
+import { toIso } from '../lib/dates.js';
 
 type DeviceRequest = Request & { trackingDevice?: TrackingDevice };
 
@@ -162,6 +164,15 @@ trackingRouter.get(
   }),
 );
 
+trackingRouter.post(
+  '/alerts/:id/acknowledge',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const user = currentUser(req);
+    if (!canSeeOthers(user)) throw ApiError.forbidden('You do not have access to tracking alerts.');
+    res.json(await acknowledgeAlert(user, intParam(req.params.id), await trackingScope(user), clientIp(req)));
+  }),
+);
+
 trackingRouter.get(
   '/employees/:id',
   asyncHandler(async (req: AuthedRequest, res) => {
@@ -202,6 +213,45 @@ trackingRouter.get(
       });
     }
     res.json({ devices, canManage: user.permissions.includes('activity.devices.manage') });
+  }),
+);
+
+/** Registration audit trail for one device: enrolment, reassignment between employees, revocation, uninstall. */
+trackingRouter.get(
+  '/devices/:id/history',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const user = currentUser(req);
+    const deviceId = intParam(req.params.id);
+    const device = await query<{ employee_id: number }>("SELECT employee_id FROM employee_devices WHERE id = ? AND registered_via = 'enrollment'", [deviceId]);
+    if (!device.length) throw ApiError.notFound('Device not found.');
+    await assertEmployeeAccess(user, Number(device[0].employee_id), 'activity');
+    const rows = await query<Record<string, unknown>>(
+      `SELECT a.id, a.action, a.created_at, a.detail, a.target_employee_id, t.full_name AS employee_name, t.employee_code, actor.full_name AS actor_name
+       FROM activity_audit_logs a
+       LEFT JOIN employees t ON t.id = a.target_employee_id
+       LEFT JOIN employees actor ON actor.id = a.actor_id
+       WHERE a.entity_type = 'employee_device' AND a.entity_id = ?
+       ORDER BY a.created_at DESC, a.id DESC
+       LIMIT 200`,
+      [deviceId],
+    );
+    res.json({
+      history: rows.map((row) => {
+        let detail: Record<string, unknown> = {};
+        try { detail = typeof row.detail === 'string' ? JSON.parse(row.detail) : (row.detail as Record<string, unknown>) ?? {}; } catch { detail = {}; }
+        return {
+          id: Number(row.id),
+          action: String(row.action),
+          at: toIso(row.created_at as string),
+          employeeId: row.target_employee_id ? Number(row.target_employee_id) : null,
+          employeeName: (row.employee_name as string | null) ?? null,
+          employeeCode: (row.employee_code as string | null) ?? null,
+          actorName: (row.actor_name as string | null) ?? null,
+          reassignedFrom: detail.reassignedFrom ? Number(detail.reassignedFrom) : null,
+          agentVersion: (detail.agentVersion as string | undefined) ?? null,
+        };
+      }),
+    });
   }),
 );
 

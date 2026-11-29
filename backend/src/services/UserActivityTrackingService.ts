@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import { execute, query, queryOne } from '../db/index.js';
 import { ApiError } from '../lib/http.js';
-import { today } from '../lib/dates.js';
+import { formatTime24, today } from '../lib/dates.js';
 import { allowedLocationIds, assertEmployeeAccess, locationEmployeeClause, subtreeIds } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
 import type { AuthUser } from './AuthService.js';
@@ -834,7 +834,7 @@ export class UserActivityTrackingService {
           if (!val) return '—';
           const dt = new Date(String(val));
           if (Number.isNaN(dt.getTime())) return '—';
-          return new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }).format(dt);
+          return formatTime24(dt);
         };
 
         const formatDur = (mins: number) => {
@@ -960,7 +960,7 @@ export class UserActivityTrackingService {
         }
         return dStr;
       };
-      const genTimeStr = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }).format(new Date());
+      const genTimeStr = formatTime24(new Date());
       const genDateStr = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date()).replace(/\//g, '-');
       doc.fontSize(18).fillColor('#1e293b').text('BSC TEXTILES – EMPLOYEE ACTIVITY & TRACKING REPORT', { align: 'center' });
       doc.moveDown(0.4);

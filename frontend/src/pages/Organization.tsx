@@ -770,19 +770,19 @@ export default function Organization() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Card className="card-pad">
               <p className="text-[11px] font-bold uppercase tracking-wider text-ink-400">Standard Check-In</p>
-              <p className="font-mono text-2xl font-bold text-ink-900 mt-1">09:30 AM</p>
+              <p className="font-mono text-2xl font-bold text-ink-900 mt-1">09:30</p>
               <p className="text-xs text-ink-500 mt-1">With 10-minute grace window</p>
             </Card>
 
             <Card className="card-pad">
               <p className="text-[11px] font-bold uppercase tracking-wider text-ink-400">Standard Check-Out</p>
-              <p className="font-mono text-2xl font-bold text-ink-900 mt-1">06:30 PM</p>
+              <p className="font-mono text-2xl font-bold text-ink-900 mt-1">18:30</p>
               <p className="text-xs text-ink-500 mt-1">Full-day threshold: 9.0 hrs</p>
             </Card>
 
             <Card className="card-pad">
               <p className="text-[11px] font-bold uppercase tracking-wider text-ink-400">Lunch Interval</p>
-              <p className="font-mono text-2xl font-bold text-ink-900 mt-1">01:00 – 02:00 PM</p>
+              <p className="font-mono text-2xl font-bold text-ink-900 mt-1">13:00 – 14:00</p>
               <p className="text-xs text-ink-500 mt-1">60 min daily break allowance</p>
             </Card>
 
@@ -815,7 +815,7 @@ export default function Organization() {
                   </div>
 
                   <div className="text-right">
-                    <p className="font-mono font-semibold text-sm text-ink-900">09:30 AM – 06:30 PM</p>
+                    <p className="font-mono font-semibold text-sm text-ink-900">09:30 – 18:30</p>
                     <p className="text-[11px] text-ink-500">Standard Retail Day Shift · 10m Grace</p>
                   </div>
                 </div>

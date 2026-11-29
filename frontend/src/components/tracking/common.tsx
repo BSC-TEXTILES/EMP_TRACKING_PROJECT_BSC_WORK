@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Badge, Field, Modal } from '../ui';
 import { Icon } from '../icons';
 import { downloadFile, errorMessage } from '../../lib/api';
@@ -31,6 +31,7 @@ export function ExportDialog({
   employeeName,
   locations,
   defaultDate,
+  defaultLocation = 'all',
 }: {
   open: boolean;
   onClose: () => void;
@@ -38,19 +39,30 @@ export function ExportDialog({
   employeeName?: string;
   locations?: { code: string; name: string }[];
   defaultDate: string;
+  /** The location filter currently applied on the dashboard; the report uses it by default. */
+  defaultLocation?: string;
 }) {
   const toast = useToast();
   const [format, setFormat] = useState<'xlsx' | 'pdf'>('xlsx');
   const [from, setFrom] = useState(defaultDate);
   const [to, setTo] = useState(defaultDate);
-  const [location, setLocation] = useState('all');
+  const [location, setLocation] = useState(defaultLocation);
   const [busy, setBusy] = useState(false);
   const today = istToday();
+
+  // Each time the dialog opens it starts from the dashboard's current date and location filter.
+  useEffect(() => {
+    if (!open) return;
+    setFrom(defaultDate);
+    setTo(defaultDate);
+    setLocation(locations?.some((l) => l.code === defaultLocation.toUpperCase()) ? defaultLocation.toUpperCase() : 'all');
+  }, [open, defaultDate, defaultLocation]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const preset = (days: number) => { setTo(defaultDate); setFrom(shiftIsoDate(defaultDate, -(days - 1))); };
 
   const run = async () => {
     if (from > to) { toast.error('The start date must be on or before the end date.'); return; }
+    if (to > today) { toast.error('Reports cannot include future dates.'); return; }
     setBusy(true);
     try {
       const params = new URLSearchParams({ format, from, to });
@@ -109,7 +121,7 @@ export function ExportDialog({
         <button type="button" className="btn-ghost btn-sm" onClick={() => preset(31)}>Last 31 days</button>
       </div>
       <p className="mt-3 text-xs text-ink-500">
-        Up to 31 days. Reports contain the same observed figures as the dashboard, including sessions, application and website usage, devices and untracked (offline) periods. Times are in IST.
+        Up to 31 days. Reports contain the same recorded figures as the dashboard (Total = Active + Idle), with sessions, application and website usage, devices, synchronisation failures and untracked (offline) periods. Dates are DD-MM-YYYY and times IST, 24-hour HH:mm:ss.
       </p>
     </Modal>
   );

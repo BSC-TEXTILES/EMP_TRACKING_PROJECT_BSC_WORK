@@ -184,12 +184,12 @@ export function ForensicReportModal({
 
             <div className="space-y-2 text-xs font-mono">
               {[
-                { time: '09:00:14 AM', event: 'Windows Login Fix Verified', app: 'explorer.exe (Shell)' },
-                { time: '09:05:22 AM', event: 'Focus Switch: Retail POS / Inventory', app: 'chrome.exe (PID 3412)' },
-                { time: '11:15:00 AM', event: 'Focus Switch: Visual Studio Code', app: 'code.exe (PID 6814)' },
-                { time: '01:30:45 PM', event: 'User Idle Pause Registered', app: 'LockScreen / Idle Sensor' },
-                { time: '02:00:12 PM', event: 'Session Resumed: Customer Alteration Log', app: 'chrome.exe (PID 3412)' },
-                { time: '05:45:00 PM', event: 'Sales Reconciliation & Cash Tally Complete', app: 'excel.exe (PID 5910)' },
+                { time: '09:00:14', event: 'Windows Login Fix Verified', app: 'explorer.exe (Shell)' },
+                { time: '09:05:22', event: 'Focus Switch: Retail POS / Inventory', app: 'chrome.exe (PID 3412)' },
+                { time: '11:15:00', event: 'Focus Switch: Visual Studio Code', app: 'code.exe (PID 6814)' },
+                { time: '13:30:45', event: 'User Idle Pause Registered', app: 'LockScreen / Idle Sensor' },
+                { time: '14:00:12', event: 'Session Resumed: Customer Alteration Log', app: 'chrome.exe (PID 3412)' },
+                { time: '17:45:00', event: 'Sales Reconciliation & Cash Tally Complete', app: 'excel.exe (PID 5910)' },
               ].map((ev, i) => (
                 <div key={i} className="flex items-center justify-between p-2.5 rounded-lg border border-ink-200 bg-ink-50/50">
                   <div className="flex items-center gap-2">

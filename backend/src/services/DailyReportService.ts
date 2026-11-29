@@ -1,6 +1,6 @@
 import { execute, query, queryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
-import { today, toIso } from '../lib/dates.js';
+import { formatDateTime24, today, toIso } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { assertEmployeeAccess, locationEmployeeClause, subtreeIds } from '../lib/scope.js';
 import { emitToEmployee } from '../realtime/io.js';
@@ -957,7 +957,7 @@ export class DailyReportService {
       // Title header
       doc.fillColor('#1e40af').fontSize(16).text('BSC TEXTILES HRMS - END-OF-DAY WORK REPORTS', { align: 'center' });
       doc.moveDown(0.3);
-      doc.fillColor('#4b5563').fontSize(9).text(`Generated on ${new Date().toLocaleString()} by ${user.fullName} | Records: ${items.length}`, { align: 'center' });
+      doc.fillColor('#4b5563').fontSize(9).text(`Generated on ${formatDateTime24(new Date())} IST by ${user.fullName} | Records: ${items.length}`, { align: 'center' });
       doc.moveDown(1);
 
       // Simple Table layout

@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import { execute, query, queryOne } from '../../db/index.js';
 import { ApiError } from '../../lib/http.js';
-import { addDays } from '../../lib/dates.js';
+import { addDays, formatTime24 } from '../../lib/dates.js';
 import { allowedLocationIds } from '../../lib/scope.js';
 const TZ = 'Asia/Kolkata';
 /** Format Date string YYYY-MM-DD to DD-MM-YYYY */
@@ -19,22 +19,9 @@ export function formatDmy(dateStr) {
         return '—';
     return new Intl.DateTimeFormat('en-GB', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric' }).format(dt).replace(/\//g, '-');
 }
-/** Format Date/Time to 12-hour hh:mm AM/PM */
+/** Format Date/Time to 24-hour HH:mm:ss (IST). Name kept for existing callers. */
 export function format12Hour(value) {
-    if (!value)
-        return '—';
-    if (typeof value === 'string' && /^\d{2}:\d{2}(:\d{2})?$/.test(value.trim())) {
-        const [hStr, mStr] = value.trim().split(':');
-        let h = parseInt(hStr, 10);
-        const m = mStr;
-        const ampm = h >= 12 ? 'PM' : 'AM';
-        h = h % 12 || 12;
-        return `${String(h).padStart(2, '0')}:${m} ${ampm}`;
-    }
-    const dt = value instanceof Date ? value : new Date(value);
-    if (Number.isNaN(dt.getTime()))
-        return '—';
-    return new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: true }).format(dt);
+    return formatTime24(value);
 }
 /** Format duration in seconds to "X Hours Y Minutes" or "Xh Ym" */
 export function formatDurationText(seconds) {
@@ -793,8 +780,8 @@ export class AutomatedKPIService {
         sheet.columns = [
             { header: 'Date (DD-MM-YYYY)', key: 'date', width: 18 },
             { header: 'Status', key: 'status', width: 14 },
-            { header: 'Login Time (12-hr)', key: 'login', width: 18 },
-            { header: 'Logout Time (12-hr)', key: 'logout', width: 18 },
+            { header: 'Login Time (HH:mm:ss)', key: 'login', width: 18 },
+            { header: 'Logout Time (HH:mm:ss)', key: 'logout', width: 18 },
             { header: 'Working Hours', key: 'workingHours', width: 22 },
         ];
         // Header styling
@@ -844,7 +831,7 @@ export class AutomatedKPIService {
             `"Total Working Duration:","${data.workingHours.totalWorkingHours}"`,
             `"Total Idle Duration:","${data.idleTime.totalIdleHours}"`,
             '',
-            '"Date (DD-MM-YYYY)","Status","Login Time (12-hr)","Logout Time (12-hr)","Working Hours"',
+            '"Date (DD-MM-YYYY)","Status","Login Time (HH:mm:ss)","Logout Time (HH:mm:ss)","Working Hours"',
         ];
         for (const log of data.attendance.dailyLog) {
             lines.push(`"${log.dateDmy}","${log.status}","${log.loginTime}","${log.logoutTime}","${log.workingHours}"`);

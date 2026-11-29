@@ -2,20 +2,13 @@ export function cx(...values: (string | false | null | undefined)[]): string {
   return values.filter(Boolean).join(' ');
 }
 
-const dateFormatter = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata' });
-const timeFormatter = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
-const dateTimeFormatter = new Intl.DateTimeFormat('en-GB', {
-  day: '2-digit',
-  month: '2-digit',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: true,
-  timeZone: 'Asia/Kolkata',
-});
-const weekdayFormatter = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: 'Asia/Kolkata' });
+const IST_ZONE = 'Asia/Kolkata';
+const dateFormatter = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: IST_ZONE });
+/** 24-hour HH:mm:ss in IST (hourCycle h23 so midnight is 00, never 24). */
+const timeFormatter = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: IST_ZONE });
+const weekdayFormatter = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: IST_ZONE });
 const kolkataDateFormatter = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Kolkata',
+  timeZone: IST_ZONE,
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',
@@ -24,6 +17,11 @@ const kolkataDateFormatter = new Intl.DateTimeFormat('en-CA', {
 /** Returns today's ISO date string (YYYY-MM-DD) in Indian Standard Time (Asia/Kolkata) */
 export function todayDateString(): string {
   return kolkataDateFormatter.format(new Date());
+}
+
+/** IST calendar date (YYYY-MM-DD) of an instant. */
+export function istDateOf(value: string | Date): string {
+  return kolkataDateFormatter.format(typeof value === 'string' ? new Date(value) : value);
 }
 
 /** Formats a date into DD-MM-YYYY format in Asia/Kolkata */
@@ -39,24 +37,18 @@ export function formatDate(value?: string | null): string {
   return dateFormatter.format(date).replace(/\//g, '-');
 }
 
-/** Formats a time into 12-hour hh:mm AM/PM format in Asia/Kolkata */
+/** Formats a time as 24-hour HH:mm:ss in Asia/Kolkata (bare "HH:mm[:ss]" values are normalised). */
 export function formatTime(value?: string | null): string {
   if (!value) return '—';
   const trimmed = String(value).trim();
-  if (/^\d{2}:\d{2}(:\d{2})?$/.test(trimmed)) {
-    const [hStr, mStr] = trimmed.split(':');
-    let h = parseInt(hStr, 10);
-    const m = mStr;
-    const ampm = h >= 12 ? 'PM' : 'AM';
-    h = h % 12 || 12;
-    return `${String(h).padStart(2, '0')}:${m} ${ampm}`;
-  }
+  const bare = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
+  if (bare) return `${bare[1].padStart(2, '0')}:${bare[2]}:${bare[3] ?? '00'}`;
   const date = new Date(trimmed);
   if (Number.isNaN(date.getTime())) return '—';
   return timeFormatter.format(date);
 }
 
-/** Formats date and time into DD-MM-YYYY hh:mm AM/PM format in Asia/Kolkata */
+/** Formats date and time as DD-MM-YYYY HH:mm:ss (24-hour) in Asia/Kolkata */
 export function formatDateTime(value?: string | null): string {
   if (!value) return '—';
   const d = formatDate(value);
@@ -69,12 +61,11 @@ export function formatDayLabel(value?: string | null): string {
   if (!value) return '';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
-  const today = new Date();
-  const yesterday = new Date();
-  yesterday.setDate(today.getDate() - 1);
-  if (date.toDateString() === today.toDateString()) return 'Today';
-  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' }).format(date);
+  const day = istDateOf(date);
+  const today = todayDateString();
+  if (day === today) return 'Today';
+  if (day === shiftDate(today, -1)) return 'Yesterday';
+  return `${weekdayFormatter.format(date)}, ${formatDate(value)}`;
 }
 
 /** Formats duration into e.g. "10 Hours 30 Minutes", "9 Hours", or "45 Minutes" */
@@ -200,12 +191,13 @@ export const priorityTone: Record<string, string> = {
   normal: 'bg-sky-100 text-sky-700',
 };
 
+/** Today's business date (YYYY-MM-DD) in IST — not UTC, so 00:00–05:30 IST is still "today". */
 export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return todayDateString();
 }
 
 export function currentPeriod(): string {
-  return new Date().toISOString().slice(0, 7);
+  return todayDateString().slice(0, 7);
 }
 
 export function shiftDate(date: string, days: number): string {

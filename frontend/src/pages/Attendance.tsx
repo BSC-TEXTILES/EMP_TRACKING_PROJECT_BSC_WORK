@@ -8,7 +8,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useAttendance } from '../lib/useAttendance';
 import { AttendanceTimer } from '../components/AttendanceTimer';
 import { Badge, Card, EmptyState, Field, Modal, PageHeader, SectionHeader, Skeleton, StatusBadge, Tabs } from '../components/ui';
-import { minutesToHours } from '../lib/format';
+import { formatTime, minutesToHours } from '../lib/format';
 import type { AttendanceState } from '../lib/types';
 import { WeeklyOffPanel } from '../components/WeeklyOffPanel';
 
@@ -71,11 +71,11 @@ interface TeamRow {
 }
 
 /** Attendance times are stored in UTC; always show them in IST (zone-less values are treated as UTC). */
-const istFormatter = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
+const istFormatter = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 function istClock(value: string): string {
   const normalized = value.includes('T') ? value : value.replace(' ', 'T');
   const date = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(normalized) ? normalized : `${normalized}Z`);
-  return Number.isNaN(date.getTime()) ? '—' : istFormatter.format(date).toUpperCase();
+  return Number.isNaN(date.getTime()) ? '—' : istFormatter.format(date);
 }
 
 export default function Attendance() {
@@ -406,8 +406,8 @@ export default function Attendance() {
                       </div>
                       <p className="mt-1 text-sm text-ink-600">{correction.reason}</p>
                       <p className="mt-1 text-xs text-ink-400">
-                        Requested in {correction.requested_check_in ? new Date(correction.requested_check_in).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '—'} · out{' '}
-                        {correction.requested_check_out ? new Date(correction.requested_check_out).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '—'}
+                        Requested in {correction.requested_check_in ? formatTime(correction.requested_check_in) : '—'} · out{' '}
+                        {correction.requested_check_out ? formatTime(correction.requested_check_out) : '—'}
                       </p>
                     </div>
                     {correction.status === 'pending' && has('attendance.corrections.approve') && correction.employee_id !== user?.id && (
