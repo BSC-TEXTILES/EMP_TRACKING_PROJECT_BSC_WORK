@@ -266,7 +266,7 @@ export interface LoginSummary {
  *  - disconnected: the last session closed because heartbeats stopped (no logout event)
  *  - logged_out:   every session ended with a real end event; logoutAt is that event
  */
-export function summariseLogins(sessions: SessionRow[], date: string, nowMs = Date.now()): LoginSummary {
+export function summariseLogins(sessions: SessionRow[], date: string, nowMs = Date.now(), firstActivityAt?: string | null): LoginSummary {
   if (sessions.length === 0) return { loginAt: null, logoutAt: null, disconnectedAt: null, logoutState: 'none', sessionSeconds: 0, sessionCount: 0 };
   const { start, end } = dayBounds(date);
   const dayStart = parseUtc(start)!.getTime();
@@ -279,7 +279,13 @@ export function summariseLogins(sessions: SessionRow[], date: string, nowMs = Da
     const until = Math.min(s.endedAt ? ms(s.endedAt) : (isToday ? nowMs : ms(s.lastSeenAt)), dayEnd, nowMs);
     if (until > from) sessionSeconds += Math.round((until - from) / 1000);
   }
-  const loginAt = sessions.map((s) => s.startedAt).sort()[0] ?? null;
+  const sessionsOnDay = sessions.filter((s) => {
+    const t = ms(s.startedAt);
+    return t >= dayStart && t < dayEnd;
+  });
+  const loginAt = sessionsOnDay.length > 0
+    ? sessionsOnDay.map((s) => s.startedAt).sort()[0]
+    : (firstActivityAt ?? (sessions.length > 0 ? sessions.map((s) => s.startedAt).sort()[0] : null));
   const open = sessions.filter((s) => !s.endedAt);
   const ended = sessions.filter((s) => s.endedAt).sort((a, b) => ms(a.endedAt) - ms(b.endedAt));
   const lastEnded = ended[ended.length - 1] ?? null;
@@ -451,7 +457,7 @@ export const TrackingQueryService = {
       const { status, primary } = employeeLiveStatus(live, settings);
       const day = stats.get(id)?.get(date);
       const daySessions = sessions.get(id) ?? [];
-      const loginInfo = summariseLogins(daySessions, date, now);
+      const loginInfo = summariseLogins(daySessions, date, now, day?.firstSeenAt ?? null);
       const login = logins.get(`${id}|${date}`);
       const syncError = live.map((d) => d.syncError).find(Boolean) ?? null;
       const openSession = daySessions.find((s) => !s.endedAt && s.deviceId === primary?.deviceId);
@@ -728,6 +734,7 @@ export async function buildDay(employeeId: number, date: string, settings: Track
   }
   const spanStart = sorted[0]?.start ?? null;
   const spanEnd = sorted.length ? Math.max(...sorted.map((i) => i.end)) : null;
+  const toIso = (value: number) => new Date(value).toISOString();
   const spanSeconds = spanStart !== null && spanEnd !== null ? Math.round((spanEnd - spanStart) / 1000) : 0;
   const trackedSeconds = total.active + total.idle + total.locked;
   const offlineSeconds = gaps.reduce((sum, g) => sum + g.seconds, 0);
@@ -782,7 +789,8 @@ export async function buildDay(employeeId: number, date: string, settings: Track
       open: !row.endedAt,
     };
   });
-  const loginInfo = summariseLogins(sessionRows, date, nowMs);
+  const firstActIso = spanStart !== null ? toIso(spanStart) : null;
+  const loginInfo = summariseLogins(sessionRows, date, nowMs, firstActIso);
 
   // Timeline: point events + HRMS sign-ins + condensed application segments (>= 1 min).
   const LABELS: Record<string, string> = {
@@ -840,7 +848,6 @@ export async function buildDay(employeeId: number, date: string, settings: Track
 
   const lActive = longest('active');
   const lIdle = longest('idle');
-  const toIso = (value: number) => new Date(value).toISOString();
   const lastRecordedEnd = spanEnd !== null ? toIso(spanEnd) : null;
   const openSession = sessionRows.find((s) => !s.endedAt && s.deviceId === primary?.deviceId);
   const live = liveExtension(primary ?? null, settings, lastRecordedEnd, openSession?.startedAt ?? null, date, nowMs);

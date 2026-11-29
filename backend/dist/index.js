@@ -153,6 +153,27 @@ async function ensureDatabaseReady() {
           KEY idx_login_audit_login_at (login_at),
           KEY idx_login_audit_status (termination_status)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+                // Proactively ensure tracking tables and columns from recent migrations are present
+                await execute('ALTER TABLE tracking_device_status ADD COLUMN last_heartbeat_sent_at DATETIME(3) NULL AFTER last_heartbeat_at').catch(() => { });
+                await execute(`CREATE TABLE IF NOT EXISTS tracking_alerts (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          employee_id BIGINT UNSIGNED NOT NULL,
+          device_id BIGINT UNSIGNED NULL,
+          kind VARCHAR(40) NOT NULL,
+          severity ENUM('critical','warning','info') NOT NULL DEFAULT 'warning',
+          message VARCHAR(500) NOT NULL,
+          dedupe_key VARCHAR(120) NOT NULL,
+          opened_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          last_seen_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+          resolved_at DATETIME(3) NULL,
+          resolution VARCHAR(200) NULL,
+          acknowledged_at DATETIME(3) NULL,
+          acknowledged_by BIGINT UNSIGNED NULL,
+          UNIQUE KEY uq_tracking_alert_dedupe (dedupe_key),
+          KEY idx_tracking_alert_employee (employee_id, opened_at),
+          KEY idx_tracking_alert_open (resolved_at, opened_at),
+          CONSTRAINT fk_tracking_alert_employee FOREIGN KEY (employee_id) REFERENCES employees (id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`).catch(() => { });
                 // Startup only guarantees the two root accounts exist. It never rewrites, fabricates
                 // or deletes existing employee records (production data safety).
                 // Renukaradhya (renukaradhya@bsctextiles.in) is the only Super Admin and the root of the hierarchy

@@ -360,7 +360,7 @@ export const TrackingAgentService = {
         const FRESH = `(last_heartbeat_sent_at IS NULL OR VALUES(last_heartbeat_sent_at) >= last_heartbeat_sent_at
                     OR VALUES(last_heartbeat_sent_at) < DATE_SUB(last_heartbeat_sent_at, INTERVAL 10 MINUTE))`;
         const fresh = (column) => `${column} = IF(${FRESH}, VALUES(${column}), ${column})`;
-        await execute(`INSERT INTO tracking_device_status (device_id, employee_id, agent_version, agent_state, activity_state, current_app, current_browser, current_domain,
+        const heartbeatSql = `INSERT INTO tracking_device_status (device_id, employee_id, agent_version, agent_state, activity_state, current_app, current_browser, current_domain,
                                            os_version, ip, last_heartbeat_at, last_heartbeat_sent_at, pending_events, dropped_events, agent_sync_failures, last_sync_error,
                                            last_sync_error_at, clock_skew_ms, extension_seen_at, went_offline_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(3), ?, ?, ?, ?, ?, IF(? IS NULL, NULL, NOW(3)), ?, ?, NULL)
@@ -372,11 +372,53 @@ export const TrackingAgentService = {
          last_sync_error = IF(${FRESH}, IF(VALUES(agent_sync_failures) = 0, NULL, VALUES(last_sync_error)), last_sync_error),
          ${fresh('agent_sync_failures')},
          clock_skew_ms = VALUES(clock_skew_ms), extension_seen_at = COALESCE(VALUES(extension_seen_at), extension_seen_at), went_offline_at = NULL,
-         last_heartbeat_sent_at = IF(${FRESH}, VALUES(last_heartbeat_sent_at), last_heartbeat_sent_at)`, [
+         last_heartbeat_sent_at = IF(${FRESH}, VALUES(last_heartbeat_sent_at), last_heartbeat_sent_at)`;
+        const heartbeatParams = [
             device.deviceId, device.employeeId, clip(input.agentVersion, 20), paused ? 'disabled' : 'running', state, app,
             clip(input.currentBrowser, 60), domain, clip(input.osVersion, 60), ip ?? null, sentAt, input.pendingEvents, input.droppedEvents,
             input.syncFailures, clip(input.lastError, 255), clip(input.lastError, 255), Math.max(-2_000_000_000, Math.min(2_000_000_000, skew)), extensionSeen,
-        ]);
+        ];
+        try {
+            await execute(heartbeatSql, heartbeatParams);
+        }
+        catch (err) {
+            if (err?.code === 'ER_BAD_FIELD_ERROR' || (err?.message && err.message.includes('last_heartbeat_sent_at'))) {
+                // Automatically add column if missing in the active database
+                let columnAdded = false;
+                try {
+                    await execute('ALTER TABLE tracking_device_status ADD COLUMN last_heartbeat_sent_at DATETIME(3) NULL AFTER last_heartbeat_at');
+                    columnAdded = true;
+                }
+                catch {
+                    columnAdded = false;
+                }
+                if (columnAdded) {
+                    await execute(heartbeatSql, heartbeatParams);
+                }
+                else {
+                    // Robust fallback without last_heartbeat_sent_at for zero-downtime compatibility
+                    await execute(`INSERT INTO tracking_device_status (device_id, employee_id, agent_version, agent_state, activity_state, current_app, current_browser, current_domain,
+                                                 os_version, ip, last_heartbeat_at, pending_events, dropped_events, agent_sync_failures, last_sync_error,
+                                                 last_sync_error_at, clock_skew_ms, extension_seen_at, went_offline_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(3), ?, ?, ?, ?, IF(? IS NULL, NULL, NOW(3)), ?, ?, NULL)
+             ON DUPLICATE KEY UPDATE employee_id = VALUES(employee_id), agent_version = COALESCE(VALUES(agent_version), agent_version),
+               agent_state = VALUES(agent_state), activity_state = VALUES(activity_state), current_app = VALUES(current_app),
+               current_browser = VALUES(current_browser), current_domain = VALUES(current_domain), os_version = COALESCE(VALUES(os_version), os_version),
+               ip = VALUES(ip), last_heartbeat_at = NOW(3), pending_events = VALUES(pending_events), dropped_events = VALUES(dropped_events),
+               agent_sync_failures = VALUES(agent_sync_failures),
+               last_sync_error_at = IF(VALUES(agent_sync_failures) = 0 OR VALUES(last_sync_error) IS NULL, NULL, COALESCE(IF(last_sync_error <=> VALUES(last_sync_error), last_sync_error_at, NULL), NOW(3))),
+               last_sync_error = IF(VALUES(agent_sync_failures) = 0, NULL, VALUES(last_sync_error)),
+               clock_skew_ms = VALUES(clock_skew_ms), extension_seen_at = COALESCE(VALUES(extension_seen_at), extension_seen_at), went_offline_at = NULL`, [
+                        device.deviceId, device.employeeId, clip(input.agentVersion, 20), paused ? 'disabled' : 'running', state, app,
+                        clip(input.currentBrowser, 60), domain, clip(input.osVersion, 60), ip ?? null, input.pendingEvents, input.droppedEvents,
+                        input.syncFailures, clip(input.lastError, 255), clip(input.lastError, 255), Math.max(-2_000_000_000, Math.min(2_000_000_000, skew)), extensionSeen,
+                    ]);
+                }
+            }
+            else {
+                throw err;
+            }
+        }
         await execute('INSERT INTO tracking_heartbeats (device_id, employee_id, activity_state, pending_events, agent_version) VALUES (?, ?, ?, ?, ?)', [device.deviceId, device.employeeId, state, input.pendingEvents, clip(input.agentVersion, 20)]);
         await execute('UPDATE employee_devices SET last_seen_at = NOW(3), agent_version = COALESCE(?, agent_version) WHERE id = ?', [clip(input.agentVersion, 20), device.deviceId]);
         if (input.sessionId && /^[A-Za-z0-9_.:-]{8,64}$/.test(input.sessionId) && !paused) {
