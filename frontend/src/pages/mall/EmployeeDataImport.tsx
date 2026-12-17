@@ -2,7 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, downloadFile, errorMessage } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
-import { Badge, Card, EmptyState, Field, PageHeader, Skeleton } from '../../components/ui';
+import { Badge, Card, Field, Modal, PageHeader, Skeleton } from '../../components/ui';
+
+interface RowIssue {
+  row: number;
+  message: string;
+}
 
 interface ImportBatch {
   id: number;
@@ -13,6 +18,17 @@ interface ImportBatch {
   duplicateRows: number;
   importedByName: string | null;
   createdAt: string;
+  errors?: RowIssue[];
+}
+
+interface PreviewResult {
+  filename: string;
+  headerRow: number;
+  detectedHeaders: string[];
+  totalRows: number;
+  validRows: number;
+  failedRows: number;
+  errors: RowIssue[];
 }
 
 interface ImportResult {
@@ -21,7 +37,7 @@ interface ImportResult {
   createdCount: number;
   updatedCount: number;
   failedRows: number;
-  errors: { row: number; message: string }[];
+  errors: RowIssue[];
 }
 
 export default function EmployeeDataImport() {
@@ -29,10 +45,14 @@ export default function EmployeeDataImport() {
   const [locations, setLocations] = useState<{ id: number; code: string; name: string }[]>([]);
   const [locationId, setLocationId] = useState('');
   const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<PreviewResult | null>(null);
+  const [previewing, setPreviewing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [batches, setBatches] = useState<ImportBatch[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
+  const [inspectBatch, setInspectBatch] = useState<ImportBatch | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const loadHistory = useCallback(async () => {
     setLoadingHistory(true);
@@ -55,12 +75,47 @@ export default function EmployeeDataImport() {
     void loadHistory();
   }, [loadHistory]);
 
-  const handleTemplate = async () => {
+  const handleTemplate = async (format: 'xlsx' | 'csv' = 'xlsx') => {
     try {
-      await downloadFile('/mall/employees/import/template', 'BSC-employee-import-template.xlsx');
-      toast.success('Employee import template downloaded.');
+      const path = format === 'csv' ? '/mall/employees/import/template?format=csv' : '/mall/employees/import/template';
+      const filename = format === 'csv' ? 'BSC-employee-import-template.csv' : 'BSC-employee-import-template.xlsx';
+      await downloadFile(path, filename);
+      toast.success(`Sample ${format.toUpperCase()} template downloaded.`);
     } catch (err) {
       toast.error(errorMessage(err));
+    }
+  };
+
+  const handleFileChange = async (selected: File | null) => {
+    setFile(selected);
+    setResult(null);
+    setPreview(null);
+    if (!selected) return;
+    setPreviewing(true);
+    try {
+      const form = new FormData();
+      form.append('file', selected);
+      const res = await api.post<PreviewResult>('/mall/employees/import/preview', form);
+      setPreview(res);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  const handleDeleteBatch = async (batch: ImportBatch) => {
+    if (!window.confirm(`Delete import history record for "${batch.filename}"?`)) return;
+    setDeletingId(batch.id);
+    try {
+      await api.del(`/mall/employees/import/history/${batch.id}`);
+      toast.success(`Deleted "${batch.filename}" from import history.`);
+      if (inspectBatch?.id === batch.id) setInspectBatch(null);
+      await loadHistory();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -94,13 +149,35 @@ export default function EmployeeDataImport() {
         title="Employee Data Import"
         description="Upload an Excel (.xlsx) or CSV file to create or update employee master records in MySQL."
         actions={
-          <button type="button" className="btn-secondary btn-sm" onClick={() => void handleTemplate()}>
-            Download Template (.xlsx)
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn-secondary btn-sm" onClick={() => void handleTemplate('xlsx')}>
+              Sample Excel (.xlsx)
+            </button>
+            <button type="button" className="btn-secondary btn-sm" onClick={() => void handleTemplate('csv')}>
+              Sample CSV (.csv)
+            </button>
+          </div>
         }
       />
 
       <Card className="p-4 sm:p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-ink-200 bg-ink-50/70 px-3.5 py-2.5">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-ink-800">Sample Template Files</p>
+            <p className="text-xs text-ink-500">
+              Download a ready-to-use template with valid columns and sample rows before uploading.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button type="button" className="btn-secondary btn-sm" onClick={() => void handleTemplate('xlsx')}>
+              Download Sample .xlsx
+            </button>
+            <button type="button" className="btn-secondary btn-sm" onClick={() => void handleTemplate('csv')}>
+              Download Sample .csv
+            </button>
+          </div>
+        </div>
+
         <form onSubmit={handleSubmit} className="space-y-3">
           <div className="grid items-end gap-3 md:grid-cols-[280px_1fr_auto]">
             <Field label="Default Store (when omitted in file)">
@@ -115,7 +192,7 @@ export default function EmployeeDataImport() {
                 type="file"
                 accept=".xlsx,.csv"
                 className="input text-xs"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                onChange={(e) => void handleFileChange(e.target.files?.[0] ?? null)}
                 required
               />
             </Field>
@@ -128,6 +205,41 @@ export default function EmployeeDataImport() {
             Required columns: <span className="font-medium text-ink-700">EmployeeCode, FullName</span>. Optional: Email, Mobile, Role, Department, Designation, Location, Floor, Section, JoiningDate (YYYY-MM-DD), EmploymentType, Status. Existing records matched by code or email are updated; new accounts default to <code className="font-mono text-ink-700">Workforce@2026</code>.
           </p>
         </form>
+
+        {previewing && (
+          <div className="mt-4 rounded-lg border border-ink-200 bg-ink-50 p-3 text-xs text-ink-600">
+            Scanning uploaded file rows &amp; checking column headers…
+          </div>
+        )}
+
+        {preview && !result && (
+          <div className={`mt-4 space-y-2 rounded-lg border p-3.5 text-xs ${preview.failedRows > 0 ? 'border-amber-200 bg-amber-50/40' : 'border-emerald-200 bg-emerald-50/40'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-ink-900">
+                Live File Check · {preview.filename} (Header row #{preview.headerRow})
+              </span>
+              <div className="flex items-center gap-3 font-medium tabular-nums">
+                <span>Total: {preview.totalRows}</span>
+                <span className="text-emerald-700">Valid: {preview.validRows}</span>
+                <span className={preview.failedRows > 0 ? 'text-red-600' : 'text-emerald-700'}>
+                  Issues: {preview.failedRows}
+                </span>
+              </div>
+            </div>
+            {preview.detectedHeaders.length > 0 && (
+              <p className="text-[11px] text-ink-500">
+                Detected columns: {preview.detectedHeaders.join(', ')}
+              </p>
+            )}
+            {preview.errors.length > 0 && (
+              <div className="max-h-40 space-y-1 overflow-y-auto border-t border-amber-200 pt-2 text-red-700">
+                {preview.errors.map((err, idx) => (
+                  <p key={idx}>Row {err.row}: {err.message}</p>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {result && (
           <div className="mt-4 space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/40 p-3.5 text-xs">
@@ -171,6 +283,7 @@ export default function EmployeeDataImport() {
                   <th className="text-right">Saved</th>
                   <th className="text-right">Failed</th>
                   <th>Imported By</th>
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -184,6 +297,27 @@ export default function EmployeeDataImport() {
                       <Badge tone={b.failedRows > 0 ? 'danger' : 'success'}>{b.failedRows}</Badge>
                     </td>
                     <td>{b.importedByName ?? '—'}</td>
+                    <td className="text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-2">
+                        {b.failedRows > 0 && (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            onClick={() => setInspectBatch(b)}
+                          >
+                            View Issues ({b.failedRows})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-danger btn-sm"
+                          disabled={deletingId === b.id}
+                          onClick={() => void handleDeleteBatch(b)}
+                        >
+                          {deletingId === b.id ? 'Deleting…' : 'Delete'}
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -191,6 +325,35 @@ export default function EmployeeDataImport() {
           </div>
         )}
       </Card>
+
+      <Modal
+        open={Boolean(inspectBatch)}
+        onClose={() => setInspectBatch(null)}
+        title={`Import Issues · ${inspectBatch?.filename ?? ''}`}
+        description={inspectBatch ? `${inspectBatch.failedRows} failed row(s) out of ${inspectBatch.totalRows}` : undefined}
+        size="lg"
+        footer={
+          <button type="button" className="btn-secondary btn-sm" onClick={() => setInspectBatch(null)}>
+            Close
+          </button>
+        }
+      >
+        {inspectBatch && (
+          <div className="space-y-1.5 text-xs">
+            {inspectBatch.errors && inspectBatch.errors.length > 0 ? (
+              inspectBatch.errors.map((err, idx) => (
+                <div key={idx} className="rounded border border-red-200 bg-red-50/50 px-3 py-2 text-red-700">
+                  <span className="font-semibold">Row {err.row}:</span> {err.message}
+                </div>
+              ))
+            ) : (
+              <p className="py-4 text-center text-ink-500">
+                Row-level error details were not stored for this older batch. Re-select the file above to inspect its rows live.
+              </p>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

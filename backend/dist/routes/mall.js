@@ -269,7 +269,14 @@ mallRouter.post('/import', uploadExcel.single('file'), asyncHandler(async (req, 
     res.json(await MallOperationsService.importExcel(currentUser(req), type, file.buffer, file.originalname, locationId, clientIp(req)));
 }));
 // ------------------------------------------------------- Employee Data Import
-mallRouter.get('/employees/import/template', asyncHandler(async (_req, res) => {
+mallRouter.get('/employees/import/template', asyncHandler(async (req, res) => {
+    if (req.query.format === 'csv') {
+        const out = await MallOperationsService.employeeImportCsvTemplate();
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+        res.send(out.buffer);
+        return;
+    }
     const out = await MallOperationsService.employeeImportTemplate();
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
@@ -277,6 +284,15 @@ mallRouter.get('/employees/import/template', asyncHandler(async (_req, res) => {
 }));
 mallRouter.get('/employees/import/history', asyncHandler(async (req, res) => {
     res.json({ batches: await MallOperationsService.listEmployeeImportBatches(currentUser(req)) });
+}));
+mallRouter.delete('/employees/import/history/:id', asyncHandler(async (req, res) => {
+    res.json(await MallOperationsService.deleteEmployeeImportBatch(currentUser(req), intParam(req.params.id, 'id'), clientIp(req)));
+}));
+mallRouter.post('/employees/import/preview', uploadExcel.single('file'), asyncHandler(async (req, res) => {
+    const file = req.file;
+    if (!file)
+        throw ApiError.badRequest('Please upload an .xlsx or .csv file.');
+    res.json(await MallOperationsService.previewEmployeesExcel(currentUser(req), file.buffer, file.originalname));
 }));
 mallRouter.post('/employees/import', uploadExcel.single('file'), asyncHandler(async (req, res) => {
     const file = req.file;

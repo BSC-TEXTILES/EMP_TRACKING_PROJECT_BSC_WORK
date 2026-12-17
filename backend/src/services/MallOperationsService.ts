@@ -2056,6 +2056,56 @@ export class MallOperationsService {
     return { buffer: Buffer.from(buf), filename: 'BSC-employee-import-template.xlsx' };
   }
 
+  static async employeeImportCsvTemplate() {
+    const headers = [
+      'EmployeeCode',
+      'FullName',
+      'Email',
+      'Mobile',
+      'Role',
+      'Department',
+      'Designation',
+      'Location',
+      'Floor',
+      'Section',
+      'JoiningDate',
+      'EmploymentType',
+      'Status',
+    ];
+    const sample1 = [
+      'EMP-SMG-2001',
+      'Ananya Rao',
+      'ananya.rao@bsctextiles.in',
+      '9876543210',
+      'employee',
+      'Sales & Floor',
+      'Sales Executive',
+      'SHI',
+      'GF',
+      'SAREES',
+      today(),
+      'full_time',
+      'active',
+    ];
+    const sample2 = [
+      'EMP-DVG-2002',
+      'Kiran Kumar',
+      'kiran.kumar@bsctextiles.in',
+      '9876543211',
+      'employee',
+      'Billing & Packing',
+      'Cashier',
+      'DAV',
+      'GF',
+      'BILLING',
+      today(),
+      'full_time',
+      'active',
+    ];
+    const csv = [headers, sample1, sample2].map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    return { buffer: Buffer.from(csv, 'utf-8'), filename: 'BSC-employee-import-template.csv' };
+  }
+
   static async listEmployeeImportBatches(user: AuthUser) {
     if (isEmployeeOnlyUser(user)) {
       throw ApiError.forbidden('Employee import history is restricted to administrators.');
@@ -2068,16 +2118,173 @@ export class MallOperationsService {
        ORDER BY b.created_at DESC
        LIMIT 50`,
     );
-    return rows.map((r) => ({
-      id: Number(r.id),
-      filename: String(r.filename),
-      totalRows: Number(r.total_rows),
-      importedRows: Number(r.imported_rows),
-      failedRows: Number(r.failed_rows),
-      duplicateRows: Number(r.duplicate_rows),
-      importedByName: r.imported_by_name ? String(r.imported_by_name) : null,
-      createdAt: String(r.created_at),
-    }));
+    return rows.map((r) => {
+      let errors: { row: number; message: string }[] = [];
+      if (typeof r.error_details_json === 'string' && r.error_details_json) {
+        try {
+          const parsed = JSON.parse(r.error_details_json);
+          if (Array.isArray(parsed)) errors = parsed;
+        } catch {
+          errors = [];
+        }
+      }
+      return {
+        id: Number(r.id),
+        filename: String(r.filename),
+        totalRows: Number(r.total_rows),
+        importedRows: Number(r.imported_rows),
+        failedRows: Number(r.failed_rows),
+        duplicateRows: Number(r.duplicate_rows),
+        importedByName: r.imported_by_name ? String(r.imported_by_name) : null,
+        createdAt: String(r.created_at),
+        errors,
+      };
+    });
+  }
+
+  static async deleteEmployeeImportBatch(user: AuthUser, batchId: number, ip?: string) {
+    const canManage =
+      user.roleSlug === 'super_admin' ||
+      user.permissions.includes('*') ||
+      user.permissions.includes('employees.manage') ||
+      (user.roleLevel ?? 0) >= 60;
+    if (isEmployeeOnlyUser(user) || !canManage) {
+      throw ApiError.forbidden('You do not have permission to delete import batches.');
+    }
+    const existing = await queryOne<{ id: number; filename: string }>(
+      "SELECT id, filename FROM import_batches WHERE id = ? AND import_type = 'employee'",
+      [batchId],
+    );
+    if (!existing) throw ApiError.notFound('Import batch not found.');
+    await execute('DELETE FROM import_batches WHERE id = ?', [batchId]);
+    await recordAudit({
+      actorId: user.id,
+      action: 'mall.employee.import_batch_delete',
+      entityType: 'import_batch',
+      entityId: batchId,
+      before: existing,
+      ip,
+    });
+    return { ok: true };
+  }
+
+  static async previewEmployeesExcel(user: AuthUser, buffer: Buffer, filename: string) {
+    const canManage =
+      user.roleSlug === 'super_admin' ||
+      user.permissions.includes('*') ||
+      user.permissions.includes('employees.manage') ||
+      (user.roleLevel ?? 0) >= 60;
+    if (isEmployeeOnlyUser(user) || !canManage) {
+      throw ApiError.forbidden('You do not have permission to preview employee imports.');
+    }
+
+    const wb = new ExcelJS.Workbook();
+    const lowerName = filename.toLowerCase();
+    if (lowerName.endsWith('.xls') && !lowerName.endsWith('.xlsx')) {
+      throw ApiError.badRequest('Legacy .xls format is not supported. Please save as .xlsx or .csv.');
+    }
+    try {
+      if (lowerName.endsWith('.csv')) {
+        const { Readable } = await import('node:stream');
+        await wb.csv.read(Readable.from(buffer));
+      } else {
+        await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+      }
+    } catch {
+      throw ApiError.badRequest('Unable to read the uploaded file. Please upload a valid .xlsx or .csv file.');
+    }
+
+    const ws = wb.worksheets[0];
+    if (!ws || ws.rowCount < 2) {
+      throw ApiError.badRequest('Uploaded file is empty or missing data rows.');
+    }
+
+    const extractCellText = (v: unknown): string => {
+      if (v === null || v === undefined) return '';
+      if (v instanceof Date) return v.toISOString().slice(0, 10);
+      if (typeof v === 'object') {
+        const obj = v as Record<string, unknown>;
+        if (Array.isArray(obj.richText)) {
+          return obj.richText.map((rt) => String((rt as { text?: unknown }).text ?? '')).join('').trim();
+        }
+        if (obj.result !== undefined) return extractCellText(obj.result);
+        if (obj.text !== undefined) return String(obj.text).trim();
+      }
+      return String(v).trim();
+    };
+
+    const normalizeHeader = (h: unknown) => extractCellText(h).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const codeAliases = ['employeecode', 'empcode', 'empid', 'employeeid', 'employeeno', 'empno', 'staffcode', 'staffid', 'code', 'id'];
+    const nameAliases = ['fullname', 'name', 'employeename', 'empname', 'staffname', 'employeefullname', 'workername'];
+
+    let headerRowNum = 1;
+    let headers: string[] = [];
+    let rawHeaders: string[] = [];
+    const maxScan = Math.min(ws.rowCount, 10);
+    for (let r = 1; r <= maxScan; r++) {
+      const rowVals = ws.getRow(r).values as unknown[];
+      const normalized = rowVals.map(normalizeHeader);
+      if (codeAliases.some((a) => normalized.includes(a)) && nameAliases.some((a) => normalized.includes(a))) {
+        headerRowNum = r;
+        headers = normalized;
+        rawHeaders = rowVals.map(extractCellText).filter(Boolean);
+        break;
+      }
+    }
+    if (headers.length === 0) {
+      const rowVals = ws.getRow(1).values as unknown[];
+      headers = rowVals.map(normalizeHeader);
+      rawHeaders = rowVals.map(extractCellText).filter(Boolean);
+    }
+
+    const findCol = (...aliases: string[]) => {
+      for (const a of aliases) {
+        const idx = headers.indexOf(a.toLowerCase().replace(/[^a-z0-9]/g, ''));
+        if (idx !== -1) return idx;
+      }
+      return -1;
+    };
+
+    let totalRows = 0;
+    let validRows = 0;
+    let failedRows = 0;
+    const errors: { row: number; message: string }[] = [];
+
+    for (let r = headerRowNum + 1; r <= ws.rowCount; r++) {
+      const vals = ws.getRow(r).values as unknown[];
+      if (!vals || vals.every((v) => extractCellText(v) === '')) continue;
+      totalRows++;
+
+      const getVal = (...aliases: string[]) => {
+        const idx = findCol(...aliases);
+        return idx === -1 ? '' : extractCellText(vals[idx]);
+      };
+
+      const employeeCode = getVal(...codeAliases).toUpperCase();
+      const fullName = getVal(...nameAliases);
+      if (!employeeCode && !fullName) {
+        failedRows++;
+        errors.push({ row: r, message: 'Missing both EmployeeCode and FullName.' });
+      } else if (!employeeCode) {
+        failedRows++;
+        errors.push({ row: r, message: `Missing EmployeeCode for "${fullName}".` });
+      } else if (!fullName) {
+        failedRows++;
+        errors.push({ row: r, message: `Missing FullName for code "${employeeCode}".` });
+      } else {
+        validRows++;
+      }
+    }
+
+    return {
+      filename,
+      headerRow: headerRowNum,
+      detectedHeaders: rawHeaders,
+      totalRows,
+      validRows,
+      failedRows,
+      errors: errors.slice(0, 200),
+    };
   }
 
   static async importEmployeesExcel(
@@ -2122,8 +2329,42 @@ export class MallOperationsService {
       throw ApiError.badRequest('Uploaded file is empty or missing data rows.');
     }
 
-    const headerVals = ws.getRow(1).values as (string | number | null | undefined)[];
-    const headers = headerVals.map((h) => String(h ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, ''));
+    const extractCellText = (v: unknown): string => {
+      if (v === null || v === undefined) return '';
+      if (v instanceof Date) return v.toISOString().slice(0, 10);
+      if (typeof v === 'object') {
+        const obj = v as Record<string, unknown>;
+        if (Array.isArray(obj.richText)) {
+          return obj.richText.map((rt) => String((rt as { text?: unknown }).text ?? '')).join('').trim();
+        }
+        if (obj.result !== undefined) return extractCellText(obj.result);
+        if (obj.text !== undefined) return String(obj.text).trim();
+      }
+      return String(v).trim();
+    };
+
+    const normalizeHeader = (h: unknown) => extractCellText(h).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const codeAliases = ['employeecode', 'empcode', 'empid', 'employeeid', 'employeeno', 'empno', 'staffcode', 'staffid', 'code', 'id'];
+    const nameAliases = ['fullname', 'name', 'employeename', 'empname', 'staffname', 'employeefullname', 'workername'];
+
+    let headerRowNum = 1;
+    let headers: string[] = [];
+    const maxScan = Math.min(ws.rowCount, 10);
+    for (let r = 1; r <= maxScan; r++) {
+      const rowVals = ws.getRow(r).values as unknown[];
+      const normalized = rowVals.map(normalizeHeader);
+      const hasCode = codeAliases.some((a) => normalized.includes(a));
+      const hasName = nameAliases.some((a) => normalized.includes(a));
+      if (hasCode && hasName) {
+        headerRowNum = r;
+        headers = normalized;
+        break;
+      }
+    }
+    if (headers.length === 0) {
+      headers = (ws.getRow(1).values as unknown[]).map(normalizeHeader);
+    }
+
     const findCol = (...aliases: string[]) => {
       for (const a of aliases) {
         const idx = headers.indexOf(a.toLowerCase().replace(/[^a-z0-9]/g, ''));
@@ -2150,22 +2391,20 @@ export class MallOperationsService {
     let failedRows = 0;
     const errors: { row: number; message: string }[] = [];
 
-    for (let r = 2; r <= ws.rowCount; r++) {
-      const vals = ws.getRow(r).values as (string | number | Date | null | undefined)[];
-      if (!vals || vals.every((v) => v === null || v === undefined || String(v).trim() === '')) continue;
+    for (let r = headerRowNum + 1; r <= ws.rowCount; r++) {
+      const vals = ws.getRow(r).values as unknown[];
+      if (!vals || vals.every((v) => extractCellText(v) === '')) continue;
       totalRows++;
 
       try {
         const getVal = (...aliases: string[]) => {
           const idx = findCol(...aliases);
           if (idx === -1) return '';
-          const v = vals[idx];
-          if (v instanceof Date) return v.toISOString().slice(0, 10);
-          return String(v ?? '').trim();
+          return extractCellText(vals[idx]);
         };
 
-        const employeeCode = getVal('employeecode', 'empid', 'employeeid', 'code').toUpperCase();
-        const fullName = getVal('fullname', 'name', 'employeename');
+        const employeeCode = getVal(...codeAliases).toUpperCase();
+        const fullName = getVal(...nameAliases);
         const rawEmail = getVal('email', 'emailaddress').toLowerCase();
         const mobile = getVal('mobile', 'phone', 'phonenumber').replace(/\D/g, '').slice(-10);
         const roleKey = getVal('role', 'roleslug');
@@ -2291,11 +2530,12 @@ export class MallOperationsService {
     }
 
     const importedRows = createdCount + updatedCount;
+    const errorJson = errors.length > 0 ? JSON.stringify(errors.slice(0, 200)) : null;
     await execute(
-      `INSERT INTO import_batches (import_type, filename, file_hash, total_rows, imported_rows, failed_rows, duplicate_rows, created_by)
-       VALUES ('employee', ?, ?, ?, ?, ?, 0, ?)
-       ON DUPLICATE KEY UPDATE total_rows = VALUES(total_rows), imported_rows = VALUES(imported_rows), failed_rows = VALUES(failed_rows)`,
-      [filename.slice(0, 250), fileHash, totalRows, importedRows, failedRows, user.id],
+      `INSERT INTO import_batches (import_type, filename, file_hash, total_rows, imported_rows, failed_rows, duplicate_rows, error_details_json, created_by)
+       VALUES ('employee', ?, ?, ?, ?, ?, 0, ?, ?)
+       ON DUPLICATE KEY UPDATE total_rows = VALUES(total_rows), imported_rows = VALUES(imported_rows), failed_rows = VALUES(failed_rows), error_details_json = VALUES(error_details_json)`,
+      [filename.slice(0, 250), fileHash, totalRows, importedRows, failedRows, errorJson, user.id],
     );
 
     await recordAudit({
