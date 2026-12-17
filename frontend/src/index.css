@@ -5,16 +5,16 @@
 
 @theme {
   --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --color-brand-50: #f0f4f8;
-  --color-brand-100: #dce5f0;
-  --color-brand-200: #bccce0;
-  --color-brand-300: #8fa9c9;
-  --color-brand-400: #5c81ad;
-  --color-brand-500: #355c8c;
-  --color-brand-600: #1e4270;
-  --color-brand-700: #163358;
-  --color-brand-800: #0f2542;
-  --color-brand-900: #09182e;
+  --color-brand-50: #f0f7f3;
+  --color-brand-100: #dceee3;
+  --color-brand-200: #b9ddc8;
+  --color-brand-300: #8ac4a4;
+  --color-brand-400: #54a379;
+  --color-brand-500: #2f8258;
+  --color-brand-600: #1f6844;
+  --color-brand-700: #14452f;
+  --color-brand-800: #103725;
+  --color-brand-900: #0b261a;
   --color-gold-400: #d9b64e;
   --color-gold-500: #c9a227;
   --color-gold-600: #a68218;
@@ -115,7 +115,7 @@
     @apply bg-ink-50/80;
   }
   .nav-link {
-    @apply flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white;
+    @apply flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] font-medium text-emerald-100/80 transition-colors hover:bg-white/10 hover:text-white;
   }
   .nav-link-active {
     @apply bg-white/12 text-white font-semibold;

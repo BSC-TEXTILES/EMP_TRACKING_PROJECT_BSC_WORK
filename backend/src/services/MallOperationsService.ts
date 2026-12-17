@@ -2377,8 +2377,8 @@ export class MallOperationsService {
       query<{ id: number; code: string; name: string }>('SELECT id, code, name FROM locations'),
       query<{ id: number; code: string; name: string }>('SELECT id, code, name FROM mall_floors'),
       query<{ id: number; code: string; name: string }>('SELECT id, code, name FROM mall_sections'),
-      query<{ id: number; name: string }>('SELECT id, name FROM departments'),
-      query<{ id: number; title: string }>('SELECT id, title FROM designations'),
+      query<{ id: number; name: string; code: string }>('SELECT id, name, code FROM departments'),
+      query<{ id: number; title: string; code: string }>('SELECT id, title, code FROM designations'),
       query<{ id: number; slug: string; name: string }>('SELECT id, slug, name FROM roles'),
     ]);
 
@@ -2445,11 +2445,18 @@ export class MallOperationsService {
         if (deptName) {
           let dept = deptRows.find((d) => d.name.toLowerCase() === deptName.toLowerCase());
           if (!dept) {
+            const baseCode = deptName.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 16) || 'GEN';
+            const usedCodes = new Set(deptRows.map((d) => d.code.toUpperCase()));
+            let code = baseCode;
+            let suffix = 1;
+            while (usedCodes.has(code)) {
+              code = `${baseCode.slice(0, 14)}${suffix++}`;
+            }
             const ins = await execute('INSERT INTO departments (name, code) VALUES (?, ?)', [
               deptName.slice(0, 120),
-              deptName.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 20) || 'GEN',
+              code,
             ]);
-            dept = { id: ins.insertId, name: deptName };
+            dept = { id: ins.insertId, name: deptName, code };
             deptRows.push(dept);
           }
           departmentId = dept.id;
@@ -2459,11 +2466,19 @@ export class MallOperationsService {
         if (desigName) {
           let desig = desigRows.find((d) => d.title.toLowerCase() === desigName.toLowerCase());
           if (!desig) {
-            const ins = await execute('INSERT INTO designations (title, department_id, level) VALUES (?, ?, 1)', [
+            const baseCode = desigName.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 16) || 'DESIG';
+            const usedCodes = new Set(desigRows.map((d) => d.code.toUpperCase()));
+            let code = baseCode;
+            let suffix = 1;
+            while (usedCodes.has(code)) {
+              code = `${baseCode.slice(0, 14)}${suffix++}`;
+            }
+            const ins = await execute('INSERT INTO designations (title, code, department_id, level) VALUES (?, ?, ?, 1)', [
               desigName.slice(0, 120),
+              code,
               departmentId,
             ]);
-            desig = { id: ins.insertId, title: desigName };
+            desig = { id: ins.insertId, title: desigName, code };
             desigRows.push(desig);
           }
           designationId = desig.id;

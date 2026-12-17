@@ -471,20 +471,20 @@ export function AppShell() {
   };
 
   const renderSidebar = (collapsedMode: boolean) => (
-    <aside className={cx('flex h-full shrink-0 flex-col border-r border-slate-800/80 bg-[#0b192c] text-slate-100', collapsedMode ? 'w-[68px]' : 'w-60')}>
+    <aside className={cx('flex h-full shrink-0 flex-col border-r border-[#0b261a] bg-[#0f3323] text-emerald-50', collapsedMode ? 'w-[68px]' : 'w-60')}>
       <div className={cx('flex items-center justify-between py-4', collapsedMode ? 'flex-col gap-2 px-2' : 'gap-2.5 px-4')}>
         <div className="flex min-w-0 items-center gap-2.5">
           <img src="/icons/icon.svg" alt="BSC Textiles" className="h-8 w-8 shrink-0 rounded-lg object-cover" />
           {!collapsedMode && (
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold leading-tight text-white">BSC Textiles</p>
-              <p className="truncate text-[11px] text-slate-400">{user.roleName}</p>
+              <p className="truncate text-[11px] text-emerald-200/75">{user.roleName}</p>
             </div>
           )}
         </div>
         <button
           type="button"
-          className="hidden rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-white lg:block"
+          className="hidden rounded-md p-1.5 text-emerald-200/75 hover:bg-white/10 hover:text-white lg:block"
           onClick={() => setCollapsed((value) => !value)}
           aria-label={collapsedMode ? 'Expand navigation' : 'Collapse navigation'}
           title={collapsedMode ? 'Expand navigation' : 'Collapse navigation'}
@@ -499,7 +499,7 @@ export function AppShell() {
           return (
             <div key={group.label}>
               {!collapsedMode && (
-                <p className="px-2.5 pb-1.5 text-[11px] font-medium text-slate-400">{group.label}</p>
+                <p className="px-2.5 pb-1.5 text-[11px] font-medium text-emerald-200/60">{group.label}</p>
               )}
               <div className="space-y-0.5">
                 {items.map((item) => (
@@ -513,7 +513,7 @@ export function AppShell() {
                     <Icon name={item.icon} size={16} />
                     {!collapsedMode && <span className="flex-1 truncate">{item.label}</span>}
                     {!collapsedMode && item.to === '/chat' && user && (
-                      <span className="text-[11px] tabular-nums text-slate-400">{onlineIds.length}</span>
+                      <span className="text-[11px] tabular-nums text-emerald-200/70">{onlineIds.length}</span>
                     )}
                   </NavLink>
                 ))}
@@ -582,7 +582,7 @@ export function AppShell() {
       {mobileOpen && (
         <div className="fixed inset-0 z-40 flex lg:hidden">
           <div className="absolute inset-0 bg-ink-900/60" onClick={() => setMobileOpen(false)} aria-hidden />
-          <div className="relative z-10 h-full w-60 bg-[#0b192c] safe-top safe-bottom">{renderSidebar(false)}</div>
+          <div className="relative z-10 h-full w-60 bg-[#0f3323] safe-top safe-bottom">{renderSidebar(false)}</div>
         </div>
       )}
 
