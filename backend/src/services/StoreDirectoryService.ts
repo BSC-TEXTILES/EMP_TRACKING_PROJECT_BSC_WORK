@@ -282,9 +282,9 @@ export class StoreDirectoryService {
         att_date: string;
         status: string;
       }>(
-        `SELECT employee_id, DATE_FORMAT(attendance_date, '%Y-%m-%d') AS att_date, status
-         FROM attendance_records
-         WHERE attendance_date BETWEEN ? AND ?
+        `SELECT employee_id, DATE_FORMAT(work_date, '%Y-%m-%d') AS att_date, status
+         FROM attendance
+         WHERE work_date BETWEEN ? AND ?
            AND employee_id IN (${empIds.map(() => '?').join(',')})`,
         [startDate, endDate, ...empIds],
       );

@@ -279,6 +279,7 @@ export function AppShell() {
               { to: '/my/details', label: 'My Employee Details', icon: 'users', show: true },
               { to: '/my/attendance', label: 'My Attendance', icon: 'clock', show: true },
               { to: '/my/checklist', label: 'My Daily Checklist', icon: 'tasks', show: true },
+              { to: '/mall/audit-issues', label: 'My Audit Issues', icon: 'report', show: true },
             ],
           },
         ];
@@ -290,7 +291,8 @@ export function AppShell() {
           { to: '/mall/overview', label: 'Overview', icon: 'dashboard', show: true },
           { to: '/mall/employees', label: 'Employees', icon: 'users', show: canAny('employees.view.team', 'employees.view.all', 'employees.manage') },
           { to: '/mall/attendance', label: 'Attendance', icon: 'clock', show: true },
-          { to: '/mall/checklist', label: 'Daily Checklist', icon: 'tasks', show: true },
+          { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: true },
+          { to: '/mall/audit-issues', label: 'Audit Issues', icon: 'report', show: true },
           { to: '/mall/stock', label: 'Stock', icon: 'project', show: canAny('stock.view', 'stock.manage', 'admin.dashboard') || isAdministrative },
           { to: '/mall/sales', label: 'Sales', icon: 'wallet', show: canAny('sales.view', 'sales.manage', 'admin.dashboard') || isAdministrative },
           { to: '/mall/reports', label: 'Reports', icon: 'report', show: canAny('mall.reports.view', 'reports.view.all', 'admin.dashboard') || isAdministrative },

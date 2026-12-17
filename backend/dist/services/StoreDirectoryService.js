@@ -200,9 +200,9 @@ export class StoreDirectoryService {
         const empIds = employees.map((e) => e.id);
         const attMap = new Map();
         if (empIds.length > 0) {
-            const attRows = await query(`SELECT employee_id, DATE_FORMAT(attendance_date, '%Y-%m-%d') AS att_date, status
-         FROM attendance_records
-         WHERE attendance_date BETWEEN ? AND ?
+            const attRows = await query(`SELECT employee_id, DATE_FORMAT(work_date, '%Y-%m-%d') AS att_date, status
+         FROM attendance
+         WHERE work_date BETWEEN ? AND ?
            AND employee_id IN (${empIds.map(() => '?').join(',')})`, [startDate, endDate, ...empIds]);
             for (const r of attRows) {
                 attMap.set(`${r.employee_id}:${r.att_date}`, r.status);

@@ -7,19 +7,10 @@ import { hashPassword } from '../lib/crypto.js';
 import { addDays, daysBetween, formatDateDDMMYYYY, formatTime24, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, idsFilterSql, visibleEmployeeIds } from '../lib/scope.js';
-import { broadcastEvent, emitToEmployees } from '../realtime/io.js';
+import { broadcastEvent } from '../realtime/io.js';
 import type { AuthUser } from './AuthService.js';
 
-export const SOP_DEPARTMENTS = [
-  'Ambience & Utilities',
-  'Billing & Packing',
-  'General Operations',
-  'Stock Management',
-] as const;
-
-export type SopDepartment = (typeof SOP_DEPARTMENTS)[number];
 export type SopShift = 'morning' | 'night' | 'both';
-export type ChecklistItemStatus = 'compliant' | 'need_action' | 'na' | 'unanswered';
 
 export function isEmployeeOnlyUser(user: AuthUser): boolean {
   const perms = user.permissions ?? [];
@@ -144,7 +135,7 @@ export class MallOperationsService {
               SUM(total_tasks) AS total_tasks_sum,
               SUM(compliant_count + need_action_count + na_count) AS answered_sum
        FROM floor_audit_reports
-       WHERE audit_date = ? ${locScope.clause}`,
+       WHERE audit_date = ? AND status = 'submitted' ${locScope.clause}`,
       [opDate, ...locScope.params],
     );
 
@@ -154,7 +145,7 @@ export class MallOperationsService {
        FROM floor_audit_reports r
        JOIN mall_floors f ON f.id = r.floor_id
        LEFT JOIN employees m ON m.id = r.manager_id
-       WHERE 1=1 ${locScope.clause.replace(/\blocation_id\b/g, 'r.location_id')}
+       WHERE r.status = 'submitted' ${locScope.clause.replace(/\blocation_id\b/g, 'r.location_id')}
        ORDER BY r.audit_date DESC, r.submitted_at DESC LIMIT 1`,
       locScope.params,
     );
@@ -516,7 +507,7 @@ export class MallOperationsService {
       clauses.push('t.is_active = 1');
     }
     if (filters.shift) {
-      clauses.push('t.shift = ?');
+      clauses.push("(t.shift = ? OR t.shift = 'both')");
       params.push(filters.shift);
     }
     if (filters.department) {
@@ -529,9 +520,10 @@ export class MallOperationsService {
     }
 
     const rows = await query<Record<string, unknown>>(
-      `SELECT t.*, f.name AS floor_name
+      `SELECT t.*, f.name AS floor_name, l.name AS location_name
        FROM sop_tasks t
        LEFT JOIN mall_floors f ON f.id = t.floor_id
+       LEFT JOIN locations l ON l.id = t.location_id
        WHERE ${clauses.join(' AND ')}
        ORDER BY t.shift ASC, t.sort_order ASC, t.id ASC`,
       params,
@@ -540,13 +532,17 @@ export class MallOperationsService {
     return rows.map((r) => ({
       id: Number(r.id),
       title: String(r.title),
+      tag: r.tag ? String(r.tag) : null,
       description: r.description ? String(r.description) : '',
-      department: String(r.department) as SopDepartment,
+      department: String(r.department),
       shift: String(r.shift) as SopShift,
       floorId: r.floor_id ? Number(r.floor_id) : null,
       floorName: r.floor_name ? String(r.floor_name) : 'All Floors',
+      locationId: r.location_id ? Number(r.location_id) : null,
+      locationName: r.location_name ? String(r.location_name) : 'All Stores',
       sortOrder: Number(r.sort_order),
       isActive: Boolean(r.is_active),
+      version: Number(r.version ?? 1),
     }));
   }
 
@@ -554,27 +550,32 @@ export class MallOperationsService {
     user: AuthUser,
     input: {
       title: string;
+      tag?: string | null;
       description?: string;
-      department: SopDepartment;
+      department: string;
       shift: SopShift;
       floorId?: number | null;
+      locationId?: number | null;
       sortOrder?: number;
       isActive?: boolean;
     },
     ip?: string,
   ) {
-    if (isEmployeeOnlyUser(user) || (!user.permissions.includes('checklist.manage') && user.roleSlug !== 'super_admin')) {
+    if (isEmployeeOnlyUser(user) || (!user.permissions.includes('checklist.manage') && !user.permissions.includes('*') && user.roleSlug !== 'super_admin')) {
       throw ApiError.forbidden('Only authorized administrators or managers can add SOP tasks.');
     }
+    if (input.locationId) assertValidLocationAccess(await allowedLocationIds(user), input.locationId);
     const res = await execute(
-      `INSERT INTO sop_tasks (title, description, department, shift, floor_id, sort_order, is_active, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO sop_tasks (title, tag, description, department, shift, floor_id, location_id, sort_order, is_active, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.title.trim(),
-        input.description?.trim() ?? null,
-        input.department,
+        input.tag?.trim() || null,
+        input.description?.trim() || null,
+        input.department.trim(),
         input.shift,
         input.floorId ?? null,
+        input.locationId ?? null,
         input.sortOrder ?? 1,
         input.isActive === false ? 0 : 1,
         user.id,
@@ -592,38 +593,62 @@ export class MallOperationsService {
     return { id: res.insertId };
   }
 
+  /**
+   * Edits apply to new and draft audits only: submitted audits keep their own
+   * snapshot of title, tag, description and department. Content changes bump
+   * the task version, which every saved answer records.
+   */
   static async updateSopTask(
     user: AuthUser,
     taskId: number,
     input: {
       title?: string;
+      tag?: string | null;
       description?: string | null;
-      department?: SopDepartment;
+      department?: string;
       shift?: SopShift;
       floorId?: number | null;
+      locationId?: number | null;
       sortOrder?: number;
       isActive?: boolean;
     },
     ip?: string,
   ) {
-    if (isEmployeeOnlyUser(user) || (!user.permissions.includes('checklist.manage') && user.roleSlug !== 'super_admin')) {
+    if (isEmployeeOnlyUser(user) || (!user.permissions.includes('checklist.manage') && !user.permissions.includes('*') && user.roleSlug !== 'super_admin')) {
       throw ApiError.forbidden('Only authorized administrators or managers can update SOP tasks.');
     }
     const existing = await queryOne<Record<string, unknown>>('SELECT * FROM sop_tasks WHERE id = ?', [taskId]);
     if (!existing) throw ApiError.notFound('SOP task not found.');
+    if (input.locationId) assertValidLocationAccess(await allowedLocationIds(user), input.locationId);
+
+    const next = {
+      title: input.title !== undefined ? input.title.trim() : String(existing.title),
+      tag: input.tag !== undefined ? (input.tag?.trim() || null) : (existing.tag ?? null),
+      description: input.description !== undefined ? (input.description?.trim() || null) : (existing.description ?? null),
+      department: input.department !== undefined ? input.department.trim() : String(existing.department),
+    };
+    const contentChanged =
+      next.title !== String(existing.title) ||
+      next.tag !== (existing.tag ?? null) ||
+      next.description !== (existing.description ?? null) ||
+      next.department !== String(existing.department);
 
     await execute(
       `UPDATE sop_tasks
-       SET title = ?, description = ?, department = ?, shift = ?, floor_id = ?, sort_order = ?, is_active = ?
+       SET title = ?, tag = ?, description = ?, department = ?, shift = ?, floor_id = ?, location_id = ?,
+           sort_order = ?, is_active = ?, version = version + ?
        WHERE id = ?`,
       [
-        input.title !== undefined ? input.title.trim() : existing.title,
-        input.description !== undefined ? input.description : existing.description,
-        input.department ?? existing.department,
+        next.title,
+        next.tag,
+        next.description,
+        next.department,
         input.shift ?? existing.shift,
         input.floorId !== undefined ? input.floorId : existing.floor_id,
+        input.locationId !== undefined ? input.locationId : existing.location_id,
         input.sortOrder ?? existing.sort_order,
         input.isActive !== undefined ? (input.isActive ? 1 : 0) : existing.is_active,
+        contentChanged ? 1 : 0,
         taskId,
       ],
     );
@@ -636,248 +661,8 @@ export class MallOperationsService {
       after: input,
       ip: ip,
     });
-    return { ok: true };
-  }
-
-  static async getChecklist(
-    user: AuthUser,
-    params: { date?: string; floorId?: number; shift?: SopShift; locationId?: number },
-  ) {
-    const auditDate = params.date && /^\d{4}-\d{2}-\d{2}$/.test(params.date) ? params.date : today();
-    const shift: SopShift = params.shift === 'night' ? 'night' : 'morning';
-    const empOnly = isEmployeeOnlyUser(user);
-    const allowedLocs = await allowedLocationIds(user);
-
-    let locationId = params.locationId ?? user.locationId ?? null;
-    if (empOnly) {
-      locationId = user.locationId ?? null;
-    } else if (locationId) {
-      assertValidLocationAccess(allowedLocs, locationId);
-    }
-
-    let floorId = params.floorId;
-    if (!floorId) {
-      if (empOnly && user.id) {
-        const me = await queryOne<{ floor_id: number | null }>('SELECT floor_id FROM employees WHERE id = ?', [user.id]);
-        if (me?.floor_id) floorId = Number(me.floor_id);
-      }
-      if (!floorId) {
-        const firstFloor = await queryOne<{ id: number }>(
-          'SELECT id FROM mall_floors WHERE is_active = 1 ORDER BY sort_order ASC, id ASC LIMIT 1',
-        );
-        floorId = firstFloor ? Number(firstFloor.id) : 1;
-      }
-    }
-
-    const floor = await queryOne<{ id: number; name: string; code: string }>(
-      'SELECT id, name, code FROM mall_floors WHERE id = ?',
-      [floorId],
-    );
-    if (!floor) throw ApiError.notFound('Selected floor not found.');
-
-    const existingReport = await queryOne<Record<string, unknown>>(
-      `SELECT r.*, m.full_name AS manager_name, sb.full_name AS submitted_by_name
-       FROM floor_audit_reports r
-       LEFT JOIN employees m ON m.id = r.manager_id
-       LEFT JOIN employees sb ON sb.id = r.submitted_by
-       WHERE r.audit_date = ? AND r.floor_id = ? AND r.shift = ?
-         AND ((? IS NULL AND r.location_id IS NULL) OR r.location_id = ?)
-       LIMIT 1`,
-      [auditDate, floorId, shift, locationId, locationId],
-    );
-
-    const activeTasks = await query<Record<string, unknown>>(
-      `SELECT * FROM sop_tasks
-       WHERE is_active = 1 AND (shift = ? OR shift = 'both') AND (floor_id IS NULL OR floor_id = ?)
-       ORDER BY sort_order ASC, id ASC`,
-      [shift, floorId],
-    );
-
-    const savedItemsMap = new Map<number, Record<string, unknown>>();
-    if (existingReport) {
-      const savedRows = await query<Record<string, unknown>>(
-        `SELECT i.*, resp.full_name AS responsible_name
-         FROM floor_audit_items i
-         LEFT JOIN employees resp ON resp.id = i.responsible_employee_id
-         WHERE i.report_id = ?
-         ORDER BY i.sort_order_snapshot ASC, i.id ASC`,
-        [existingReport.id],
-      );
-      for (const row of savedRows) {
-        if (row.sop_task_id) savedItemsMap.set(Number(row.sop_task_id), row);
-      }
-    }
-
-    const tasks = activeTasks.map((t, index) => {
-      const saved = savedItemsMap.get(Number(t.id));
-      return {
-        sl: index + 1,
-        sopTaskId: Number(t.id),
-        title: String(t.title),
-        description: t.description ? String(t.description) : '',
-        department: String(t.department) as SopDepartment,
-        shift,
-        sortOrder: Number(t.sort_order),
-        status: (saved ? String(saved.status) : 'unanswered') as ChecklistItemStatus,
-        notes: saved?.notes ? String(saved.notes) : '',
-        actionStatus: saved?.action_status ? String(saved.action_status) : 'open',
-        responsibleEmployeeId: saved?.responsible_employee_id ? Number(saved.responsible_employee_id) : null,
-        responsibleName: saved?.responsible_name ? String(saved.responsible_name) : null,
-      };
-    });
-
-    const totalTasks = tasks.length;
-    const compliantCount = tasks.filter((t) => t.status === 'compliant').length;
-    const needActionCount = tasks.filter((t) => t.status === 'need_action').length;
-    const naCount = tasks.filter((t) => t.status === 'na').length;
-    const applicable = Math.max(0, totalTasks - naCount);
-    const complianceScore = applicable > 0 ? Math.round((compliantCount / applicable) * 10000) / 100 : 0;
-
-    return {
-      auditDate,
-      auditDateFormatted: formatDateDDMMYYYY(auditDate),
-      shift,
-      locationId,
-      floor: { id: Number(floor.id), name: floor.name, code: floor.code },
-      reportId: existingReport ? Number(existingReport.id) : null,
-      managerId: existingReport?.manager_id ? Number(existingReport.manager_id) : user.id,
-      managerName: existingReport?.manager_name ? String(existingReport.manager_name) : user.fullName,
-      submittedAt: existingReport?.submitted_at ? String(existingReport.submitted_at) : null,
-      submittedByName: existingReport?.submitted_by_name ? String(existingReport.submitted_by_name) : null,
-      stats: {
-        totalTasks,
-        compliantCount,
-        needActionCount,
-        naCount,
-        applicableTasks: applicable,
-        complianceScore,
-      },
-      tasks,
-    };
-  }
-
-  static async saveChecklist(
-    user: AuthUser,
-    input: {
-      auditDate: string;
-      floorId: number;
-      shift: SopShift;
-      locationId?: number | null;
-      managerId?: number | null;
-      items: {
-        sopTaskId: number;
-        status: ChecklistItemStatus;
-        notes?: string | null;
-        responsibleEmployeeId?: number | null;
-      }[];
-    },
-    ip?: string,
-  ) {
-    const empOnly = isEmployeeOnlyUser(user);
-    const allowedLocs = await allowedLocationIds(user);
-    const locationId = empOnly ? (user.locationId ?? null) : (input.locationId ?? user.locationId ?? null);
-    if (locationId) assertValidLocationAccess(allowedLocs, locationId);
-
-    const floor = await queryOne<{ id: number; name: string }>('SELECT id, name FROM mall_floors WHERE id = ?', [input.floorId]);
-    if (!floor) throw ApiError.notFound('Floor not found.');
-
-    const taskIds = input.items.map((i) => i.sopTaskId);
-    if (taskIds.length === 0) throw ApiError.badRequest('Checklist must contain at least one task.');
-    for (const item of input.items) {
-      if (item.status === 'need_action' && (!item.notes || !item.notes.trim())) {
-        throw ApiError.badRequest('Notes / explanation is mandatory for every task marked Need Action.');
-      }
-    }
-
-    const sopRows = await query<Record<string, unknown>>(
-      `SELECT * FROM sop_tasks WHERE id IN (${taskIds.map(() => '?').join(',')})`,
-      taskIds,
-    );
-    const sopMap = new Map<number, Record<string, unknown>>(sopRows.map((r) => [Number(r.id), r]));
-
-    const totalTasks = input.items.length;
-    const compliantCount = input.items.filter((i) => i.status === 'compliant').length;
-    const needActionCount = input.items.filter((i) => i.status === 'need_action').length;
-    const naCount = input.items.filter((i) => i.status === 'na').length;
-    const applicable = Math.max(0, totalTasks - naCount);
-    const complianceScore = applicable > 0 ? Math.round((compliantCount / applicable) * 10000) / 100 : 0;
-    const managerId = empOnly ? user.id : (input.managerId ?? user.id);
-
-    const reportId = await transaction(async (conn) => {
-      const [existingRows] = await conn.query<any[]>(
-        `SELECT id FROM floor_audit_reports
-         WHERE audit_date = ? AND floor_id = ? AND shift = ?
-           AND ((? IS NULL AND location_id IS NULL) OR location_id = ?)
-         LIMIT 1 FOR UPDATE`,
-        [input.auditDate, input.floorId, input.shift, locationId, locationId],
-      );
-
-      let repId: number;
-      if (existingRows.length > 0) {
-        repId = Number(existingRows[0].id);
-        await conn.query(
-          `UPDATE floor_audit_reports
-           SET manager_id = ?, total_tasks = ?, compliant_count = ?, need_action_count = ?,
-               na_count = ?, compliance_score = ?, submitted_by = ?, submitted_at = NOW(3)
-           WHERE id = ?`,
-          [managerId, totalTasks, compliantCount, needActionCount, naCount, complianceScore, user.id, repId],
-        );
-      } else {
-        const [ins] = await conn.query<any>(
-          `INSERT INTO floor_audit_reports
-             (audit_date, location_id, floor_id, shift, manager_id, total_tasks, compliant_count, need_action_count, na_count, compliance_score, submitted_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [input.auditDate, locationId, input.floorId, input.shift, managerId, totalTasks, compliantCount, needActionCount, naCount, complianceScore, user.id],
-        );
-        repId = Number(ins.insertId);
-      }
-
-      for (const item of input.items) {
-        const sop = sopMap.get(item.sopTaskId);
-        if (!sop) continue;
-        await conn.query(
-          `INSERT INTO floor_audit_items
-             (report_id, sop_task_id, task_title_snapshot, task_description_snapshot, department_snapshot, sort_order_snapshot, status, notes, responsible_employee_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE
-             task_title_snapshot = VALUES(task_title_snapshot),
-             task_description_snapshot = VALUES(task_description_snapshot),
-             department_snapshot = VALUES(department_snapshot),
-             sort_order_snapshot = VALUES(sort_order_snapshot),
-             status = VALUES(status),
-             notes = VALUES(notes),
-             responsible_employee_id = VALUES(responsible_employee_id)`,
-          [
-            repId,
-            item.sopTaskId,
-            String(sop.title),
-            sop.description ? String(sop.description) : null,
-            String(sop.department),
-            Number(sop.sort_order ?? 1),
-            item.status,
-            item.notes?.trim() || null,
-            item.responsibleEmployeeId ?? (item.status === 'need_action' ? managerId : null),
-          ],
-        );
-      }
-      return repId;
-    });
-
-    await recordAudit({
-      actorId: user.id,
-      action: 'mall.checklist.submit',
-      entityType: 'floor_audit_report',
-      entityId: reportId,
-      after: { auditDate: input.auditDate, floorId: input.floorId, shift: input.shift, complianceScore },
-      ip: ip,
-    });
-    broadcastEvent('mall:updated', { module: 'checklist', auditDate: input.auditDate });
-
-    return {
-      reportId,
-      complianceScore,
-      stats: { totalTasks, compliantCount, needActionCount, naCount, applicableTasks: applicable, complianceScore },
-    };
+    broadcastEvent('mall:updated', { module: 'checklist' });
+    return { ok: true, versionBumped: contentChanged };
   }
 
   static async listSavedReports(
@@ -886,7 +671,7 @@ export class MallOperationsService {
   ) {
     const empOnly = isEmployeeOnlyUser(user);
     const allowedLocs = await allowedLocationIds(user);
-    const clauses: string[] = ['1=1'];
+    const clauses: string[] = ["r.status = 'submitted'"];
     const params: unknown[] = [];
 
     if (empOnly) {
@@ -961,96 +746,6 @@ export class MallOperationsService {
       complianceScore: Number(r.compliance_score),
       submittedAt: String(r.submitted_at),
     }));
-  }
-
-  static async getSavedReportDetail(user: AuthUser, reportId: number) {
-    const report = await queryOne<Record<string, unknown>>(
-      `SELECT r.*, f.name AS floor_name, l.name AS location_name, m.full_name AS manager_name, sb.full_name AS submitted_by_name
-       FROM floor_audit_reports r
-       JOIN mall_floors f ON f.id = r.floor_id
-       LEFT JOIN locations l ON l.id = r.location_id
-       LEFT JOIN employees m ON m.id = r.manager_id
-       LEFT JOIN employees sb ON sb.id = r.submitted_by
-       WHERE r.id = ?`,
-      [reportId],
-    );
-    if (!report) throw ApiError.notFound('Audit report not found.');
-    if (isEmployeeOnlyUser(user) && Number(report.submitted_by) !== user.id) {
-      throw ApiError.forbidden('You can only view your own submitted reports.');
-    }
-    const allowedLocs = await allowedLocationIds(user);
-    if (report.location_id && !isEmployeeOnlyUser(user)) {
-      assertValidLocationAccess(allowedLocs, Number(report.location_id));
-    }
-
-    const items = await query<Record<string, unknown>>(
-      `SELECT i.*, resp.full_name AS responsible_name, rev.full_name AS reviewed_by_name
-       FROM floor_audit_items i
-       LEFT JOIN employees resp ON resp.id = i.responsible_employee_id
-       LEFT JOIN employees rev ON rev.id = i.reviewed_by
-       WHERE i.report_id = ?
-       ORDER BY i.sort_order_snapshot ASC, i.id ASC`,
-      [reportId],
-    );
-
-    return {
-      report: {
-        id: Number(report.id),
-        auditDate: String(report.audit_date).slice(0, 10),
-        auditDateFormatted: formatDateDDMMYYYY(String(report.audit_date).slice(0, 10)),
-        shift: String(report.shift),
-        floorName: String(report.floor_name),
-        locationName: report.location_name ? String(report.location_name) : 'All Locations',
-        managerName: report.manager_name ? String(report.manager_name) : null,
-        submittedByName: report.submitted_by_name ? String(report.submitted_by_name) : null,
-        totalTasks: Number(report.total_tasks),
-        compliantCount: Number(report.compliant_count),
-        needActionCount: Number(report.need_action_count),
-        naCount: Number(report.na_count),
-        complianceScore: Number(report.compliance_score),
-        submittedAt: String(report.submitted_at),
-      },
-      items: items.map((i, idx) => ({
-        sl: idx + 1,
-        id: Number(i.id),
-        sopTaskId: i.sop_task_id ? Number(i.sop_task_id) : null,
-        title: String(i.task_title_snapshot),
-        description: i.task_description_snapshot ? String(i.task_description_snapshot) : '',
-        department: String(i.department_snapshot),
-        status: String(i.status),
-        notes: i.notes ? String(i.notes) : '',
-        actionStatus: String(i.action_status),
-        responsibleName: i.responsible_name ? String(i.responsible_name) : null,
-        reviewedByName: i.reviewed_by_name ? String(i.reviewed_by_name) : null,
-        reviewedAt: i.reviewed_at ? String(i.reviewed_at) : null,
-      })),
-    };
-  }
-
-  static async updateNeedActionItem(
-    user: AuthUser,
-    itemId: number,
-    input: { actionStatus: 'open' | 'in_progress' | 'resolved'; notes?: string },
-    ip?: string,
-  ) {
-    if (isEmployeeOnlyUser(user)) {
-      throw ApiError.forbidden('Employees cannot review Need Action items.');
-    }
-    await execute(
-      `UPDATE floor_audit_items
-       SET action_status = ?, notes = COALESCE(?, notes), reviewed_by = ?, reviewed_at = NOW(3)
-       WHERE id = ?`,
-      [input.actionStatus, input.notes?.trim() || null, user.id, itemId],
-    );
-    await recordAudit({
-      actorId: user.id,
-      action: 'mall.checklist.action_review',
-      entityType: 'floor_audit_item',
-      entityId: itemId,
-      after: input,
-      ip: ip,
-    });
-    return { ok: true };
   }
 
   // ----------------------------------------------------------- Stock Management

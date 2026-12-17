@@ -3,7 +3,8 @@ import multer from 'multer';
 import { z } from 'zod';
 import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser } from '../middleware/auth.js';
-import { MallOperationsService, SOP_DEPARTMENTS } from '../services/MallOperationsService.js';
+import { MallOperationsService } from '../services/MallOperationsService.js';
+import { StoreAuditService } from '../services/StoreAuditService.js';
 import { StoreDirectoryService } from '../services/StoreDirectoryService.js';
 import type { AuthedRequest } from '../middleware/auth.js';
 
@@ -125,10 +126,12 @@ mallRouter.post(
     const body = parseBody(
       z.object({
         title: z.string().trim().min(3).max(200),
-        description: z.string().max(500).optional(),
-        department: z.enum(SOP_DEPARTMENTS),
+        tag: z.string().trim().max(120).nullable().optional(),
+        description: z.string().max(2000).optional(),
+        department: z.string().trim().min(2).max(120),
         shift: z.enum(['morning', 'night', 'both']),
         floorId: z.coerce.number().int().positive().nullable().optional(),
+        locationId: z.coerce.number().int().positive().nullable().optional(),
         sortOrder: z.coerce.number().int().min(1).max(999).optional(),
         isActive: z.boolean().optional(),
       }),
@@ -144,10 +147,12 @@ mallRouter.patch(
     const body = parseBody(
       z.object({
         title: z.string().trim().min(3).max(200).optional(),
-        description: z.string().max(500).nullable().optional(),
-        department: z.enum(SOP_DEPARTMENTS).optional(),
+        tag: z.string().trim().max(120).nullable().optional(),
+        description: z.string().max(2000).nullable().optional(),
+        department: z.string().trim().min(2).max(120).optional(),
         shift: z.enum(['morning', 'night', 'both']).optional(),
         floorId: z.coerce.number().int().positive().nullable().optional(),
+        locationId: z.coerce.number().int().positive().nullable().optional(),
         sortOrder: z.coerce.number().int().min(1).max(999).optional(),
         isActive: z.boolean().optional(),
       }),
@@ -157,45 +162,81 @@ mallRouter.patch(
   }),
 );
 
+// ------------------------------------------------ Store Operations Audit
+const auditItemSchema = z.object({
+  sopTaskId: z.coerce.number().int().positive(),
+  status: z.enum(['compliant', 'need_action', 'na', 'unanswered']),
+  notes: z.string().max(1000).nullable().optional(),
+  naReason: z.string().max(500).nullable().optional(),
+  priority: z.enum(['low', 'medium', 'high', 'critical']).nullable().optional(),
+  assignedDepartment: z.string().max(120).nullable().optional(),
+  correctiveAction: z.string().max(1000).nullable().optional(),
+  dueDate: isoDate.nullable().optional(),
+  responsibleEmployeeId: z.coerce.number().int().positive().nullable().optional(),
+});
+const auditContextSchema = z.object({
+  auditDate: isoDate,
+  floorId: z.coerce.number().int().positive(),
+  shift: z.enum(['morning', 'night']),
+  locationId: z.coerce.number().int().positive().nullable().optional(),
+  managerId: z.coerce.number().int().positive().nullable().optional(),
+  items: z.array(auditItemSchema).max(500),
+});
+const optNum = (v: unknown) => (v === undefined || v === '' || v === 'all' ? undefined : Number(v));
+
+mallRouter.get(
+  '/audit/setup',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json(await StoreAuditService.getSetup(currentUser(req)));
+  }),
+);
+
+mallRouter.get(
+  '/audit/assignees',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const q = req.query as Record<string, string | undefined>;
+    res.json({ assignees: await StoreAuditService.listAssignees(currentUser(req), optNum(q.locationId) ?? null, optNum(q.floorId) ?? null) });
+  }),
+);
+
+mallRouter.get(
+  '/audit/dashboard',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const q = req.query as Record<string, string | undefined>;
+    res.json(await StoreAuditService.dashboard(currentUser(req), { date: q.date, locationId: optNum(q.locationId) }));
+  }),
+);
+
 mallRouter.get(
   '/checklist',
   asyncHandler(async (req: AuthedRequest, res) => {
     const q = req.query as Record<string, string | undefined>;
     res.json(
-      await MallOperationsService.getChecklist(currentUser(req), {
+      await StoreAuditService.getAudit(currentUser(req), {
         date: q.date,
-        floorId: q.floorId ? Number(q.floorId) : undefined,
-        shift: q.shift === 'night' ? 'night' : 'morning',
-        locationId: q.locationId ? Number(q.locationId) : undefined,
+        floorId: optNum(q.floorId),
+        shift: q.shift,
+        locationId: optNum(q.locationId),
       }),
     );
   }),
 );
 
+/** Autosave: stores answers as a draft; any status (including unanswered) is accepted. */
+mallRouter.put(
+  '/checklist/draft',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(auditContextSchema, req.body);
+    res.json(await StoreAuditService.saveDraft(currentUser(req), body, clientIp(req)));
+  }),
+);
+
+/** Final submission: every task answered, Need Action fully described, N/A explained, declaration confirmed. */
 mallRouter.post(
   '/checklist',
   asyncHandler(async (req: AuthedRequest, res) => {
-    const body = parseBody(
-      z.object({
-        auditDate: isoDate,
-        floorId: z.coerce.number().int().positive(),
-        shift: z.enum(['morning', 'night']),
-        locationId: z.coerce.number().int().positive().nullable().optional(),
-        managerId: z.coerce.number().int().positive().nullable().optional(),
-        items: z
-          .array(
-            z.object({
-              sopTaskId: z.coerce.number().int().positive(),
-              status: z.enum(['compliant', 'need_action', 'na', 'unanswered']),
-              notes: z.string().max(1000).nullable().optional(),
-              responsibleEmployeeId: z.coerce.number().int().positive().nullable().optional(),
-            }),
-          )
-          .min(1),
-      }),
-      req.body,
-    );
-    res.json(await MallOperationsService.saveChecklist(currentUser(req), body, clientIp(req)));
+    const body = parseBody(auditContextSchema.extend({ declaration: z.literal(true) }), req.body);
+    res.json(await StoreAuditService.submit(currentUser(req), body, clientIp(req)));
   }),
 );
 
@@ -204,13 +245,13 @@ mallRouter.get(
   asyncHandler(async (req: AuthedRequest, res) => {
     const q = req.query as Record<string, string | undefined>;
     res.json({
-      reports: await MallOperationsService.listSavedReports(currentUser(req), {
+      reports: await StoreAuditService.listAudits(currentUser(req), {
         fromDate: q.fromDate,
         toDate: q.toDate,
-        floorId: q.floorId ? Number(q.floorId) : undefined,
-        shift: q.shift === 'night' ? 'night' : q.shift === 'morning' ? 'morning' : undefined,
-        managerId: q.managerId ? Number(q.managerId) : undefined,
-        locationId: q.locationId ? Number(q.locationId) : undefined,
+        floorId: optNum(q.floorId),
+        shift: q.shift,
+        locationId: optNum(q.locationId),
+        status: q.status,
       }),
     });
   }),
@@ -219,21 +260,97 @@ mallRouter.get(
 mallRouter.get(
   '/checklist/reports/:id',
   asyncHandler(async (req: AuthedRequest, res) => {
-    res.json(await MallOperationsService.getSavedReportDetail(currentUser(req), intParam(req.params.id, 'id')));
+    res.json(await StoreAuditService.reportDetail(currentUser(req), intParam(req.params.id, 'id')));
+  }),
+);
+
+mallRouter.get(
+  '/checklist/reports/:id/export',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const format = req.query.format === 'excel' || req.query.format === 'csv' ? req.query.format : 'pdf';
+    const out = await StoreAuditService.exportReport(currentUser(req), intParam(req.params.id, 'id'), format);
+    const inline = req.query.disposition === 'inline' && format === 'pdf';
+    res.setHeader('Content-Type', out.mime);
+    res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${out.filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(out.buffer);
+  }),
+);
+
+mallRouter.post(
+  '/checklist/reports/:id/verify',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json(await StoreAuditService.verifyAudit(currentUser(req), intParam(req.params.id, 'id'), clientIp(req)));
+  }),
+);
+
+mallRouter.post(
+  '/checklist/reports/:id/reopen',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(z.object({ reason: z.string().trim().min(5).max(500) }), req.body);
+    res.json(await StoreAuditService.reopenAudit(currentUser(req), intParam(req.params.id, 'id'), body.reason, clientIp(req)));
+  }),
+);
+
+mallRouter.post(
+  '/checklist/items/:id/evidence',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(z.object({ fileId: z.coerce.number().int().positive() }), req.body);
+    res.status(201).json(await StoreAuditService.attachEvidence(currentUser(req), intParam(req.params.id, 'id'), body.fileId));
+  }),
+);
+
+mallRouter.delete(
+  '/checklist/items/:id/evidence/:evidenceId',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json(await StoreAuditService.removeEvidence(currentUser(req), intParam(req.params.id, 'id'), intParam(req.params.evidenceId, 'evidenceId')));
+  }),
+);
+
+mallRouter.get(
+  '/audit-issues',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const q = req.query as Record<string, string | undefined>;
+    res.json({
+      issues: await StoreAuditService.listIssues(currentUser(req), {
+        fromDate: q.fromDate,
+        toDate: q.toDate,
+        locationId: optNum(q.locationId),
+        floorId: optNum(q.floorId),
+        department: q.department || undefined,
+        assigneeId: optNum(q.assigneeId),
+        priority: q.priority || undefined,
+        status: q.status || undefined,
+        itemId: optNum(q.itemId),
+      }),
+    });
+  }),
+);
+
+mallRouter.get(
+  '/audit-issues/:id',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json(await StoreAuditService.issueHistory(currentUser(req), intParam(req.params.id, 'id')));
   }),
 );
 
 mallRouter.patch(
-  '/checklist/items/:id/action',
+  '/audit-issues/:id',
   asyncHandler(async (req: AuthedRequest, res) => {
     const body = parseBody(
       z.object({
-        actionStatus: z.enum(['open', 'in_progress', 'resolved']),
+        action: z.enum(['start', 'submit_for_verification', 'verify', 'reject', 'update']),
         notes: z.string().max(1000).optional(),
+        resolutionNotes: z.string().max(1000).optional(),
+        priority: z.enum(['low', 'medium', 'high', 'critical']).optional(),
+        dueDate: isoDate.optional(),
+        responsibleEmployeeId: z.coerce.number().int().positive().nullable().optional(),
+        assignedDepartment: z.string().max(120).nullable().optional(),
+        correctiveAction: z.string().max(1000).optional(),
       }),
       req.body,
     );
-    res.json(await MallOperationsService.updateNeedActionItem(currentUser(req), intParam(req.params.id, 'id'), body, clientIp(req)));
+    res.json(await StoreAuditService.updateIssue(currentUser(req), intParam(req.params.id, 'id'), body, clientIp(req)));
   }),
 );
 

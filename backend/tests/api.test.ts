@@ -4,7 +4,7 @@ import type { Express } from 'express';
 import { createApp } from '../src/index.js';
 import { execute, query, queryOne, closePool } from '../src/db/index.js';
 import { enqueueEmail, processEmailQueue } from '../src/lib/mailer.js';
-import { today } from '../src/lib/dates.js';
+import { addMonths, periodOf, today } from '../src/lib/dates.js';
 import { AuthService } from '../src/services/AuthService.js';
 import { config } from '../src/config.js';
 import { resetRateLimits } from '../src/middleware/security.js';
@@ -501,7 +501,8 @@ describe('KPI configuration and transparency', () => {
 
   it('returns per-parameter scores and excludes unavailable metrics', async () => {
     const { agent } = await login('admin@workforce.test');
-    const list = await agent.get('/api/kpi?period=2026-10');
+    // The seed writes KPI records for the previous month, so ask for that period.
+    const list = await agent.get(`/api/kpi?period=${periodOf(addMonths(today(), -1))}`);
     expect(list.status).toBe(200);
     const record = (list.body.items as { id: number }[])[0];
     expect(record).toBeDefined();

@@ -45,6 +45,8 @@ export default function StoreDirectory() {
   const [selectedFloorId, setSelectedFloorId] = useState<number | null>(null);
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
+  const [viewMode, setViewMode] = useState<'cards' | 'floor_wise'>('cards');
+  const [sortBy, setSortBy] = useState<'default' | 'az' | 'za' | 'count_desc'>('az');
 
   // Modals
   const [activeItem, setActiveItem] = useState<DirectoryItem | null>(null);
@@ -84,14 +86,53 @@ export default function StoreDirectory() {
     [currentFloor, selectedSectionId],
   );
 
+  const sortedFloors = useMemo(() => {
+    if (!data) return [];
+    const q = search.trim().toLowerCase();
+    const list = q
+      ? data.floors.filter(
+          (f) =>
+            f.level.toLowerCase().includes(q) ||
+            f.title.toLowerCase().includes(q) ||
+            f.sections.some(
+              (s) =>
+                s.name.toLowerCase().includes(q) ||
+                s.items.some((i) => i.name.toLowerCase().includes(q)),
+            ),
+        )
+      : [...data.floors];
+    if (sortBy === 'az') return list.sort((a, b) => a.level.localeCompare(b.level));
+    if (sortBy === 'za') return list.sort((a, b) => b.level.localeCompare(a.level));
+    if (sortBy === 'count_desc') return list.sort((a, b) => b.sections.length - a.sections.length);
+    return list;
+  }, [data, search, sortBy]);
+
+  const sortedSections = useMemo(() => {
+    if (!currentFloor) return [];
+    const q = search.trim().toLowerCase();
+    const list = q
+      ? currentFloor.sections.filter(
+          (s) =>
+            s.name.toLowerCase().includes(q) ||
+            s.items.some((i) => i.name.toLowerCase().includes(q)),
+        )
+      : [...currentFloor.sections];
+    if (sortBy === 'az') return list.sort((a, b) => a.name.localeCompare(b.name));
+    if (sortBy === 'za') return list.sort((a, b) => b.name.localeCompare(a.name));
+    if (sortBy === 'count_desc') return list.sort((a, b) => b.items.length - a.items.length);
+    return list;
+  }, [currentFloor, search, sortBy]);
+
   const filteredItems = useMemo(() => {
     if (!currentSection) return [];
     const q = search.trim().toLowerCase();
     const list = q
       ? currentSection.items.filter((i) => i.name.toLowerCase().includes(q))
-      : currentSection.items;
-    return [...list].sort((a, b) => a.name.localeCompare(b.name));
-  }, [currentSection, search]);
+      : [...currentSection.items];
+    if (sortBy === 'za') return list.sort((a, b) => b.name.localeCompare(a.name));
+    if (sortBy === 'default') return list;
+    return list.sort((a, b) => a.name.localeCompare(b.name));
+  }, [currentSection, search, sortBy]);
 
   const handleToggleProgress = async (floorId: number) => {
     if (!data) return;
@@ -290,20 +331,115 @@ export default function StoreDirectory() {
             )}
           </div>
 
-          <div className="w-full max-w-xs">
-            <ProgressBar
-              value={data?.completionPercent ?? 0}
-              tone={(data?.completionPercent ?? 0) >= 100 ? 'success' : 'brand'}
-              label="Floor Onboarding Progress"
+          <div className="flex flex-wrap items-center gap-3">
+            {!currentFloor && (
+              <div className="inline-flex rounded-md border border-ink-300 bg-ink-50 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('cards')}
+                  className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+                    viewMode === 'cards' ? 'bg-brand-700 text-white' : 'text-ink-600 hover:text-ink-900'
+                  }`}
+                >
+                  Floor Cards
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('floor_wise')}
+                  className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+                    viewMode === 'floor_wise' ? 'bg-brand-700 text-white' : 'text-ink-600 hover:text-ink-900'
+                  }`}
+                >
+                  Floor-wise View
+                </button>
+              </div>
+            )}
+            <select
+              aria-label="Sort store directory"
+              className="input h-8 w-auto py-0 text-xs"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'default' | 'az' | 'za' | 'count_desc')}
+            >
+              <option value="default">Sort: Default Order</option>
+              <option value="az">Sort: A – Z</option>
+              <option value="za">Sort: Z – A</option>
+              <option value="count_desc">Sort: Most Items</option>
+            </select>
+            <input
+              type="search"
+              className="input h-8 w-48 py-0 text-xs"
+              placeholder="Search floors, depts, products…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
             />
+            <div className="w-44">
+              <ProgressBar
+                value={data?.completionPercent ?? 0}
+                tone={(data?.completionPercent ?? 0) >= 100 ? 'success' : 'brand'}
+                label="Onboarding"
+              />
+            </div>
           </div>
         </div>
       </Card>
 
-      {/* Level 1: All Floors Grid */}
-      {!currentFloor && data && (
+      {/* Level 1: All Floors Grid or Floor-wise View */}
+      {!currentFloor && data && viewMode === 'floor_wise' && (
+        <div className="space-y-4">
+          {sortedFloors.map((floor) => {
+            const mastered = Boolean(data.progress[floor.id]);
+            return (
+              <Card key={floor.id} className="p-4 sm:p-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 pb-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-base font-semibold text-ink-900">{floor.level} · {floor.title}</h2>
+                      <Badge tone={mastered ? 'success' : 'neutral'}>{mastered ? 'Mastered' : 'In Progress'}</Badge>
+                    </div>
+                    <p className="mt-0.5 text-xs text-ink-500">{floor.description}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      onClick={() => void handleToggleProgress(floor.id)}
+                    >
+                      {mastered ? '✓ Mastered' : 'Mark Reviewed'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm"
+                      onClick={() => setSelectedFloorId(floor.id)}
+                    >
+                      Open Floor →
+                    </button>
+                  </div>
+                </div>
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {floor.sections.map((sec) => (
+                    <button
+                      key={sec.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedFloorId(floor.id);
+                        setSelectedSectionId(sec.id);
+                      }}
+                      className="flex items-center justify-between rounded-md border border-ink-200 bg-ink-50/60 px-3 py-2.5 text-left transition hover:border-brand-500 hover:bg-white"
+                    >
+                      <span className="truncate text-sm font-medium text-ink-800">{sec.name}</span>
+                      <Badge tone="neutral">{sec.items.length}</Badge>
+                    </button>
+                  ))}
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {!currentFloor && data && viewMode === 'cards' && (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {data.floors.map((floor) => {
+          {sortedFloors.map((floor) => {
             const mastered = Boolean(data.progress[floor.id]);
             return (
               <Card key={floor.id} className="flex flex-col justify-between p-4 transition hover:border-brand-400">
@@ -375,7 +511,7 @@ export default function StoreDirectory() {
           </Card>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {currentFloor.sections.map((sec) => (
+            {sortedSections.map((sec) => (
               <Card key={sec.id} className="flex flex-col justify-between p-4 transition hover:border-brand-400">
                 <div
                   role="button"

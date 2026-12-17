@@ -507,6 +507,60 @@ export async function downloadFile(path: string, fallbackName: string): Promise<
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+async function fetchBlob(path: string): Promise<Blob> {
+  const response = await fetch(`${BASE}${path}`, { credentials: CREDENTIALS, headers: authHeaders() });
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try {
+      const body = await response.json();
+      const candidate = body?.error?.message ?? body?.error ?? body?.message;
+      if (typeof candidate === 'string') message = candidate;
+    } catch { /* not JSON */ }
+    throw new ApiError(response.status, message, 'download_failed');
+  }
+  return response.blob();
+}
+
+/**
+ * Opens an authenticated file (e.g. a PDF report) in a new tab for preview.
+ * The tab is opened before the request so popup blockers allow it.
+ */
+export async function openFileInNewTab(path: string, fallbackName: string): Promise<void> {
+  if (isNative) return downloadFile(path, fallbackName);
+  const win = window.open('', '_blank');
+  try {
+    const url = URL.createObjectURL(await fetchBlob(path));
+    if (win) win.location.href = url;
+    else window.location.href = url;
+    setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);
+  } catch (error) {
+    win?.close();
+    throw error;
+  }
+}
+
+/** Prints an authenticated PDF through a hidden frame, so the user gets the browser print dialog directly. */
+export async function printFile(path: string, fallbackName: string): Promise<void> {
+  if (isNative) return downloadFile(path, fallbackName);
+  const url = URL.createObjectURL(await fetchBlob(path));
+  const frame = document.createElement('iframe');
+  frame.style.position = 'fixed';
+  frame.style.width = '0';
+  frame.style.height = '0';
+  frame.style.border = '0';
+  frame.src = url;
+  frame.onload = () => {
+    try {
+      frame.contentWindow?.focus();
+      frame.contentWindow?.print();
+    } catch {
+      window.open(url, '_blank');
+    }
+    setTimeout(() => { frame.remove(); URL.revokeObjectURL(url); }, 60_000);
+  };
+  document.body.appendChild(frame);
+}
+
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message;
   if (error instanceof Error) return error.message;

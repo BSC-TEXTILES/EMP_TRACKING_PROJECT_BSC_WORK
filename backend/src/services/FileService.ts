@@ -231,6 +231,9 @@ export class FileService {
       ).catch(() => null),
     ]);
     if (taskLink || reportLink || ticketLink || messageLink || mailLink) return file;
+    // Store-audit evidence: readable by anyone allowed to open the audit it is attached to.
+    const { StoreAuditService } = await import('./StoreAuditService.js');
+    if (await StoreAuditService.canReadEvidenceFile(user, fileId)) return file;
     throw ApiError.forbidden('You do not have access to this file.');
   }
 

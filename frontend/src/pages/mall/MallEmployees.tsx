@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, errorMessage } from '../../lib/api';
 import { formatDate } from '../../lib/format';
 import { Avatar, Badge, Card, EmptyState, Modal, PageHeader, Skeleton } from '../../components/ui';
@@ -50,6 +50,36 @@ export default function MallEmployees() {
 
   const [selected, setSelected] = useState<EmployeeRow | null>(null);
   const [manageAccessId, setManageAccessId] = useState<number | null>(null);
+  const [viewMode, setViewMode] = useState<'table' | 'floor_wise'>('table');
+  const [sortBy, setSortBy] = useState<'name_asc' | 'name_desc' | 'code_asc' | 'floor_asc' | 'status'>('name_asc');
+
+  const sortedItems = useMemo(() => {
+    const list = [...items];
+    switch (sortBy) {
+      case 'name_desc':
+        return list.sort((a, b) => b.fullName.localeCompare(a.fullName));
+      case 'code_asc':
+        return list.sort((a, b) => a.employeeCode.localeCompare(b.employeeCode));
+      case 'floor_asc':
+        return list.sort((a, b) => (a.floorName ?? 'ZZZ').localeCompare(b.floorName ?? 'ZZZ'));
+      case 'status':
+        return list.sort((a, b) => a.status.localeCompare(b.status));
+      case 'name_asc':
+      default:
+        return list.sort((a, b) => a.fullName.localeCompare(b.fullName));
+    }
+  }, [items, sortBy]);
+
+  const floorGroups = useMemo(() => {
+    const map = new Map<string, EmployeeRow[]>();
+    for (const emp of sortedItems) {
+      const key = emp.floorName ?? 'Unassigned Floor';
+      const list = map.get(key) ?? [];
+      list.push(emp);
+      map.set(key, list);
+    }
+    return Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [sortedItems]);
 
   useEffect(() => {
     api.get<StructureData>('/mall/structure').then(setStructure).catch(() => {});
@@ -155,9 +185,43 @@ export default function MallEmployees() {
             )}
             <span className="text-xs text-ink-500">{total} employee(s) found</span>
           </div>
-          <button type="button" className="btn-secondary btn-sm" onClick={clearFilters}>
-            Clear Filters
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-md border border-ink-300 bg-ink-50 p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+                  viewMode === 'table' ? 'bg-brand-700 text-white' : 'text-ink-600 hover:text-ink-900'
+                }`}
+              >
+                Table View
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('floor_wise')}
+                className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+                  viewMode === 'floor_wise' ? 'bg-brand-700 text-white' : 'text-ink-600 hover:text-ink-900'
+                }`}
+              >
+                Floor-wise View
+              </button>
+            </div>
+            <select
+              aria-label="Sort employees"
+              className="input h-8 w-auto py-0 text-xs"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'name_asc' | 'name_desc' | 'code_asc' | 'floor_asc' | 'status')}
+            >
+              <option value="name_asc">Sort: Name (A–Z)</option>
+              <option value="name_desc">Sort: Name (Z–A)</option>
+              <option value="code_asc">Sort: Employee ID</option>
+              <option value="floor_asc">Sort: Floor</option>
+              <option value="status">Sort: Status</option>
+            </select>
+            <button type="button" className="btn-secondary btn-sm" onClick={clearFilters}>
+              Clear Filters
+            </button>
+          </div>
         </div>
       </Card>
 
@@ -169,6 +233,46 @@ export default function MallEmployees() {
           <div className="p-5"><Skeleton lines={6} /></div>
         ) : items.length === 0 ? (
           <EmptyState title="No matching employees" description="Try adjusting your search or filter criteria." />
+        ) : viewMode === 'floor_wise' ? (
+          <div className="space-y-4 p-4">
+            {floorGroups.map(([floorLabel, groupEmps]) => (
+              <div key={floorLabel} className="rounded-lg border border-ink-200 bg-ink-50/40 p-3.5">
+                <div className="mb-2.5 flex items-center justify-between border-b border-ink-200 pb-2">
+                  <h3 className="text-sm font-semibold text-brand-900">{floorLabel}</h3>
+                  <Badge tone="neutral">{groupEmps.length} employee(s)</Badge>
+                </div>
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {groupEmps.map((emp) => (
+                    <div
+                      key={emp.id}
+                      className="flex items-center justify-between gap-2 rounded-md border border-ink-200 bg-white p-3 transition hover:border-brand-400"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelected(emp)}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      >
+                        <Avatar name={emp.fullName} src={emp.photoUrl} size={32} />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-ink-900">{emp.fullName}</p>
+                          <p className="truncate text-xs text-ink-500">
+                            {emp.employeeCode} · {emp.sectionName ?? emp.departmentName ?? 'General'}
+                          </p>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm shrink-0"
+                        onClick={() => setManageAccessId(emp.id)}
+                      >
+                        Access
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="table-base">
@@ -185,7 +289,7 @@ export default function MallEmployees() {
                 </tr>
               </thead>
               <tbody>
-                {items.map((emp) => (
+                {sortedItems.map((emp) => (
                   <tr key={emp.id} className="cursor-pointer" onClick={() => setSelected(emp)}>
                     <td className="font-mono font-semibold text-brand-800">{emp.employeeCode}</td>
                     <td>

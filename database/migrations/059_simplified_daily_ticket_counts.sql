@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS daily_ticket_count_edits (
 INSERT INTO daily_ticket_counts (booking_date, location_id, ticket_type, ticket_count, employee_id, notes, created_at, updated_at)
 SELECT b.booking_date, b.location_id, b.transport_type, b.passenger_count, b.employee_id, COALESCE(b.purpose, 'Migrated booking record'), b.created_at, b.updated_at
 FROM travel_bookings b
+INNER JOIN locations l ON l.id = b.location_id
+INNER JOIN employees emp ON emp.id = b.employee_id
 WHERE b.status != 'cancelled'
   AND NOT EXISTS (
     SELECT 1 FROM daily_ticket_counts d
@@ -48,33 +50,45 @@ WHERE b.status != 'cancelled'
       AND d.employee_id = b.employee_id
   );
 
--- Seed realistic operational ticket entries across stores if employees exist
+-- Seed realistic operational ticket entries across stores if employees and locations exist
 INSERT INTO daily_ticket_counts (booking_date, location_id, ticket_type, ticket_count, employee_id, notes, created_at)
-SELECT '2026-11-24', 1, 'bus', 12, e.id, 'Daily store team bus travel', '2026-11-24 09:30:00'
-FROM employees e WHERE e.id = 25
+SELECT '2026-11-24', l.id, 'bus', 12, e.id, 'Daily store team bus travel', '2026-11-24 09:30:00'
+FROM employees e
+INNER JOIN locations l ON l.id = 1
+WHERE e.id = 25
 ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP;
 
 INSERT INTO daily_ticket_counts (booking_date, location_id, ticket_type, ticket_count, employee_id, notes, created_at)
-SELECT '2026-11-24', 1, 'train', 8, e.id, 'Train tickets for purchase team', '2026-11-24 10:15:00'
-FROM employees e WHERE e.id = 25
+SELECT '2026-11-24', l.id, 'train', 8, e.id, 'Train tickets for purchase team', '2026-11-24 10:15:00'
+FROM employees e
+INNER JOIN locations l ON l.id = 1
+WHERE e.id = 25
 ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP;
 
 INSERT INTO daily_ticket_counts (booking_date, location_id, ticket_type, ticket_count, employee_id, notes, created_at)
-SELECT '2026-11-24', 2, 'bus', 10, e.id, 'Store staff commute bus passes', '2026-11-24 11:00:00'
-FROM employees e WHERE e.id = 16
+SELECT '2026-11-24', l.id, 'bus', 10, e.id, 'Store staff commute bus passes', '2026-11-24 11:00:00'
+FROM employees e
+INNER JOIN locations l ON l.id = 2
+WHERE e.id = 16
 ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP;
 
 INSERT INTO daily_ticket_counts (booking_date, location_id, ticket_type, ticket_count, employee_id, notes, created_at)
-SELECT '2026-11-24', 2, 'train', 5, e.id, 'Davanagere sourcing team train booking', '2026-11-24 11:30:00'
-FROM employees e WHERE e.id = 16
+SELECT '2026-11-24', l.id, 'train', 5, e.id, 'Davanagere sourcing team train booking', '2026-11-24 11:30:00'
+FROM employees e
+INNER JOIN locations l ON l.id = 2
+WHERE e.id = 16
 ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP;
 
 INSERT INTO daily_ticket_counts (booking_date, location_id, ticket_type, ticket_count, employee_id, notes, created_at)
-SELECT '2026-11-24', 3, 'bus', 6, e.id, 'Shivamogga operations bus tickets', '2026-11-24 12:00:00'
-FROM employees e WHERE e.id = 16
+SELECT '2026-11-24', l.id, 'bus', 6, e.id, 'Shivamogga operations bus tickets', '2026-11-24 12:00:00'
+FROM employees e
+INNER JOIN locations l ON l.id = 3
+WHERE e.id = 16
 ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP;
 
 INSERT INTO daily_ticket_counts (booking_date, location_id, ticket_type, ticket_count, employee_id, notes, created_at)
-SELECT '2026-11-24', 3, 'train', 7, e.id, 'Shivamogga to Bengaluru train tickets', '2026-11-24 12:45:00'
-FROM employees e WHERE e.id = 16
+SELECT '2026-11-24', l.id, 'train', 7, e.id, 'Shivamogga to Bengaluru train tickets', '2026-11-24 12:45:00'
+FROM employees e
+INNER JOIN locations l ON l.id = 3
+WHERE e.id = 16
 ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP;

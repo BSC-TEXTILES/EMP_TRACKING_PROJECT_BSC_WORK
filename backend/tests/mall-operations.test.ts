@@ -57,6 +57,13 @@ describe('Mall Operations, Attendance Register, Floor Checklist, Stock, Sales & 
     });
     expect(saveAttAgain.status).toBe(200);
 
+    // 3b. Monthly P/A matrix reads the same attendance table the register writes to
+    const monthly = await admin.get(`/api/mall/attendance/monthly?month=${opDate.slice(0, 7)}`);
+    expect(monthly.status, JSON.stringify(monthly.body)).toBe(200);
+    const monthlyRow = monthly.body.rows.find((r: { employeeId: number }) => r.employeeId === firstEmp.employeeId);
+    expect(monthlyRow).toBeDefined();
+    expect(monthlyRow.days[Number(opDate.slice(8, 10))]).toBe('A');
+
     // 4. Daily Floor Audit Checklist (Morning & Night SOP + Add Task + Compliance Score)
     const addTask = await admin.post('/api/mall/sop-tasks').send({
       title: 'Verify fire extinguisher pressure gauge',
@@ -71,22 +78,25 @@ describe('Mall Operations, Attendance Register, Floor Checklist, Stock, Sales & 
     expect(checklist.status).toBe(200);
     expect(checklist.body.tasks.length).toBeGreaterThan(0);
 
-    const items = checklist.body.tasks.map((t: { sopTaskId: number }, idx: number) => ({
-      sopTaskId: t.sopTaskId,
-      status: idx === 0 ? 'need_action' : idx === 1 ? 'na' : 'compliant',
-      notes: idx === 0 ? 'Needs immediate replacement' : null,
-    }));
+    const items = checklist.body.tasks.map((t: { sopTaskId: number }, idx: number) =>
+      idx === 0
+        ? { sopTaskId: t.sopTaskId, status: 'need_action', notes: 'Needs immediate replacement', priority: 'medium', correctiveAction: 'Replace unit', dueDate: opDate, assignedDepartment: 'Maintenance' }
+        : idx === 1
+          ? { sopTaskId: t.sopTaskId, status: 'na', naReason: 'Not applicable today' }
+          : { sopTaskId: t.sopTaskId, status: 'compliant' },
+    );
     const submitChecklist = await admin.post('/api/mall/checklist').send({
       auditDate: opDate,
       floorId,
       shift: 'morning',
       locationId,
       items,
+      declaration: true,
     });
-    expect(submitChecklist.status).toBe(200);
+    expect(submitChecklist.status, JSON.stringify(submitChecklist.body)).toBe(200);
     const applicable = items.length - 1;
     const expectedScore = Math.round(((items.length - 2) / applicable) * 10000) / 100;
-    expect(submitChecklist.body.complianceScore).toBe(expectedScore);
+    expect(submitChecklist.body.summary.score).toBe(expectedScore);
 
     const savedReports = await admin.get('/api/mall/checklist/reports');
     expect(savedReports.status).toBe(200);
