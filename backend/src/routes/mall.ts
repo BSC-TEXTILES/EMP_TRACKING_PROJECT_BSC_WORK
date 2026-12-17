@@ -417,3 +417,34 @@ mallRouter.post(
     );
   }),
 );
+
+// ------------------------------------------------------- Employee Data Import
+mallRouter.get(
+  '/employees/import/template',
+  asyncHandler(async (_req: AuthedRequest, res) => {
+    const out = await MallOperationsService.employeeImportTemplate();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+    res.send(out.buffer);
+  }),
+);
+
+mallRouter.get(
+  '/employees/import/history',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json({ batches: await MallOperationsService.listEmployeeImportBatches(currentUser(req)) });
+  }),
+);
+
+mallRouter.post(
+  '/employees/import',
+  uploadExcel.single('file'),
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const file = req.file;
+    if (!file) throw ApiError.badRequest('Please upload an .xlsx or .csv file.');
+    const locationId = req.body?.locationId ? Number(req.body.locationId) : undefined;
+    res.json(
+      await MallOperationsService.importEmployeesExcel(currentUser(req), file.buffer, file.originalname, locationId, clientIp(req)),
+    );
+  }),
+);

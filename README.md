@@ -50,6 +50,33 @@ Feedback also supports provider-defined `tags` and a `note` of at most 2,000 cha
 | `npm run db:setup` | Create schema only; no sample records |
 | `npm run db:seed:demo` | Explicit sample data for disposable development databases only; production is blocked |
 
+## Modules & Routes
+
+- **Mall Operations (`/mall/*`)**:
+  - `/mall/overview`: Live operational KPIs (employees, attendance, stock value, sales, floor checklists).
+  - `/mall/employees`: Employee Master with search, multi-filters, and profile management.
+  - `/mall/employee-import`: Bulk Employee Data Import (Excel/CSV) with batch tracking and validation.
+  - `/mall/attendance`: Daily Attendance Register with Asia/Kolkata timezone awareness.
+  - `/mall/checklist`: Daily Floor Audit Checklist (Morning Opening, Night Closing, and Both SOPs, Need Action notes, Official Declaration, Saved Reports).
+  - `/mall/stock` & `/mall/sales`: Stock & Sales management with Excel import and reconciliation.
+  - `/mall/reports`: Dynamic CSV, Excel, and PDF reports (Attendance including `Not Marked`, Stock vs Sales).
+- **User-Wise Access Management (`/admin/user-access`)**:
+  - Per-employee module permissions (`View`, `Create`, `Edit`, `Delete`, `Export`, `Approve`), `GRANT FULL PROJECT ACCESS`, 13 granular Employee ID Card permissions, and VM Store/Floor/Section access with immediate Socket.IO (`permissions:updated`) propagation and `permission_change_logs` audit trail.
+- **Employee Self-Service (`/my/*`)**:
+  - Restricted 3-folder workspace for standard employees: `/my/details` (My Employee Details), `/my/attendance` (My Attendance), and `/my/checklist` (My Daily Checklist).
+
+## MySQL Backup & Restore
+
+Before running schema changes in production, back up the MySQL database:
+
+```bash
+# Backup
+mysqldump -h 127.0.0.1 -u <DB_USER> -p <DB_NAME> > backup_$(date +%Y%m%d_%H%M%S).sql
+
+# Restore
+mysql -h 127.0.0.1 -u <DB_USER> -p <DB_NAME> < backup_file.sql
+```
+
 ## Verification
 
 56 tests pass. Coverage includes fresh-database installation with no demo activity, administrator login, business read APIs, organization entry, encrypted configuration, SMTP test/save, OTP logging and concurrency, session rotation and refresh-token reuse detection, ticket persistence, file authorization, collection creation/approval with hierarchy scope, activity monitoring (consent, device registration, session gating, batched ingestion, duplicate rejection, sanitized diagnostics, automatic incident tickets, daily summaries, weekly scoring, monthly reports, timestamp validation, retention dry runs, concurrent employees and permission/device ownership checks), profile photo upload, development-login gating and environment validation. SMTP setup tests use mocks and malware-scanner tests use a protocol stub. Type checks and production builds pass. The dependency audit reports zero known vulnerabilities at this verification; this is not a security certification.

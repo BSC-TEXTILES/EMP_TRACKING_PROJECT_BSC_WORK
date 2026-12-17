@@ -484,11 +484,10 @@ export function TravelBookingDashboard() {
                 <button
                   type="button"
                   onClick={() => setIsCancelled(false)}
-                  className={`flex items-center justify-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition ${
-                    !isCancelled
+                  className={`flex items-center justify-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition ${!isCancelled
                       ? 'border-emerald-600 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-500/20 shadow-xs'
                       : 'border-slate-200 bg-white text-ink-600 hover:bg-slate-50'
-                  }`}
+                    }`}
                 >
                   <Icon name="check" className={`h-4 w-4 ${!isCancelled ? 'text-emerald-600' : 'text-ink-400'}`} />
                   <span>Booked Ticket</span>
@@ -497,11 +496,10 @@ export function TravelBookingDashboard() {
                 <button
                   type="button"
                   onClick={() => setIsCancelled(true)}
-                  className={`flex items-center justify-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition ${
-                    isCancelled
+                  className={`flex items-center justify-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition ${isCancelled
                       ? 'border-rose-600 bg-rose-50 text-rose-900 ring-2 ring-rose-500/20 shadow-xs'
                       : 'border-slate-200 bg-white text-ink-600 hover:bg-slate-50'
-                  }`}
+                    }`}
                 >
                   <Icon name="x" className={`h-4 w-4 ${isCancelled ? 'text-rose-600' : 'text-ink-400'}`} />
                   <span>Cancelled Ticket</span>
@@ -518,11 +516,10 @@ export function TravelBookingDashboard() {
                 <button
                   type="button"
                   onClick={() => setEntryType('bus')}
-                  className={`flex items-center justify-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition ${
-                    entryType === 'bus'
+                  className={`flex items-center justify-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition ${entryType === 'bus'
                       ? 'border-blue-600 bg-blue-50/80 text-blue-900 ring-2 ring-blue-500/20 shadow-xs'
                       : 'border-slate-200 bg-white text-ink-600 hover:bg-slate-50'
-                  }`}
+                    }`}
                 >
                   <Icon name="bus" className={`h-4 w-4 ${entryType === 'bus' ? 'text-blue-600' : 'text-ink-400'}`} />
                   <span>Bus Ticket</span>
@@ -531,11 +528,10 @@ export function TravelBookingDashboard() {
                 <button
                   type="button"
                   onClick={() => setEntryType('train')}
-                  className={`flex items-center justify-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition ${
-                    entryType === 'train'
+                  className={`flex items-center justify-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition ${entryType === 'train'
                       ? 'border-emerald-600 bg-emerald-50/80 text-emerald-900 ring-2 ring-emerald-500/20 shadow-xs'
                       : 'border-slate-200 bg-white text-ink-600 hover:bg-slate-50'
-                  }`}
+                    }`}
                 >
                   <Icon name="train" className={`h-4 w-4 ${entryType === 'train' ? 'text-emerald-600' : 'text-ink-400'}`} />
                   <span>Train Ticket</span>
@@ -629,9 +625,8 @@ export function TravelBookingDashboard() {
             <button
               type="submit"
               disabled={submittingEntry}
-              className={`w-full py-2.5 text-xs font-bold flex items-center justify-center gap-2 shadow-xs rounded-xl text-white transition ${
-                isCancelled ? 'bg-rose-600 hover:bg-rose-700' : 'btn-primary'
-              }`}
+              className={`w-full py-2.5 text-xs font-bold flex items-center justify-center gap-2 shadow-xs rounded-xl text-white transition ${isCancelled ? 'bg-rose-600 hover:bg-rose-700' : 'btn-primary'
+                }`}
             >
               {submittingEntry ? (
                 <>
@@ -757,11 +752,10 @@ export function TravelBookingDashboard() {
                   setDatePreset(p.id as any);
                   setHistoryPage(1);
                 }}
-                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                  datePreset === p.id
+                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${datePreset === p.id
                     ? 'bg-brand-600 text-white shadow-xs'
                     : 'bg-white border border-slate-200 text-ink-700 hover:bg-slate-100'
-                }`}
+                  }`}
               >
                 {p.label}
               </button>

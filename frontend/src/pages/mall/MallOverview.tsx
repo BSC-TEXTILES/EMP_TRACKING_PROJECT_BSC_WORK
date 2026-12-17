@@ -115,8 +115,8 @@ export default function MallOverview() {
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-6">
-      {/* Welcome Banner */}
-      <div className="rounded-xl border border-brand-200 bg-gradient-to-r from-[#14452f] to-[#1b5e3f] p-6 text-white shadow-sm">
+      {/* Operational Context Banner */}
+      <div className="rounded-xl border border-[#14452f] bg-[#14452f] p-6 text-white shadow-xs">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-widest text-[#d9b64e]">

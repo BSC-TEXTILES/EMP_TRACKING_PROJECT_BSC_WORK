@@ -3,6 +3,7 @@ import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { hashPassword } from '../lib/crypto.js';
 import { addDays, daysBetween, formatDateDDMMYYYY, formatTime24, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, idsFilterSql, visibleEmployeeIds } from '../lib/scope.js';
@@ -2013,5 +2014,299 @@ export class MallOperationsService {
     broadcastEvent('mall:updated', { module: type, locationId: targetLocId });
 
     return { totalRows, importedRows, failedRows, duplicateRows, errors: errors.slice(0, 50) };
+  }
+
+  // --------------------------------------------------- Employee Data Import
+  static async employeeImportTemplate(): Promise<{ buffer: Buffer; filename: string }> {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Employee_Import_Template');
+    ws.addRow([
+      'EmployeeCode',
+      'FullName',
+      'Email',
+      'Mobile',
+      'Role',
+      'Department',
+      'Designation',
+      'Location',
+      'Floor',
+      'Section',
+      'JoiningDate',
+      'EmploymentType',
+      'Status',
+    ]);
+    ws.addRow([
+      'EMP-SMG-2001',
+      'Ananya Rao',
+      'ananya.rao@bsctextiles.in',
+      '9876543210',
+      'employee',
+      'Sales & Floor',
+      'Sales Executive',
+      'SHI',
+      'GF',
+      'SAREES',
+      today(),
+      'full_time',
+      'active',
+    ]);
+    ws.getRow(1).font = { bold: true };
+    ws.columns.forEach((c) => { c.width = 20; });
+    const buf = await wb.xlsx.writeBuffer();
+    return { buffer: Buffer.from(buf), filename: 'BSC-employee-import-template.xlsx' };
+  }
+
+  static async listEmployeeImportBatches(user: AuthUser) {
+    if (isEmployeeOnlyUser(user)) {
+      throw ApiError.forbidden('Employee import history is restricted to administrators.');
+    }
+    const rows = await query<Record<string, unknown>>(
+      `SELECT b.*, e.full_name AS imported_by_name
+       FROM import_batches b
+       LEFT JOIN employees e ON e.id = b.created_by
+       WHERE b.import_type = 'employee'
+       ORDER BY b.created_at DESC
+       LIMIT 50`,
+    );
+    return rows.map((r) => ({
+      id: Number(r.id),
+      filename: String(r.filename),
+      totalRows: Number(r.total_rows),
+      importedRows: Number(r.imported_rows),
+      failedRows: Number(r.failed_rows),
+      duplicateRows: Number(r.duplicate_rows),
+      importedByName: r.imported_by_name ? String(r.imported_by_name) : null,
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  static async importEmployeesExcel(
+    user: AuthUser,
+    buffer: Buffer,
+    filename: string,
+    defaultLocationId?: number,
+    ip?: string,
+  ) {
+    const canManage =
+      user.roleSlug === 'super_admin' ||
+      user.permissions.includes('*') ||
+      user.permissions.includes('employees.manage') ||
+      (user.roleLevel ?? 0) >= 60;
+    if (isEmployeeOnlyUser(user) || !canManage) {
+      throw ApiError.forbidden('You do not have permission to import employee data.');
+    }
+
+    const allowedLocs = await allowedLocationIds(user);
+    if (defaultLocationId) assertValidLocationAccess(allowedLocs, defaultLocationId);
+
+    const fileHash = crypto.createHash('sha256').update(buffer).digest('hex');
+
+    const wb = new ExcelJS.Workbook();
+    const isCsv = filename.toLowerCase().endsWith('.csv');
+    if (isCsv) {
+      const { Readable } = await import('node:stream');
+      await wb.csv.read(Readable.from(buffer));
+    } else {
+      await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+    }
+
+    const ws = wb.worksheets[0];
+    if (!ws || ws.rowCount < 2) {
+      throw ApiError.badRequest('Uploaded file is empty or missing data rows.');
+    }
+
+    const headerVals = ws.getRow(1).values as (string | number | null | undefined)[];
+    const headers = headerVals.map((h) => String(h ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, ''));
+    const findCol = (...aliases: string[]) => {
+      for (const a of aliases) {
+        const idx = headers.indexOf(a.toLowerCase().replace(/[^a-z0-9]/g, ''));
+        if (idx !== -1) return idx;
+      }
+      return -1;
+    };
+
+    const [locRows, floorRows, secRows, deptRows, desigRows, roleRows] = await Promise.all([
+      query<{ id: number; code: string; name: string }>('SELECT id, code, name FROM locations'),
+      query<{ id: number; code: string; name: string }>('SELECT id, code, name FROM mall_floors'),
+      query<{ id: number; code: string; name: string }>('SELECT id, code, name FROM mall_sections'),
+      query<{ id: number; name: string }>('SELECT id, name FROM departments'),
+      query<{ id: number; title: string }>('SELECT id, title FROM designations'),
+      query<{ id: number; slug: string; name: string }>('SELECT id, slug, name FROM roles'),
+    ]);
+
+    const defaultRole = roleRows.find((r) => r.slug === 'employee') ?? roleRows[0];
+    const defaultPwdHash = await hashPassword('Workforce@2026');
+
+    let totalRows = 0;
+    let createdCount = 0;
+    let updatedCount = 0;
+    let failedRows = 0;
+    const errors: { row: number; message: string }[] = [];
+
+    for (let r = 2; r <= ws.rowCount; r++) {
+      const vals = ws.getRow(r).values as (string | number | Date | null | undefined)[];
+      if (!vals || vals.every((v) => v === null || v === undefined || String(v).trim() === '')) continue;
+      totalRows++;
+
+      try {
+        const getVal = (...aliases: string[]) => {
+          const idx = findCol(...aliases);
+          if (idx === -1) return '';
+          const v = vals[idx];
+          if (v instanceof Date) return v.toISOString().slice(0, 10);
+          return String(v ?? '').trim();
+        };
+
+        const employeeCode = getVal('employeecode', 'empid', 'employeeid', 'code').toUpperCase();
+        const fullName = getVal('fullname', 'name', 'employeename');
+        const rawEmail = getVal('email', 'emailaddress').toLowerCase();
+        const mobile = getVal('mobile', 'phone', 'phonenumber').replace(/\D/g, '').slice(-10);
+        const roleKey = getVal('role', 'roleslug');
+        const deptName = getVal('department', 'dept');
+        const desigName = getVal('designation', 'title');
+        const locKey = getVal('location', 'store', 'locationcode');
+        const floorKey = getVal('floor', 'floorcode');
+        const secKey = getVal('section', 'sectioncode');
+        const joiningRaw = getVal('joiningdate', 'doj');
+        const joiningDate = /^\d{4}-\d{2}-\d{2}$/.test(joiningRaw) ? joiningRaw : today();
+        const employmentType = getVal('employmenttype', 'type') || 'full_time';
+        const statusRaw = (getVal('status') || 'active').toLowerCase();
+        const status = statusRaw === 'inactive' ? 'inactive' : 'active';
+
+        if (!employeeCode || !fullName) {
+          throw new Error('EmployeeCode and FullName are required.');
+        }
+
+        const email = rawEmail || `${employeeCode.toLowerCase().replace(/[^a-z0-9]/g, '')}@bsctextiles.in`;
+
+        const matchedLoc = locRows.find(
+          (l) => l.code.toLowerCase() === locKey.toLowerCase() || l.name.toLowerCase() === locKey.toLowerCase(),
+        );
+        const locationId = matchedLoc?.id ?? defaultLocationId ?? user.locationId ?? null;
+        if (locationId) assertValidLocationAccess(allowedLocs, locationId);
+
+        const matchedFloor = floorRows.find(
+          (f) => f.code.toLowerCase() === floorKey.toLowerCase() || f.name.toLowerCase() === floorKey.toLowerCase(),
+        );
+        const matchedSection = secRows.find(
+          (s) => s.code.toLowerCase() === secKey.toLowerCase() || s.name.toLowerCase() === secKey.toLowerCase(),
+        );
+        const matchedRole = roleRows.find(
+          (rl) => rl.slug.toLowerCase() === roleKey.toLowerCase() || rl.name.toLowerCase() === roleKey.toLowerCase(),
+        ) ?? defaultRole;
+
+        let departmentId: number | null = null;
+        if (deptName) {
+          let dept = deptRows.find((d) => d.name.toLowerCase() === deptName.toLowerCase());
+          if (!dept) {
+            const ins = await execute('INSERT INTO departments (name, code) VALUES (?, ?)', [
+              deptName.slice(0, 120),
+              deptName.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 20) || 'GEN',
+            ]);
+            dept = { id: ins.insertId, name: deptName };
+            deptRows.push(dept);
+          }
+          departmentId = dept.id;
+        }
+
+        let designationId: number | null = null;
+        if (desigName) {
+          let desig = desigRows.find((d) => d.title.toLowerCase() === desigName.toLowerCase());
+          if (!desig) {
+            const ins = await execute('INSERT INTO designations (title, department_id, level) VALUES (?, ?, 1)', [
+              desigName.slice(0, 120),
+              departmentId,
+            ]);
+            desig = { id: ins.insertId, title: desigName };
+            desigRows.push(desig);
+          }
+          designationId = desig.id;
+        }
+
+        const existing = await queryOne<{ id: number }>(
+          'SELECT id FROM employees WHERE employee_code = ? OR email = ? LIMIT 1',
+          [employeeCode, email],
+        );
+
+        if (existing) {
+          await execute(
+            `UPDATE employees
+             SET full_name = ?, mobile = COALESCE(NULLIF(?, ''), mobile),
+                 department_id = COALESCE(?, department_id),
+                 designation_id = COALESCE(?, designation_id),
+                 location_id = COALESCE(?, location_id),
+                 floor_id = COALESCE(?, floor_id),
+                 section_id = COALESCE(?, section_id),
+                 employment_type = ?, status = ?
+             WHERE id = ?`,
+            [
+              fullName,
+              mobile,
+              departmentId,
+              designationId,
+              locationId,
+              matchedFloor?.id ?? null,
+              matchedSection?.id ?? null,
+              employmentType,
+              status,
+              existing.id,
+            ],
+          );
+          updatedCount++;
+        } else {
+          await execute(
+            `INSERT INTO employees
+               (employee_code, full_name, email, mobile, password_hash, role_id, department_id, designation_id, location_id, floor_id, section_id, employment_type, status, joining_date)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              employeeCode,
+              fullName,
+              email,
+              mobile || '0000000000',
+              defaultPwdHash,
+              matchedRole.id,
+              departmentId,
+              designationId,
+              locationId,
+              matchedFloor?.id ?? null,
+              matchedSection?.id ?? null,
+              employmentType,
+              status,
+              joiningDate,
+            ],
+          );
+          createdCount++;
+        }
+      } catch (err) {
+        failedRows++;
+        errors.push({ row: r, message: (err as Error).message });
+      }
+    }
+
+    const importedRows = createdCount + updatedCount;
+    await execute(
+      `INSERT INTO import_batches (import_type, filename, file_hash, total_rows, imported_rows, failed_rows, duplicate_rows, created_by)
+       VALUES ('employee', ?, ?, ?, ?, ?, 0, ?)
+       ON DUPLICATE KEY UPDATE total_rows = VALUES(total_rows), imported_rows = VALUES(imported_rows), failed_rows = VALUES(failed_rows)`,
+      [filename.slice(0, 250), fileHash, totalRows, importedRows, failedRows, user.id],
+    );
+
+    await recordAudit({
+      actorId: user.id,
+      action: 'mall.employee.excel_import',
+      entityType: 'employee',
+      after: { filename, totalRows, createdCount, updatedCount, failedRows },
+      ip,
+    });
+    broadcastEvent('mall:updated', { module: 'employees' });
+
+    return {
+      totalRows,
+      importedRows,
+      createdCount,
+      updatedCount,
+      failedRows,
+      errors: errors.slice(0, 50),
+    };
   }
 }

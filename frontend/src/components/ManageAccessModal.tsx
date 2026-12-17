@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { api, errorMessage } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 import { useToast } from '../contexts/ToastContext';
@@ -503,8 +503,8 @@ export default function ManageAccessModal({
                     const collapsed = Boolean(collapsedCats[cat]);
                     const grantedInCat = mods.filter((m) => permByKey.get(m.key)?.view).length;
                     return (
-                      <>
-                        <tr key={`cat-${cat}`} className="bg-ink-50/70">
+                      <Fragment key={cat}>
+                        <tr className="bg-ink-50/70">
                           <td className="px-5 py-2 font-bold text-xs uppercase tracking-wider text-ink-700">
                             <button
                               type="button"
@@ -582,7 +582,7 @@ export default function ManageAccessModal({
                               </tr>
                             );
                           })}
-                      </>
+                      </Fragment>
                     );
                   })}
                 </tbody>

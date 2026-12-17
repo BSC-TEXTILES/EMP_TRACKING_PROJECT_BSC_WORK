@@ -267,4 +267,21 @@ mallRouter.post('/import', uploadExcel.single('file'), asyncHandler(async (req, 
     const locationId = req.body?.locationId ? Number(req.body.locationId) : undefined;
     res.json(await MallOperationsService.importExcel(currentUser(req), type, file.buffer, file.originalname, locationId, clientIp(req)));
 }));
+// ------------------------------------------------------- Employee Data Import
+mallRouter.get('/employees/import/template', asyncHandler(async (_req, res) => {
+    const out = await MallOperationsService.employeeImportTemplate();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+    res.send(out.buffer);
+}));
+mallRouter.get('/employees/import/history', asyncHandler(async (req, res) => {
+    res.json({ batches: await MallOperationsService.listEmployeeImportBatches(currentUser(req)) });
+}));
+mallRouter.post('/employees/import', uploadExcel.single('file'), asyncHandler(async (req, res) => {
+    const file = req.file;
+    if (!file)
+        throw ApiError.badRequest('Please upload an .xlsx or .csv file.');
+    const locationId = req.body?.locationId ? Number(req.body.locationId) : undefined;
+    res.json(await MallOperationsService.importEmployeesExcel(currentUser(req), file.buffer, file.originalname, locationId, clientIp(req)));
+}));
 //# sourceMappingURL=mall.js.map

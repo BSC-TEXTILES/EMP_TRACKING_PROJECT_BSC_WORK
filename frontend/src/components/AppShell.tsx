@@ -294,6 +294,7 @@ export function AppShell() {
           { to: '/mall/stock', label: 'Stock', icon: 'project', show: canAny('stock.view', 'stock.manage', 'admin.dashboard') || isAdministrative },
           { to: '/mall/sales', label: 'Sales', icon: 'wallet', show: canAny('sales.view', 'sales.manage', 'admin.dashboard') || isAdministrative },
           { to: '/mall/reports', label: 'Reports', icon: 'report', show: canAny('mall.reports.view', 'reports.view.all', 'admin.dashboard') || isAdministrative },
+          { to: '/mall/employee-import', label: 'Employee Data Import', icon: 'file', show: canAny('employees.manage', 'roles.manage', 'admin.dashboard') || isAdministrative },
           { to: '/admin/user-access', label: 'User Access', icon: 'shield', show: canAny('roles.manage', 'employees.manage', 'admin.dashboard') || isAdministrative },
         ],
       },

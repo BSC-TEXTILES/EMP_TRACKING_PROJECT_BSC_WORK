@@ -158,6 +158,32 @@ describe('Mall Operations, Attendance Register, Floor Checklist, Stock, Sales & 
     const pdfRes = await admin.get(`/api/mall/reports/export?reportType=checklist&fromDate=${opDate}&toDate=${opDate}&format=pdf`);
     expect(pdfRes.status).toBe(200);
     expect(pdfRes.headers['content-type']).toContain('application/pdf');
+
+    // 8. Employee Data Import (template + CSV/Excel import + history)
+    const tmplRes = await admin.get('/api/mall/employees/import/template');
+    expect(tmplRes.status).toBe(200);
+    expect(tmplRes.headers['content-type']).toContain('spreadsheetml');
+
+    const csvPayload = [
+      'EmployeeCode,FullName,Email,Mobile,Role,Department,Designation,Location,Floor,Section,JoiningDate,EmploymentType,Status',
+      `EMP-IMP-901,Kavya Shetty,kavya.imp901@bsctextiles.in,9845012345,employee,Sales & Floor,Sales Executive,,GF,SAREES,${opDate},full_time,active`,
+    ].join('\n');
+    const impRes = await admin
+      .post('/api/mall/employees/import')
+      .field('locationId', String(locationId))
+      .attach('file', Buffer.from(csvPayload, 'utf8'), 'employees.csv');
+    expect(impRes.status, JSON.stringify(impRes.body)).toBe(200);
+    expect(impRes.body.importedRows).toBe(1);
+    expect(impRes.body.createdCount).toBe(1);
+
+    const importedEmp = await queryOne<{ id: number; full_name: string }>(
+      "SELECT id, full_name FROM employees WHERE employee_code = 'EMP-IMP-901'",
+    );
+    expect(importedEmp?.full_name).toBe('Kavya Shetty');
+
+    const histRes = await admin.get('/api/mall/employees/import/history');
+    expect(histRes.status).toBe(200);
+    expect(histRes.body.batches.length).toBeGreaterThan(0);
   });
 
   it('strictly restricts employee-only accounts to self data and blocks admin/stock/sales/reports APIs', async () => {
