@@ -1,4 +1,5 @@
 import { execute, queryOne } from './index.js';
+import { ensureStoreDirectorySchemaAndSeed } from './ensureStoreDirectorySeed.js';
 /**
  * Ensures all Mall Operations (063) and User Access Management (064) tables,
  * columns, and default reference rows exist in MySQL on startup.
@@ -286,5 +287,6 @@ export async function ensureMallAndAccessSchema() {
     ('id_card.history', 'id_card', 'Access ID Card History'),
     ('id_card.templates', 'id_card', 'Manage ID Card Templates'),
     ('id_card.approve', 'id_card', 'Approve ID Card Requests')`).catch(() => { });
+    await ensureStoreDirectorySchemaAndSeed().catch(() => { });
 }
 //# sourceMappingURL=ensureMallSchema.js.map

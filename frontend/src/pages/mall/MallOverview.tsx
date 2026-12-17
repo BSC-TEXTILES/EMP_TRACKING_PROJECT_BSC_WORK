@@ -114,112 +114,97 @@ export default function MallOverview() {
   ];
 
   return (
-    <div className="mx-auto max-w-[1400px] space-y-6">
-      {/* Operational Context Banner */}
-      <div className="rounded-xl border border-[#14452f] bg-[#14452f] p-6 text-white shadow-xs">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-[#d9b64e]">
-              BSC Textiles · Mall Operations Control
-            </p>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight">
-              {getGreeting()}, {u.fullName}
-            </h1>
-            <p className="mt-1 text-sm text-emerald-100/90">
-              {u.designation} · {u.locationName} ({u.locationCode})
-              {u.floorName ? ` · ${u.floorName}` : ''}
-            </p>
+    <div className="w-full space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink-200 bg-white px-5 py-4">
+        <div>
+          <p className="text-xs font-medium text-ink-500">
+            BSC Textiles · Mall Operations
+          </p>
+          <h1 className="mt-0.5 text-xl font-semibold tracking-tight text-brand-900">
+            {getGreeting()}, {u.fullName}
+          </h1>
+          <p className="mt-0.5 text-xs text-ink-500">
+            {u.designation} · {u.locationName} ({u.locationCode})
+            {u.floorName ? ` · ${u.floorName}` : ''}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 text-right">
+          <div className="rounded-lg border border-ink-200 bg-ink-50/70 px-3 py-1.5">
+            <p className="text-[11px] font-medium text-ink-500">Operational date</p>
+            <p className="text-sm font-semibold tabular-nums text-brand-900">{data.operationalDateFormatted}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="rounded-lg bg-white/10 px-3.5 py-2 text-right backdrop-blur">
-              <p className="text-[11px] uppercase tracking-wider text-emerald-200">Operational Date</p>
-              <p className="text-sm font-bold text-white">{data.operationalDateFormatted}</p>
-            </div>
-            <div className="rounded-lg border border-[#d9b64e]/40 bg-[#d9b64e]/15 px-3.5 py-2 text-right">
-              <p className="text-[11px] uppercase tracking-wider text-[#f3d98b]">Current Role</p>
-              <p className="text-sm font-bold text-white">{u.roleName}</p>
-            </div>
+          <div className="rounded-lg border border-ink-200 bg-ink-50/70 px-3 py-1.5">
+            <p className="text-[11px] font-medium text-ink-500">Role</p>
+            <p className="text-sm font-semibold text-brand-900">{u.roleName}</p>
           </div>
         </div>
       </div>
 
       {/* 9 Live KPI Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <Card className="card-pad border-l-4 border-l-brand-700">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Total Active Employees</span>
-            <span className="rounded-lg bg-brand-50 p-2 text-brand-700"><Icon name="users" size={18} /></span>
-          </div>
-          <p className="mt-2 text-3xl font-bold text-brand-900">{cards.activeEmployees}</p>
-          <p className="mt-1 text-xs text-ink-500">Active staff across permitted scope</p>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Card className="p-4">
+          <span className="text-xs font-medium text-ink-500">Active employees</span>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-brand-900">{cards.activeEmployees}</p>
+          <p className="mt-1 text-xs text-ink-400">Active staff across permitted scope</p>
         </Card>
 
-        <Card className="card-pad border-l-4 border-l-emerald-600">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Today&apos;s Attendance</span>
-            <span className="rounded-lg bg-emerald-50 p-2 text-emerald-700"><Icon name="clock" size={18} /></span>
-          </div>
-          <p className="mt-2 text-3xl font-bold text-brand-900">
+        <Card className="p-4">
+          <span className="text-xs font-medium text-ink-500">Today&apos;s attendance</span>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-brand-900">
             {cards.attendancePresentToday + cards.attendanceAbsentToday}
-            <span className="ml-1.5 text-sm font-normal text-ink-500">/ {cards.activeEmployees} Marked</span>
+            <span className="ml-1.5 text-xs font-normal text-ink-400">/ {cards.activeEmployees} marked</span>
           </p>
-          <p className="mt-1 text-xs text-ink-500">Present + Absent recorded today</p>
+          <p className="mt-1 text-xs text-ink-400">Present + Absent recorded today</p>
         </Card>
 
-        <Card className="card-pad border-l-4 border-l-emerald-500">
-          <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Present Employees</span>
-          <p className="mt-2 text-3xl font-bold text-emerald-700">{cards.attendancePresentToday}</p>
-          <p className="mt-1 text-xs text-ink-500">Marked Present today</p>
+        <Card className="p-4">
+          <span className="text-xs font-medium text-ink-500">Present employees</span>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-emerald-700">{cards.attendancePresentToday}</p>
+          <p className="mt-1 text-xs text-ink-400">Marked present today</p>
         </Card>
 
-        <Card className="card-pad border-l-4 border-l-red-500">
-          <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Absent Employees</span>
-          <p className="mt-2 text-3xl font-bold text-red-600">{cards.attendanceAbsentToday}</p>
-          <p className="mt-1 text-xs text-ink-500">Marked Absent today</p>
+        <Card className="p-4">
+          <span className="text-xs font-medium text-ink-500">Absent employees</span>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-red-600">{cards.attendanceAbsentToday}</p>
+          <p className="mt-1 text-xs text-ink-400">Marked absent today</p>
         </Card>
 
-        <Card className="card-pad border-l-4 border-l-amber-500">
-          <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Not Marked Employees</span>
-          <p className="mt-2 text-3xl font-bold text-amber-700">{cards.attendanceNotMarkedToday}</p>
-          <p className="mt-1 text-xs text-ink-500">Pending attendance entry today</p>
+        <Card className="p-4">
+          <span className="text-xs font-medium text-ink-500">Not marked</span>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-amber-700">{cards.attendanceNotMarkedToday}</p>
+          <p className="mt-1 text-xs text-ink-400">Pending attendance entry today</p>
         </Card>
 
-        <Card className="card-pad border-l-4 border-l-[#c9a227]">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Today&apos;s Sales</span>
-            <span className="rounded-lg bg-amber-50 p-2 text-amber-700"><Icon name="wallet" size={18} /></span>
-          </div>
-          <p className="mt-2 text-3xl font-bold text-brand-900">{formatINR(cards.todaySales)}</p>
-          <p className="mt-1 text-xs text-ink-500">{cards.todaySalesBills} bill(s) recorded today</p>
+        <Card className="p-4">
+          <span className="text-xs font-medium text-ink-500">Today&apos;s sales</span>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-brand-900">{formatINR(cards.todaySales)}</p>
+          <p className="mt-1 text-xs text-ink-400">{cards.todaySalesBills} bill(s) recorded today</p>
         </Card>
 
-        <Card className="card-pad border-l-4 border-l-brand-500">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Today&apos;s Stock Value</span>
-            <span className="rounded-lg bg-brand-50 p-2 text-brand-700"><Icon name="project" size={18} /></span>
-          </div>
-          <p className="mt-2 text-3xl font-bold text-brand-900">{formatINR(cards.todayStockValue)}</p>
-          <p className="mt-1 text-xs text-ink-500">
+        <Card className="p-4">
+          <span className="text-xs font-medium text-ink-500">Today&apos;s stock value</span>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-brand-900">{formatINR(cards.todayStockValue)}</p>
+          <p className="mt-1 text-xs text-ink-400">
             {cards.lowStockCount > 0 ? (
-              <span className="font-semibold text-amber-700">{cards.lowStockCount} item(s) at low stock</span>
+              <span className="font-medium text-amber-700">{cards.lowStockCount} item(s) at low stock</span>
             ) : (
               'All stock levels healthy'
             )}
           </p>
         </Card>
 
-        <Card className="card-pad border-l-4 border-l-teal-600">
-          <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Checklist Completion</span>
-          <p className="mt-2 text-3xl font-bold text-brand-900">{cards.checklistCompletionPercent}%</p>
-          <p className="mt-1 text-xs text-ink-500">{cards.checklistReportsToday} audit(s) submitted today</p>
+        <Card className="p-4">
+          <span className="text-xs font-medium text-ink-500">Checklist completion</span>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-brand-900">{cards.checklistCompletionPercent}%</p>
+          <p className="mt-1 text-xs text-ink-400">{cards.checklistReportsToday} audit(s) submitted today</p>
         </Card>
 
-        <Card className="card-pad border-l-4 border-l-[#c9a227]">
-          <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Compliance Score</span>
-          <p className="mt-2 text-3xl font-bold text-brand-900">
+        <Card className="p-4">
+          <span className="text-xs font-medium text-ink-500">Compliance score</span>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-brand-900">
             {cards.avgComplianceToday != null ? `${cards.avgComplianceToday}%` : '—'}
           </p>
-          <p className="mt-1 text-xs text-ink-500">
+          <p className="mt-1 text-xs text-ink-400">
             {data.latestInspection
               ? `Latest: ${data.latestInspection.floorName} (${data.latestInspection.shift}) · ${data.latestInspection.complianceScore}%`
               : 'No inspections submitted yet'}
@@ -228,32 +213,32 @@ export default function MallOverview() {
       </div>
 
       {/* Quick Actions */}
-      <Card className="card-pad">
-        <div className="mb-4 flex items-center justify-between">
+      <Card className="p-4 sm:p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold text-brand-900">Quick Actions</h2>
-            <p className="text-xs text-ink-500">Jump directly to any operational module</p>
+            <h2 className="text-sm font-semibold text-brand-900">Operational Modules</h2>
+            <p className="text-xs text-ink-500">Direct access to active mall workflows</p>
           </div>
-          <span className="rounded-full bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-800">
-            {cards.checklistReportsToday} Floor Audit(s) Submitted Today
+          <span className="text-xs tabular-nums text-ink-500">
+            {cards.checklistReportsToday} audit(s) today
             {cards.avgComplianceToday != null ? ` · Avg ${cards.avgComplianceToday}%` : ''}
           </span>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           {quickActions.map((action) => (
             <Link
               key={action.to}
               to={action.to}
-              className="group flex items-center gap-3.5 rounded-lg border border-ink-200 bg-ink-50/50 p-4 transition hover:border-brand-600 hover:bg-brand-50/60"
+              className="group flex items-center gap-3 rounded-lg border border-ink-200 bg-white px-3.5 py-3 transition hover:border-brand-600 hover:bg-ink-50/60"
             >
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-700 text-white group-hover:bg-brand-800">
-                <Icon name={action.icon} size={18} />
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-ink-100 text-brand-800 group-hover:bg-brand-700 group-hover:text-white">
+                <Icon name={action.icon} size={16} />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-brand-900">{action.label}</p>
+                <p className="text-sm font-medium text-brand-900">{action.label}</p>
                 <p className="truncate text-xs text-ink-500">{action.desc}</p>
               </div>
-              <Icon name="chevronRight" size={16} />
+              <Icon name="chevronRight" size={15} />
             </Link>
           ))}
         </div>

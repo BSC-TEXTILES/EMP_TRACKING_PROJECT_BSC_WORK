@@ -48,7 +48,7 @@ export default function UserAccessManagement() {
   }, [load]);
 
   return (
-    <div className="mx-auto max-w-[1400px] space-y-5">
+    <div className="w-full space-y-4">
       <PageHeader
         title="User-Wise Module & ID Card Access"
         description="Configure custom module permissions, Full Project Access, ID Card access, and Store/Floor access per employee."

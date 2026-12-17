@@ -2102,12 +2102,19 @@ export class MallOperationsService {
     const fileHash = crypto.createHash('sha256').update(buffer).digest('hex');
 
     const wb = new ExcelJS.Workbook();
-    const isCsv = filename.toLowerCase().endsWith('.csv');
-    if (isCsv) {
-      const { Readable } = await import('node:stream');
-      await wb.csv.read(Readable.from(buffer));
-    } else {
-      await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+    const lowerName = filename.toLowerCase();
+    if (lowerName.endsWith('.xls') && !lowerName.endsWith('.xlsx')) {
+      throw ApiError.badRequest('Legacy .xls format is not supported. Please save as .xlsx or .csv.');
+    }
+    try {
+      if (lowerName.endsWith('.csv')) {
+        const { Readable } = await import('node:stream');
+        await wb.csv.read(Readable.from(buffer));
+      } else {
+        await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+      }
+    } catch {
+      throw ApiError.badRequest('Unable to read the uploaded file. Please upload a valid .xlsx or .csv file.');
     }
 
     const ws = wb.worksheets[0];

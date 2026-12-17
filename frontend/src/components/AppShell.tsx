@@ -295,6 +295,7 @@ export function AppShell() {
           { to: '/mall/sales', label: 'Sales', icon: 'wallet', show: canAny('sales.view', 'sales.manage', 'admin.dashboard') || isAdministrative },
           { to: '/mall/reports', label: 'Reports', icon: 'report', show: canAny('mall.reports.view', 'reports.view.all', 'admin.dashboard') || isAdministrative },
           { to: '/mall/employee-import', label: 'Employee Data Import', icon: 'file', show: canAny('employees.manage', 'roles.manage', 'admin.dashboard') || isAdministrative },
+          { to: '/mall/store-directory', label: 'Store Directory', icon: 'building', show: has('mall.overview.view') || canAny('checklist.view.all', 'checklist.view.own') || isAdministrative },
           { to: '/admin/user-access', label: 'User Access', icon: 'shield', show: canAny('roles.manage', 'employees.manage', 'admin.dashboard') || isAdministrative },
         ],
       },
@@ -470,18 +471,20 @@ export function AppShell() {
   };
 
   const renderSidebar = (collapsedMode: boolean) => (
-    <aside className={cx('flex h-full shrink-0 flex-col bg-[#0f3323] text-white', collapsedMode ? 'w-[72px]' : 'w-64')}>
-      <div className={cx('flex items-center py-5', collapsedMode ? 'flex-col gap-2 px-2' : 'gap-2.5 px-5')}>
-        <img src="/icons/icon.svg" alt="BSC Textiles" className="h-9 w-9 shrink-0 rounded-xl shadow-xs object-cover" />
-        {!collapsedMode && (
-          <div className="min-w-0">
-            <p className="text-sm font-bold leading-tight tracking-wide text-white">BSC Textiles</p>
-            <p className="text-[11px] font-semibold text-[#d9b64e]">{user.roleName}</p>
-          </div>
-        )}
+    <aside className={cx('flex h-full shrink-0 flex-col border-r border-slate-800/80 bg-[#0b192c] text-slate-100', collapsedMode ? 'w-[68px]' : 'w-60')}>
+      <div className={cx('flex items-center justify-between py-4', collapsedMode ? 'flex-col gap-2 px-2' : 'gap-2.5 px-4')}>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <img src="/icons/icon.svg" alt="BSC Textiles" className="h-8 w-8 shrink-0 rounded-lg object-cover" />
+          {!collapsedMode && (
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold leading-tight text-white">BSC Textiles</p>
+              <p className="truncate text-[11px] text-slate-400">{user.roleName}</p>
+            </div>
+          )}
+        </div>
         <button
           type="button"
-          className="hidden rounded-md p-1.5 text-ink-400 hover:bg-white/10 hover:text-white lg:block"
+          className="hidden rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-white lg:block"
           onClick={() => setCollapsed((value) => !value)}
           aria-label={collapsedMode ? 'Expand navigation' : 'Collapse navigation'}
           title={collapsedMode ? 'Expand navigation' : 'Collapse navigation'}
@@ -489,14 +492,14 @@ export function AppShell() {
           <Icon name="menu" size={16} />
         </button>
       </div>
-      <nav className="scroll-area flex-1 space-y-6 px-3 pb-6">
+      <nav className="scroll-area flex-1 space-y-4 px-2.5 pb-4">
         {nav.map((group) => {
           const items = group.items.filter((item) => item.show);
           if (items.length === 0) return null;
           return (
             <div key={group.label}>
               {!collapsedMode && (
-                <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-widest text-ink-500">{group.label}</p>
+                <p className="px-2.5 pb-1.5 text-[11px] font-medium text-slate-400">{group.label}</p>
               )}
               <div className="space-y-0.5">
                 {items.map((item) => (
@@ -507,10 +510,10 @@ export function AppShell() {
                     title={collapsedMode ? item.label : undefined}
                     className={({ isActive }) => cx('nav-link', isActive && 'nav-link-active', collapsedMode && 'justify-center px-2')}
                   >
-                    <Icon name={item.icon} size={17} />
-                    {!collapsedMode && <span className="flex-1">{item.label}</span>}
+                    <Icon name={item.icon} size={16} />
+                    {!collapsedMode && <span className="flex-1 truncate">{item.label}</span>}
                     {!collapsedMode && item.to === '/chat' && user && (
-                      <span className="text-[10px] text-ink-400">{onlineIds.length} online</span>
+                      <span className="text-[11px] tabular-nums text-slate-400">{onlineIds.length}</span>
                     )}
                   </NavLink>
                 ))}
@@ -572,20 +575,20 @@ export function AppShell() {
 
   return (
     <div className="app-shell flex min-h-screen bg-ink-100">
-      <div className={cx('hidden lg:fixed lg:inset-y-0 lg:left-0 lg:flex', collapsed ? 'lg:w-[72px]' : 'lg:w-64')}>
+      <div className={cx('hidden lg:fixed lg:inset-y-0 lg:left-0 lg:flex', collapsed ? 'lg:w-[68px]' : 'lg:w-60')}>
         {renderSidebar(collapsed)}
       </div>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-40 flex lg:hidden">
           <div className="absolute inset-0 bg-ink-900/60" onClick={() => setMobileOpen(false)} aria-hidden />
-          <div className="relative z-10 h-full w-64 bg-ink-900 safe-top safe-bottom">{renderSidebar(false)}</div>
+          <div className="relative z-10 h-full w-60 bg-[#0b192c] safe-top safe-bottom">{renderSidebar(false)}</div>
         </div>
       )}
 
-      <div className={cx('flex min-w-0 flex-1 flex-col transition-[margin] duration-200', collapsed ? 'lg:ml-[72px]' : 'lg:ml-64')}>
-        <header className="sticky top-0 z-30 border-b border-ink-200 bg-white/95 backdrop-blur safe-top">
-          <div className="flex h-16 items-center gap-3 px-4 sm:px-6">
+      <div className={cx('flex min-w-0 flex-1 flex-col transition-[margin] duration-200', collapsed ? 'lg:ml-[68px]' : 'lg:ml-60')}>
+        <header className="sticky top-0 z-30 border-b border-ink-200 bg-surface safe-top">
+          <div className="flex h-14 items-center gap-3 px-4 sm:px-5">
             <button type="button" className={cx('btn-ghost btn-sm lg:hidden', isNative && 'hidden')} onClick={() => setMobileOpen(true)} aria-label="Open navigation">
               <Icon name="menu" size={20} />
             </button>
@@ -854,7 +857,7 @@ export function AppShell() {
 
         <NotificationPermissionBanner />
 
-        <main className={cx('mx-auto w-full flex-1 px-4 py-5 sm:px-6 sm:py-6', location.pathname.startsWith('/tasks') ? 'max-w-[1920px]' : 'max-w-[1400px]', isNative && 'pb-[calc(5rem+env(safe-area-inset-bottom))]')}>
+        <main className={cx('mx-auto w-full flex-1 px-4 py-4 sm:px-5 sm:py-5', location.pathname.startsWith('/tasks') ? 'max-w-[1920px]' : 'max-w-[1680px]', isNative && 'pb-[calc(5rem+env(safe-area-inset-bottom))]')}>
           {isNative ? (
             <PullToRefresh onRefresh={pullRefresh}>
               <ErrorBoundary key={refreshKey}>

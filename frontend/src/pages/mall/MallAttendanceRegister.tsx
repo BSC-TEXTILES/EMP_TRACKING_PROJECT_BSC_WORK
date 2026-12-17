@@ -3,6 +3,7 @@ import { api, errorMessage } from '../../lib/api';
 import { todayDateString } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { Badge, Card, EmptyState, PageHeader, Skeleton } from '../../components/ui';
+import { MonthlyAttendanceMatrix } from '../../components/MonthlyAttendanceMatrix';
 
 interface AttendanceRow {
   sl: number;
@@ -52,6 +53,7 @@ export default function MallAttendanceRegister() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [viewMode, setViewMode] = useState<'daily' | 'monthly'>('daily');
 
   useEffect(() => {
     api.get<StructureData>('/mall/structure').then(setStructure).catch(() => {});
@@ -133,33 +135,70 @@ export default function MallAttendanceRegister() {
   };
 
   return (
-    <div className="mx-auto max-w-[1400px] space-y-5">
+    <div className="w-full space-y-4">
       <PageHeader
-        title="Daily Attendance Register"
-        description={data ? `Selected Attendance Date: ${data.dateFormatted}` : 'Mark and manage daily employee attendance.'}
+        title={viewMode === 'monthly' ? 'Monthly Attendance Sheet (P/A)' : 'Daily Attendance Register'}
+        description={
+          viewMode === 'monthly'
+            ? 'Month-wide P/A matrix register with click-to-toggle status and daily totals.'
+            : data
+              ? `Selected Attendance Date: ${data.dateFormatted}`
+              : 'Mark and manage daily employee attendance.'
+        }
         actions={
-          data?.canEdit && (
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-md border border-ink-300 bg-ink-50 p-0.5">
               <button
                 type="button"
-                className="btn-secondary btn-sm"
-                disabled={records.length === 0}
-                onClick={markVisiblePresent}
+                onClick={() => setViewMode('daily')}
+                className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+                  viewMode === 'daily' ? 'bg-brand-700 text-white' : 'text-ink-600 hover:text-ink-900'
+                }`}
               >
-                Mark Visible Present
+                Daily Register
               </button>
               <button
                 type="button"
-                className="btn-primary btn-sm"
-                disabled={saving || dirtyCount === 0}
-                onClick={() => void save()}
+                onClick={() => setViewMode('monthly')}
+                className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+                  viewMode === 'monthly' ? 'bg-brand-700 text-white' : 'text-ink-600 hover:text-ink-900'
+                }`}
               >
-                {saving ? 'Saving…' : dirtyCount > 0 ? `Save / Update (${dirtyCount})` : 'Save / Update'}
+                Monthly Sheet (P/A)
               </button>
             </div>
-          )
+            {viewMode === 'daily' && data?.canEdit && (
+              <>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  disabled={records.length === 0}
+                  onClick={markVisiblePresent}
+                >
+                  Mark Visible Present
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  disabled={saving || dirtyCount === 0}
+                  onClick={() => void save()}
+                >
+                  {saving ? 'Saving…' : dirtyCount > 0 ? `Save / Update (${dirtyCount})` : 'Save / Update'}
+                </button>
+              </>
+            )}
+          </div>
         }
       />
+
+      {viewMode === 'monthly' ? (
+        <MonthlyAttendanceMatrix
+          floors={structure?.floors ?? []}
+          locations={structure?.locations ?? []}
+          canEdit={Boolean(data?.canEdit)}
+        />
+      ) : (
+        <>
 
       {/* Live Summary Strip */}
       <div className="grid gap-3 sm:grid-cols-3">
@@ -290,6 +329,8 @@ export default function MallAttendanceRegister() {
           </div>
         )}
       </Card>
+        </>
+      )}
     </div>
   );
 }

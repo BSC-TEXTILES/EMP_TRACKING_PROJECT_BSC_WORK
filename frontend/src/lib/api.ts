@@ -433,11 +433,20 @@ async function uploadFile(file: File, options: UploadOptions = {}): Promise<Uplo
 export const api = {
   get: <T>(path: string) => request<T>(path),
   post: <T>(path: string, body?: unknown) =>
-    request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }),
+    request<T>(path, {
+      method: 'POST',
+      body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+    }),
   patch: <T>(path: string, body?: unknown) =>
-    request<T>(path, { method: 'PATCH', body: body === undefined ? undefined : JSON.stringify(body) }),
+    request<T>(path, {
+      method: 'PATCH',
+      body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+    }),
   put: <T>(path: string, body?: unknown) =>
-    request<T>(path, { method: 'PUT', body: body === undefined ? undefined : JSON.stringify(body) }),
+    request<T>(path, {
+      method: 'PUT',
+      body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+    }),
   del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
   delWithBody: <T>(path: string, body: unknown) => request<T>(path, { method: 'DELETE', body: JSON.stringify(body) }),
   upload: <T>(file: File) => uploadFile(file) as Promise<T>,

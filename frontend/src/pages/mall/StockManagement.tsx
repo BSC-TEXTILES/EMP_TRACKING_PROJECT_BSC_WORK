@@ -171,7 +171,7 @@ export default function StockManagement() {
   };
 
   return (
-    <div className="mx-auto max-w-[1400px] space-y-5">
+    <div className="w-full space-y-4">
       <PageHeader
         title="Stock Management"
         description="Real-time inventory tracking, stock valuation, movements, and low-stock alerts."

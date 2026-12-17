@@ -59,7 +59,7 @@ export function MyEmployeeDetails() {
   const ctx = overview.userContext;
 
   return (
-    <div className="mx-auto max-w-[1000px] space-y-5">
+    <div className="w-full space-y-4">
       <PageHeader
         title="My Employee Details"
         description={`Personal employee profile · Operational Date: ${overview.operationalDateFormatted}`}

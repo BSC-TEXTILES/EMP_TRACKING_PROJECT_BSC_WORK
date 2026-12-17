@@ -55,6 +55,7 @@ const StockManagement = lazyWithRetry(() => import('./pages/mall/StockManagement
 const SalesManagement = lazyWithRetry(() => import('./pages/mall/SalesManagement'), 'mall-sales');
 const MallReports = lazyWithRetry(() => import('./pages/mall/MallReports'), 'mall-reports');
 const EmployeeDataImport = lazyWithRetry(() => import('./pages/mall/EmployeeDataImport'), 'employee-import');
+const StoreDirectory = lazyWithRetry(() => import('./pages/mall/StoreDirectory'), 'store-directory');
 const MyEmployeeDetails = lazyWithRetry(() => import('./pages/mall/EmployeePortal').then((m) => ({ default: m.MyEmployeeDetails })), 'my-details');
 
 function FullPageLoader() {
@@ -160,6 +161,7 @@ export function App() {
           <Route path="mall/sales" element={<RequireAdmin><SalesManagement /></RequireAdmin>} />
           <Route path="mall/reports" element={<RequireAdmin><MallReports /></RequireAdmin>} />
           <Route path="mall/employee-import" element={<RequireAdmin><EmployeeDataImport /></RequireAdmin>} />
+          <Route path="mall/store-directory" element={<StoreDirectory />} />
           <Route path="my/details" element={<MyEmployeeDetails />} />
           <Route path="my/attendance" element={<Attendance />} />
           <Route path="my/checklist" element={<DailyChecklist />} />

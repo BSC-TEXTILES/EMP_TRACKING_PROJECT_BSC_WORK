@@ -85,7 +85,7 @@ export default function MallReports() {
   };
 
   return (
-    <div className="mx-auto max-w-[1400px] space-y-5">
+    <div className="w-full space-y-4">
       <PageHeader
         title="Reports & Exports"
         description="Generate filtered operational reports from MySQL and export in CSV, Excel, or PDF."

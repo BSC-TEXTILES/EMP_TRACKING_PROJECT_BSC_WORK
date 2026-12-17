@@ -1,0 +1,589 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api, errorMessage } from '../../lib/api';
+import { useToast } from '../../contexts/ToastContext';
+import { Badge, Card, Field, Modal, PageHeader, ProgressBar, Skeleton } from '../../components/ui';
+
+interface DirectoryItem {
+  id: number;
+  name: string;
+  imageUrl: string | null;
+  videoUrl: string | null;
+  notes: string | null;
+}
+
+interface DirectorySection {
+  id: number;
+  slug: string;
+  name: string;
+  items: DirectoryItem[];
+}
+
+interface DirectoryFloor {
+  id: number;
+  slug: string;
+  level: string;
+  title: string;
+  description: string;
+  icon: string;
+  imageUrl: string | null;
+  sections: DirectorySection[];
+}
+
+interface DirectoryResponse {
+  canManage: boolean;
+  completionPercent: number;
+  progress: Record<number, boolean>;
+  floors: DirectoryFloor[];
+}
+
+export default function StoreDirectory() {
+  const toast = useToast();
+  const [data, setData] = useState<DirectoryResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [adminMode, setAdminMode] = useState(false);
+
+  const [selectedFloorId, setSelectedFloorId] = useState<number | null>(null);
+  const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
+  const [search, setSearch] = useState('');
+
+  // Modals
+  const [activeItem, setActiveItem] = useState<DirectoryItem | null>(null);
+  const [addFloorOpen, setAddFloorOpen] = useState(false);
+  const [floorForm, setFloorForm] = useState({ level: '', title: '', description: '', imageUrl: '' });
+
+  const [addSectionOpen, setAddSectionOpen] = useState(false);
+  const [sectionName, setSectionName] = useState('');
+
+  const [itemModal, setItemModal] = useState<{ mode: 'add' | 'edit'; item?: DirectoryItem } | null>(null);
+  const [itemForm, setItemForm] = useState({ name: '', imageUrl: '', videoUrl: '', notes: '' });
+  const [busy, setBusy] = useState(false);
+
+  const loadDirectory = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await api.get<DirectoryResponse>('/mall/directory');
+      setData(res);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    void loadDirectory();
+  }, [loadDirectory]);
+
+  const currentFloor = useMemo(
+    () => data?.floors.find((f) => f.id === selectedFloorId) ?? null,
+    [data, selectedFloorId],
+  );
+
+  const currentSection = useMemo(
+    () => currentFloor?.sections.find((s) => s.id === selectedSectionId) ?? null,
+    [currentFloor, selectedSectionId],
+  );
+
+  const filteredItems = useMemo(() => {
+    if (!currentSection) return [];
+    const q = search.trim().toLowerCase();
+    const list = q
+      ? currentSection.items.filter((i) => i.name.toLowerCase().includes(q))
+      : currentSection.items;
+    return [...list].sort((a, b) => a.name.localeCompare(b.name));
+  }, [currentSection, search]);
+
+  const handleToggleProgress = async (floorId: number) => {
+    if (!data) return;
+    const next = !data.progress[floorId];
+    try {
+      await api.post(`/mall/directory/floors/${floorId}/progress`, { completed: next });
+      toast.success(next ? 'Floor marked as reviewed.' : 'Floor review status cleared.');
+      await loadDirectory();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+
+  const handleCreateFloor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.post('/mall/directory/floors', floorForm);
+      toast.success('Floor added to Store Directory.');
+      setAddFloorOpen(false);
+      setFloorForm({ level: '', title: '', description: '', imageUrl: '' });
+      await loadDirectory();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteFloor = async (floorId: number) => {
+    if (!window.confirm('Delete this floor and all its departments/items?')) return;
+    try {
+      await api.del(`/mall/directory/floors/${floorId}`);
+      toast.success('Floor deleted.');
+      if (selectedFloorId === floorId) {
+        setSelectedFloorId(null);
+        setSelectedSectionId(null);
+      }
+      await loadDirectory();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+
+  const handleCreateSection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentFloor) return;
+    setBusy(true);
+    try {
+      await api.post('/mall/directory/sections', { floorId: currentFloor.id, name: sectionName });
+      toast.success('Department added.');
+      setAddSectionOpen(false);
+      setSectionName('');
+      await loadDirectory();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteSection = async (sectionId: number) => {
+    if (!window.confirm('Delete this department and its product list?')) return;
+    try {
+      await api.del(`/mall/directory/sections/${sectionId}`);
+      toast.success('Department deleted.');
+      if (selectedSectionId === sectionId) setSelectedSectionId(null);
+      await loadDirectory();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+
+  const openItemModal = (mode: 'add' | 'edit', item?: DirectoryItem) => {
+    setItemForm({
+      name: item?.name ?? '',
+      imageUrl: item?.imageUrl ?? '',
+      videoUrl: item?.videoUrl ?? '',
+      notes: item?.notes ?? '',
+    });
+    setItemModal({ mode, item });
+  };
+
+  const handleSaveItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentSection || !itemModal) return;
+    setBusy(true);
+    try {
+      if (itemModal.mode === 'add') {
+        await api.post('/mall/directory/items', { sectionId: currentSection.id, ...itemForm });
+        toast.success('Product added.');
+      } else if (itemModal.item) {
+        await api.patch(`/mall/directory/items/${itemModal.item.id}`, itemForm);
+        toast.success('Product updated.');
+      }
+      setItemModal(null);
+      await loadDirectory();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteItem = async (itemId: number) => {
+    if (!window.confirm('Remove this product from the department?')) return;
+    try {
+      await api.del(`/mall/directory/items/${itemId}`);
+      toast.success('Product removed.');
+      await loadDirectory();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+
+  if (loading && !data) {
+    return (
+      <div className="w-full space-y-4">
+        <PageHeader title="Store Directory & Catalog" description="Floor layouts, department sections, and product training knowledge" />
+        <Skeleton lines={8} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full space-y-4">
+      <PageHeader
+        title="Store Directory & Product Knowledge"
+        description="Browse showroom floors, department counters, product categories, and staff onboarding training."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {currentFloor && (
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={() => {
+                  if (currentSection) {
+                    setSelectedSectionId(null);
+                    setSearch('');
+                  } else {
+                    setSelectedFloorId(null);
+                  }
+                }}
+              >
+                {currentSection ? `Back to ${currentFloor.level}` : 'All Floors'}
+              </button>
+            )}
+            {data?.canManage && (
+              <button
+                type="button"
+                className={adminMode ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'}
+                onClick={() => setAdminMode((v) => !v)}
+              >
+                {adminMode ? 'Exit Edit Mode' : 'Manage Catalog'}
+              </button>
+            )}
+          </div>
+        }
+      />
+
+      {/* Breadcrumb + Completion bar */}
+      <Card className="p-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-2 text-xs font-medium text-ink-500">
+            <button
+              type="button"
+              className="hover:text-brand-700"
+              onClick={() => {
+                setSelectedFloorId(null);
+                setSelectedSectionId(null);
+                setSearch('');
+              }}
+            >
+              Floor Directory
+            </button>
+            {currentFloor && (
+              <>
+                <span>/</span>
+                <button
+                  type="button"
+                  className="hover:text-brand-700"
+                  onClick={() => {
+                    setSelectedSectionId(null);
+                    setSearch('');
+                  }}
+                >
+                  {currentFloor.level}
+                </button>
+              </>
+            )}
+            {currentSection && (
+              <>
+                <span>/</span>
+                <span className="font-semibold text-brand-900">{currentSection.name}</span>
+              </>
+            )}
+          </div>
+
+          <div className="w-full max-w-xs">
+            <ProgressBar
+              value={data?.completionPercent ?? 0}
+              tone={(data?.completionPercent ?? 0) >= 100 ? 'success' : 'brand'}
+              label="Floor Onboarding Progress"
+            />
+          </div>
+        </div>
+      </Card>
+
+      {/* Level 1: All Floors Grid */}
+      {!currentFloor && data && (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {data.floors.map((floor) => {
+            const mastered = Boolean(data.progress[floor.id]);
+            return (
+              <Card key={floor.id} className="flex flex-col justify-between p-4 transition hover:border-brand-400">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setSelectedFloorId(floor.id)}
+                  onKeyDown={(e) => e.key === 'Enter' && setSelectedFloorId(floor.id)}
+                  className="cursor-pointer space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-brand-700">{floor.sections.length} Departments</span>
+                    <Badge tone={mastered ? 'success' : 'neutral'}>{mastered ? 'Mastered' : 'In Progress'}</Badge>
+                  </div>
+                  <h2 className="text-lg font-semibold text-ink-900">{floor.level}</h2>
+                  <p className="text-sm font-medium text-brand-800">{floor.title}</p>
+                  <p className="line-clamp-2 text-xs text-ink-500">{floor.description}</p>
+                </div>
+
+                <div className="mt-4 flex items-center justify-between border-t border-ink-100 pt-3">
+                  <button
+                    type="button"
+                    className="text-xs font-semibold text-brand-700 hover:underline"
+                    onClick={() => setSelectedFloorId(floor.id)}
+                  >
+                    Explore Departments →
+                  </button>
+                  {adminMode && (
+                    <button
+                      type="button"
+                      className="text-xs font-medium text-red-600 hover:underline"
+                      onClick={() => void handleDeleteFloor(floor.id)}
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
+              </Card>
+            );
+          })}
+
+          {adminMode && (
+            <button
+              type="button"
+              onClick={() => setAddFloorOpen(true)}
+              className="flex min-h-[180px] flex-col items-center justify-center rounded-lg border-2 border-dashed border-ink-300 bg-ink-50/50 p-4 text-sm font-medium text-ink-600 hover:border-brand-600 hover:text-brand-800"
+            >
+              + Add Floor Layout
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Level 2: Floor Departments */}
+      {currentFloor && !currentSection && (
+        <div className="space-y-4">
+          <Card className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
+            <div>
+              <h2 className="text-lg font-semibold text-ink-900">{currentFloor.level} · {currentFloor.title}</h2>
+              <p className="mt-0.5 text-xs text-ink-500">{currentFloor.description}</p>
+            </div>
+            <button
+              type="button"
+              className={data?.progress[currentFloor.id] ? 'btn-secondary btn-sm' : 'btn-primary btn-sm'}
+              onClick={() => void handleToggleProgress(currentFloor.id)}
+            >
+              {data?.progress[currentFloor.id] ? '✓ Floor Mastered' : 'Mark Floor as Reviewed'}
+            </button>
+          </Card>
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {currentFloor.sections.map((sec) => (
+              <Card key={sec.id} className="flex flex-col justify-between p-4 transition hover:border-brand-400">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setSelectedSectionId(sec.id)}
+                  onKeyDown={(e) => e.key === 'Enter' && setSelectedSectionId(sec.id)}
+                  className="cursor-pointer space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-ink-900">{sec.name}</h3>
+                    <Badge tone="neutral">{sec.items.length} Items</Badge>
+                  </div>
+                  <p className="text-xs text-ink-500">View product catalog &amp; floor knowledge</p>
+                </div>
+
+                <div className="mt-3 flex items-center justify-between border-t border-ink-100 pt-2.5">
+                  <button
+                    type="button"
+                    className="text-xs font-medium text-brand-700 hover:underline"
+                    onClick={() => setSelectedSectionId(sec.id)}
+                  >
+                    Open Department →
+                  </button>
+                  {adminMode && (
+                    <button
+                      type="button"
+                      className="text-xs font-medium text-red-600 hover:underline"
+                      onClick={() => void handleDeleteSection(sec.id)}
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
+              </Card>
+            ))}
+
+            {adminMode && (
+              <button
+                type="button"
+                onClick={() => setAddSectionOpen(true)}
+                className="flex min-h-[120px] flex-col items-center justify-center rounded-lg border-2 border-dashed border-ink-300 bg-ink-50/50 p-4 text-sm font-medium text-ink-600 hover:border-brand-600 hover:text-brand-800"
+              >
+                + Add Department
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Level 3: Department Product Knowledge List */}
+      {currentFloor && currentSection && (
+        <Card className="p-4 sm:p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-ink-100 pb-3">
+            <div>
+              <h2 className="text-base font-semibold text-ink-900">{currentSection.name}</h2>
+              <p className="text-xs text-ink-500">{filteredItems.length} product(s) · Click an item for training details</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                className="input w-56"
+                placeholder="Search products…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              {adminMode && (
+                <button type="button" className="btn-primary btn-sm" onClick={() => openItemModal('add')}>
+                  + Add Product
+                </button>
+              )}
+            </div>
+          </div>
+
+          {filteredItems.length === 0 ? (
+            <div className="py-8 text-center text-xs text-ink-500">No products matched your filter.</div>
+          ) : (
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {filteredItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-2 rounded-md border border-ink-200 bg-ink-50/50 px-3.5 py-2.5 transition hover:border-brand-400 hover:bg-white"
+                >
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 text-left"
+                    onClick={() => setActiveItem(item)}
+                  >
+                    <p className="truncate text-sm font-medium text-ink-800">{item.name}</p>
+                    {(item.imageUrl || item.videoUrl || item.notes) && (
+                      <p className="text-[11px] text-brand-700">Includes training notes / media</p>
+                    )}
+                  </button>
+                  {adminMode && (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        className="text-xs font-medium text-brand-700 hover:underline"
+                        onClick={() => openItemModal('edit', item)}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="text-xs font-medium text-red-600 hover:underline"
+                        onClick={() => void handleDeleteItem(item.id)}
+                      >
+                        Del
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {/* Product Detail Modal */}
+      <Modal
+        open={Boolean(activeItem)}
+        onClose={() => setActiveItem(null)}
+        title={activeItem?.name ?? ''}
+        description={currentSection ? `${currentFloor?.level} · ${currentSection.name}` : undefined}
+        footer={
+          <button type="button" className="btn-secondary btn-sm" onClick={() => setActiveItem(null)}>
+            Close
+          </button>
+        }
+      >
+        {activeItem && (
+          <div className="space-y-3 text-sm">
+            {activeItem.imageUrl && (
+              <img
+                src={activeItem.imageUrl}
+                alt={activeItem.name}
+                className="max-h-64 w-full rounded-lg border border-ink-200 object-cover"
+              />
+            )}
+            {activeItem.videoUrl && (
+              <a
+                href={activeItem.videoUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-secondary btn-sm inline-flex"
+              >
+                Open Training Video
+              </a>
+            )}
+            <div className="rounded-lg border border-ink-200 bg-ink-50 p-3 text-xs leading-relaxed text-ink-700">
+              {activeItem.notes || 'Standard BSC Textiles floor inventory item. Check fabric quality, price tag, and size/color folding standards before display.'}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Add Floor Modal */}
+      <Modal open={addFloorOpen} onClose={() => setAddFloorOpen(false)} title="Add Floor Layout">
+        <form onSubmit={handleCreateFloor} className="space-y-3">
+          <Field label="Floor Level" required>
+            <input className="input" value={floorForm.level} onChange={(e) => setFloorForm((p) => ({ ...p, level: e.target.value }))} placeholder="e.g. Fourth Floor" required />
+          </Field>
+          <Field label="Floor Title" required>
+            <input className="input" value={floorForm.title} onChange={(e) => setFloorForm((p) => ({ ...p, title: e.target.value }))} placeholder="e.g. Bridal & Designer Lounge" required />
+          </Field>
+          <Field label="Description">
+            <textarea className="input" rows={2} value={floorForm.description} onChange={(e) => setFloorForm((p) => ({ ...p, description: e.target.value }))} />
+          </Field>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" className="btn-secondary" onClick={() => setAddFloorOpen(false)}>Cancel</button>
+            <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save Floor'}</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Add Department Modal */}
+      <Modal open={addSectionOpen} onClose={() => setAddSectionOpen(false)} title={`Add Department to ${currentFloor?.level ?? ''}`}>
+        <form onSubmit={handleCreateSection} className="space-y-3">
+          <Field label="Department Name" required>
+            <input className="input" value={sectionName} onChange={(e) => setSectionName(e.target.value)} placeholder="e.g. Bridal Silk Counter" required />
+          </Field>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" className="btn-secondary" onClick={() => setAddSectionOpen(false)}>Cancel</button>
+            <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Add Department'}</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Add / Edit Product Modal */}
+      <Modal open={Boolean(itemModal)} onClose={() => setItemModal(null)} title={itemModal?.mode === 'edit' ? 'Edit Product' : 'Add Product'}>
+        <form onSubmit={handleSaveItem} className="space-y-3">
+          <Field label="Product Name" required>
+            <input className="input" value={itemForm.name} onChange={(e) => setItemForm((p) => ({ ...p, name: e.target.value }))} required />
+          </Field>
+          <Field label="Reference Image URL (optional)">
+            <input className="input" value={itemForm.imageUrl} onChange={(e) => setItemForm((p) => ({ ...p, imageUrl: e.target.value }))} placeholder="https://…" />
+          </Field>
+          <Field label="Training Video URL (optional)">
+            <input className="input" value={itemForm.videoUrl} onChange={(e) => setItemForm((p) => ({ ...p, videoUrl: e.target.value }))} placeholder="https://…" />
+          </Field>
+          <Field label="Product Knowledge / Care Notes">
+            <textarea className="input" rows={3} value={itemForm.notes} onChange={(e) => setItemForm((p) => ({ ...p, notes: e.target.value }))} />
+          </Field>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" className="btn-secondary" onClick={() => setItemModal(null)}>Cancel</button>
+            <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save Product'}</button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

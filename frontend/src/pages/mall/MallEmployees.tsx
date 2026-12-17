@@ -93,7 +93,7 @@ export default function MallEmployees() {
   };
 
   return (
-    <div className="mx-auto max-w-[1400px] space-y-5">
+    <div className="w-full space-y-4">
       <PageHeader
         title="Employee Master"
         description="Search and filter employees across permitted locations, floors, sections, and designations."

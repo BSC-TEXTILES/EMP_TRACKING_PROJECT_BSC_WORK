@@ -388,7 +388,7 @@ export default function ManageAccessModal({
                   type="button"
                   disabled={saving}
                   onClick={() => void handleGrantFullProjectAccess()}
-                  className="rounded-lg bg-[#d9b64e] px-3 py-1.5 text-xs font-bold text-slate-900 shadow-xs hover:bg-[#e5c45f]"
+                  className="rounded-md bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-amber-300"
                 >
                   GRANT FULL PROJECT ACCESS
                 </button>

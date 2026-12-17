@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser } from '../middleware/auth.js';
 import { MallOperationsService, SOP_DEPARTMENTS } from '../services/MallOperationsService.js';
+import { StoreDirectoryService } from '../services/StoreDirectoryService.js';
 const uploadExcel = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 export const mallRouter = Router();
 mallRouter.use(authenticate);
@@ -283,5 +284,66 @@ mallRouter.post('/employees/import', uploadExcel.single('file'), asyncHandler(as
         throw ApiError.badRequest('Please upload an .xlsx or .csv file.');
     const locationId = req.body?.locationId ? Number(req.body.locationId) : undefined;
     res.json(await MallOperationsService.importEmployeesExcel(currentUser(req), file.buffer, file.originalname, locationId, clientIp(req)));
+}));
+// ---------------------------------------------- Monthly Attendance Matrix (P/A)
+mallRouter.get('/attendance/monthly', asyncHandler(async (req, res) => {
+    const month = typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
+        ? req.query.month
+        : new Date().toISOString().slice(0, 7);
+    const locationId = req.query.locationId ? Number(req.query.locationId) : undefined;
+    const floorId = req.query.floorId ? Number(req.query.floorId) : undefined;
+    res.json(await StoreDirectoryService.getMonthlyAttendanceMatrix(currentUser(req), { month, locationId, floorId }));
+}));
+// ---------------------------------------------- Store Directory & Product Media
+mallRouter.get('/directory', asyncHandler(async (req, res) => {
+    res.json(await StoreDirectoryService.getDirectory(currentUser(req)));
+}));
+mallRouter.post('/directory/floors', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        level: z.string().trim().min(2).max(120),
+        title: z.string().trim().min(2).max(180),
+        description: z.string().trim().max(1000).optional(),
+        imageUrl: z.string().trim().max(500).optional(),
+    }), req.body);
+    res.status(201).json(await StoreDirectoryService.createFloor(currentUser(req), body, clientIp(req)));
+}));
+mallRouter.delete('/directory/floors/:id', asyncHandler(async (req, res) => {
+    res.json(await StoreDirectoryService.deleteFloor(currentUser(req), intParam(req.params.id, 'id'), clientIp(req)));
+}));
+mallRouter.post('/directory/floors/:id/progress', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({ completed: z.boolean().default(true) }), req.body);
+    res.json(await StoreDirectoryService.toggleFloorProgress(currentUser(req), intParam(req.params.id, 'id'), body.completed));
+}));
+mallRouter.post('/directory/sections', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        floorId: z.coerce.number().int().positive(),
+        name: z.string().trim().min(2).max(160),
+    }), req.body);
+    res.status(201).json(await StoreDirectoryService.createSection(currentUser(req), body.floorId, body.name, clientIp(req)));
+}));
+mallRouter.delete('/directory/sections/:id', asyncHandler(async (req, res) => {
+    res.json(await StoreDirectoryService.deleteSection(currentUser(req), intParam(req.params.id, 'id'), clientIp(req)));
+}));
+mallRouter.post('/directory/items', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        sectionId: z.coerce.number().int().positive(),
+        name: z.string().trim().min(1).max(200),
+        imageUrl: z.string().trim().max(500).optional(),
+        videoUrl: z.string().trim().max(500).optional(),
+        notes: z.string().trim().max(2000).optional(),
+    }), req.body);
+    res.status(201).json(await StoreDirectoryService.createItem(currentUser(req), body, clientIp(req)));
+}));
+mallRouter.patch('/directory/items/:id', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        name: z.string().trim().min(1).max(200).optional(),
+        imageUrl: z.string().trim().max(500).nullable().optional(),
+        videoUrl: z.string().trim().max(500).nullable().optional(),
+        notes: z.string().trim().max(2000).nullable().optional(),
+    }), req.body);
+    res.json(await StoreDirectoryService.updateItem(currentUser(req), intParam(req.params.id, 'id'), body, clientIp(req)));
+}));
+mallRouter.delete('/directory/items/:id', asyncHandler(async (req, res) => {
+    res.json(await StoreDirectoryService.deleteItem(currentUser(req), intParam(req.params.id, 'id'), clientIp(req)));
 }));
 //# sourceMappingURL=mall.js.map

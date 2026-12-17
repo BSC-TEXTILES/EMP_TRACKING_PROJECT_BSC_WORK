@@ -26,6 +26,17 @@ export const MODULE_CATALOG = [
         actions: { view: ['mall.overview.view'] },
     },
     {
+        key: 'mall_directory',
+        label: 'Store Directory & Catalog',
+        category: 'MALL OPERATIONS',
+        actions: {
+            view: ['mall.overview.view', 'checklist.view.own'],
+            create: ['mall.overview.view'],
+            edit: ['mall.overview.view'],
+            delete: ['mall.overview.view'],
+        },
+    },
+    {
         key: 'mall_employees',
         label: 'Employees',
         category: 'MALL OPERATIONS',

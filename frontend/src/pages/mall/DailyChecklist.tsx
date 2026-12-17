@@ -298,7 +298,7 @@ export default function DailyChecklist() {
   };
 
   return (
-    <div className="mx-auto max-w-[1400px] space-y-5">
+    <div className="w-full space-y-4">
       <PageHeader
         title="Daily Floor Audit Checklist"
         description="Morning Opening SOP / Night Closing SOP. Task results and notes are saved in the official report."
