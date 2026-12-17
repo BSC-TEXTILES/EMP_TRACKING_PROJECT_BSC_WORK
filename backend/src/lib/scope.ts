@@ -87,7 +87,12 @@ export function idsFilterSql(ids: number[] | null, column: string): { clause: st
  * location plus any additional locations granted in employee_locations.
  */
 export async function allowedLocationIds(user: AuthUser): Promise<number[] | null> {
-  if (user.permissions.includes('locations.view.all')) return null;
+  if (user.permissions.includes('locations.view.all') || user.permissions.includes('*')) return null;
+  const profile = await queryOne<{ all_locations: number; full_project_access: number }>(
+    'SELECT all_locations, full_project_access FROM user_access_profiles WHERE employee_id = ?',
+    [user.id],
+  ).catch(() => null);
+  if (profile?.all_locations || profile?.full_project_access) return null;
   if (user.locationId) {
     const loc = await queryOne<{ code: string }>('SELECT code FROM locations WHERE id = ?', [user.locationId]);
     if (loc?.code === 'ALL') return null;

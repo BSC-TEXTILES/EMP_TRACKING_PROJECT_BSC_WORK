@@ -189,6 +189,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const has = useCallback(
     (...permissions: string[]) => {
       if (!user) return false;
+      if (user.permissions.includes('*')) return true;
       return permissions.every((permission) => user.permissions.includes(permission));
     },
     [user],
@@ -197,6 +198,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const canAny = useCallback(
     (...permissions: string[]) => {
       if (!user) return false;
+      if (user.permissions.includes('*')) return true;
       return permissions.some((permission) => user.permissions.includes(permission));
     },
     [user],

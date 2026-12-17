@@ -82,7 +82,10 @@ export function idsFilterSql(ids, column) {
  * location plus any additional locations granted in employee_locations.
  */
 export async function allowedLocationIds(user) {
-    if (user.permissions.includes('locations.view.all'))
+    if (user.permissions.includes('locations.view.all') || user.permissions.includes('*'))
+        return null;
+    const profile = await queryOne('SELECT all_locations, full_project_access FROM user_access_profiles WHERE employee_id = ?', [user.id]).catch(() => null);
+    if (profile?.all_locations || profile?.full_project_access)
         return null;
     if (user.locationId) {
         const loc = await queryOne('SELECT code FROM locations WHERE id = ?', [user.locationId]);

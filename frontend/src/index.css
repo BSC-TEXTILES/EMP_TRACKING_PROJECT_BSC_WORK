@@ -5,20 +5,23 @@
 
 @theme {
   --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --color-brand-50: #eff6ff;
-  --color-brand-100: #dbeafe;
-  --color-brand-200: #bfdbfe;
-  --color-brand-300: #93c5fd;
-  --color-brand-400: #60a5fa;
-  --color-brand-500: #3b82f6;
-  --color-brand-600: #2563eb;
-  --color-brand-700: #1d4ed8;
-  --color-brand-800: #1e40af;
-  --color-brand-900: #1e3a8a;
-  --color-ink-50: #f8fafc;
-  --color-ink-100: #f1f5f9;
-  --color-ink-200: #e2e8f0;
-  --color-ink-300: #cbd5e1;
+  --color-brand-50: #f0f7f3;
+  --color-brand-100: #dceee3;
+  --color-brand-200: #b9ddc8;
+  --color-brand-300: #8ac4a4;
+  --color-brand-400: #54a379;
+  --color-brand-500: #2f8258;
+  --color-brand-600: #1f6844;
+  --color-brand-700: #14452f;
+  --color-brand-800: #103725;
+  --color-brand-900: #0b261a;
+  --color-gold-400: #d9b64e;
+  --color-gold-500: #c9a227;
+  --color-gold-600: #a68218;
+  --color-ink-50: #faf8f5;
+  --color-ink-100: #f5f2eb;
+  --color-ink-200: #e5e0d5;
+  --color-ink-300: #d1c9ba;
   --color-ink-400: #94a3b8;
   --color-ink-500: #64748b;
   --color-ink-600: #475569;
@@ -103,19 +106,19 @@
     @apply w-full text-sm;
   }
   .table-base thead th {
-    @apply text-left text-xs font-bold uppercase tracking-wider text-slate-900 bg-slate-100 px-4 py-3 border-b border-slate-300;
+    @apply text-left text-xs font-bold uppercase tracking-wider text-brand-900 bg-ink-50 px-4 py-3 border-b border-ink-200;
   }
   .table-base tbody td {
     @apply px-4 py-3 border-b border-ink-100 align-middle tabular-nums text-slate-800 font-medium;
   }
   .table-base tbody tr:hover {
-    @apply bg-blue-50/60;
+    @apply bg-brand-50/50;
   }
   .nav-link {
-    @apply flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-ink-300 transition hover:bg-white/10 hover:text-white;
+    @apply flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-emerald-100/80 transition hover:bg-white/10 hover:text-white;
   }
   .nav-link-active {
-    @apply bg-white/15 text-white shadow-inner;
+    @apply bg-white/15 text-white border-l-2 border-[#d9b64e] shadow-inner;
   }
   .bubble,
   .bubble-in,

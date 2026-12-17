@@ -41,12 +41,21 @@ const Organization = lazyWithRetry(() => import('./pages/Organization'), 'organi
 const OfficeTimesAdmin = lazyWithRetry(() => import('./pages/OfficeTimesAdmin'), 'office-times');
 const Analytics = lazyWithRetry(() => import('./pages/Analytics'), 'analytics');
 const RolesAdmin = lazyWithRetry(() => import('./pages/RolesAdmin'), 'roles-admin');
+const UserAccessManagement = lazyWithRetry(() => import('./pages/UserAccessManagement'), 'user-access');
 const SettingsAdmin = lazyWithRetry(() => import('./pages/SettingsAdmin'), 'settings-admin');
 const EmailConfiguration = lazyWithRetry(() => import('./pages/EmailConfiguration'), 'email-config');
 const Notifications = lazyWithRetry(() => import('./pages/Notifications'), 'notifications');
 const Calls = lazyWithRetry(() => import('./pages/Calls'), 'calls');
 const Settings = lazyWithRetry(() => import('./pages/Settings'), 'settings');
 const Profile = lazyWithRetry(() => import('./pages/Profile'), 'profile');
+const MallOverview = lazyWithRetry(() => import('./pages/mall/MallOverview'), 'mall-overview');
+const MallEmployees = lazyWithRetry(() => import('./pages/mall/MallEmployees'), 'mall-employees');
+const MallAttendanceRegister = lazyWithRetry(() => import('./pages/mall/MallAttendanceRegister'), 'mall-attendance');
+const DailyChecklist = lazyWithRetry(() => import('./pages/mall/DailyChecklist'), 'mall-checklist');
+const StockManagement = lazyWithRetry(() => import('./pages/mall/StockManagement'), 'mall-stock');
+const SalesManagement = lazyWithRetry(() => import('./pages/mall/SalesManagement'), 'mall-sales');
+const MallReports = lazyWithRetry(() => import('./pages/mall/MallReports'), 'mall-reports');
+const MyEmployeeDetails = lazyWithRetry(() => import('./pages/mall/EmployeePortal').then((m) => ({ default: m.MyEmployeeDetails })), 'my-details');
 
 function FullPageLoader() {
   return (
@@ -73,7 +82,7 @@ function RequireAdmin({ children }: { children: ReactNode }) {
     user && (
       ['super_admin', 'admin', 'hr', 'hr_manager', 'store_manager', 'department_manager', 'location_manager', 'manager'].includes(user.roleSlug) ||
       (user.roleLevel ?? 0) >= 40 ||
-      canAny('employees.view.team', 'employees.view.all', 'activity.view.all', 'activity.view.team', 'org.manage', 'roles.manage', 'settings.manage', 'audit.view', 'admin.dashboard')
+      canAny('*', 'employees.view.team', 'employees.view.all', 'activity.view.all', 'activity.view.team', 'org.manage', 'roles.manage', 'settings.manage', 'audit.view', 'admin.dashboard')
     )
   );
   if (!isAuthorized) return <Navigate to="/" replace />;
@@ -143,6 +152,16 @@ export function App() {
           }
         >
           <Route index element={<Dashboard />} />
+          <Route path="mall/overview" element={<RequireAdmin><MallOverview /></RequireAdmin>} />
+          <Route path="mall/employees" element={<RequireAdmin><MallEmployees /></RequireAdmin>} />
+          <Route path="mall/attendance" element={<RequireAdmin><MallAttendanceRegister /></RequireAdmin>} />
+          <Route path="mall/checklist" element={<DailyChecklist />} />
+          <Route path="mall/stock" element={<RequireAdmin><StockManagement /></RequireAdmin>} />
+          <Route path="mall/sales" element={<RequireAdmin><SalesManagement /></RequireAdmin>} />
+          <Route path="mall/reports" element={<RequireAdmin><MallReports /></RequireAdmin>} />
+          <Route path="my/details" element={<MyEmployeeDetails />} />
+          <Route path="my/attendance" element={<Attendance />} />
+          <Route path="my/checklist" element={<DailyChecklist />} />
           <Route path="attendance" element={<Attendance />} />
           <Route path="tasks" element={<Tasks />} />
           <Route path="reports" element={<DailyReports />} />
@@ -175,6 +194,7 @@ export function App() {
           <Route path="admin/office-times" element={<RequireAdmin><OfficeTimesAdmin /></RequireAdmin>} />
           <Route path="analytics" element={<RequireAdmin><Analytics /></RequireAdmin>} />
           <Route path="admin/roles" element={<RequireAdmin><RolesAdmin /></RequireAdmin>} />
+          <Route path="admin/user-access" element={<RequireAdmin><UserAccessManagement /></RequireAdmin>} />
           <Route path="admin/settings" element={<RequireAdmin><SettingsAdmin /></RequireAdmin>} />
           <Route path="admin/email" element={<RequireAdmin><EmailConfiguration /></RequireAdmin>} />
           <Route path="notifications" element={<Notifications />} />

@@ -113,6 +113,8 @@ employeesRouter.get(
         departmentId: req.query.departmentId ? intParam(String(req.query.departmentId), 'departmentId') : undefined,
         designationId: req.query.designationId ? intParam(String(req.query.designationId), 'designationId') : undefined,
         locationId: req.query.locationId ? intParam(String(req.query.locationId), 'locationId') : undefined,
+        floorId: req.query.floorId ? intParam(String(req.query.floorId), 'floorId') : undefined,
+        sectionId: req.query.sectionId ? intParam(String(req.query.sectionId), 'sectionId') : undefined,
         groupId: req.query.groupId ? intParam(String(req.query.groupId), 'groupId') : undefined,
         managerId: req.query.managerId ? intParam(String(req.query.managerId), 'managerId') : undefined,
         status: req.query.status ? String(req.query.status) : undefined,

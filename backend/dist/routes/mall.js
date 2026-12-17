@@ -1,0 +1,250 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
+import { authenticate, currentUser } from '../middleware/auth.js';
+import { MallOperationsService, SOP_DEPARTMENTS } from '../services/MallOperationsService.js';
+export const mallRouter = Router();
+mallRouter.use(authenticate);
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+// ------------------------------------------------------------------ Overview
+mallRouter.get('/overview', asyncHandler(async (req, res) => {
+    res.json(await MallOperationsService.getOverview(currentUser(req)));
+}));
+// --------------------------------------------------------- Floors & Sections
+mallRouter.get('/structure', asyncHandler(async (req, res) => {
+    res.json(await MallOperationsService.listStructure(currentUser(req)));
+}));
+mallRouter.post('/floors', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        locationId: z.coerce.number().int().positive().nullable().optional(),
+        name: z.string().trim().min(2).max(120),
+        code: z.string().trim().min(1).max(24),
+        sortOrder: z.coerce.number().int().min(0).max(99).optional(),
+    }), req.body);
+    res.status(201).json(await MallOperationsService.createFloor(currentUser(req), body, clientIp(req)));
+}));
+mallRouter.post('/sections', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        floorId: z.coerce.number().int().positive().nullable().optional(),
+        departmentId: z.coerce.number().int().positive().nullable().optional(),
+        name: z.string().trim().min(2).max(120),
+        code: z.string().trim().min(1).max(24),
+    }), req.body);
+    res.status(201).json(await MallOperationsService.createSection(currentUser(req), body, clientIp(req)));
+}));
+// --------------------------------------------------- Daily Attendance Register
+mallRouter.get('/attendance-register', asyncHandler(async (req, res) => {
+    const q = req.query;
+    res.json(await MallOperationsService.getAttendanceRegister(currentUser(req), {
+        date: q.date,
+        locationId: q.locationId ? Number(q.locationId) : undefined,
+        floorId: q.floorId ? Number(q.floorId) : undefined,
+        sectionId: q.sectionId ? Number(q.sectionId) : undefined,
+        designationId: q.designationId ? Number(q.designationId) : undefined,
+        search: q.search,
+    }));
+}));
+mallRouter.post('/attendance-register', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        date: isoDate,
+        entries: z
+            .array(z.object({
+            employeeId: z.coerce.number().int().positive(),
+            status: z.enum(['present', 'absent']),
+            notes: z.string().max(255).nullable().optional(),
+        }))
+            .min(1)
+            .max(500),
+    }), req.body);
+    res.json(await MallOperationsService.saveAttendanceRegister(currentUser(req), body, clientIp(req)));
+}));
+// ------------------------------------------------ Daily Floor Audit Checklist
+mallRouter.get('/sop-tasks', asyncHandler(async (req, res) => {
+    const q = req.query;
+    res.json({
+        tasks: await MallOperationsService.listSopTasks(currentUser(req), {
+            shift: q.shift === 'night' ? 'night' : q.shift === 'morning' ? 'morning' : undefined,
+            department: q.department,
+            floorId: q.floorId ? Number(q.floorId) : undefined,
+            includeInactive: q.includeInactive === 'true',
+        }),
+    });
+}));
+mallRouter.post('/sop-tasks', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        title: z.string().trim().min(3).max(200),
+        description: z.string().max(500).optional(),
+        department: z.enum(SOP_DEPARTMENTS),
+        shift: z.enum(['morning', 'night']),
+        floorId: z.coerce.number().int().positive().nullable().optional(),
+        sortOrder: z.coerce.number().int().min(1).max(999).optional(),
+        isActive: z.boolean().optional(),
+    }), req.body);
+    res.status(201).json(await MallOperationsService.createSopTask(currentUser(req), body, clientIp(req)));
+}));
+mallRouter.patch('/sop-tasks/:id', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        title: z.string().trim().min(3).max(200).optional(),
+        description: z.string().max(500).nullable().optional(),
+        department: z.enum(SOP_DEPARTMENTS).optional(),
+        shift: z.enum(['morning', 'night']).optional(),
+        floorId: z.coerce.number().int().positive().nullable().optional(),
+        sortOrder: z.coerce.number().int().min(1).max(999).optional(),
+        isActive: z.boolean().optional(),
+    }), req.body);
+    res.json(await MallOperationsService.updateSopTask(currentUser(req), intParam(req.params.id, 'id'), body, clientIp(req)));
+}));
+mallRouter.get('/checklist', asyncHandler(async (req, res) => {
+    const q = req.query;
+    res.json(await MallOperationsService.getChecklist(currentUser(req), {
+        date: q.date,
+        floorId: q.floorId ? Number(q.floorId) : undefined,
+        shift: q.shift === 'night' ? 'night' : 'morning',
+        locationId: q.locationId ? Number(q.locationId) : undefined,
+    }));
+}));
+mallRouter.post('/checklist', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        auditDate: isoDate,
+        floorId: z.coerce.number().int().positive(),
+        shift: z.enum(['morning', 'night']),
+        locationId: z.coerce.number().int().positive().nullable().optional(),
+        managerId: z.coerce.number().int().positive().nullable().optional(),
+        items: z
+            .array(z.object({
+            sopTaskId: z.coerce.number().int().positive(),
+            status: z.enum(['compliant', 'need_action', 'na', 'unanswered']),
+            notes: z.string().max(1000).nullable().optional(),
+            responsibleEmployeeId: z.coerce.number().int().positive().nullable().optional(),
+        }))
+            .min(1),
+    }), req.body);
+    res.json(await MallOperationsService.saveChecklist(currentUser(req), body, clientIp(req)));
+}));
+mallRouter.get('/checklist/reports', asyncHandler(async (req, res) => {
+    const q = req.query;
+    res.json({
+        reports: await MallOperationsService.listSavedReports(currentUser(req), {
+            fromDate: q.fromDate,
+            toDate: q.toDate,
+            floorId: q.floorId ? Number(q.floorId) : undefined,
+            shift: q.shift === 'night' ? 'night' : q.shift === 'morning' ? 'morning' : undefined,
+            managerId: q.managerId ? Number(q.managerId) : undefined,
+            locationId: q.locationId ? Number(q.locationId) : undefined,
+        }),
+    });
+}));
+mallRouter.get('/checklist/reports/:id', asyncHandler(async (req, res) => {
+    res.json(await MallOperationsService.getSavedReportDetail(currentUser(req), intParam(req.params.id, 'id')));
+}));
+mallRouter.patch('/checklist/items/:id/action', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        actionStatus: z.enum(['open', 'in_progress', 'resolved']),
+        notes: z.string().max(1000).optional(),
+    }), req.body);
+    res.json(await MallOperationsService.updateNeedActionItem(currentUser(req), intParam(req.params.id, 'id'), body, clientIp(req)));
+}));
+// ----------------------------------------------------------- Stock Management
+mallRouter.get('/stock', asyncHandler(async (req, res) => {
+    const q = req.query;
+    res.json(await MallOperationsService.listStockItems(currentUser(req), {
+        locationId: q.locationId ? Number(q.locationId) : undefined,
+        floorId: q.floorId ? Number(q.floorId) : undefined,
+        category: q.category,
+        search: q.search,
+        lowStockOnly: q.lowStockOnly === 'true',
+    }));
+}));
+mallRouter.post('/stock', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        locationId: z.coerce.number().int().positive().optional(),
+        floorId: z.coerce.number().int().positive().nullable().optional(),
+        sku: z.string().trim().min(2).max(64),
+        name: z.string().trim().min(2).max(160),
+        category: z.string().trim().min(2).max(80),
+        unit: z.string().trim().max(24).optional(),
+        openingQty: z.coerce.number().min(0),
+        unitPrice: z.coerce.number().min(0),
+        reorderLevel: z.coerce.number().min(0).optional(),
+    }), req.body);
+    res.status(201).json(await MallOperationsService.createStockItem(currentUser(req), body, clientIp(req)));
+}));
+mallRouter.post('/stock/:id/movement', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        movementType: z.enum(['received', 'issued', 'adjustment']),
+        quantity: z.coerce.number().refine((n) => n !== 0, 'Quantity must be non-zero'),
+        unitPrice: z.coerce.number().min(0).optional(),
+        referenceNo: z.string().max(80).optional(),
+        notes: z.string().max(255).optional(),
+    }), req.body);
+    res.json(await MallOperationsService.recordStockMovement(currentUser(req), intParam(req.params.id, 'id'), body, clientIp(req)));
+}));
+mallRouter.get('/stock/movements', asyncHandler(async (req, res) => {
+    const q = req.query;
+    res.json({
+        movements: await MallOperationsService.listStockMovements(currentUser(req), {
+            itemId: q.itemId ? Number(q.itemId) : undefined,
+            locationId: q.locationId ? Number(q.locationId) : undefined,
+        }),
+    });
+}));
+// ----------------------------------------------------------- Sales Management
+mallRouter.get('/sales', asyncHandler(async (req, res) => {
+    const q = req.query;
+    res.json(await MallOperationsService.listSales(currentUser(req), {
+        fromDate: q.fromDate,
+        toDate: q.toDate,
+        locationId: q.locationId ? Number(q.locationId) : undefined,
+        floorId: q.floorId ? Number(q.floorId) : undefined,
+        paymentMethod: q.paymentMethod,
+        search: q.search,
+    }));
+}));
+mallRouter.post('/sales', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        locationId: z.coerce.number().int().positive().optional(),
+        floorId: z.coerce.number().int().positive().nullable().optional(),
+        billNumber: z.string().trim().min(1).max(64),
+        saleDate: isoDate.optional(),
+        customerName: z.string().max(120).optional(),
+        customerPhone: z.string().max(24).optional(),
+        paymentMethod: z.enum(['cash', 'card', 'upi', 'credit', 'mixed']),
+        amount: z.coerce.number().positive(),
+        discountAmount: z.coerce.number().min(0).optional(),
+        itemsCount: z.coerce.number().int().min(1).optional(),
+        notes: z.string().max(255).optional(),
+    }), req.body);
+    res.status(201).json(await MallOperationsService.createSale(currentUser(req), body, clientIp(req)));
+}));
+// ------------------------------------------------ Consolidated Mall Reports
+mallRouter.get('/reports/preview', asyncHandler(async (req, res) => {
+    const q = req.query;
+    const reportType = (q.reportType ?? 'attendance');
+    const fromDate = q.fromDate ?? new Date().toISOString().slice(0, 10);
+    const toDate = q.toDate ?? fromDate;
+    res.json(await MallOperationsService.generateReportData(currentUser(req), {
+        reportType,
+        fromDate,
+        toDate,
+        locationId: q.locationId ? Number(q.locationId) : undefined,
+        floorId: q.floorId ? Number(q.floorId) : undefined,
+    }));
+}));
+mallRouter.get('/reports/export', asyncHandler(async (req, res) => {
+    const q = req.query;
+    const reportType = (q.reportType ?? 'attendance');
+    const format = (q.format === 'excel' || q.format === 'pdf' ? q.format : 'csv');
+    const fromDate = q.fromDate ?? new Date().toISOString().slice(0, 10);
+    const toDate = q.toDate ?? fromDate;
+    const out = await MallOperationsService.exportReport(currentUser(req), {
+        reportType,
+        fromDate,
+        toDate,
+        locationId: q.locationId ? Number(q.locationId) : undefined,
+        floorId: q.floorId ? Number(q.floorId) : undefined,
+    }, format);
+    res.setHeader('Content-Type', out.mime);
+    res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+    res.send(out.buffer);
+}));
+//# sourceMappingURL=mall.js.map

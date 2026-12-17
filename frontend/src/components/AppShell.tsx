@@ -100,6 +100,10 @@ export function AppShell() {
     toast.trackingOffline(alert.message, 'Tracking agent disconnected');
   });
 
+  useSocketEvent('permissions:updated', () => {
+    void refreshAuth();
+  });
+
   // An admin/manager changed their own location (possibly on another device): reload the session.
   useSocketEvent('profile:location_changed', () => {
     void refreshAuth();
@@ -253,7 +257,7 @@ export function AppShell() {
     user && (
       ['super_admin', 'admin', 'hr', 'hr_manager', 'store_manager', 'department_manager', 'location_manager', 'manager'].includes(user.roleSlug) ||
       (user.roleLevel ?? 0) >= 40 ||
-      canAny('employees.view.team', 'employees.view.all', 'org.manage', 'roles.manage', 'settings.manage', 'audit.view', 'admin.dashboard')
+      canAny('*', 'employees.view.team', 'employees.view.all', 'org.manage', 'roles.manage', 'settings.manage', 'audit.view', 'admin.dashboard')
     )
   );
 
@@ -261,12 +265,38 @@ export function AppShell() {
     user && (
       ['super_admin', 'admin', 'hr', 'hr_manager', 'hr_executive', 'payroll_admin'].includes(user.roleSlug) ||
       (user.roleLevel ?? 0) >= 40 ||
-      canAny('employees.view.team', 'employees.view.all', 'employees.manage', 'admin.dashboard')
+      canAny('*', 'employees.view.team', 'employees.view.all', 'employees.manage', 'admin.dashboard')
     )
   );
 
   const nav: { label: string; items: NavItem[] }[] = useMemo(
-    () => [
+    () => {
+      if (!isAdministrative && !isHrOrAdmin) {
+        return [
+          {
+            label: 'Employee Self-Service',
+            items: [
+              { to: '/my/details', label: 'My Employee Details', icon: 'users', show: true },
+              { to: '/my/attendance', label: 'My Attendance', icon: 'clock', show: true },
+              { to: '/my/checklist', label: 'My Daily Checklist', icon: 'tasks', show: true },
+            ],
+          },
+        ];
+      }
+      return [
+      {
+        label: 'Mall Operations',
+        items: [
+          { to: '/mall/overview', label: 'Overview', icon: 'dashboard', show: true },
+          { to: '/mall/employees', label: 'Employees', icon: 'users', show: canAny('employees.view.team', 'employees.view.all', 'employees.manage') },
+          { to: '/mall/attendance', label: 'Attendance', icon: 'clock', show: true },
+          { to: '/mall/checklist', label: 'Daily Checklist', icon: 'tasks', show: true },
+          { to: '/mall/stock', label: 'Stock', icon: 'project', show: canAny('stock.view', 'stock.manage', 'admin.dashboard') || isAdministrative },
+          { to: '/mall/sales', label: 'Sales', icon: 'wallet', show: canAny('sales.view', 'sales.manage', 'admin.dashboard') || isAdministrative },
+          { to: '/mall/reports', label: 'Reports', icon: 'report', show: canAny('mall.reports.view', 'reports.view.all', 'admin.dashboard') || isAdministrative },
+          { to: '/admin/settings', label: 'Settings', icon: 'settings', show: canAny('settings.manage', 'audit.view', 'admin.dashboard') },
+        ],
+      },
       {
         label: 'Workspace',
         items: [
@@ -345,6 +375,7 @@ export function AppShell() {
                   show: canAny('analytics.view', 'analytics.view.all', 'admin.dashboard'),
                 },
                 { to: '/admin/roles', label: 'Roles & Access', icon: 'shield', show: has('roles.manage') },
+                { to: '/admin/user-access', label: 'User Access & ID Card', icon: 'shield', show: canAny('roles.manage', 'employees.manage', 'admin.dashboard') },
                 {
                   to: '/admin/email',
                   label: 'Email delivery',
@@ -361,7 +392,8 @@ export function AppShell() {
             },
           ]
         : []),
-    ],
+    ];
+    },
     [has, canAny, user, isAdministrative, isHrOrAdmin],
   );
 
@@ -443,13 +475,13 @@ export function AppShell() {
   };
 
   const renderSidebar = (collapsedMode: boolean) => (
-    <aside className={cx('flex h-full shrink-0 flex-col bg-ink-900 text-white', collapsedMode ? 'w-[72px]' : 'w-64')}>
+    <aside className={cx('flex h-full shrink-0 flex-col bg-[#0f3323] text-white', collapsedMode ? 'w-[72px]' : 'w-64')}>
       <div className={cx('flex items-center py-5', collapsedMode ? 'flex-col gap-2 px-2' : 'gap-2.5 px-5')}>
         <img src="/icons/icon.svg" alt="BSC Textiles" className="h-9 w-9 shrink-0 rounded-xl shadow-xs object-cover" />
         {!collapsedMode && (
           <div className="min-w-0">
             <p className="text-sm font-bold leading-tight tracking-wide text-white">BSC Textiles</p>
-            <p className="text-[11px] font-semibold text-emerald-400">Workforce & Meet</p>
+            <p className="text-[11px] font-semibold text-[#d9b64e]">{user.roleName}</p>
           </div>
         )}
         <button

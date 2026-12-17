@@ -35,6 +35,8 @@ import { hierarchyRouter } from './hierarchy.js';
 import { issuesRouter } from './issues.js';
 import { hrRouter } from './hr.js';
 import { travelRouter } from './travel.js';
+import { mallRouter } from './mall.js';
+import { userAccessRouter } from './userAccess.js';
 import { asyncHandler } from '../lib/http.js';
 export const apiRouter = Router();
 apiRouter.get('/live', (_req, res) => { res.json({ status: 'ok' }); });
@@ -82,6 +84,8 @@ apiRouter.use('/hierarchy', hierarchyRouter);
 apiRouter.use('/issues', issuesRouter);
 apiRouter.use('/hr', hrRouter);
 apiRouter.use('/travel', travelRouter);
+apiRouter.use('/mall', mallRouter);
+apiRouter.use('/user-access', userAccessRouter);
 apiRouter.use('/downloads', publicDownloadsRouter);
 apiRouter.use('/location-schedules', locationOfficeSchedulesRouter);
 //# sourceMappingURL=index.js.map

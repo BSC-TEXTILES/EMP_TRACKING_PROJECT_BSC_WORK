@@ -147,6 +147,16 @@ export class AuthService {
         };
     }
     static async permissionsFor(employeeId, roleId) {
+        const profile = await queryOne('SELECT permission_mode, full_project_access FROM user_access_profiles WHERE employee_id = ?', [employeeId]).catch(() => null);
+        if (profile?.full_project_access || profile?.permission_mode === 'full_access') {
+            const all = await query('SELECT code FROM permissions');
+            return ['*', ...all.map((r) => r.code).sort()];
+        }
+        if (profile?.permission_mode === 'custom') {
+            const customRows = await query(`SELECT p.code FROM user_permissions up JOIN permissions p ON p.id = up.permission_id
+         WHERE up.employee_id = ? AND up.effect = 'grant'`, [employeeId]);
+            return [...new Set(customRows.map((r) => r.code))].sort();
+        }
         const rows = await query(`SELECT p.code, 'grant' AS effect
          FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id
         WHERE rp.role_id = ?

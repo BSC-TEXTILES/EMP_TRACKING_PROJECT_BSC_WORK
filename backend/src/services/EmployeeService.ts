@@ -17,6 +17,8 @@ export interface EmployeeListFilters {
   departmentId?: number;
   designationId?: number;
   locationId?: number;
+  floorId?: number;
+  sectionId?: number;
   groupId?: number;
   managerId?: number;
   status?: string;
@@ -49,6 +51,10 @@ interface EmployeeListRow {
   location_id: number | null;
   location_name: string | null;
   location_code: string | null;
+  floor_id: number | null;
+  floor_name: string | null;
+  section_id: number | null;
+  section_name: string | null;
   group_id: number | null;
   group_name: string | null;
   group_code: string | null;
@@ -131,6 +137,14 @@ export class EmployeeService {
         params.push(locId);
       }
     }
+    if (filters.floorId) {
+      clauses.push('e.floor_id = ?');
+      params.push(filters.floorId);
+    }
+    if (filters.sectionId) {
+      clauses.push('e.section_id = ?');
+      params.push(filters.sectionId);
+    }
     if (filters.groupId) {
       clauses.push('e.group_id = ?');
       params.push(filters.groupId);
@@ -157,6 +171,8 @@ export class EmployeeService {
               e.exit_date, e.exit_reason, e.hr_representative_id, hr_rep.full_name AS hr_representative_name,
               e.department_id, e.manager_id, e.created_at,
               e.location_id, l.name AS location_name, l.code AS location_code,
+              e.floor_id, mf.name AS floor_name,
+              e.section_id, ms.name AS section_name,
               e.group_id, wg.name AS group_name, wg.code AS group_code,
               e.team_leader_id, tl.full_name AS team_leader_name,
               d.name AS department_name, dg.title AS designation_title, r.name AS role_name, r.slug AS role_slug,
@@ -171,6 +187,8 @@ export class EmployeeService {
        LEFT JOIN employees m ON m.id = e.manager_id
        LEFT JOIN employees hr_rep ON hr_rep.id = e.hr_representative_id
        LEFT JOIN locations l ON l.id = e.location_id
+       LEFT JOIN mall_floors mf ON mf.id = e.floor_id
+       LEFT JOIN mall_sections ms ON ms.id = e.section_id
        LEFT JOIN workforce_groups wg ON wg.id = e.group_id
        LEFT JOIN employees tl ON tl.id = e.team_leader_id
        LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = CURDATE()
@@ -206,6 +224,10 @@ export class EmployeeService {
         locationId: r.location_id ? Number(r.location_id) : null,
         locationName: r.location_name,
         locationCode: r.location_code,
+        floorId: r.floor_id ? Number(r.floor_id) : null,
+        floorName: r.floor_name ?? null,
+        sectionId: r.section_id ? Number(r.section_id) : null,
+        sectionName: r.section_name ?? null,
         groupId: r.group_id ? Number(r.group_id) : null,
         groupName: r.group_name,
         groupCode: r.group_code,
@@ -275,6 +297,8 @@ export class EmployeeService {
        LEFT JOIN employees m ON m.id = e.manager_id
        LEFT JOIN employees hr_rep ON hr_rep.id = e.hr_representative_id
        LEFT JOIN locations l ON l.id = e.location_id
+       LEFT JOIN mall_floors mf ON mf.id = e.floor_id
+       LEFT JOIN mall_sections ms ON ms.id = e.section_id
        LEFT JOIN workforce_groups wg ON wg.id = e.group_id
        LEFT JOIN employees tl ON tl.id = e.team_leader_id
        WHERE e.id = ? AND ${scope.clause}`,
