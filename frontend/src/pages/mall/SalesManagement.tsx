@@ -3,6 +3,7 @@ import { api, errorMessage } from '../../lib/api';
 import { todayDateString } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { Badge, Card, EmptyState, Field, Modal, PageHeader, Skeleton } from '../../components/ui';
+import ExcelImportModal from '../../components/ExcelImportModal';
 
 interface SaleRow {
   id: number;
@@ -45,6 +46,7 @@ export default function SalesManagement() {
   const [search, setSearch] = useState('');
 
   const [addOpen, setAddOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({
     locationId: '',
@@ -128,9 +130,14 @@ export default function SalesManagement() {
         title="Sales Management"
         description="Record bills, track daily sales totals, and filter transactions across locations and floors."
         actions={
-          <button type="button" className="btn-primary btn-sm" onClick={() => setAddOpen(true)}>
-            + New Sale Entry
-          </button>
+          <div className="flex gap-2">
+            <button type="button" className="btn-secondary btn-sm" onClick={() => setImportOpen(true)}>
+              Import Excel
+            </button>
+            <button type="button" className="btn-primary btn-sm" onClick={() => setAddOpen(true)}>
+              + New Sale Entry
+            </button>
+          </div>
         }
       />
 
@@ -296,6 +303,13 @@ export default function SalesManagement() {
           </div>
         </form>
       </Modal>
+      <ExcelImportModal
+        open={importOpen}
+        type="sales"
+        locations={structure?.locations ?? []}
+        onClose={() => setImportOpen(false)}
+        onImported={() => void load()}
+      />
     </div>
   );
 }

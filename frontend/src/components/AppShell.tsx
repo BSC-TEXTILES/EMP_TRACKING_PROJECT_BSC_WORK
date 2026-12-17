@@ -294,7 +294,7 @@ export function AppShell() {
           { to: '/mall/stock', label: 'Stock', icon: 'project', show: canAny('stock.view', 'stock.manage', 'admin.dashboard') || isAdministrative },
           { to: '/mall/sales', label: 'Sales', icon: 'wallet', show: canAny('sales.view', 'sales.manage', 'admin.dashboard') || isAdministrative },
           { to: '/mall/reports', label: 'Reports', icon: 'report', show: canAny('mall.reports.view', 'reports.view.all', 'admin.dashboard') || isAdministrative },
-          { to: '/admin/settings', label: 'Settings', icon: 'settings', show: canAny('settings.manage', 'audit.view', 'admin.dashboard') },
+          { to: '/admin/user-access', label: 'User Access', icon: 'shield', show: canAny('roles.manage', 'employees.manage', 'admin.dashboard') || isAdministrative },
         ],
       },
       {
@@ -381,12 +381,6 @@ export function AppShell() {
                   label: 'Email delivery',
                   icon: 'mail',
                   show: canAny('settings.manage', 'admin.dashboard'),
-                },
-                {
-                  to: '/admin/settings',
-                  label: 'Settings & Audit',
-                  icon: 'settings',
-                  show: canAny('settings.manage', 'audit.view', 'admin.dashboard'),
                 },
               ],
             },

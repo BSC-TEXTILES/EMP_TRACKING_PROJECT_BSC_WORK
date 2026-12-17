@@ -92,11 +92,12 @@ export default function DailyChecklist() {
 
   // Add SOP Task Modal
   const [addOpen, setAddOpen] = useState(false);
+  const [declared, setDeclared] = useState(false);
   const [newTask, setNewTask] = useState({
     title: '',
     description: '',
     department: 'General Operations',
-    shift: 'morning' as SopShift,
+    shift: 'morning' as 'morning' | 'night' | 'both',
     floorId: '',
     sortOrder: '1',
   });
@@ -214,6 +215,17 @@ export default function DailyChecklist() {
 
   const saveAudit = async () => {
     if (!checklist) return;
+    if (!declared) {
+      toast.error('Please check the official declaration before submitting the floor audit.');
+      return;
+    }
+    const missingNotes = tasks.filter(
+      (t) => (responses[t.sopTaskId]?.status ?? 'unanswered') === 'need_action' && !responses[t.sopTaskId]?.notes?.trim(),
+    );
+    if (missingNotes.length > 0) {
+      toast.error(`Please enter mandatory notes for ${missingNotes.length} Need Action task(s).`);
+      return;
+    }
     setSaving(true);
     try {
       await api.post('/mall/checklist', {
@@ -337,7 +349,7 @@ export default function DailyChecklist() {
       </Card>
 
       {/* 4 Live Dashboard Cards */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Card className="card-pad border-l-4 border-l-brand-700">
           <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Total Tasks</p>
           <p className="mt-1 text-2xl font-bold text-brand-900">{liveStats.totalTasks}</p>
@@ -350,11 +362,32 @@ export default function DailyChecklist() {
           <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Need Action</p>
           <p className="mt-1 text-2xl font-bold text-red-600">{liveStats.needAction}</p>
         </Card>
+        <Card className="card-pad border-l-4 border-l-slate-400">
+          <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">N/A · Pending</p>
+          <p className="mt-1 text-2xl font-bold text-ink-700">
+            {liveStats.na} <span className="text-sm font-normal text-ink-500">· {Math.max(0, liveStats.totalTasks - liveStats.compliant - liveStats.needAction - liveStats.na)} pending</span>
+          </p>
+        </Card>
         <Card className="card-pad border-l-4 border-l-[#c9a227]">
           <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Compliance Score</p>
           <p className="mt-1 text-2xl font-bold text-brand-900">{liveStats.score}%</p>
         </Card>
       </div>
+
+      {/* Official Declaration */}
+      <Card className="card-pad bg-amber-50/60 border-amber-200">
+        <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-amber-950">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-brand-700"
+            checked={declared}
+            onChange={(e) => setDeclared(e.target.checked)}
+          />
+          <span>
+            Official Declaration: I confirm that all task results and Need Action notes recorded in this {shift === 'morning' ? 'Morning Opening' : 'Night Closing'} SOP inspection are accurate.
+          </span>
+        </label>
+      </Card>
 
       {/* Department Tabs & Helper Actions */}
       <Card className="card-pad space-y-3">
@@ -485,9 +518,10 @@ export default function DailyChecklist() {
               </select>
             </Field>
             <Field label="Shift SOP" required>
-              <select className="input" value={newTask.shift} onChange={(e) => setNewTask((s) => ({ ...s, shift: e.target.value as SopShift }))}>
+              <select className="input" value={newTask.shift} onChange={(e) => setNewTask((s) => ({ ...s, shift: e.target.value as 'morning' | 'night' | 'both' }))}>
                 <option value="morning">Morning Opening SOP</option>
                 <option value="night">Night Closing SOP</option>
+                <option value="both">Both Shifts</option>
               </select>
             </Field>
             <Field label="Floor Applicability">

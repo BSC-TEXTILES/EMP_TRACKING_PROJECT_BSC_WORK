@@ -1,8 +1,10 @@
 import { Router } from 'express';
+import multer from 'multer';
 import { z } from 'zod';
-import { asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
+import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser } from '../middleware/auth.js';
 import { MallOperationsService, SOP_DEPARTMENTS } from '../services/MallOperationsService.js';
+const uploadExcel = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 export const mallRouter = Router();
 mallRouter.use(authenticate);
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
@@ -75,7 +77,7 @@ mallRouter.post('/sop-tasks', asyncHandler(async (req, res) => {
         title: z.string().trim().min(3).max(200),
         description: z.string().max(500).optional(),
         department: z.enum(SOP_DEPARTMENTS),
-        shift: z.enum(['morning', 'night']),
+        shift: z.enum(['morning', 'night', 'both']),
         floorId: z.coerce.number().int().positive().nullable().optional(),
         sortOrder: z.coerce.number().int().min(1).max(999).optional(),
         isActive: z.boolean().optional(),
@@ -87,7 +89,7 @@ mallRouter.patch('/sop-tasks/:id', asyncHandler(async (req, res) => {
         title: z.string().trim().min(3).max(200).optional(),
         description: z.string().max(500).nullable().optional(),
         department: z.enum(SOP_DEPARTMENTS).optional(),
-        shift: z.enum(['morning', 'night']).optional(),
+        shift: z.enum(['morning', 'night', 'both']).optional(),
         floorId: z.coerce.number().int().positive().nullable().optional(),
         sortOrder: z.coerce.number().int().min(1).max(999).optional(),
         isActive: z.boolean().optional(),
@@ -228,6 +230,7 @@ mallRouter.get('/reports/preview', asyncHandler(async (req, res) => {
         toDate,
         locationId: q.locationId ? Number(q.locationId) : undefined,
         floorId: q.floorId ? Number(q.floorId) : undefined,
+        sectionId: q.sectionId ? Number(q.sectionId) : undefined,
     }));
 }));
 mallRouter.get('/reports/export', asyncHandler(async (req, res) => {
@@ -242,9 +245,26 @@ mallRouter.get('/reports/export', asyncHandler(async (req, res) => {
         toDate,
         locationId: q.locationId ? Number(q.locationId) : undefined,
         floorId: q.floorId ? Number(q.floorId) : undefined,
+        sectionId: q.sectionId ? Number(q.sectionId) : undefined,
     }, format);
     res.setHeader('Content-Type', out.mime);
     res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
     res.send(out.buffer);
+}));
+// --------------------------------------------------------------- Excel Import
+mallRouter.get('/import/template', asyncHandler(async (req, res) => {
+    const type = req.query.type === 'sales' ? 'sales' : 'stock';
+    const out = await MallOperationsService.sampleExcelTemplate(type);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+    res.send(out.buffer);
+}));
+mallRouter.post('/import', uploadExcel.single('file'), asyncHandler(async (req, res) => {
+    const file = req.file;
+    if (!file)
+        throw ApiError.badRequest('Please upload an .xlsx Excel file.');
+    const type = req.body?.type === 'sales' ? 'sales' : 'stock';
+    const locationId = req.body?.locationId ? Number(req.body.locationId) : undefined;
+    res.json(await MallOperationsService.importExcel(currentUser(req), type, file.buffer, file.originalname, locationId, clientIp(req)));
 }));
 //# sourceMappingURL=mall.js.map

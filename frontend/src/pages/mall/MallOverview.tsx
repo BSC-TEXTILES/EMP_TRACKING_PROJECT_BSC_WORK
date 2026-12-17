@@ -26,13 +26,24 @@ interface OverviewResponse {
     activeEmployees: number;
     attendancePresentToday: number;
     attendanceAbsentToday: number;
+    attendanceNotMarkedToday: number;
     todaySales: number;
     todaySalesBills: number;
     todayStockValue: number;
     lowStockCount: number;
     checklistReportsToday: number;
+    checklistCompletionPercent: number;
+    totalFloors: number;
     avgComplianceToday: number | null;
   };
+  latestInspection: {
+    id: number;
+    floorName: string;
+    shift: string;
+    complianceScore: number;
+    managerName: string | null;
+    submittedAt: string;
+  } | null;
 }
 
 function getGreeting(): string {
@@ -132,27 +143,45 @@ export default function MallOverview() {
         </div>
       </div>
 
-      {/* 4 Main Dashboard Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {/* 9 Live KPI Cards */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Card className="card-pad border-l-4 border-l-brand-700">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Active Employees</span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Total Active Employees</span>
             <span className="rounded-lg bg-brand-50 p-2 text-brand-700"><Icon name="users" size={18} /></span>
           </div>
-          <p className="mt-3 text-3xl font-bold text-brand-900">{cards.activeEmployees}</p>
-          <p className="mt-1 text-xs text-ink-500">Active staff in permitted scope</p>
+          <p className="mt-2 text-3xl font-bold text-brand-900">{cards.activeEmployees}</p>
+          <p className="mt-1 text-xs text-ink-500">Active staff across permitted scope</p>
         </Card>
 
         <Card className="card-pad border-l-4 border-l-emerald-600">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Attendance Today</span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Today&apos;s Attendance</span>
             <span className="rounded-lg bg-emerald-50 p-2 text-emerald-700"><Icon name="clock" size={18} /></span>
           </div>
-          <p className="mt-3 text-3xl font-bold text-brand-900">
-            {cards.attendancePresentToday}
-            <span className="ml-1.5 text-sm font-normal text-ink-500">/ {cards.activeEmployees} Present</span>
+          <p className="mt-2 text-3xl font-bold text-brand-900">
+            {cards.attendancePresentToday + cards.attendanceAbsentToday}
+            <span className="ml-1.5 text-sm font-normal text-ink-500">/ {cards.activeEmployees} Marked</span>
           </p>
-          <p className="mt-1 text-xs text-ink-500">{cards.attendanceAbsentToday} marked absent today</p>
+          <p className="mt-1 text-xs text-ink-500">Present + Absent recorded today</p>
+        </Card>
+
+        <Card className="card-pad border-l-4 border-l-emerald-500">
+          <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Present Employees</span>
+          <p className="mt-2 text-3xl font-bold text-emerald-700">{cards.attendancePresentToday}</p>
+          <p className="mt-1 text-xs text-ink-500">Marked Present today</p>
+        </Card>
+
+        <Card className="card-pad border-l-4 border-l-red-500">
+          <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Absent Employees</span>
+          <p className="mt-2 text-3xl font-bold text-red-600">{cards.attendanceAbsentToday}</p>
+          <p className="mt-1 text-xs text-ink-500">Marked Absent today</p>
+        </Card>
+
+        <Card className="card-pad border-l-4 border-l-amber-500">
+          <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Not Marked Employees</span>
+          <p className="mt-2 text-3xl font-bold text-amber-700">{cards.attendanceNotMarkedToday}</p>
+          <p className="mt-1 text-xs text-ink-500">Pending attendance entry today</p>
         </Card>
 
         <Card className="card-pad border-l-4 border-l-[#c9a227]">
@@ -160,7 +189,7 @@ export default function MallOverview() {
             <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Today&apos;s Sales</span>
             <span className="rounded-lg bg-amber-50 p-2 text-amber-700"><Icon name="wallet" size={18} /></span>
           </div>
-          <p className="mt-3 text-3xl font-bold text-brand-900">{formatINR(cards.todaySales)}</p>
+          <p className="mt-2 text-3xl font-bold text-brand-900">{formatINR(cards.todaySales)}</p>
           <p className="mt-1 text-xs text-ink-500">{cards.todaySalesBills} bill(s) recorded today</p>
         </Card>
 
@@ -169,13 +198,31 @@ export default function MallOverview() {
             <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Today&apos;s Stock Value</span>
             <span className="rounded-lg bg-brand-50 p-2 text-brand-700"><Icon name="project" size={18} /></span>
           </div>
-          <p className="mt-3 text-3xl font-bold text-brand-900">{formatINR(cards.todayStockValue)}</p>
+          <p className="mt-2 text-3xl font-bold text-brand-900">{formatINR(cards.todayStockValue)}</p>
           <p className="mt-1 text-xs text-ink-500">
             {cards.lowStockCount > 0 ? (
               <span className="font-semibold text-amber-700">{cards.lowStockCount} item(s) at low stock</span>
             ) : (
               'All stock levels healthy'
             )}
+          </p>
+        </Card>
+
+        <Card className="card-pad border-l-4 border-l-teal-600">
+          <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Checklist Completion</span>
+          <p className="mt-2 text-3xl font-bold text-brand-900">{cards.checklistCompletionPercent}%</p>
+          <p className="mt-1 text-xs text-ink-500">{cards.checklistReportsToday} audit(s) submitted today</p>
+        </Card>
+
+        <Card className="card-pad border-l-4 border-l-[#c9a227]">
+          <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Compliance Score</span>
+          <p className="mt-2 text-3xl font-bold text-brand-900">
+            {cards.avgComplianceToday != null ? `${cards.avgComplianceToday}%` : '—'}
+          </p>
+          <p className="mt-1 text-xs text-ink-500">
+            {data.latestInspection
+              ? `Latest: ${data.latestInspection.floorName} (${data.latestInspection.shift}) · ${data.latestInspection.complianceScore}%`
+              : 'No inspections submitted yet'}
           </p>
         </Card>
       </div>

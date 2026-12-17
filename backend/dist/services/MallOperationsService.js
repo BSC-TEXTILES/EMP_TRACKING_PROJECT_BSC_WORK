@@ -1,8 +1,9 @@
+import crypto from 'node:crypto';
 import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
-import { formatDateDDMMYYYY, formatTime24, today } from '../lib/dates.js';
+import { addDays, daysBetween, formatDateDDMMYYYY, formatTime24, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, idsFilterSql, visibleEmployeeIds } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
@@ -95,9 +96,25 @@ export class MallOperationsService {
             todayStockValue = Number(stockRow?.total_val ?? 0);
             lowStockCount = Number(stockRow?.low_cnt ?? 0);
         }
-        const checklistRow = await queryOne(`SELECT COUNT(*) AS report_cnt, AVG(compliance_score) AS avg_score
+        const checklistRow = await queryOne(`SELECT COUNT(*) AS report_cnt, AVG(compliance_score) AS avg_score,
+              SUM(total_tasks) AS total_tasks_sum,
+              SUM(compliant_count + need_action_count + na_count) AS answered_sum
        FROM floor_audit_reports
        WHERE audit_date = ? ${locScope.clause}`, [opDate, ...locScope.params]);
+        const floorCountRow = await queryOne('SELECT COUNT(*) AS cnt FROM mall_floors WHERE is_active = 1');
+        const latestInspection = await queryOne(`SELECT r.id, r.shift, r.compliance_score, r.submitted_at, f.name AS floor_name, m.full_name AS manager_name
+       FROM floor_audit_reports r
+       JOIN mall_floors f ON f.id = r.floor_id
+       LEFT JOIN employees m ON m.id = r.manager_id
+       WHERE 1=1 ${locScope.clause.replace(/\blocation_id\b/g, 'r.location_id')}
+       ORDER BY r.audit_date DESC, r.submitted_at DESC LIMIT 1`, locScope.params);
+        const activeEmpCount = Number(activeEmpRow?.cnt ?? 0);
+        const presentToday = Number(attRow?.present_cnt ?? 0);
+        const absentToday = Number(attRow?.absent_cnt ?? 0);
+        const notMarkedToday = Math.max(0, activeEmpCount - presentToday - absentToday);
+        const totalT = Number(checklistRow?.total_tasks_sum ?? 0);
+        const answeredT = Number(checklistRow?.answered_sum ?? 0);
+        const checklistCompletionPercent = totalT > 0 ? Math.round((answeredT / totalT) * 1000) / 10 : 0;
         return {
             operationalDate: opDate,
             operationalDateFormatted: formatDateDDMMYYYY(opDate),
@@ -116,16 +133,29 @@ export class MallOperationsService {
                 roleSlug: user.roleSlug,
             },
             cards: {
-                activeEmployees: Number(activeEmpRow?.cnt ?? 0),
-                attendancePresentToday: Number(attRow?.present_cnt ?? 0),
-                attendanceAbsentToday: Number(attRow?.absent_cnt ?? 0),
+                activeEmployees: activeEmpCount,
+                attendancePresentToday: presentToday,
+                attendanceAbsentToday: absentToday,
+                attendanceNotMarkedToday: notMarkedToday,
                 todaySales,
                 todaySalesBills,
                 todayStockValue,
                 lowStockCount,
                 checklistReportsToday: Number(checklistRow?.report_cnt ?? 0),
+                checklistCompletionPercent,
+                totalFloors: Number(floorCountRow?.cnt ?? 0),
                 avgComplianceToday: checklistRow?.avg_score != null ? Math.round(Number(checklistRow.avg_score) * 100) / 100 : null,
             },
+            latestInspection: latestInspection
+                ? {
+                    id: Number(latestInspection.id),
+                    floorName: String(latestInspection.floor_name),
+                    shift: String(latestInspection.shift),
+                    complianceScore: Number(latestInspection.compliance_score),
+                    managerName: latestInspection.manager_name ? String(latestInspection.manager_name) : null,
+                    submittedAt: String(latestInspection.submitted_at),
+                }
+                : null,
         };
     }
     // --------------------------------------------------------- Floors & Sections
@@ -478,7 +508,7 @@ export class MallOperationsService {
          AND ((? IS NULL AND r.location_id IS NULL) OR r.location_id = ?)
        LIMIT 1`, [auditDate, floorId, shift, locationId, locationId]);
         const activeTasks = await query(`SELECT * FROM sop_tasks
-       WHERE is_active = 1 AND shift = ? AND (floor_id IS NULL OR floor_id = ?)
+       WHERE is_active = 1 AND (shift = ? OR shift = 'both') AND (floor_id IS NULL OR floor_id = ?)
        ORDER BY sort_order ASC, id ASC`, [shift, floorId]);
         const savedItemsMap = new Map();
         if (existingReport) {
@@ -549,6 +579,11 @@ export class MallOperationsService {
         const taskIds = input.items.map((i) => i.sopTaskId);
         if (taskIds.length === 0)
             throw ApiError.badRequest('Checklist must contain at least one task.');
+        for (const item of input.items) {
+            if (item.status === 'need_action' && (!item.notes || !item.notes.trim())) {
+                throw ApiError.badRequest('Notes / explanation is mandatory for every task marked Need Action.');
+            }
+        }
         const sopRows = await query(`SELECT * FROM sop_tasks WHERE id IN (${taskIds.map(() => '?').join(',')})`, taskIds);
         const sopMap = new Map(sopRows.map((r) => [Number(r.id), r]));
         const totalTasks = input.items.length;
@@ -1177,40 +1212,119 @@ export class MallOperationsService {
             };
         }
         if (params.reportType === 'attendance') {
-            const clauses = ['a.work_date >= ?', 'a.work_date <= ?', empScope.clause.replace(/^\s*AND\s+/i, '') || '1=1'];
-            const qParams = [params.fromDate, params.toDate, ...empScope.params];
+            const empClauses = ["e.status = 'active'", empScope.clause.replace(/^\s*AND\s+/i, '') || '1=1'];
+            const empParams = [...empScope.params];
             if (params.locationId) {
-                clauses.push('e.location_id = ?');
-                qParams.push(params.locationId);
+                empClauses.push('e.location_id = ?');
+                empParams.push(params.locationId);
             }
             if (params.floorId) {
-                clauses.push('e.floor_id = ?');
-                qParams.push(params.floorId);
+                empClauses.push('e.floor_id = ?');
+                empParams.push(params.floorId);
             }
-            const rows = await query(`SELECT a.work_date, e.employee_code, e.full_name, l.code AS location_code,
-                mf.name AS floor_name, ms.name AS section_name, dg.title AS designation_title, a.status, a.notes
-         FROM attendance a
-         JOIN employees e ON e.id = a.employee_id
-         LEFT JOIN locations l ON l.id = e.location_id
+            if (params.sectionId) {
+                empClauses.push('e.section_id = ?');
+                empParams.push(params.sectionId);
+            }
+            const activeEmps = await query(`SELECT e.id, e.employee_code, e.full_name, mf.name AS floor_name, ms.name AS section_name, dg.title AS designation_title
+         FROM employees e
          LEFT JOIN mall_floors mf ON mf.id = e.floor_id
          LEFT JOIN mall_sections ms ON ms.id = e.section_id
          LEFT JOIN designations dg ON dg.id = e.designation_id
-         WHERE ${clauses.join(' AND ')}
-         ORDER BY a.work_date DESC, e.full_name ASC`, qParams);
+         WHERE ${empClauses.join(' AND ')}
+         ORDER BY e.full_name ASC`, empParams);
+            const attRows = await query(`SELECT employee_id, DATE_FORMAT(work_date, '%Y-%m-%d') AS work_date, status
+         FROM attendance
+         WHERE work_date >= ? AND work_date <= ?`, [params.fromDate, params.toDate]);
+            const attMap = new Map();
+            for (const a of attRows) {
+                attMap.set(`${Number(a.employee_id)}|${String(a.work_date).slice(0, 10)}`, String(a.status));
+            }
+            const formatAtt = (raw) => raw === 'present' || raw === 'half_day' ? 'Present' : raw === 'absent' ? 'Absent' : 'Not Marked';
+            const singleDate = params.fromDate === params.toDate;
+            if (singleDate) {
+                const rows = activeEmps.map((e, idx) => [
+                    String(idx + 1),
+                    String(e.employee_code),
+                    String(e.full_name),
+                    String(e.floor_name ?? 'Unassigned'),
+                    String(e.section_name ?? 'General'),
+                    String(e.designation_title ?? 'Staff'),
+                    formatAtt(attMap.get(`${Number(e.id)}|${params.fromDate}`)),
+                ]);
+                return {
+                    title: 'BSC TEXTILES – ATTENDANCE REPORT',
+                    columns: ['Sl. No.', 'Employee ID', 'Employee Name', 'Floor', 'Section', 'Designation', 'Attendance'],
+                    rows,
+                };
+            }
+            const totalDays = Math.min(31, daysBetween(params.fromDate, params.toDate) + 1);
+            const rows = [];
+            let sl = 1;
+            for (let dIdx = 0; dIdx < totalDays; dIdx++) {
+                const dStr = addDays(params.fromDate, dIdx);
+                const dFormatted = formatDateDDMMYYYY(dStr);
+                for (const e of activeEmps) {
+                    rows.push([
+                        String(sl++),
+                        dFormatted,
+                        String(e.employee_code),
+                        String(e.full_name),
+                        String(e.floor_name ?? 'Unassigned'),
+                        String(e.section_name ?? 'General'),
+                        String(e.designation_title ?? 'Staff'),
+                        formatAtt(attMap.get(`${Number(e.id)}|${dStr}`)),
+                    ]);
+                }
+            }
             return {
-                title: 'Attendance Register Report',
-                columns: ['Date', 'Employee ID', 'Employee Name', 'Location', 'Floor', 'Section', 'Designation', 'Status', 'Notes'],
-                rows: rows.map((r) => [
-                    formatDateDDMMYYYY(String(r.work_date).slice(0, 10)),
-                    String(r.employee_code),
-                    String(r.full_name),
-                    String(r.location_code ?? '—'),
-                    String(r.floor_name ?? 'Unassigned'),
-                    String(r.section_name ?? 'General'),
-                    String(r.designation_title ?? 'Staff'),
-                    String(r.status).toUpperCase(),
-                    String(r.notes ?? ''),
-                ]),
+                title: 'BSC TEXTILES – ATTENDANCE REPORT',
+                columns: ['Sl. No.', 'Date', 'Employee ID', 'Employee Name', 'Floor', 'Section', 'Designation', 'Attendance'],
+                rows,
+            };
+        }
+        if (params.reportType === 'stock_vs_sales') {
+            const stock = await MallOperationsService.listStockItems(user, {
+                locationId: params.locationId,
+                floorId: params.floorId,
+            });
+            const sales = await MallOperationsService.listSales(user, {
+                fromDate: params.fromDate,
+                toDate: params.toDate,
+                locationId: params.locationId,
+                floorId: params.floorId,
+            });
+            const rangeDays = Math.max(1, daysBetween(params.fromDate, params.toDate) + 1);
+            const bucket = new Map();
+            for (const s of stock.items) {
+                const key = s.floorName;
+                const cur = bucket.get(key) ?? { floor: s.floorName, stockQty: 0, stockVal: 0, salesQty: 0, salesVal: 0 };
+                cur.stockQty += s.currentQty;
+                cur.stockVal += s.stockValue;
+                bucket.set(key, cur);
+            }
+            for (const sa of sales.entries) {
+                const key = sa.floorName;
+                const cur = bucket.get(key) ?? { floor: sa.floorName, stockQty: 0, stockVal: 0, salesQty: 0, salesVal: 0 };
+                cur.salesQty += sa.itemsCount;
+                cur.salesVal += sa.netAmount;
+                bucket.set(key, cur);
+            }
+            return {
+                title: 'Stock vs Sales Report',
+                columns: ['Floor', 'Stock Quantity', 'Stock Value', 'Sales Quantity', 'Sales Value', 'Cover Days'],
+                rows: [...bucket.values()].map((b) => {
+                    const dailySalesRate = b.salesQty / rangeDays;
+                    const coverDays = dailySalesRate > 0 ? (b.stockQty / dailySalesRate).toFixed(1) : '—';
+                    return [
+                        b.floor,
+                        String(Math.round(b.stockQty * 100) / 100),
+                        b.stockVal.toFixed(2),
+                        String(b.salesQty),
+                        b.salesVal.toFixed(2),
+                        coverDays,
+                    ];
+                }),
             };
         }
         if (params.reportType === 'checklist') {
@@ -1364,6 +1478,133 @@ export class MallOperationsService {
             mime: 'application/pdf',
             filename: `${baseName}.pdf`,
         };
+    }
+    static async sampleExcelTemplate(type) {
+        const wb = new ExcelJS.Workbook();
+        const ws = wb.addWorksheet(type === 'stock' ? 'Stock_Template' : 'Sales_Template');
+        if (type === 'stock') {
+            ws.addRow(['SKU', 'Name', 'Category', 'Brand', 'Unit', 'OpeningQty', 'UnitPrice', 'ReorderLevel']);
+            ws.addRow(['BSC-SR-101', 'Kanjivaram Silk Saree', 'Sarees & Ethnic', 'BSC Signature', 'pcs', 20, 4500, 5]);
+        }
+        else {
+            ws.addRow(['Date', 'BillNumber', 'Brand', 'PaymentMethod', 'ItemsCount', 'Amount', 'DiscountAmount', 'CustomerName', 'CustomerPhone']);
+            ws.addRow([today(), 'INV-2026-1001', 'BSC Signature', 'upi', 2, 5000, 250, 'Walk-in Customer', '']);
+        }
+        ws.getRow(1).font = { bold: true };
+        const buf = await wb.xlsx.writeBuffer();
+        return { buffer: Buffer.from(buf), filename: `BSC-${type}-import-template.xlsx` };
+    }
+    static async importExcel(user, type, buffer, filename, locationId, ip) {
+        if (isEmployeeOnlyUser(user)) {
+            throw ApiError.forbidden('You do not have permission to import Excel data.');
+        }
+        const perm = type === 'stock' ? 'stock.manage' : 'sales.manage';
+        if (!user.permissions.includes(perm) && !user.permissions.includes('*') && user.roleSlug !== 'super_admin') {
+            throw ApiError.forbidden(`Missing permission: ${perm}`);
+        }
+        const allowedLocs = await allowedLocationIds(user);
+        const targetLocId = locationId ?? user.locationId;
+        if (!targetLocId)
+            throw ApiError.badRequest('Location is required for import.');
+        assertValidLocationAccess(allowedLocs, targetLocId);
+        const fileHash = crypto.createHash('sha256').update(buffer).digest('hex');
+        const dupBatch = await queryOne('SELECT id FROM import_batches WHERE import_type = ? AND file_hash = ?', [type, fileHash]);
+        if (dupBatch) {
+            throw ApiError.conflict('This exact Excel file has already been imported.');
+        }
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(buffer);
+        const ws = wb.worksheets[0];
+        if (!ws || ws.rowCount < 2) {
+            throw ApiError.badRequest('Excel file is empty or missing data rows.');
+        }
+        const headerRow = ws.getRow(1).values;
+        const headers = headerRow.map((h) => String(h ?? '').trim().toLowerCase());
+        const colIndex = (name) => headers.indexOf(name.toLowerCase());
+        let totalRows = 0;
+        let importedRows = 0;
+        let duplicateRows = 0;
+        let failedRows = 0;
+        const errors = [];
+        for (let r = 2; r <= ws.rowCount; r++) {
+            const row = ws.getRow(r);
+            const vals = row.values;
+            if (!vals || vals.every((v) => v === null || v === undefined || String(v).trim() === ''))
+                continue;
+            totalRows++;
+            try {
+                if (type === 'stock') {
+                    const sku = String(vals[colIndex('sku')] ?? '').trim().toUpperCase();
+                    const name = String(vals[colIndex('name')] ?? '').trim();
+                    const category = String(vals[colIndex('category')] ?? 'General').trim();
+                    const brand = String(vals[colIndex('brand')] ?? '').trim() || null;
+                    const unit = String(vals[colIndex('unit')] ?? 'pcs').trim() || 'pcs';
+                    const qty = Number(vals[colIndex('openingqty')] ?? 0);
+                    const price = Number(vals[colIndex('unitprice')] ?? 0);
+                    const reorder = Number(vals[colIndex('reorderlevel')] ?? 5);
+                    if (!sku || !name)
+                        throw new Error('SKU and Name are required.');
+                    if (Number.isNaN(qty) || qty < 0 || Number.isNaN(price) || price < 0) {
+                        throw new Error('Invalid quantity or unit price.');
+                    }
+                    const exists = await queryOne('SELECT id FROM stock_items WHERE location_id = ? AND sku = ?', [targetLocId, sku]);
+                    if (exists) {
+                        duplicateRows++;
+                        errors.push({ row: r, message: `Duplicate SKU ${sku}` });
+                        continue;
+                    }
+                    await execute(`INSERT INTO stock_items (location_id, sku, name, category, brand, unit, opening_qty, current_qty, unit_price, entry_date, reorder_level, created_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [targetLocId, sku, name, category, brand, unit, qty, qty, price, today(), Number.isNaN(reorder) ? 5 : reorder, user.id]);
+                    importedRows++;
+                }
+                else {
+                    const rawDate = vals[colIndex('date')];
+                    const saleDate = rawDate instanceof Date
+                        ? rawDate.toISOString().slice(0, 10)
+                        : String(rawDate ?? today()).trim().slice(0, 10);
+                    const billNumber = String(vals[colIndex('billnumber')] ?? '').trim().toUpperCase();
+                    const brand = String(vals[colIndex('brand')] ?? '').trim() || null;
+                    const paymentRaw = String(vals[colIndex('paymentmethod')] ?? 'cash').trim().toLowerCase();
+                    const paymentMethod = ['cash', 'card', 'upi', 'credit', 'mixed'].includes(paymentRaw) ? paymentRaw : 'cash';
+                    const itemsCount = Math.max(1, Number(vals[colIndex('itemscount')] ?? 1) || 1);
+                    const amount = Number(vals[colIndex('amount')] ?? 0);
+                    const discount = Math.max(0, Number(vals[colIndex('discountamount')] ?? 0) || 0);
+                    const customerName = String(vals[colIndex('customername')] ?? '').trim() || null;
+                    const customerPhone = String(vals[colIndex('customerphone')] ?? '').trim() || null;
+                    if (!billNumber || !/^\d{4}-\d{2}-\d{2}$/.test(saleDate)) {
+                        throw new Error('Valid Date (YYYY-MM-DD) and BillNumber are required.');
+                    }
+                    if (Number.isNaN(amount) || amount <= 0 || discount > amount) {
+                        throw new Error('Invalid Amount or Discount.');
+                    }
+                    const exists = await queryOne('SELECT id FROM sales_entries WHERE location_id = ? AND bill_number = ?', [targetLocId, billNumber]);
+                    if (exists) {
+                        duplicateRows++;
+                        errors.push({ row: r, message: `Duplicate BillNumber ${billNumber}` });
+                        continue;
+                    }
+                    const net = Math.round((amount - discount) * 100) / 100;
+                    await execute(`INSERT INTO sales_entries (location_id, bill_number, brand, sale_date, customer_name, customer_phone, payment_method, amount, discount_amount, net_amount, items_count, entered_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [targetLocId, billNumber, brand, saleDate, customerName, customerPhone, paymentMethod, amount, discount, net, itemsCount, user.id]);
+                    importedRows++;
+                }
+            }
+            catch (err) {
+                failedRows++;
+                errors.push({ row: r, message: err.message });
+            }
+        }
+        await execute(`INSERT INTO import_batches (import_type, filename, file_hash, total_rows, imported_rows, failed_rows, duplicate_rows, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [type, filename.slice(0, 250), fileHash, totalRows, importedRows, failedRows, duplicateRows, user.id]);
+        await recordAudit({
+            actorId: user.id,
+            action: `mall.${type}.excel_import`,
+            entityType: 'import_batch',
+            after: { filename, totalRows, importedRows, failedRows, duplicateRows },
+            ip,
+        });
+        broadcastEvent('mall:updated', { module: type, locationId: targetLocId });
+        return { totalRows, importedRows, failedRows, duplicateRows, errors: errors.slice(0, 50) };
     }
 }
 //# sourceMappingURL=MallOperationsService.js.map

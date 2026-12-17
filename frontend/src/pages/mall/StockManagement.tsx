@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, errorMessage } from '../../lib/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Badge, Card, EmptyState, Field, Modal, PageHeader, Skeleton } from '../../components/ui';
+import ExcelImportModal from '../../components/ExcelImportModal';
 
 interface StockItem {
   id: number;
@@ -63,6 +64,7 @@ export default function StockManagement() {
   const [lowStockOnly, setLowStockOnly] = useState(false);
 
   const [addOpen, setAddOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [newItem, setNewItem] = useState({
     locationId: '',
     floorId: '',
@@ -177,6 +179,7 @@ export default function StockManagement() {
           <div className="flex gap-2">
             <button type="button" className={tab === 'items' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setTab('items')}>Stock Master</button>
             <button type="button" className={tab === 'movements' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setTab('movements')}>Movement History</button>
+            <button type="button" className="btn-secondary btn-sm" onClick={() => setImportOpen(true)}>Import Excel</button>
             <button type="button" className="btn-primary btn-sm" onClick={() => setAddOpen(true)}>+ Add Stock Item</button>
           </div>
         }
@@ -380,6 +383,13 @@ export default function StockManagement() {
           </div>
         </form>
       </Modal>
+      <ExcelImportModal
+        open={importOpen}
+        type="stock"
+        locations={structure?.locations ?? []}
+        onClose={() => setImportOpen(false)}
+        onImported={() => void load()}
+      />
     </div>
   );
 }

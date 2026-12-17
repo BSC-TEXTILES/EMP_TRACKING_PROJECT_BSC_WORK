@@ -4,7 +4,7 @@ import { todayDateString } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { Card, EmptyState, PageHeader, Skeleton } from '../../components/ui';
 
-type ReportType = 'employee' | 'attendance' | 'checklist' | 'stock' | 'sales';
+type ReportType = 'employee' | 'attendance' | 'checklist' | 'stock' | 'sales' | 'stock_vs_sales';
 
 interface ReportPreview {
   title: string;
@@ -115,6 +115,7 @@ export default function MallReports() {
               <option value="checklist">Daily Checklist</option>
               <option value="stock">Stock</option>
               <option value="sales">Sales</option>
+              <option value="stock_vs_sales">Stock vs Sales</option>
             </select>
           </div>
           <div>
