@@ -289,5 +289,56 @@ export async function ensureMallAndAccessSchema() {
     ('id_card.templates', 'id_card', 'Manage ID Card Templates'),
     ('id_card.approve', 'id_card', 'Approve ID Card Requests')`).catch(() => { });
     await ensureStoreDirectorySchemaAndSeed().catch(() => { });
+    await ensureStoreAuditSchema().catch(() => { });
+}
+let storeAuditSchemaEnsured = false;
+export async function ensureStoreAuditSchema() {
+    if (storeAuditSchemaEnsured)
+        return;
+    storeAuditSchemaEnsured = true;
+    // 069_store_operations_audit columns & tables (idempotent)
+    await execute('ALTER TABLE sop_tasks MODIFY COLUMN department VARCHAR(120) NOT NULL').catch(() => { });
+    await execute('ALTER TABLE sop_tasks MODIFY COLUMN description TEXT NULL').catch(() => { });
+    await execute('ALTER TABLE sop_tasks ADD COLUMN tag VARCHAR(120) NULL AFTER title').catch(() => { });
+    await execute('ALTER TABLE sop_tasks ADD COLUMN location_id BIGINT UNSIGNED NULL AFTER floor_id').catch(() => { });
+    await execute('ALTER TABLE sop_tasks ADD COLUMN version INT NOT NULL DEFAULT 1 AFTER is_active').catch(() => { });
+    await execute('ALTER TABLE sop_tasks ADD COLUMN seed_key VARCHAR(40) NULL AFTER version, ADD UNIQUE KEY uq_sop_tasks_seed_key (seed_key)').catch(() => { });
+    await execute("ALTER TABLE floor_audit_reports ADD COLUMN status ENUM('draft','submitted') NOT NULL DEFAULT 'submitted' AFTER shift").catch(() => { });
+    await execute('ALTER TABLE floor_audit_reports ADD COLUMN declared_at DATETIME(3) NULL AFTER submitted_at').catch(() => { });
+    await execute('ALTER TABLE floor_audit_reports ADD COLUMN verified_by BIGINT UNSIGNED NULL AFTER declared_at, ADD COLUMN verified_at DATETIME(3) NULL AFTER verified_by').catch(() => { });
+    await execute('ALTER TABLE floor_audit_items MODIFY COLUMN task_description_snapshot TEXT NULL').catch(() => { });
+    await execute('ALTER TABLE floor_audit_items MODIFY COLUMN department_snapshot VARCHAR(120) NOT NULL').catch(() => { });
+    await execute("ALTER TABLE floor_audit_items MODIFY COLUMN action_status ENUM('open','in_progress','resolved','pending_verification','reopened') NOT NULL DEFAULT 'open'").catch(() => { });
+    await execute('ALTER TABLE floor_audit_items ADD COLUMN tag_snapshot VARCHAR(120) NULL AFTER task_title_snapshot').catch(() => { });
+    await execute('ALTER TABLE floor_audit_items ADD COLUMN sop_version_snapshot INT NULL AFTER sort_order_snapshot').catch(() => { });
+    await execute('ALTER TABLE floor_audit_items ADD COLUMN na_reason VARCHAR(500) NULL AFTER notes').catch(() => { });
+    await execute("ALTER TABLE floor_audit_items ADD COLUMN issue_priority ENUM('low','medium','high','critical') NULL AFTER na_reason").catch(() => { });
+    await execute('ALTER TABLE floor_audit_items ADD COLUMN assigned_department VARCHAR(120) NULL AFTER issue_priority').catch(() => { });
+    await execute('ALTER TABLE floor_audit_items ADD COLUMN corrective_action VARCHAR(1000) NULL AFTER assigned_department').catch(() => { });
+    await execute('ALTER TABLE floor_audit_items ADD COLUMN due_date DATE NULL AFTER corrective_action').catch(() => { });
+    await execute('ALTER TABLE floor_audit_items ADD COLUMN resolution_notes VARCHAR(1000) NULL AFTER due_date').catch(() => { });
+    await execute('ALTER TABLE floor_audit_items ADD COLUMN resolved_at DATETIME(3) NULL AFTER resolution_notes').catch(() => { });
+    await execute('ALTER TABLE floor_audit_items ADD COLUMN verified_by BIGINT UNSIGNED NULL AFTER reviewed_at').catch(() => { });
+    await execute('ALTER TABLE floor_audit_items ADD COLUMN verified_at DATETIME(3) NULL AFTER verified_by').catch(() => { });
+    await execute(`CREATE TABLE IF NOT EXISTS floor_audit_item_history (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    item_id BIGINT UNSIGNED NOT NULL,
+    actor_id BIGINT UNSIGNED NULL,
+    action VARCHAR(40) NOT NULL,
+    from_status VARCHAR(40) NULL,
+    to_status VARCHAR(40) NULL,
+    notes VARCHAR(1000) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_audit_item_history_item (item_id, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`).catch(() => { });
+    await execute(`CREATE TABLE IF NOT EXISTS floor_audit_item_evidence (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    item_id BIGINT UNSIGNED NOT NULL,
+    file_id BIGINT UNSIGNED NOT NULL,
+    uploaded_by BIGINT UNSIGNED NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_audit_item_evidence (item_id, file_id),
+    KEY idx_audit_item_evidence_file (file_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`).catch(() => { });
 }
 //# sourceMappingURL=ensureMallSchema.js.map

@@ -1,4 +1,5 @@
 import { execute, query, queryOne, transaction } from '../db/index.js';
+import { ensureStoreAuditSchema } from '../db/ensureMallSchema.js';
 import { recordAudit } from '../lib/audit.js';
 import { addDays, formatDateDDMMYYYY, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
@@ -144,6 +145,7 @@ function dateOnly(v: unknown): string | null {
 export class StoreAuditService {
   /** Floors, stores and people the user may pick when starting an audit. */
   static async getSetup(user: AuthUser) {
+    await ensureStoreAuditSchema();
     const scope = await auditScope(user);
     assertCanConduct(user, scope);
     const floorRows = await query<{ id: number; name: string; code: string; location_id: number | null }>(
@@ -226,6 +228,7 @@ export class StoreAuditService {
   }
 
   private static async activeTasks(shift: AuditShift, floorId: number, locationId: number | null) {
+    await ensureStoreAuditSchema();
     return query<Record<string, unknown>>(
       `SELECT * FROM sop_tasks
        WHERE is_active = 1 AND (shift = ? OR shift = 'both')
@@ -735,6 +738,7 @@ export class StoreAuditService {
     user: AuthUser,
     f: { fromDate?: string; toDate?: string; locationId?: number; floorId?: number; shift?: string; status?: string },
   ) {
+    await ensureStoreAuditSchema();
     const scope = await auditScope(user);
     assertCanConduct(user, scope);
     const sc = scopeSql(scope);
@@ -833,6 +837,7 @@ export class StoreAuditService {
     user: AuthUser,
     f: { fromDate?: string; toDate?: string; locationId?: number; floorId?: number; department?: string; assigneeId?: number; priority?: string; status?: string; itemId?: number },
   ) {
+    await ensureStoreAuditSchema();
     const scope = await auditScope(user);
     const sc = scopeSql(scope);
     const clauses = ["i.status = 'need_action'", "r.status = 'submitted'"];

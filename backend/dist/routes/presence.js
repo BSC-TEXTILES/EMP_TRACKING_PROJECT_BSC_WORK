@@ -37,7 +37,7 @@ presenceRouter.put('/me', rateLimit({ windowMs: 60_000, max: 30, keyPrefix: 'pre
  * Activity ping from the web app: "the user used keyboard/mouse/focus recently".
  * Carries no content. Sent at most about once a minute while the user is active.
  */
-presenceRouter.post('/ping', rateLimit({ windowMs: 60_000, max: 20, keyPrefix: 'presence-ping' }), asyncHandler(async (req, res) => {
+presenceRouter.post('/ping', rateLimit({ windowMs: 60_000, max: 300, keyPrefix: 'presence-ping' }), asyncHandler(async (req, res) => {
     const user = currentUser(req);
     // Optional: the app section in use (a route name such as 'tasks'); never page content.
     const raw = typeof req.body?.module === 'string' ? req.body.module.trim().toLowerCase() : '';

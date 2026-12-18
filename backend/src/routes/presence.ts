@@ -56,7 +56,7 @@ presenceRouter.put(
  */
 presenceRouter.post(
   '/ping',
-  rateLimit({ windowMs: 60_000, max: 20, keyPrefix: 'presence-ping' }),
+  rateLimit({ windowMs: 60_000, max: 300, keyPrefix: 'presence-ping' }),
   asyncHandler(async (req: AuthedRequest, res) => {
     const user = currentUser(req);
     // Optional: the app section in use (a route name such as 'tasks'); never page content.
