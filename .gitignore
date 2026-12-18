@@ -61,19 +61,20 @@ agent-smoke.log
 fcm-service-account*.json
 
 tools/
+frontend/tools/
 *.zip
 *.jks
 *.apk
 .agents/
 
 # Windows tracking agent intermediate build output
-/tracking-agent/obj/
+/backend/integrations/tracking-agent/obj/
 
 # Packaged release archives
-/release/
+/backend/storage/releases/
 
 # Code-signing material and dev (untrusted) agent builds - never commit
 *.pfx
 *.p12
 *.snk
-/tracking-agent/dist-dev/
+/backend/integrations/tracking-agent/dist-dev/

@@ -1,0 +1,134 @@
+[
+  {
+    "id": 25,
+    "task_id": 31,
+    "employee_id": 9,
+    "started_at": "2026-11-12T04:30:00.000Z",
+    "ended_at": "2026-11-12T07:30:00.000Z",
+    "minutes": 180,
+    "note": "Focused work block",
+    "is_manual": 0,
+    "created_at": "2026-11-14T00:06:49.187Z"
+  },
+  {
+    "id": 26,
+    "task_id": 32,
+    "employee_id": 10,
+    "started_at": "2026-11-12T04:30:00.000Z",
+    "ended_at": "2026-11-12T07:30:00.000Z",
+    "minutes": 180,
+    "note": "Focused work block",
+    "is_manual": 0,
+    "created_at": "2026-11-14T00:06:49.203Z"
+  },
+  {
+    "id": 27,
+    "task_id": 33,
+    "employee_id": 11,
+    "started_at": "2026-11-12T04:30:00.000Z",
+    "ended_at": "2026-11-12T07:30:00.000Z",
+    "minutes": 180,
+    "note": "Focused work block",
+    "is_manual": 0,
+    "created_at": "2026-11-14T00:06:49.214Z"
+  },
+  {
+    "id": 28,
+    "task_id": 34,
+    "employee_id": 13,
+    "started_at": "2026-11-12T04:30:00.000Z",
+    "ended_at": "2026-11-12T07:30:00.000Z",
+    "minutes": 180,
+    "note": "Focused work block",
+    "is_manual": 0,
+    "created_at": "2026-11-14T00:06:49.226Z"
+  },
+  {
+    "id": 29,
+    "task_id": 35,
+    "employee_id": 14,
+    "started_at": "2026-11-12T04:30:00.000Z",
+    "ended_at": "2026-11-12T07:30:00.000Z",
+    "minutes": 180,
+    "note": "Focused work block",
+    "is_manual": 0,
+    "created_at": "2026-11-14T00:06:49.238Z"
+  },
+  {
+    "id": 30,
+    "task_id": 36,
+    "employee_id": 15,
+    "started_at": "2026-11-12T04:30:00.000Z",
+    "ended_at": "2026-11-12T07:30:00.000Z",
+    "minutes": 18,
+    "note": "Focused work block",
+    "is_manual": 0,
+    "created_at": "2026-11-14T00:06:49.243Z"
+  },
+  {
+    "id": 31,
+    "task_id": 38,
+    "employee_id": 17,
+    "started_at": "2026-11-12T04:30:00.000Z",
+    "ended_at": "2026-11-12T07:30:00.000Z",
+    "minutes": 72,
+    "note": "Focused work block",
+    "is_manual": 0,
+    "created_at": "2026-11-14T00:06:49.260Z"
+  },
+  {
+    "id": 32,
+    "task_id": 39,
+    "employee_id": 8,
+    "started_at": "2026-11-12T04:30:00.000Z",
+    "ended_at": "2026-11-12T07:30:00.000Z",
+    "minutes": 120,
+    "note": "Focused work block",
+    "is_manual": 0,
+    "created_at": "2026-11-14T00:06:49.271Z"
+  },
+  {
+    "id": 33,
+    "task_id": 40,
+    "employee_id": 15,
+    "started_at": "2026-11-12T04:30:00.000Z",
+    "ended_at": "2026-11-12T07:30:00.000Z",
+    "minutes": 180,
+    "note": "Focused work block",
+    "is_manual": 0,
+    "created_at": "2026-11-14T00:06:49.279Z"
+  },
+  {
+    "id": 34,
+    "task_id": 41,
+    "employee_id": 6,
+    "started_at": "2026-11-12T04:30:00.000Z",
+    "ended_at": "2026-11-12T07:30:00.000Z",
+    "minutes": 168,
+    "note": "Focused work block",
+    "is_manual": 0,
+    "created_at": "2026-11-14T00:06:49.288Z"
+  },
+  {
+    "id": 35,
+    "task_id": 43,
+    "employee_id": 7,
+    "started_at": "2026-11-12T04:30:00.000Z",
+    "ended_at": "2026-11-12T07:30:00.000Z",
+    "minutes": 180,
+    "note": "Focused work block",
+    "is_manual": 0,
+    "created_at": "2026-11-14T00:06:49.303Z"
+  },
+  {
+    "id": 36,
+    "task_id": 44,
+    "employee_id": 18,
+    "started_at": "2026-11-12T04:30:00.000Z",
+    "ended_at": "2026-11-12T07:30:00.000Z",
+    "minutes": 180,
+    "note": "Focused work block",
+    "is_manual": 0,
+    "created_at": "2026-11-14T00:06:49.318Z"
+  }
+]

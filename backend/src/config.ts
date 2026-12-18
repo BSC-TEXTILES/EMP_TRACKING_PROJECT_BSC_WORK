@@ -235,7 +235,7 @@ export const config = {
     .split(',')
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean),
-  uploadDir: process.env.UPLOAD_DIR ?? 'storage/uploads',
+  uploadDir: process.env.UPLOAD_DIR ?? 'backend/storage/uploads',
   maxUploadMb: int('MAX_UPLOAD_MB', 15),
   /** Chunked/resumable uploads support large archives up to 1 GB by default. */
   maxChunkedUploadMb: int('MAX_CHUNKED_UPLOAD_MB', 1024),

@@ -29,9 +29,10 @@ const serviceDir = path.dirname(fileURLToPath(import.meta.url));
 export function installerPath() {
     const candidates = [
         process.env.TRACKING_AGENT_INSTALLER,
+        path.resolve(serviceDir, '../../../integrations/tracking-agent/dist', INSTALLER_NAME),
+        path.resolve(process.cwd(), 'backend/integrations/tracking-agent/dist', INSTALLER_NAME),
+        path.resolve(process.cwd(), 'integrations/tracking-agent/dist', INSTALLER_NAME),
         path.resolve(serviceDir, '../../../../tracking-agent/dist', INSTALLER_NAME),
-        path.resolve(process.cwd(), 'tracking-agent/dist', INSTALLER_NAME),
-        path.resolve(process.cwd(), '../tracking-agent/dist', INSTALLER_NAME),
     ].filter(Boolean);
     return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
 }
