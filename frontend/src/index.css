@@ -115,10 +115,10 @@
     @apply bg-ink-50/80;
   }
   .nav-link {
-    @apply flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-emerald-100/80 transition-colors hover:bg-white/10 hover:text-white;
+    @apply flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium text-emerald-100/80 transition-colors hover:bg-white/10 hover:text-white;
   }
   .nav-link-active {
-    @apply bg-white/15 text-white font-semibold shadow-[inset_3px_0_0_#83c2a6];
+    @apply bg-[#176B4A] text-white font-semibold shadow-xs;
   }
   .bubble,
   .bubble-in,

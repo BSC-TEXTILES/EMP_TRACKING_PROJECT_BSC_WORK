@@ -181,23 +181,31 @@ export function Donut({
           })}
         {(centerValue || centerLabel) && (
           <>
-            <text x="50%" y="48%" textAnchor="middle" fontSize="18" fontWeight="600" fill="#0f172a">
+            <text x="50%" y="48%" textAnchor="middle" fontSize="18" fontWeight="600" className="fill-ink-900">
               {centerValue}
             </text>
-            <text x="50%" y="60%" textAnchor="middle" fontSize="9" fill="#64748b">
+            <text x="50%" y="60%" textAnchor="middle" fontSize="9" className="fill-ink-500">
               {centerLabel}
             </text>
           </>
         )}
       </svg>
-      <ul className="space-y-1.5 text-sm">
-        {segments.map((segment) => (
-          <li key={segment.label} className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ background: segment.color }} />
-            <span className="text-ink-600">{segment.label}</span>
-            <span className="font-semibold text-ink-800">{segment.value}</span>
-          </li>
-        ))}
+      <ul className="min-w-[140px] flex-1 space-y-1.5 text-xs">
+        {segments.map((segment) => {
+          const pct = total > 0 ? Math.round((segment.value / total) * 1000) / 10 : 0;
+          return (
+            <li key={segment.label} className="flex items-center justify-between gap-3">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: segment.color }} />
+                <span className="truncate text-ink-600">{segment.label}</span>
+              </span>
+              <span className="shrink-0 tabular-nums text-ink-800">
+                <span className="text-ink-400 mr-1.5">{pct}%</span>
+                <span className="font-semibold">{segment.value}</span>
+              </span>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

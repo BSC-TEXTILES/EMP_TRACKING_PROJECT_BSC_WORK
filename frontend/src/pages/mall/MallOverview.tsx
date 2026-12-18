@@ -4,6 +4,7 @@ import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Badge, Card, Skeleton } from '../../components/ui';
+import { Donut, LineChart } from '../../components/Charts';
 import { Icon } from '../../components/icons';
 
 interface OverviewResponse {
@@ -47,6 +48,11 @@ interface OverviewResponse {
     managerName: string | null;
     submittedAt: string;
   } | null;
+  charts?: {
+    byLocation: { label: string; value: number }[];
+    byDepartment: { label: string; value: number }[];
+    attendanceTrend: { label: string; value: number }[];
+  };
 }
 
 function getGreeting(): string {
@@ -84,6 +90,12 @@ export default function MallOverview() {
   useSocketEvent('mall:updated', () => {
     void load();
   });
+
+  useEffect(() => {
+    const onRefresh = () => void load();
+    window.addEventListener('app:refresh', onRefresh);
+    return () => window.removeEventListener('app:refresh', onRefresh);
+  }, [load]);
 
   if (error) {
     return (
@@ -299,6 +311,58 @@ export default function MallOverview() {
           </Link>
         ))}
       </div>
+
+      {/* Live Workforce & Store Analytics Charts */}
+      {data.charts && (
+        <div className="grid gap-4 lg:grid-cols-3">
+          <Card className="p-4 sm:p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-semibold text-ink-900">7-Day Attendance Trend</h2>
+                <p className="text-xs text-ink-500">Present staff count per day</p>
+              </div>
+              <Badge tone="brand">Live</Badge>
+            </div>
+            <LineChart
+              data={data.charts.attendanceTrend}
+              height={168}
+              stroke="#176B4A"
+              fill="rgba(23,107,74,0.12)"
+              emptyLabel="No attendance trend recorded"
+            />
+          </Card>
+
+          <Card className="p-4 sm:p-5">
+            <div className="mb-3">
+              <h2 className="text-sm font-semibold text-ink-900">Employees by Store</h2>
+              <p className="text-xs text-ink-500">Active headcount distribution</p>
+            </div>
+            <Donut
+              segments={data.charts.byLocation.map((seg, i) => ({
+                ...seg,
+                color: ['#176B4A', '#25835C', '#D98B20', '#4CA17C', '#68756F'][i % 5],
+              }))}
+              centerValue={String(cards.activeEmployees)}
+              centerLabel="Active Staff"
+            />
+          </Card>
+
+          <Card className="p-4 sm:p-5">
+            <div className="mb-3">
+              <h2 className="text-sm font-semibold text-ink-900">Employees by Department</h2>
+              <p className="text-xs text-ink-500">Top active departments</p>
+            </div>
+            <Donut
+              segments={data.charts.byDepartment.map((seg, i) => ({
+                ...seg,
+                color: ['#103D2D', '#176B4A', '#25835C', '#4CA17C', '#D98B20', '#83C2A6'][i % 6],
+              }))}
+              centerValue={String(cards.activeEmployees)}
+              centerLabel="Departments"
+            />
+          </Card>
+        </div>
+      )}
 
       {/* Operational Modules */}
       <Card className="p-4 sm:p-5">

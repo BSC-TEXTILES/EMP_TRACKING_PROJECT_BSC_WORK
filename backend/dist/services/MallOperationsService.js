@@ -124,6 +124,28 @@ export class MallOperationsService {
        LEFT JOIN employees m ON m.id = r.manager_id
        WHERE r.status = 'submitted' ${locScope.clause.replace(/\blocation_id\b/g, 'r.location_id')}
        ORDER BY r.audit_date DESC, r.submitted_at DESC LIMIT 1`, locScope.params);
+        const [byLocationRows, byDepartmentRows, attendanceTrendRows] = await Promise.all([
+            query(`SELECT COALESCE(l.code, 'UNASSIGNED') AS label, COUNT(*) AS cnt
+         FROM employees e
+         LEFT JOIN locations l ON l.id = e.location_id
+         WHERE e.status = 'active' ${empScope.clause}
+         GROUP BY l.code
+         ORDER BY cnt DESC`, empScope.params).catch(() => []),
+            query(`SELECT COALESCE(d.name, 'General') AS label, COUNT(*) AS cnt
+         FROM employees e
+         LEFT JOIN departments d ON d.id = e.department_id
+         WHERE e.status = 'active' ${empScope.clause}
+         GROUP BY d.name
+         ORDER BY cnt DESC
+         LIMIT 6`, empScope.params).catch(() => []),
+            query(`SELECT DATE_FORMAT(a.work_date, '%d-%m') AS work_date,
+                SUM(CASE WHEN a.status IN ('present','half_day') THEN 1 ELSE 0 END) AS present_cnt
+         FROM attendance a
+         JOIN employees e ON e.id = a.employee_id
+         WHERE a.work_date >= DATE_SUB(?, INTERVAL 6 DAY) AND a.work_date <= ? AND e.status = 'active' ${attScope.clause}
+         GROUP BY a.work_date
+         ORDER BY a.work_date ASC`, [opDate, opDate, ...attScope.params]).catch(() => []),
+        ]);
         const activeEmpCount = Number(activeEmpRow?.cnt ?? 0);
         const presentToday = Number(attRow?.present_cnt ?? 0);
         const absentToday = Number(attRow?.absent_cnt ?? 0);
@@ -179,6 +201,11 @@ export class MallOperationsService {
                     submittedAt: String(latestInspection.submitted_at),
                 }
                 : null,
+            charts: {
+                byLocation: byLocationRows.map((r) => ({ label: String(r.label), value: Number(r.cnt) })),
+                byDepartment: byDepartmentRows.map((r) => ({ label: String(r.label), value: Number(r.cnt) })),
+                attendanceTrend: attendanceTrendRows.map((r) => ({ label: String(r.work_date), value: Number(r.present_cnt) })),
+            },
         };
     }
     // --------------------------------------------------------- Floors & Sections

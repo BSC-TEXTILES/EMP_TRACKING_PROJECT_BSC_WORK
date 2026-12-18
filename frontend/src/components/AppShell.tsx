@@ -581,6 +581,26 @@ export function AppShell() {
           </div>
         )}
 
+        {!collapsedMode && (
+          <div className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-2 text-[11px] text-emerald-100/75">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate">Data as of {formatTime(now)}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setNow(new Date().toISOString());
+                  window.dispatchEvent(new CustomEvent('app:refresh'));
+                }}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-white hover:bg-white/15"
+                title="Refresh Data"
+              >
+                <Icon name="refresh" size={12} />
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         <button
           type="button"
           onClick={() => setSignOutModalOpen(true)}
