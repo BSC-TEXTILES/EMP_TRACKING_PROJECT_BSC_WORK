@@ -1,4 +1,5 @@
 import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { cx, initials, priorityTone, statusTone, titleize } from '../lib/format';
 import { mediaUrl } from '../lib/native';
 
@@ -135,7 +136,7 @@ export function Modal({
 
   if (!open) return null;
   const widths = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl' };
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink-900/50 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true">
       <div className="absolute inset-0" onClick={onClose} aria-hidden />
       <div className={cx('modal-enter relative z-10 flex max-h-[92vh] w-full flex-col rounded-t-xl border border-ink-200 bg-surface shadow-xl sm:rounded-xl', widths[size])}>
@@ -151,7 +152,8 @@ export function Modal({
         <div className="scroll-area flex-1 px-5 py-4">{children}</div>
         {footer && <div className="flex flex-wrap items-center justify-end gap-2 border-t border-ink-200 px-5 py-3">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

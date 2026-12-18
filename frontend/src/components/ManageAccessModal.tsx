@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 import { useToast } from '../contexts/ToastContext';
@@ -157,6 +158,20 @@ export default function ManageAccessModal({
 
   const permByKey = useMemo(() => new Map(modules.map((m) => [m.moduleKey, m])), [modules]);
   const grantedModuleCount = useMemo(() => modules.filter((m) => m.view).length, [modules]);
+
+  useEffect(() => {
+    if (!employeeId) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = previous;
+    };
+  }, [employeeId, onClose]);
 
   if (!employeeId) return null;
 
@@ -371,8 +386,15 @@ export default function ManageAccessModal({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs">
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-ink-200 bg-surface shadow-2xl">
         {/* Dark Teal / Slate Header matching reference screenshot */}
         <div className="flex flex-wrap items-center justify-between gap-3 bg-[#435b59] px-5 py-4 text-white">
@@ -669,6 +691,7 @@ export default function ManageAccessModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
