@@ -63,6 +63,8 @@ fcm-service-account*.json
 tools/
 *.zip
 *.jks
+*.apk
+.agents/
 
 # Windows tracking agent intermediate build output
 /tracking-agent/obj/
