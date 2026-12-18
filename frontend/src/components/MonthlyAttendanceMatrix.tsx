@@ -66,10 +66,11 @@ export function MonthlyAttendanceMatrix({
     const cellKey = `${row.employeeId}:${day}`;
     setUpdatingCell(cellKey);
     try {
-      await api.post('/mall/attendance', {
+      await api.post('/mall/attendance-register', {
         date: dateStr,
         entries: [{ employeeId: row.employeeId, status: nextStatus }],
       });
+      toast.success(`Updated ${row.fullName} (${dateStr}) to ${nextStatus === 'present' ? 'Present' : 'Absent'}.`);
       await loadMatrix();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -82,16 +83,23 @@ export function MonthlyAttendanceMatrix({
     if (!data) return;
     const dayHeaders = Array.from({ length: data.daysInMonth }, (_, i) => String(i + 1));
     const lines = [
-      ['Code', 'Employee Name', 'Floor', 'Department', ...dayHeaders, 'Total P', 'Total A'].join(','),
-      ...data.rows.map((r) => [
-        `"${r.employeeCode}"`,
-        `"${r.fullName.replace(/"/g, '""')}"`,
-        `"${r.floorName}"`,
-        `"${r.departmentName}"`,
-        ...Array.from({ length: data.daysInMonth }, (_, i) => r.days[i + 1] || ''),
-        r.presentCount,
-        r.absentCount,
-      ].join(',')),
+      ['Code', 'Employee Name', 'Floor', 'Department', ...dayHeaders, 'Total P', 'Total A', 'Not Marked', 'Attendance %'].join(','),
+      ...data.rows.map((r) => {
+        const notMarked = Math.max(0, data.daysInMonth - r.presentCount - r.absentCount);
+        const marked = r.presentCount + r.absentCount;
+        const pct = marked > 0 ? Math.round((r.presentCount / marked) * 1000) / 10 : 0;
+        return [
+          `"${r.employeeCode}"`,
+          `"${r.fullName.replace(/"/g, '""')}"`,
+          `"${r.floorName}"`,
+          `"${r.departmentName}"`,
+          ...Array.from({ length: data.daysInMonth }, (_, i) => r.days[i + 1] || ''),
+          r.presentCount,
+          r.absentCount,
+          notMarked,
+          `${pct}%`,
+        ].join(',');
+      }),
     ];
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -155,16 +163,22 @@ export function MonthlyAttendanceMatrix({
                     </th>
                   ))}
                   <th className="border-b border-r border-slate-700 bg-emerald-800 px-2.5 py-2.5 text-center font-semibold">P</th>
-                  <th className="border-b border-slate-700 bg-red-800 px-2.5 py-2.5 text-center font-semibold">A</th>
+                  <th className="border-b border-r border-slate-700 bg-red-800 px-2.5 py-2.5 text-center font-semibold">A</th>
+                  <th className="border-b border-r border-slate-700 bg-amber-800 px-2.5 py-2.5 text-center font-semibold">NM</th>
+                  <th className="border-b border-slate-700 bg-brand-800 px-2.5 py-2.5 text-center font-semibold">%</th>
                 </tr>
               </thead>
               <tbody>
-                {data.rows.map((row) => (
+                {data.rows.map((row) => {
+                  const notMarked = Math.max(0, data.daysInMonth - row.presentCount - row.absentCount);
+                  const marked = row.presentCount + row.absentCount;
+                  const pct = marked > 0 ? Math.round((row.presentCount / marked) * 100) : 0;
+                  return (
                   <tr key={row.employeeId} className="hover:bg-ink-50">
-                    <td className="sticky left-0 z-10 border-b border-r border-ink-200 bg-white px-3 py-2 font-mono text-[11px] font-medium whitespace-nowrap">
+                    <td className="sticky left-0 z-10 border-b border-r border-ink-200 bg-surface px-3 py-2 font-mono text-[11px] font-medium whitespace-nowrap">
                       {row.employeeCode}
                     </td>
-                    <td className="sticky left-[88px] z-10 border-b border-r border-ink-200 bg-white px-3 py-2 font-medium text-ink-900 whitespace-nowrap">
+                    <td className="sticky left-[88px] z-10 border-b border-r border-ink-200 bg-surface px-3 py-2 font-medium text-ink-900 whitespace-nowrap">
                       {row.fullName}
                     </td>
                     <td className="border-b border-r border-ink-200 px-2.5 py-2 text-ink-600 whitespace-nowrap">{row.floorName}</td>
@@ -193,11 +207,18 @@ export function MonthlyAttendanceMatrix({
                     <td className="border-b border-r border-ink-200 bg-emerald-50/60 px-2.5 py-2 text-center font-semibold tabular-nums text-emerald-800">
                       {row.presentCount}
                     </td>
-                    <td className="border-b border-ink-200 bg-red-50/60 px-2.5 py-2 text-center font-semibold tabular-nums text-red-700">
+                    <td className="border-b border-r border-ink-200 bg-red-50/60 px-2.5 py-2 text-center font-semibold tabular-nums text-red-700">
                       {row.absentCount}
                     </td>
+                    <td className="border-b border-r border-ink-200 bg-amber-50/60 px-2.5 py-2 text-center font-semibold tabular-nums text-amber-700">
+                      {notMarked}
+                    </td>
+                    <td className="border-b border-ink-200 bg-brand-50/60 px-2.5 py-2 text-center font-semibold tabular-nums text-brand-800">
+                      {marked > 0 ? `${pct}%` : '—'}
+                    </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
               <tfoot className="sticky bottom-0 z-20 text-xs font-semibold tabular-nums">
                 <tr className="bg-emerald-100 text-emerald-900">
@@ -205,7 +226,7 @@ export function MonthlyAttendanceMatrix({
                   {data.dailyTotals.map((dt) => (
                     <td key={dt.day} className="border-t border-r border-ink-300 px-1 py-2 text-center">{dt.present}</td>
                   ))}
-                  <td colSpan={2} className="border-t border-ink-300 px-2 py-2 text-center">
+                  <td colSpan={4} className="border-t border-ink-300 px-2 py-2 text-center">
                     {data.rows.reduce((s, r) => s + r.presentCount, 0)}
                   </td>
                 </tr>
@@ -214,7 +235,7 @@ export function MonthlyAttendanceMatrix({
                   {data.dailyTotals.map((dt) => (
                     <td key={dt.day} className="border-t border-r border-ink-300 px-1 py-2 text-center">{dt.absent}</td>
                   ))}
-                  <td colSpan={2} className="border-t border-ink-300 px-2 py-2 text-center">
+                  <td colSpan={4} className="border-t border-ink-300 px-2 py-2 text-center">
                     {data.rows.reduce((s, r) => s + r.absentCount, 0)}
                   </td>
                 </tr>

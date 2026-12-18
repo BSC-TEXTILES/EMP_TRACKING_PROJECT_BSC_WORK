@@ -440,7 +440,7 @@ export class MallOperationsService {
     }
 
     const rows = await query<Record<string, unknown>>(
-      `SELECT e.id AS employee_id, e.employee_code, e.full_name, e.mobile,
+      `SELECT e.id AS employee_id, e.employee_code, e.full_name, e.mobile, e.photo_url,
               e.location_id, l.code AS location_code, l.name AS location_name,
               e.floor_id, mf.name AS floor_name,
               e.section_id, ms.name AS section_name,
@@ -479,6 +479,7 @@ export class MallOperationsService {
         employeeId: Number(r.employee_id),
         employeeCode: String(r.employee_code),
         fullName: String(r.full_name),
+        photoUrl: r.photo_url ? String(r.photo_url) : null,
         locationId: r.location_id ? Number(r.location_id) : null,
         locationCode: r.location_code ? String(r.location_code) : null,
         locationName: r.location_name ? String(r.location_name) : null,
