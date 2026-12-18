@@ -93,7 +93,6 @@ export default function ManageAccessModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const [tab, setTab] = useState<'modules' | 'stores'>('modules');
   const [mode, setMode] = useState<PermissionMode>('role_default');
   const [modules, setModules] = useState<ModulePerm[]>([]);
   const [idCardMode, setIdCardMode] = useState<IdCardMode>('none');
@@ -130,7 +129,6 @@ export default function ManageAccessModal({
 
   useEffect(() => {
     if (employeeId) {
-      setTab('modules');
       setSearch('');
       void load();
     } else {
@@ -405,36 +403,12 @@ export default function ManageAccessModal({
           </div>
         </div>
 
-        {/* Primary Tabs */}
-        <div className="flex items-center gap-6 border-b border-ink-200 bg-surface px-5">
-          <button
-            type="button"
-            onClick={() => setTab('modules')}
-            className={`inline-flex items-center gap-2 border-b-2 py-3 text-sm font-semibold transition ${
-              tab === 'modules' ? 'border-[#435b59] text-[#2c403e]' : 'border-transparent text-ink-500 hover:text-ink-800'
-            }`}
-          >
-            <Icon name="shield" size={15} />
-            Module permissions
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('stores')}
-            className={`inline-flex items-center gap-2 border-b-2 py-3 text-sm font-semibold transition ${
-              tab === 'stores' ? 'border-[#435b59] text-[#2c403e]' : 'border-transparent text-ink-500 hover:text-ink-800'
-            }`}
-          >
-            <Icon name="org" size={15} />
-            VM store &amp; floor access
-          </button>
-        </div>
-
         {/* Body */}
         {loading ? (
           <div className="p-6"><Skeleton lines={8} /></div>
         ) : error ? (
           <div className="p-6 text-sm text-red-600">{error}</div>
-        ) : data && tab === 'modules' ? (
+        ) : data ? (
           <>
             {/* Toolbar matching reference screenshot */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-200 bg-ink-50 px-5 py-3">
@@ -644,131 +618,6 @@ export default function ManageAccessModal({
               </div>
             </div>
           </>
-        ) : data && tab === 'stores' ? (
-          <div className="flex-1 overflow-auto p-5 space-y-6">
-            {/* Store / Location Access */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-bold text-brand-900">Store / Location Access</h3>
-                  <p className="text-xs text-ink-500">Assign BEL, DAV, SHI, or All Locations independently of module permissions.</p>
-                </div>
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-ink-200 bg-ink-50 px-3 py-1.5 text-xs font-bold text-brand-900">
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 accent-[#435b59]"
-                    checked={allLocations}
-                    onChange={(e) => setAllLocations(e.target.checked)}
-                  />
-                  All Locations Access
-                </label>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-3">
-                {data.storeAccess.availableLocations.map((loc) => (
-                  <label
-                    key={loc.id}
-                    className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-ink-200 bg-surface p-3 text-sm font-medium"
-                  >
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 accent-[#435b59]"
-                      disabled={allLocations}
-                      checked={allLocations || locationIds.includes(loc.id)}
-                      onChange={(e) =>
-                        setLocationIds((prev) =>
-                          e.target.checked ? [...prev, loc.id] : prev.filter((id) => id !== loc.id),
-                        )
-                      }
-                    />
-                    <span>
-                      <strong className="font-mono text-brand-800">{loc.code}</strong> · {loc.name}
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            {/* Floor Access */}
-            <div className="space-y-2">
-              <h3 className="text-sm font-bold text-brand-900">Floor Access</h3>
-              <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
-                {data.storeAccess.availableFloors.map((f) => (
-                  <label
-                    key={f.id}
-                    className="flex cursor-pointer items-center gap-2 rounded-lg border border-ink-200 bg-surface px-3 py-2 text-xs font-medium"
-                  >
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 accent-[#435b59]"
-                      checked={floorIds.includes(f.id)}
-                      onChange={(e) =>
-                        setFloorIds((prev) => (e.target.checked ? [...prev, f.id] : prev.filter((id) => id !== f.id)))
-                      }
-                    />
-                    <span>{f.name} ({f.code})</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            {/* Section Access */}
-            <div className="space-y-2">
-              <h3 className="text-sm font-bold text-brand-900">Section Access</h3>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                {data.storeAccess.availableSections.map((s) => (
-                  <label
-                    key={s.id}
-                    className="flex cursor-pointer items-center gap-2 rounded-lg border border-ink-200 bg-surface px-3 py-2 text-xs font-medium"
-                  >
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 accent-[#435b59]"
-                      checked={sectionIds.includes(s.id)}
-                      onChange={(e) =>
-                        setSectionIds((prev) =>
-                          e.target.checked ? [...prev, s.id] : prev.filter((id) => id !== s.id),
-                        )
-                      }
-                    />
-                    <span>{s.name}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            {/* Permission Audit Trail */}
-            <div className="space-y-2 border-t border-ink-200 pt-4">
-              <h3 className="text-sm font-bold text-brand-900">Permission Change Audit Trail</h3>
-              {data.auditLogs.length === 0 ? (
-                <p className="text-xs text-ink-500">No permission changes recorded for this employee yet.</p>
-              ) : (
-                <div className="overflow-x-auto rounded-lg border border-ink-200">
-                  <table className="table-base text-xs">
-                    <thead>
-                      <tr>
-                        <th>Date &amp; Time</th>
-                        <th>Admin</th>
-                        <th>Action</th>
-                        <th>Module</th>
-                        <th>Store Scope</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.auditLogs.map((log) => (
-                        <tr key={log.id}>
-                          <td className="whitespace-nowrap">{formatDateTime(log.createdAt)}</td>
-                          <td>{log.adminName}</td>
-                          <td><Badge tone="neutral">{log.actionPerformed}</Badge></td>
-                          <td>{log.moduleKey}</td>
-                          <td>{log.locationScope || '—'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </div>
         ) : null}
 
         {/* Footer */}

@@ -107,7 +107,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               key={item.id}
               role="alert"
               className={cx(
-                'pointer-events-auto flex items-start gap-3 rounded-xl border p-3.5 shadow-xl transition-all duration-200 animate-in slide-in-from-top-3 fade-in backdrop-blur-md',
+                'toast-enter pointer-events-auto flex items-start gap-3 rounded-lg border p-3.5 shadow-lg transition-all duration-150',
                 isSuccess && 'border-emerald-300 bg-emerald-50/95 text-emerald-950 dark:border-emerald-700/60 dark:bg-emerald-950/90 dark:text-emerald-100',
                 isError && 'border-rose-300 bg-rose-50/95 text-rose-950 dark:border-rose-700/60 dark:bg-rose-950/90 dark:text-rose-100',
                 isWarning && 'border-amber-300 bg-amber-50/95 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/90 dark:text-amber-100',

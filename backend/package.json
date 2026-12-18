@@ -12,7 +12,7 @@
     "db:create": "tsx src/db/create-database.ts",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
-    "test": "vitest run"
+    "test": "vitest run --fileParallelism=false"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

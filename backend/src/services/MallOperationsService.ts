@@ -93,8 +93,17 @@ export class MallOperationsService {
       empScope.params,
     );
 
+    const safeQueryOne = async <T>(sqlText: string, params: unknown[]): Promise<T | null> => {
+      try {
+        return await queryOne<T>(sqlText, params);
+      } catch (err) {
+        console.warn('[mall.overview] non-fatal query fallback:', (err as Error)?.message);
+        return null;
+      }
+    };
+
     const attScope = idsFilterSql(empIds, 'a.employee_id');
-    const attRow = await queryOne<{ present_cnt: number; absent_cnt: number }>(
+    const attRow = await safeQueryOne<{ present_cnt: number; absent_cnt: number }>(
       `SELECT
          SUM(CASE WHEN a.status IN ('present','half_day') THEN 1 ELSE 0 END) AS present_cnt,
          SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END) AS absent_cnt
@@ -110,7 +119,7 @@ export class MallOperationsService {
     let lowStockCount = 0;
 
     if (!empOnly) {
-      const salesRow = await queryOne<{ total_net: number; bill_cnt: number }>(
+      const salesRow = await safeQueryOne<{ total_net: number; bill_cnt: number }>(
         `SELECT COALESCE(SUM(net_amount), 0) AS total_net, COUNT(*) AS bill_cnt
          FROM sales_entries
          WHERE sale_date = ? ${locScope.clause}`,
@@ -119,7 +128,7 @@ export class MallOperationsService {
       todaySales = Number(salesRow?.total_net ?? 0);
       todaySalesBills = Number(salesRow?.bill_cnt ?? 0);
 
-      const stockRow = await queryOne<{ total_val: number; low_cnt: number }>(
+      const stockRow = await safeQueryOne<{ total_val: number; low_cnt: number }>(
         `SELECT COALESCE(SUM(current_qty * unit_price), 0) AS total_val,
                 SUM(CASE WHEN current_qty <= reorder_level THEN 1 ELSE 0 END) AS low_cnt
          FROM stock_items
@@ -130,7 +139,7 @@ export class MallOperationsService {
       lowStockCount = Number(stockRow?.low_cnt ?? 0);
     }
 
-    const checklistRow = await queryOne<{ report_cnt: number; avg_score: number | null; total_tasks_sum: number | null; answered_sum: number | null }>(
+    const checklistRow = await safeQueryOne<{ report_cnt: number; avg_score: number | null; total_tasks_sum: number | null; answered_sum: number | null }>(
       `SELECT COUNT(*) AS report_cnt, AVG(compliance_score) AS avg_score,
               SUM(total_tasks) AS total_tasks_sum,
               SUM(compliant_count + need_action_count + na_count) AS answered_sum
@@ -139,8 +148,8 @@ export class MallOperationsService {
       [opDate, ...locScope.params],
     );
 
-    const floorCountRow = await queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM mall_floors WHERE is_active = 1');
-    const latestInspection = await queryOne<Record<string, unknown>>(
+    const floorCountRow = await safeQueryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM mall_floors WHERE is_active = 1', []);
+    const latestInspection = await safeQueryOne<Record<string, unknown>>(
       `SELECT r.id, r.shift, r.compliance_score, r.submitted_at, f.name AS floor_name, m.full_name AS manager_name
        FROM floor_audit_reports r
        JOIN mall_floors f ON f.id = r.floor_id

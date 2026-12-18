@@ -100,7 +100,7 @@ export default function TrackingEmployeeDetails() {
       </Card>
     );
   }
-  if (!data) return <div className="mx-auto max-w-[1400px] space-y-4"><Skeleton lines={3} /><Card className="card-pad"><Skeleton lines={10} /></Card></div>;
+  if (!data) return <div className="w-full space-y-4"><Skeleton lines={3} /><Card className="card-pad"><Skeleton lines={10} /></Card></div>;
 
   const { employee, tracking, summary } = data;
   const activeDevices = data.devices.filter((d) => d.registrationStatus === 'active');
@@ -111,7 +111,7 @@ export default function TrackingEmployeeDetails() {
   const extensionSeen = data.devices.some((d) => d.extensionSeenAt);
 
   return (
-    <div className={cx('mx-auto max-w-[1400px] space-y-5', loading && 'opacity-80')}>
+    <div className={cx('w-full space-y-4', loading && 'opacity-80')}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           {canSeeOthers && <Link to={`/activity-tracking?date=${date}`} className="btn-ghost btn-sm" aria-label="Back"><Icon name="chevronLeft" size={18} /></Link>}

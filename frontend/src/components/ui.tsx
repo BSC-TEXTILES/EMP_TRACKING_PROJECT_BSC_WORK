@@ -138,7 +138,7 @@ export function Modal({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink-900/50 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true">
       <div className="absolute inset-0" onClick={onClose} aria-hidden />
-      <div className={cx('relative z-10 flex max-h-[92vh] w-full flex-col rounded-t-xl border border-ink-200 bg-surface shadow-xl sm:rounded-xl', widths[size])}>
+      <div className={cx('modal-enter relative z-10 flex max-h-[92vh] w-full flex-col rounded-t-xl border border-ink-200 bg-surface shadow-xl sm:rounded-xl', widths[size])}>
         <div className="flex items-start justify-between gap-4 border-b border-ink-200 px-5 py-4">
           <div>
             <h3 className="text-base font-semibold text-ink-900">{title}</h3>

@@ -868,7 +868,9 @@ export function AppShell() {
             </PullToRefresh>
           ) : (
             <ErrorBoundary key={location.pathname}>
-              <Outlet />
+              <div key={location.pathname} className="page-enter">
+                <Outlet />
+              </div>
             </ErrorBoundary>
           )}
         </main>

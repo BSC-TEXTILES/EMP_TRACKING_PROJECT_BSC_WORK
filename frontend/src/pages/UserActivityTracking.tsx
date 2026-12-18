@@ -170,7 +170,7 @@ export default function UserActivityTracking() {
   const syncedAt = data?.serverTime ? new Date(Date.parse(data.serverTime) + elapsed * 1000).toISOString() : null;
 
   return (
-    <div className="mx-auto max-w-[1400px]">
+    <div className="w-full">
       <PageHeader
         title="User Activity Tracking"
         description="Activity observed by registered BSC Activity Tracker agents. All times are IST (24-hour)."
