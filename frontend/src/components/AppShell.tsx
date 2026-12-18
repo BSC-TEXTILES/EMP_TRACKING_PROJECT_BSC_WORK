@@ -5,6 +5,7 @@ import { useRealtime, useSocketEvent } from '../contexts/RealtimeContext';
 import { useToast } from '../contexts/ToastContext';
 import { api, errorMessage } from '../lib/api';
 import { cx, formatTime, relativeTime } from '../lib/format';
+import { resolvedTheme, setThemePreference } from '../lib/theme';
 import { Avatar, Badge, EmptyState, Field, Modal } from './ui';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Icon } from './icons';
@@ -50,6 +51,8 @@ export function AppShell() {
   const [search, setSearch] = useState('');
   const [notificationError, setNotificationError] = useState('');
   const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [themeMode, setThemeMode] = useState<'light' | 'dark'>(() => resolvedTheme());
   const [now, setNow] = useState(() => new Date().toISOString());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date().toISOString()), 30_000);
@@ -285,49 +288,49 @@ export function AppShell() {
         ];
       }
       return [
-      {
-        label: 'Mall Operations',
-        items: [
-          { to: '/mall/overview', label: 'Overview', icon: 'dashboard', show: true },
-          { to: '/mall/employees', label: 'Employees', icon: 'users', show: canAny('employees.view.team', 'employees.view.all', 'employees.manage') },
-          { to: '/mall/attendance', label: 'Attendance', icon: 'clock', show: true },
-          { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: true },
-          { to: '/mall/audit-issues', label: 'Audit Issues', icon: 'report', show: true },
-          { to: '/mall/stock', label: 'Stock', icon: 'project', show: canAny('stock.view', 'stock.manage', 'admin.dashboard') || isAdministrative },
-          { to: '/mall/sales', label: 'Sales', icon: 'wallet', show: canAny('sales.view', 'sales.manage', 'admin.dashboard') || isAdministrative },
-          { to: '/mall/reports', label: 'Reports', icon: 'report', show: canAny('mall.reports.view', 'reports.view.all', 'admin.dashboard') || isAdministrative },
-          { to: '/mall/employee-import', label: 'Employee Data Import', icon: 'file', show: canAny('employees.manage', 'roles.manage', 'admin.dashboard') || isAdministrative },
-          { to: '/mall/store-directory', label: 'Store Directory', icon: 'building', show: has('mall.overview.view') || canAny('checklist.view.all', 'checklist.view.own') || isAdministrative },
-          { to: '/admin/user-access', label: 'User Access', icon: 'shield', show: canAny('roles.manage', 'employees.manage', 'admin.dashboard') || isAdministrative },
-        ],
-      },
-      {
-        label: 'Workspace',
-        items: [
-          { to: '/', label: 'Dashboard', icon: 'dashboard', show: has('dashboard.view') },
-          { to: '/attendance', label: 'Attendance', icon: 'clock', show: true },
-          { to: '/tasks', label: 'Tasks', icon: 'tasks', show: canAny('tasks.view.own', 'tasks.view.team', 'tasks.view.all') },
-          { to: '/reports', label: 'Daily Reports', icon: 'report', show: canAny('reports.view.own', 'reports.view.team', 'reports.view.all') },
-          { to: '/chat', label: 'Messages', icon: 'chat', show: has('chat.use') },
-          { to: '/mailbox', label: 'Email', icon: 'mail', show: true },
-          { to: '/tickets', label: 'Tickets', icon: 'ticket', show: canAny('tickets.create', 'tickets.view.own', 'tickets.view.all') },
-          { to: '/issues', label: 'Issues & Escalation', icon: 'alertTriangle', show: true },
-          { to: '/calendar', label: 'Calendar', icon: 'calendar', show: true },
-          { to: '/meetings', label: 'Meetings', icon: 'video', show: true },
-          { to: '/kpi', label: 'Performance', icon: 'kpi', show: has('kpi.view.own') },
-          { to: '/activity', label: 'Activity', icon: 'activity', show: canAny('activity.view.own', 'activity.view.team', 'activity.view.all') },
-          { to: '/leave', label: 'Leave', icon: 'leave', show: has('leave.apply') },
-          { to: '/projects', label: 'Projects', icon: 'project', show: has('projects.view') },
-          {
-            to: '/collections',
-            label: 'Collections',
-            icon: 'wallet',
-            show: canAny('collections.view.own', 'collections.view.team', 'collections.view.all'),
-          },
-        ],
-      },
-      ...(isHrOrAdmin
-        ? [
+        {
+          label: 'Mall Operations',
+          items: [
+            { to: '/mall/overview', label: 'Overview', icon: 'dashboard', show: true },
+            { to: '/mall/employees', label: 'Employees', icon: 'users', show: canAny('employees.view.team', 'employees.view.all', 'employees.manage') },
+            { to: '/mall/attendance', label: 'Attendance', icon: 'clock', show: true },
+            { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: true },
+            { to: '/mall/audit-issues', label: 'Audit Issues', icon: 'report', show: true },
+            { to: '/mall/stock', label: 'Stock', icon: 'project', show: canAny('stock.view', 'stock.manage', 'admin.dashboard') || isAdministrative },
+            { to: '/mall/sales', label: 'Sales', icon: 'wallet', show: canAny('sales.view', 'sales.manage', 'admin.dashboard') || isAdministrative },
+            { to: '/mall/reports', label: 'Reports', icon: 'report', show: canAny('mall.reports.view', 'reports.view.all', 'admin.dashboard') || isAdministrative },
+            { to: '/mall/employee-import', label: 'Employee Data Import', icon: 'file', show: canAny('employees.manage', 'roles.manage', 'admin.dashboard') || isAdministrative },
+            { to: '/mall/store-directory', label: 'Store Directory', icon: 'building', show: has('mall.overview.view') || canAny('checklist.view.all', 'checklist.view.own') || isAdministrative },
+            { to: '/admin/user-access', label: 'User Access', icon: 'shield', show: canAny('roles.manage', 'employees.manage', 'admin.dashboard') || isAdministrative },
+          ],
+        },
+        {
+          label: 'Workspace',
+          items: [
+            { to: '/', label: 'Dashboard', icon: 'dashboard', show: has('dashboard.view') },
+            { to: '/attendance', label: 'Attendance', icon: 'clock', show: true },
+            { to: '/tasks', label: 'Tasks', icon: 'tasks', show: canAny('tasks.view.own', 'tasks.view.team', 'tasks.view.all') },
+            { to: '/reports', label: 'Daily Reports', icon: 'report', show: canAny('reports.view.own', 'reports.view.team', 'reports.view.all') },
+            { to: '/chat', label: 'Messages', icon: 'chat', show: has('chat.use') },
+            { to: '/mailbox', label: 'Email', icon: 'mail', show: true },
+            { to: '/tickets', label: 'Tickets', icon: 'ticket', show: canAny('tickets.create', 'tickets.view.own', 'tickets.view.all') },
+            { to: '/issues', label: 'Issues & Escalation', icon: 'alertTriangle', show: true },
+            { to: '/calendar', label: 'Calendar', icon: 'calendar', show: true },
+            { to: '/meetings', label: 'Meetings', icon: 'video', show: true },
+            { to: '/kpi', label: 'Performance', icon: 'kpi', show: has('kpi.view.own') },
+            { to: '/activity', label: 'Activity', icon: 'activity', show: canAny('activity.view.own', 'activity.view.team', 'activity.view.all') },
+            { to: '/leave', label: 'Leave', icon: 'leave', show: has('leave.apply') },
+            { to: '/projects', label: 'Projects', icon: 'project', show: has('projects.view') },
+            {
+              to: '/collections',
+              label: 'Collections',
+              icon: 'wallet',
+              show: canAny('collections.view.own', 'collections.view.team', 'collections.view.all'),
+            },
+          ],
+        },
+        ...(isHrOrAdmin
+          ? [
             {
               label: 'User Activity Tracking',
               items: [
@@ -348,9 +351,9 @@ export function AppShell() {
               ],
             },
           ]
-        : []),
-      ...(isAdministrative
-        ? [
+          : []),
+        ...(isAdministrative
+          ? [
             {
               label: 'Administration',
               items: [
@@ -389,8 +392,8 @@ export function AppShell() {
               ],
             },
           ]
-        : []),
-    ];
+          : []),
+      ];
     },
     [has, canAny, user, isAdministrative, isHrOrAdmin],
   );
@@ -472,11 +475,17 @@ export function AppShell() {
     window.dispatchEvent(new CustomEvent('notifications:changed'));
   };
 
+  const toggleTheme = () => {
+    const next = themeMode === 'dark' ? 'light' : 'dark';
+    setThemePreference(next);
+    setThemeMode(next);
+  };
+
   const renderSidebar = (collapsedMode: boolean) => (
-    <aside className={cx('flex h-full shrink-0 flex-col border-r border-[#0b261a] bg-[#0f3323] text-emerald-50', collapsedMode ? 'w-[68px]' : 'w-60')}>
+    <aside className={cx('flex h-full shrink-0 flex-col border-r border-[#082219] bg-[#103D2D] text-emerald-50', collapsedMode ? 'w-[68px]' : 'w-60')}>
       <div className={cx('flex items-center justify-between py-4', collapsedMode ? 'flex-col gap-2 px-2' : 'gap-2.5 px-4')}>
         <div className="flex min-w-0 items-center gap-2.5">
-          <img src="/icons/icon.svg" alt="BSC Textiles" className="h-8 w-8 shrink-0 rounded-lg object-cover" />
+          <img src="/icons/icon.svg" alt="BSC Textiles" className="h-8 w-8 shrink-0 rounded-lg bg-white/10 p-0.5 object-contain" />
           {!collapsedMode && (
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold leading-tight text-white">BSC Textiles</p>
@@ -494,32 +503,42 @@ export function AppShell() {
           <Icon name="menu" size={16} />
         </button>
       </div>
-      <nav className="scroll-area flex-1 space-y-4 px-2.5 pb-4">
+      <nav className="scroll-area flex-1 space-y-3 px-2.5 pb-4">
         {nav.map((group) => {
           const items = group.items.filter((item) => item.show);
           if (items.length === 0) return null;
+          const isGroupCollapsed = !collapsedMode && Boolean(collapsedGroups[group.label]);
           return (
             <div key={group.label}>
               {!collapsedMode && (
-                <p className="px-2.5 pb-1.5 text-[11px] font-medium text-emerald-200/60">{group.label}</p>
+                <button
+                  type="button"
+                  onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.label]: !prev[group.label] }))}
+                  className="flex w-full items-center justify-between px-2.5 pb-1.5 text-[11px] font-medium text-emerald-200/70 hover:text-white"
+                >
+                  <span>{group.label}</span>
+                  <span className="text-[10px] opacity-75">{isGroupCollapsed ? '▸' : '▾'}</span>
+                </button>
               )}
-              <div className="space-y-0.5">
-                {items.map((item) => (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    end={item.to === '/'}
-                    title={collapsedMode ? item.label : undefined}
-                    className={({ isActive }) => cx('nav-link', isActive && 'nav-link-active', collapsedMode && 'justify-center px-2')}
-                  >
-                    <Icon name={item.icon} size={16} />
-                    {!collapsedMode && <span className="flex-1 truncate">{item.label}</span>}
-                    {!collapsedMode && item.to === '/chat' && user && (
-                      <span className="text-[11px] tabular-nums text-emerald-200/70">{onlineIds.length}</span>
-                    )}
-                  </NavLink>
-                ))}
-              </div>
+              {!isGroupCollapsed && (
+                <div className="space-y-0.5">
+                  {items.map((item) => (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={item.to === '/'}
+                      title={collapsedMode ? item.label : undefined}
+                      className={({ isActive }) => cx('nav-link', isActive && 'nav-link-active', collapsedMode && 'justify-center px-2')}
+                    >
+                      <Icon name={item.icon} size={16} />
+                      {!collapsedMode && <span className="flex-1 truncate">{item.label}</span>}
+                      {!collapsedMode && item.to === '/chat' && user && (
+                        <span className="text-[11px] tabular-nums text-emerald-200/70">{onlineIds.length}</span>
+                      )}
+                    </NavLink>
+                  ))}
+                </div>
+              )}
             </div>
           );
         })}
@@ -617,6 +636,15 @@ export function AppShell() {
             )}
 
             <div className="ml-auto flex items-center gap-1.5 md:ml-0">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="btn-ghost btn-sm rounded-lg"
+                aria-label={themeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                title={themeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              >
+                <Icon name={themeMode === 'dark' ? 'sun' : 'moon'} size={16} />
+              </button>
               <button
                 type="button"
                 onClick={connected || status === 'connecting' ? undefined : retry}

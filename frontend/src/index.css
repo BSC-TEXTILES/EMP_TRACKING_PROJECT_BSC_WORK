@@ -5,29 +5,29 @@
 
 @theme {
   --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --color-brand-50: #f0f7f3;
-  --color-brand-100: #dceee3;
-  --color-brand-200: #b9ddc8;
-  --color-brand-300: #8ac4a4;
-  --color-brand-400: #54a379;
-  --color-brand-500: #2f8258;
-  --color-brand-600: #1f6844;
-  --color-brand-700: #14452f;
-  --color-brand-800: #103725;
-  --color-brand-900: #0b261a;
+  --color-brand-50: #f0f7f4;
+  --color-brand-100: #d9ede4;
+  --color-brand-200: #b5dbc9;
+  --color-brand-300: #83c2a6;
+  --color-brand-400: #4ca17c;
+  --color-brand-500: #25835c;
+  --color-brand-600: #176b4a;
+  --color-brand-700: #103d2d;
+  --color-brand-800: #0c3023;
+  --color-brand-900: #082219;
   --color-gold-400: #d9b64e;
   --color-gold-500: #c9a227;
   --color-gold-600: #a68218;
-  --color-ink-50: #f8fafc;
-  --color-ink-100: #f1f5f9;
-  --color-ink-200: #e2e8f0;
-  --color-ink-300: #cbd5e1;
-  --color-ink-400: #94a3b8;
-  --color-ink-500: #64748b;
-  --color-ink-600: #475569;
-  --color-ink-700: #334155;
-  --color-ink-800: #1e293b;
-  --color-ink-900: #0f172a;
+  --color-ink-50: #f8faf9;
+  --color-ink-100: #f5f7f6;
+  --color-ink-200: #e5eae7;
+  --color-ink-300: #cfd8d3;
+  --color-ink-400: #8d9a94;
+  --color-ink-500: #68756f;
+  --color-ink-600: #4b5751;
+  --color-ink-700: #34403b;
+  --color-ink-800: #202b27;
+  --color-ink-900: #131c19;
   /* Card, input and menu backgrounds. White in the light theme; see theme-dark.css. */
   --color-surface: #ffffff;
 }
@@ -58,7 +58,7 @@
 
 @layer components {
   .card {
-    @apply bg-surface rounded-lg border border-ink-200;
+    @apply bg-surface rounded-xl border border-ink-200 shadow-[0_1px_2px_rgba(16,61,45,0.04)];
   }
   .card-pad {
     @apply p-4 sm:p-5;
@@ -115,10 +115,10 @@
     @apply bg-ink-50/80;
   }
   .nav-link {
-    @apply flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] font-medium text-emerald-100/80 transition-colors hover:bg-white/10 hover:text-white;
+    @apply flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-emerald-100/80 transition-colors hover:bg-white/10 hover:text-white;
   }
   .nav-link-active {
-    @apply bg-white/12 text-white font-semibold;
+    @apply bg-white/15 text-white font-semibold shadow-[inset_3px_0_0_#83c2a6];
   }
   .bubble,
   .bubble-in,

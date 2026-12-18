@@ -55,13 +55,30 @@ function csvCell(value: unknown): string {
 
 export class MallOperationsService {
   // ------------------------------------------------------------------ Overview
-  static async getOverview(user: AuthUser) {
+  static async getOverview(user: AuthUser, requestedLocationId?: number) {
     const opDate = today();
     const empOnly = isEmployeeOnlyUser(user);
-    const empIds = empOnly ? [user.id] : await visibleEmployeeIds(user, 'employees');
-    const empScope = idsFilterSql(empIds, 'e.id');
     const allowedLocs = await allowedLocationIds(user);
-    const locScope = locationScopeSql(allowedLocs, 'location_id');
+    if (requestedLocationId) {
+      assertValidLocationAccess(allowedLocs, requestedLocationId);
+    }
+    const effectiveLocs = requestedLocationId ? [requestedLocationId] : allowedLocs;
+    let empIds = empOnly ? [user.id] : await visibleEmployeeIds(user, 'employees');
+    if (!empOnly && requestedLocationId && empIds !== null && empIds.length > 0) {
+      const locEmpRows = await query<{ id: number }>(
+        `SELECT id FROM employees WHERE location_id = ? AND id IN (${empIds.map(() => '?').join(',')})`,
+        [requestedLocationId, ...empIds],
+      );
+      empIds = locEmpRows.map((r) => Number(r.id));
+    } else if (!empOnly && requestedLocationId && empIds === null) {
+      const locEmpRows = await query<{ id: number }>(
+        'SELECT id FROM employees WHERE location_id = ?',
+        [requestedLocationId],
+      );
+      empIds = locEmpRows.map((r) => Number(r.id));
+    }
+    const empScope = idsFilterSql(empIds, 'e.id');
+    const locScope = locationScopeSql(effectiveLocs, 'location_id');
 
     const meRow = await queryOne<{
       id: number;
@@ -167,10 +184,21 @@ export class MallOperationsService {
     const answeredT = Number(checklistRow?.answered_sum ?? 0);
     const checklistCompletionPercent = totalT > 0 ? Math.round((answeredT / totalT) * 1000) / 10 : 0;
 
+    const locRows = await query<{ id: number; code: string; name: string }>(
+      allowedLocs === null
+        ? 'SELECT id, code, name FROM locations WHERE is_active = 1 ORDER BY name'
+        : allowedLocs.length > 0
+          ? `SELECT id, code, name FROM locations WHERE is_active = 1 AND id IN (${allowedLocs.map(() => '?').join(',')}) ORDER BY name`
+          : 'SELECT id, code, name FROM locations WHERE 1 = 0',
+      allowedLocs ?? [],
+    );
+
     return {
       operationalDate: opDate,
       operationalDateFormatted: formatDateDDMMYYYY(opDate),
       isEmployeeOnly: empOnly,
+      selectedLocationId: requestedLocationId ?? null,
+      availableLocations: locRows.map((l) => ({ id: Number(l.id), code: String(l.code), name: String(l.name) })),
       userContext: {
         id: user.id,
         employeeCode: meRow?.employee_code ?? user.employeeCode,

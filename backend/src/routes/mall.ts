@@ -19,7 +19,8 @@ const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
 mallRouter.get(
   '/overview',
   asyncHandler(async (req: AuthedRequest, res) => {
-    res.json(await MallOperationsService.getOverview(currentUser(req)));
+    const locationId = req.query.locationId ? Number(req.query.locationId) : undefined;
+    res.json(await MallOperationsService.getOverview(currentUser(req), locationId));
   }),
 );
 

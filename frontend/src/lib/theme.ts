@@ -30,7 +30,7 @@ export function applyTheme(): void {
   const root = document.documentElement;
   root.dataset.theme = theme;
   root.style.colorScheme = theme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#0b1220' : '#1d4ed8');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#0b1220' : '#103D2D');
   window.dispatchEvent(new CustomEvent('theme:changed', { detail: theme }));
 }
 
