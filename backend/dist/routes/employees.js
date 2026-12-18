@@ -72,6 +72,7 @@ employeesRouter.get('/', requireAny('employees.view.own', 'employees.view.team',
         managerId: req.query.managerId ? intParam(String(req.query.managerId), 'managerId') : undefined,
         status: req.query.status ? String(req.query.status) : undefined,
         roleId: req.query.roleId ? intParam(String(req.query.roleId), 'roleId') : undefined,
+        sortBy: req.query.sortBy ? String(req.query.sortBy) : undefined,
         page: req.query.page ? Number(req.query.page) : 1,
         pageSize: req.query.pageSize ? Number(req.query.pageSize) : 25,
     }));

@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { api, errorMessage } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 import { useToast } from '../contexts/ToastContext';
+import { useAuth } from '../contexts/AuthContext';
 import { Badge, Skeleton } from './ui';
 import { Icon } from './icons';
 
@@ -88,6 +89,10 @@ export default function ManageAccessModal({
   onSaved?: () => void;
 }) {
   const toast = useToast();
+  const { user, has } = useAuth();
+  const canGrantFullAccess = Boolean(
+    user && (user.roleSlug === 'super_admin' || has('*', 'roles.manage', 'admin.dashboard') || (user.roleLevel ?? 0) >= 80),
+  );
   const [data, setData] = useState<AccessResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -179,6 +184,21 @@ export default function ManageAccessModal({
         return next;
       }),
     );
+    if (moduleKey === 'id_card' && action === 'view' && !checked) {
+      setIdCardMode('none');
+      setIdCardPerms((prev) => {
+        const cleared: Record<string, boolean> = {};
+        for (const k of Object.keys(prev)) cleared[k] = false;
+        return cleared;
+      });
+    } else if (moduleKey === 'id_card' && action === 'all') {
+      setIdCardMode(checked ? 'full' : 'none');
+      if (data) {
+        const next: Record<string, boolean> = {};
+        for (const p of data.idCardCatalog) next[p.code] = checked;
+        setIdCardPerms(next);
+      }
+    }
   };
 
   const toggleCategoryAction = (mods: ModuleDef[], action: ActionKey | 'all', checked: boolean) => {
@@ -372,7 +392,7 @@ export default function ManageAccessModal({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {data && (
+            {data && canGrantFullAccess && (
               mode === 'full_access' ? (
                 <button
                   type="button"
@@ -608,7 +628,16 @@ export default function ManageAccessModal({
                         onChange={(e) => {
                           setMode('custom');
                           setIdCardMode('custom');
-                          setIdCardPerms((prev) => ({ ...prev, [p.code]: e.target.checked }));
+                          const next = { ...idCardPerms, [p.code]: e.target.checked };
+                          setIdCardPerms(next);
+                          const anyEnabled = Object.values(next).some(Boolean);
+                          setModules((prev) =>
+                            prev.map((m) =>
+                              m.moduleKey === 'id_card'
+                                ? { ...m, view: anyEnabled }
+                                : m,
+                            ),
+                          );
                         }}
                       />
                       <span>{p.label}</span>

@@ -331,62 +331,153 @@ export const MODULE_CATALOG: ModuleDefinition[] = [
   },
 ];
 
-function assertCanManageAccess(actor: AuthUser, targetEmployeeId: number): void {
-  const isAdmin =
+function isFullAccessAdmin(actor: AuthUser): boolean {
+  return (
     actor.roleSlug === 'super_admin' ||
+    actor.permissions.includes('*') ||
     actor.permissions.includes('roles.manage') ||
-    actor.permissions.includes('employees.manage') ||
     actor.permissions.includes('admin.dashboard') ||
-    (actor.roleLevel ?? 0) >= 80;
-  if (!isAdmin) {
-    throw ApiError.forbidden('Only authorized administrators can manage employee access.');
+    (actor.roleLevel ?? 0) >= 80
+  );
+}
+
+function assertCanManageAccess(actor: AuthUser, targetEmployeeId: number): void {
+  const isManagerOrAdmin =
+    isFullAccessAdmin(actor) ||
+    actor.permissions.includes('employees.manage') ||
+    actor.permissions.includes('employees.view.team') ||
+    ['store_manager', 'hr_manager', 'location_manager', 'department_manager', 'manager'].includes(actor.roleSlug) ||
+    (actor.roleLevel ?? 0) >= 50;
+  if (!isManagerOrAdmin) {
+    throw ApiError.forbidden('Only authorized administrators or managers can manage employee access.');
   }
   if (actor.id === targetEmployeeId && actor.roleSlug !== 'super_admin') {
     throw ApiError.forbidden('You cannot modify your own permission profile.');
   }
 }
 
+function countRoleDefaultModules(rolePermSet: Set<string>): number {
+  let count = 0;
+  for (const mod of MODULE_CATALOG) {
+    const hasAny = (codes?: string[]) => Boolean(codes?.some((c) => rolePermSet.has(c)));
+    const view =
+      hasAny(mod.actions.view) ||
+      hasAny(mod.actions.create) ||
+      hasAny(mod.actions.edit) ||
+      hasAny(mod.actions.delete) ||
+      hasAny(mod.actions.export) ||
+      hasAny(mod.actions.approve);
+    if (view) count += 1;
+  }
+  return count;
+}
+
 export class UserAccessService {
-  static async listEmployeesAccessSummary(actor: AuthUser, search?: string) {
+  static async listEmployeesAccessSummary(
+    actor: AuthUser,
+    options?: { search?: string; sortBy?: string; page?: number; pageSize?: number },
+  ) {
     assertCanManageAccess(actor, -1);
     const clauses = ["e.status <> 'deleted'"];
     const params: unknown[] = [];
-    if (search?.trim()) {
-      const term = `%${search.trim()}%`;
+
+    if (!isFullAccessAdmin(actor)) {
+      if (actor.roleLevel) {
+        clauses.push('r.level <= ?');
+        params.push(actor.roleLevel);
+      }
+      clauses.push("r.slug <> 'super_admin'");
+      const allowedLocs = actor.allowedLocations?.length
+        ? actor.allowedLocations
+        : actor.locationId
+          ? [actor.locationId]
+          : [];
+      if (allowedLocs.length > 0) {
+        clauses.push(`e.location_id IN (${allowedLocs.map(() => '?').join(',')})`);
+        params.push(...allowedLocs);
+      }
+    }
+
+    if (options?.search?.trim()) {
+      const term = `%${options.search.trim()}%`;
       clauses.push('(e.full_name LIKE ? OR e.email LIKE ? OR e.employee_code LIKE ?)');
       params.push(term, term, term);
     }
-    const rows = await query<Record<string, unknown>>(
-      `SELECT e.id, e.employee_code, e.full_name, e.email, e.status,
-              r.id AS role_id, r.name AS role_name, r.slug AS role_slug,
-              dg.title AS designation_title,
-              l.id AS location_id, l.code AS location_code, l.name AS location_name,
-              uap.permission_mode, uap.full_project_access, uap.id_card_mode,
-              (SELECT COUNT(*) FROM user_module_permissions ump WHERE ump.employee_id = e.id AND ump.can_view = 1) AS custom_module_count,
-              (SELECT COUNT(*) FROM role_permissions rp WHERE rp.role_id = e.role_id) AS role_perm_count
-       FROM employees e
-       JOIN roles r ON r.id = e.role_id
-       LEFT JOIN designations dg ON dg.id = e.designation_id
-       LEFT JOIN locations l ON l.id = e.location_id
-       LEFT JOIN user_access_profiles uap ON uap.employee_id = e.id
-       WHERE ${clauses.join(' AND ')}
-       ORDER BY e.full_name ASC
-       LIMIT 300`,
-      params,
-    );
 
-    return rows.map((r) => {
+    const orderBy = (() => {
+      switch (options?.sortBy) {
+        case 'code_asc':
+          return "CAST(SUBSTRING_INDEX(e.employee_code, '-', -1) AS UNSIGNED) ASC, e.employee_code ASC";
+        case 'code_desc':
+          return "CAST(SUBSTRING_INDEX(e.employee_code, '-', -1) AS UNSIGNED) DESC, e.employee_code DESC";
+        case 'name_desc':
+          return 'e.full_name DESC';
+        case 'role_asc':
+          return 'r.level DESC, e.full_name ASC';
+        case 'status':
+          return 'uap.full_project_access DESC, uap.permission_mode ASC, e.full_name ASC';
+        case 'name_asc':
+        default:
+          return 'e.full_name ASC';
+      }
+    })();
+
+    const page = Math.max(1, options?.page ?? 1);
+    const pageSize = Math.min(1000, Math.max(10, options?.pageSize ?? 50));
+    const where = clauses.join(' AND ');
+
+    const [rows, totalRow, rolePermRows] = await Promise.all([
+      query<Record<string, unknown>>(
+        `SELECT e.id, e.employee_code, e.full_name, e.email, e.status,
+                r.id AS role_id, r.name AS role_name, r.slug AS role_slug, r.level AS role_level,
+                dg.title AS designation_title,
+                l.id AS location_id, l.code AS location_code, l.name AS location_name,
+                uap.permission_mode, uap.full_project_access, uap.id_card_mode,
+                (SELECT COUNT(*) FROM user_module_permissions ump WHERE ump.employee_id = e.id AND ump.can_view = 1) AS custom_module_count
+         FROM employees e
+         JOIN roles r ON r.id = e.role_id
+         LEFT JOIN designations dg ON dg.id = e.designation_id
+         LEFT JOIN locations l ON l.id = e.location_id
+         LEFT JOIN user_access_profiles uap ON uap.employee_id = e.id
+         WHERE ${where}
+         ORDER BY ${orderBy}
+         LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+        params,
+      ),
+      queryOne<{ total: number }>(
+        `SELECT COUNT(*) AS total FROM employees e JOIN roles r ON r.id = e.role_id WHERE ${where}`,
+        params,
+      ),
+      query<{ role_id: number; code: string }>(
+        'SELECT rp.role_id, p.code FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id',
+      ),
+    ]);
+
+    const permsByRole = new Map<number, Set<string>>();
+    for (const rp of rolePermRows) {
+      const rid = Number(rp.role_id);
+      if (!permsByRole.has(rid)) permsByRole.set(rid, new Set());
+      permsByRole.get(rid)!.add(rp.code);
+    }
+    const roleModuleCountCache = new Map<number, number>();
+    for (const [rid, set] of permsByRole.entries()) {
+      roleModuleCountCache.set(rid, countRoleDefaultModules(set));
+    }
+
+    const employees = rows.map((r) => {
       const mode = (r.permission_mode as PermissionMode | null) ?? 'role_default';
       const full = Boolean(r.full_project_access);
+      const roleId = Number(r.role_id);
       return {
         id: Number(r.id),
         employeeCode: String(r.employee_code),
         fullName: String(r.full_name),
         email: String(r.email),
         status: String(r.status),
-        roleId: Number(r.role_id),
+        roleId,
         roleName: String(r.role_name),
         roleSlug: String(r.role_slug),
+        roleLevel: Number(r.role_level ?? 0),
         designationTitle: r.designation_title ? String(r.designation_title) : 'Staff',
         locationCode: r.location_code ? String(r.location_code) : null,
         locationName: r.location_name ? String(r.location_name) : null,
@@ -397,9 +488,16 @@ export class UserAccessService {
           ? MODULE_CATALOG.length
           : mode === 'custom'
             ? Number(r.custom_module_count ?? 0)
-            : Number(r.role_perm_count ?? 0),
+            : (roleModuleCountCache.get(roleId) ?? 0),
       };
     });
+
+    return {
+      employees,
+      total: Number(totalRow?.total ?? employees.length),
+      page,
+      pageSize,
+    };
   }
 
   static async getEmployeeAccess(actor: AuthUser, targetEmployeeId: number) {
@@ -407,7 +505,7 @@ export class UserAccessService {
 
     const emp = await queryOne<Record<string, unknown>>(
       `SELECT e.id, e.employee_code, e.full_name, e.email, e.status, e.role_id, e.location_id,
-              r.name AS role_name, r.slug AS role_slug, dg.title AS designation_title,
+              r.name AS role_name, r.slug AS role_slug, r.level AS role_level, dg.title AS designation_title,
               l.code AS location_code, l.name AS location_name
        FROM employees e
        JOIN roles r ON r.id = e.role_id
@@ -417,6 +515,11 @@ export class UserAccessService {
       [targetEmployeeId],
     );
     if (!emp) throw ApiError.notFound('Employee not found.');
+    if (!isFullAccessAdmin(actor)) {
+      if (String(emp.role_slug) === 'super_admin' || Number(emp.role_level ?? 0) > (actor.roleLevel ?? 0)) {
+        throw ApiError.forbidden('You cannot view or modify access for a higher-ranked role.');
+      }
+    }
 
     const profile = await queryOne<Record<string, unknown>>(
       'SELECT * FROM user_access_profiles WHERE employee_id = ?',
@@ -477,16 +580,19 @@ export class UserAccessService {
         };
       }
       const saved = savedMap.get(mod.key);
-      if (permissionMode === 'custom' && saved) {
-        return {
-          moduleKey: mod.key,
-          view: Boolean(saved.can_view),
-          create: Boolean(saved.can_create),
-          edit: Boolean(saved.can_edit),
-          delete: Boolean(saved.can_delete),
-          export: Boolean(saved.can_export),
-          approve: Boolean(saved.can_approve),
-        };
+      if (permissionMode === 'custom') {
+        if (saved) {
+          return {
+            moduleKey: mod.key,
+            view: Boolean(saved.can_view),
+            create: Boolean(saved.can_create),
+            edit: Boolean(saved.can_edit),
+            delete: Boolean(saved.can_delete),
+            export: Boolean(saved.can_export),
+            approve: Boolean(saved.can_approve),
+          };
+        }
+        return { moduleKey: mod.key, view: false, create: false, edit: false, delete: false, export: false, approve: false };
       }
       const def = roleDefaultModules.find((d) => d.moduleKey === mod.key)!;
       return { ...def };
@@ -607,11 +713,21 @@ export class UserAccessService {
   ) {
     assertCanManageAccess(actor, targetEmployeeId);
 
-    const emp = await queryOne<{ id: number; full_name: string; role_id: number }>(
-      'SELECT id, full_name, role_id FROM employees WHERE id = ?',
+    const emp = await queryOne<{ id: number; full_name: string; role_id: number; role_slug: string; role_level: number }>(
+      `SELECT e.id, e.full_name, e.role_id, r.slug AS role_slug, r.level AS role_level
+       FROM employees e JOIN roles r ON r.id = e.role_id
+       WHERE e.id = ?`,
       [targetEmployeeId],
     );
     if (!emp) throw ApiError.notFound('Employee not found.');
+    if (!isFullAccessAdmin(actor)) {
+      if (emp.role_slug === 'super_admin' || Number(emp.role_level ?? 0) > (actor.roleLevel ?? 0)) {
+        throw ApiError.forbidden('You cannot modify access for a higher-ranked role.');
+      }
+      if (input.permissionMode === 'full_access' || input.fullProjectAccess) {
+        throw ApiError.forbidden('Only Super Admin or Full Access Administrators can grant Full Project Access.');
+      }
+    }
 
     const fullAccess = input.permissionMode === 'full_access' || Boolean(input.fullProjectAccess);
     const mode: PermissionMode = fullAccess ? 'full_access' : input.permissionMode;

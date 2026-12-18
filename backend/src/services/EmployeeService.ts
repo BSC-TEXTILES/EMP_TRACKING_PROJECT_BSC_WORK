@@ -23,6 +23,7 @@ export interface EmployeeListFilters {
   managerId?: number;
   status?: string;
   roleId?: number;
+  sortBy?: 'name_asc' | 'name_desc' | 'code_asc' | 'code_desc' | 'floor_asc' | 'status';
   page?: number;
   pageSize?: number;
 }
@@ -163,8 +164,26 @@ export class EmployeeService {
     }
 
     const page = Math.max(1, filters.page ?? 1);
-    const pageSize = Math.min(200, Math.max(5, filters.pageSize ?? 25));
+    const pageSize = Math.min(500, Math.max(5, filters.pageSize ?? 25));
     const where = clauses.join(' AND ');
+
+    const orderBy = (() => {
+      switch (filters.sortBy) {
+        case 'code_asc':
+          return "CAST(SUBSTRING_INDEX(e.employee_code, '-', -1) AS UNSIGNED) ASC, e.employee_code ASC";
+        case 'code_desc':
+          return "CAST(SUBSTRING_INDEX(e.employee_code, '-', -1) AS UNSIGNED) DESC, e.employee_code DESC";
+        case 'name_asc':
+          return 'e.full_name ASC';
+        case 'name_desc':
+          return 'e.full_name DESC';
+        case 'floor_asc':
+          return "COALESCE(mf.name, 'ZZZ') ASC, e.full_name ASC";
+        case 'status':
+        default:
+          return "FIELD(e.status, 'pending_verification','pending_approval','active','inactive'), e.full_name ASC";
+      }
+    })();
 
     const rows = await query<EmployeeListRow>(
       `SELECT e.id, e.employee_code, e.full_name, e.email, e.mobile, e.photo_url, e.status, e.employment_type, e.joining_date,
@@ -193,7 +212,7 @@ export class EmployeeService {
        LEFT JOIN employees tl ON tl.id = e.team_leader_id
        LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = CURDATE()
        WHERE ${where}
-       ORDER BY FIELD(e.status, 'pending_verification','pending_approval','active','inactive'), e.full_name
+       ORDER BY ${orderBy}
        LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
       params,
     );

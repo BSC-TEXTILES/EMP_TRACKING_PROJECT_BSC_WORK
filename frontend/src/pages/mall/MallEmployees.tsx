@@ -47,11 +47,12 @@ export default function MallEmployees() {
   const [status, setStatus] = useState('');
   const [locationId, setLocationId] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
 
   const [selected, setSelected] = useState<EmployeeRow | null>(null);
   const [manageAccessId, setManageAccessId] = useState<number | null>(null);
   const [viewMode, setViewMode] = useState<'table' | 'floor_wise'>('table');
-  const [sortBy, setSortBy] = useState<'name_asc' | 'name_desc' | 'code_asc' | 'floor_asc' | 'status'>('name_asc');
+  const [sortBy, setSortBy] = useState<'name_asc' | 'name_desc' | 'code_asc' | 'code_desc' | 'floor_asc' | 'status'>('name_asc');
 
   const sortedItems = useMemo(() => {
     const list = [...items];
@@ -59,7 +60,9 @@ export default function MallEmployees() {
       case 'name_desc':
         return list.sort((a, b) => b.fullName.localeCompare(a.fullName));
       case 'code_asc':
-        return list.sort((a, b) => a.employeeCode.localeCompare(b.employeeCode));
+        return list.sort((a, b) => a.employeeCode.localeCompare(b.employeeCode, undefined, { numeric: true, sensitivity: 'base' }));
+      case 'code_desc':
+        return list.sort((a, b) => b.employeeCode.localeCompare(a.employeeCode, undefined, { numeric: true, sensitivity: 'base' }));
       case 'floor_asc':
         return list.sort((a, b) => (a.floorName ?? 'ZZZ').localeCompare(b.floorName ?? 'ZZZ'));
       case 'status':
@@ -88,7 +91,11 @@ export default function MallEmployees() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({ page: String(page), pageSize: '25' });
+      const params = new URLSearchParams({
+        page: String(page),
+        pageSize: String(pageSize),
+        sortBy,
+      });
       if (search.trim()) params.set('search', search.trim());
       if (floorId) params.set('floorId', floorId);
       if (sectionId) params.set('sectionId', sectionId);
@@ -105,7 +112,7 @@ export default function MallEmployees() {
     } finally {
       setLoading(false);
     }
-  }, [search, floorId, sectionId, designationId, status, locationId, page]);
+  }, [search, floorId, sectionId, designationId, status, locationId, page, pageSize, sortBy]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 200);
@@ -210,13 +217,26 @@ export default function MallEmployees() {
               aria-label="Sort employees"
               className="input h-8 w-auto py-0 text-xs"
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as 'name_asc' | 'name_desc' | 'code_asc' | 'floor_asc' | 'status')}
+              onChange={(e) => { setSortBy(e.target.value as 'name_asc' | 'name_desc' | 'code_asc' | 'code_desc' | 'floor_asc' | 'status'); setPage(1); }}
             >
               <option value="name_asc">Sort: Name (A–Z)</option>
               <option value="name_desc">Sort: Name (Z–A)</option>
-              <option value="code_asc">Sort: Employee ID</option>
+              <option value="code_asc">Sort: Employee ID (Low–High)</option>
+              <option value="code_desc">Sort: Employee ID (High–Low)</option>
               <option value="floor_asc">Sort: Floor</option>
               <option value="status">Sort: Status</option>
+            </select>
+            <select
+              aria-label="Show employees per page"
+              className="input h-8 w-auto py-0 text-xs"
+              value={pageSize}
+              onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
+            >
+              <option value={25}>Show: 25</option>
+              <option value={50}>Show: 50</option>
+              <option value={100}>Show: 100</option>
+              <option value={200}>Show: 200</option>
+              <option value={500}>Show: 500</option>
             </select>
             <button type="button" className="btn-secondary btn-sm" onClick={clearFilters}>
               Clear Filters
@@ -326,12 +346,12 @@ export default function MallEmployees() {
           </div>
         )}
 
-        {total > 25 && (
+        {total > pageSize && (
           <div className="flex items-center justify-between border-t border-ink-100 px-4 py-3 text-xs text-ink-600">
-            <span>Page {page} of {Math.ceil(total / 25)}</span>
+            <span>Page {page} of {Math.ceil(total / pageSize)} ({total} total)</span>
             <div className="flex gap-2">
               <button type="button" className="btn-secondary btn-sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</button>
-              <button type="button" className="btn-secondary btn-sm" disabled={page * 25 >= total} onClick={() => setPage((p) => p + 1)}>Next</button>
+              <button type="button" className="btn-secondary btn-sm" disabled={page * pageSize >= total} onClick={() => setPage((p) => p + 1)}>Next</button>
             </div>
           </div>
         )}

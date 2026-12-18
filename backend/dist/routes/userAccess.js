@@ -7,7 +7,10 @@ export const userAccessRouter = Router();
 userAccessRouter.use(authenticate);
 userAccessRouter.get('/employees', asyncHandler(async (req, res) => {
     const search = req.query.search ? String(req.query.search) : undefined;
-    res.json({ employees: await UserAccessService.listEmployeesAccessSummary(currentUser(req), search) });
+    const sortBy = req.query.sortBy ? String(req.query.sortBy) : undefined;
+    const page = req.query.page ? Number(req.query.page) : 1;
+    const pageSize = req.query.pageSize ? Number(req.query.pageSize) : 50;
+    res.json(await UserAccessService.listEmployeesAccessSummary(currentUser(req), { search, sortBy, page, pageSize }));
 }));
 userAccessRouter.get('/employees/:id', asyncHandler(async (req, res) => {
     res.json(await UserAccessService.getEmployeeAccess(currentUser(req), intParam(req.params.id, 'id')));
