@@ -485,7 +485,7 @@ export default function DailyReports() {
                 { value: 'team', label: 'Team Reports' },
                 {
                   value: 'missing',
-                  label: compliance ? `Missing Submissions (${compliance.summary.missingCount})` : 'Missing Submissions',
+                  label: compliance ? `Missing Submissions (${compliance.summary?.missingCount ?? 0})` : 'Missing Submissions',
                 },
                 { value: 'compliance', label: 'Compliance & Exports' },
               ]
@@ -970,7 +970,7 @@ export default function DailyReports() {
             <button
               type="button"
               className="btn-primary inline-flex items-center gap-2"
-              disabled={sendingReminders || !compliance || compliance.summary.missingCount === 0}
+              disabled={sendingReminders || !compliance || (compliance.summary?.missingCount ?? 0) === 0}
               onClick={() => void handleSendReminders()}
             >
               <Icon name="bell" size={15} />
@@ -1006,14 +1006,14 @@ export default function DailyReports() {
               <h3 className="text-sm font-bold text-ink-900">
                 Employees Checked In Without EOD Report ({formatDate(dateFilter)})
               </h3>
-              <Badge tone="danger">{compliance?.missingEmployees.length ?? 0} missing</Badge>
+              <Badge tone="danger">{compliance?.missingEmployees?.length ?? 0} missing</Badge>
             </div>
 
             {loadingCompliance ? (
               <div className="p-4">
                 <Skeleton lines={6} />
               </div>
-            ) : !compliance || compliance.missingEmployees.length === 0 ? (
+            ) : !compliance || (compliance.missingEmployees ?? []).length === 0 ? (
               <EmptyState
                 title="Full compliance achieved!"
                 description="All checked-in employees have submitted their end-of-day reports for this date."
@@ -1032,7 +1032,7 @@ export default function DailyReports() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-ink-100">
-                    {compliance.missingEmployees.map((emp) => (
+                    {(compliance.missingEmployees ?? []).map((emp) => (
                       <tr key={emp.id} className="hover:bg-ink-50">
                         <td className="px-4 py-3">
                           <div className="font-semibold text-ink-900">{emp.fullName}</div>
@@ -1119,7 +1119,7 @@ export default function DailyReports() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-ink-100">
-                    {compliance.locationBreakdown.map((loc) => (
+                    {(compliance.locationBreakdown ?? []).map((loc) => (
                       <tr key={loc.locationId} className="hover:bg-ink-50">
                         <td className="px-4 py-3">
                           <span className="font-bold text-ink-900">{loc.locationName}</span>

@@ -35,7 +35,13 @@ function isIgnoredError(message: string, stack?: string): boolean {
     lower.includes('resizeobserver loop limit exceeded') ||
     lower.includes('the user aborted a request') ||
     lower.includes('aborterror') ||
-    lower.includes('load failed') && lower.includes('google-analytics') ||
+    lower.includes('failed to fetch dynamically imported module') ||
+    lower.includes('importing a module script failed') ||
+    lower.includes('loading chunk') ||
+    lower.includes("reading 'default'") ||
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    (lower.includes('load failed') && lower.includes('google-analytics')) ||
     lower.includes('safari-extension://') ||
     lower.includes('chrome-extension://')
   ) {

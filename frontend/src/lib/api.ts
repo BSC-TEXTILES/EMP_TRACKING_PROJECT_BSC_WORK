@@ -31,7 +31,9 @@ const clientFailureReports = new Map<string, number>();
 
 /** Reports sanitized failed platform operations while a monitored session is active. */
 function reportClientFailure(path: string, status: number): void {
-  if (status < 500 || path.startsWith('/activity/client-error')) return;
+  // Only report real server 500s for active sessions; ignore transient 502/503/504 deploy/gateway blips.
+  if (status !== 500 || path.startsWith('/activity/client-error')) return;
+  if (!isNative && !localStorage.getItem('wfm_session_known')) return;
   const normalized = path.split('?')[0].replace(/\d+/g, ':id');
   const now = Date.now();
   if (now - (clientFailureReports.get(normalized) ?? 0) < 5 * 60 * 1000) return;

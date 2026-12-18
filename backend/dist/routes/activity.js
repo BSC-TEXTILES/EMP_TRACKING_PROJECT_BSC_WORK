@@ -59,9 +59,13 @@ activityRouter.post('/client-error', rateLimit({ windowMs: 60000, max: 60, keyPr
     const moduleName = String(req.body?.module ?? 'Web Client').slice(0, 60);
     const rawStatus = req.body?.status;
     const status = Number.isFinite(Number(rawStatus)) ? Number(rawStatus) : null;
+    if (status && [502, 503, 504].includes(status)) {
+        res.json({ ok: true, recorded: false, reason: 'transient_gateway_status' });
+        return;
+    }
     const severity = ['low', 'medium', 'high', 'critical'].includes(req.body?.severity)
         ? req.body.severity
-        : (status && status >= 500 ? 'high' : (componentStack ? 'high' : 'medium'));
+        : (componentStack ? 'high' : 'medium');
     // Attempt to extract user if authorization header or cookie is present
     let userId = null;
     let sessionId = null;
@@ -81,6 +85,10 @@ activityRouter.post('/client-error', rateLimit({ windowMs: 60000, max: 60, keyPr
     }
     catch {
         // Unauthenticated / expired
+    }
+    if (!userId) {
+        res.json({ ok: true, recorded: false, reason: 'unauthenticated' });
+        return;
     }
     const clientEventId = `client-${crypto.randomUUID()}`;
     const description = status
