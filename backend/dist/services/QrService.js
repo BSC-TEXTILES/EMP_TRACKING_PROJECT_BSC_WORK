@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import PDFDocument from 'pdfkit';
 import { execute, query, queryOne } from '../db/index.js';
+import { ensureQrSchema } from '../db/ensureMallSchema.js';
 import { config } from '../config.js';
 import { ApiError } from '../lib/http.js';
 import { recordAudit } from '../lib/audit.js';
@@ -148,6 +149,7 @@ export class QrService {
     }
     /** Creates missing QR rows for every active location, floor, section and the general website. */
     static async syncCodes(actor) {
+        await ensureQrSchema();
         let created = 0;
         const general = await execute(`INSERT IGNORE INTO qr_codes
          (unique_code, entity_type, entity_id, label, destination_type, landing_page, animation_enabled, social_enabled, generated_by)
@@ -196,6 +198,7 @@ export class QrService {
     }
     static async list(actor, filters = {}) {
         this.assertManager(actor);
+        await ensureQrSchema();
         await this.syncCodes(actor);
         const where = ['1 = 1'];
         const params = [];

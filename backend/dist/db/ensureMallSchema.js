@@ -290,6 +290,7 @@ export async function ensureMallAndAccessSchema() {
     ('id_card.approve', 'id_card', 'Approve ID Card Requests')`).catch(() => { });
     await ensureStoreDirectorySchemaAndSeed().catch(() => { });
     await ensureStoreAuditSchema().catch(() => { });
+    await ensureQrSchema().catch(() => { });
 }
 let storeAuditSchemaEnsured = false;
 export async function ensureStoreAuditSchema() {
@@ -401,5 +402,119 @@ export async function ensureStoreAuditSchema() {
 ('bsc-open-42','Stock Inward & Floor Refilling','Floor Stock Refilling','Size-Set Replenishment & Back-Store Stock Refilling','Refill missing sizes (38–46 shirts, 28–40 denims, S–XXL innerwear) from the floor back-store bins onto primary display racks and folding tables.','morning',42,1),
 ('bsc-open-43','Floor Maintenance & Facility','Fixtures & Hardware','Racks, Gondolas, Trial Room Locks & Mirrors Stability Check','Check all garment display rods, wooden shelving, trial room door latches, curtain tracks, and mirrors for structural stability or loose fittings; log any repair tickets immediately.','morning',43,1),
 ('bsc-open-44','Floor Maintenance & Facility','Safety & Civil Maintenance','Electrical Panels, Fire Extinguishers & Escalator Landing Safety','Inspect the floor fire extinguishers (pressure needle in green zone), illuminated emergency exit signs, escalator landing plates, and electrical panels for safe operation.','morning',44,1)`).catch(() => { });
+}
+let qrSchemaEnsured = false;
+/**
+ * Ensures all QR Management tables, columns, indexes and default storefront
+ * settings from migrations 070, 071 and 072 exist. Idempotent and safe on
+ * every boot / first request.
+ */
+export async function ensureQrSchema() {
+    if (qrSchemaEnsured)
+        return;
+    qrSchemaEnsured = true;
+    await execute(`CREATE TABLE IF NOT EXISTS qr_campaigns (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(160) NOT NULL,
+    slug VARCHAR(100) NOT NULL,
+    description VARCHAR(500) NULL,
+    store_code VARCHAR(24) NULL,
+    landing_page VARCHAR(64) NOT NULL DEFAULT 'home',
+    social_enabled TINYINT(1) NOT NULL DEFAULT 1,
+    animation_enabled TINYINT(1) NOT NULL DEFAULT 1,
+    status ENUM('active','inactive') NOT NULL DEFAULT 'active',
+    starts_at DATETIME(3) NULL,
+    ends_at DATETIME(3) NULL,
+    created_by BIGINT UNSIGNED NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_qr_campaign_slug (slug)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`).catch(() => { });
+    await execute(`CREATE TABLE IF NOT EXISTS qr_codes (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    unique_code VARCHAR(80) NOT NULL,
+    entity_type ENUM('location','floor','section','general','campaign') NOT NULL,
+    entity_id BIGINT UNSIGNED NOT NULL,
+    location_id BIGINT UNSIGNED NULL,
+    floor_id BIGINT UNSIGNED NULL,
+    section_id BIGINT UNSIGNED NULL,
+    label VARCHAR(200) NOT NULL,
+    destination_type ENUM('store_directory','website','campaign','custom') NOT NULL DEFAULT 'store_directory',
+    landing_page VARCHAR(64) NOT NULL DEFAULT 'home',
+    custom_url VARCHAR(500) NULL,
+    campaign_id BIGINT UNSIGNED NULL,
+    store_code VARCHAR(24) NULL,
+    animation_enabled TINYINT(1) NOT NULL DEFAULT 1,
+    social_enabled TINYINT(1) NOT NULL DEFAULT 1,
+    status ENUM('active','inactive','revoked') NOT NULL DEFAULT 'active',
+    version INT UNSIGNED NOT NULL DEFAULT 1,
+    generated_by BIGINT UNSIGNED NULL,
+    generated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_qr_code (unique_code),
+    KEY idx_qr_entity (entity_type, entity_id),
+    KEY idx_qr_location (location_id, status),
+    KEY idx_qr_floor (floor_id, status),
+    KEY idx_qr_destination (destination_type, status),
+    KEY idx_qr_campaign (campaign_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`).catch(() => { });
+    // Upgrade older qr_codes tables (from migration 070 before 071/072 ran)
+    await execute("ALTER TABLE qr_codes MODIFY COLUMN entity_type ENUM('location','floor','section','general','campaign') NOT NULL").catch(() => { });
+    await execute("ALTER TABLE qr_codes ADD COLUMN destination_type ENUM('store_directory','website','campaign','custom') NOT NULL DEFAULT 'store_directory' AFTER label").catch(() => { });
+    await execute("ALTER TABLE qr_codes ADD COLUMN landing_page VARCHAR(64) NOT NULL DEFAULT 'home' AFTER destination_type").catch(() => { });
+    await execute('ALTER TABLE qr_codes ADD COLUMN custom_url VARCHAR(500) NULL AFTER landing_page').catch(() => { });
+    await execute('ALTER TABLE qr_codes ADD COLUMN campaign_id BIGINT UNSIGNED NULL AFTER custom_url').catch(() => { });
+    await execute('ALTER TABLE qr_codes ADD COLUMN store_code VARCHAR(24) NULL AFTER campaign_id').catch(() => { });
+    await execute('ALTER TABLE qr_codes ADD COLUMN animation_enabled TINYINT(1) NOT NULL DEFAULT 1 AFTER store_code').catch(() => { });
+    await execute('ALTER TABLE qr_codes ADD COLUMN social_enabled TINYINT(1) NOT NULL DEFAULT 1 AFTER animation_enabled').catch(() => { });
+    await execute('ALTER TABLE qr_codes DROP INDEX uq_qr_entity, ADD KEY idx_qr_entity (entity_type, entity_id)').catch(() => { });
+    await execute('ALTER TABLE qr_codes ADD KEY idx_qr_destination (destination_type, status)').catch(() => { });
+    await execute('ALTER TABLE qr_codes ADD KEY idx_qr_campaign (campaign_id)').catch(() => { });
+    await execute(`CREATE TABLE IF NOT EXISTS qr_scan_history (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    qr_id BIGINT UNSIGNED NOT NULL,
+    scanned_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    ip VARCHAR(64) NULL,
+    visitor_hash CHAR(64) NULL,
+    device_category ENUM('mobile','tablet','desktop','other') NOT NULL DEFAULT 'other',
+    referrer VARCHAR(255) NULL,
+    user_agent VARCHAR(255) NULL,
+    KEY idx_qr_scan_qr (qr_id, scanned_at),
+    KEY idx_qr_scan_time (scanned_at),
+    KEY idx_qr_visitor (qr_id, visitor_hash)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`).catch(() => { });
+    await execute('ALTER TABLE qr_scan_history ADD COLUMN visitor_hash CHAR(64) NULL AFTER ip').catch(() => { });
+    await execute("ALTER TABLE qr_scan_history ADD COLUMN device_category ENUM('mobile','tablet','desktop','other') NOT NULL DEFAULT 'other' AFTER visitor_hash").catch(() => { });
+    await execute('ALTER TABLE qr_scan_history ADD COLUMN referrer VARCHAR(255) NULL AFTER device_category').catch(() => { });
+    await execute('ALTER TABLE qr_scan_history ADD KEY idx_qr_scan_time (scanned_at)').catch(() => { });
+    await execute('ALTER TABLE qr_scan_history ADD KEY idx_qr_visitor (qr_id, visitor_hash)').catch(() => { });
+    await execute(`CREATE TABLE IF NOT EXISTS store_public_profiles (
+    location_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    tagline VARCHAR(200) NULL,
+    description TEXT NULL,
+    phone VARCHAR(32) NULL,
+    email VARCHAR(160) NULL,
+    hours VARCHAR(255) NULL,
+    maps_url VARCHAR(500) NULL,
+    hero_image_url VARCHAR(500) NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`).catch(() => { });
+    await execute(`CREATE TABLE IF NOT EXISTS storefront_settings (
+    setting_key VARCHAR(100) NOT NULL PRIMARY KEY,
+    setting_value TEXT NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`).catch(() => { });
+    await execute(`INSERT IGNORE INTO storefront_settings (setting_key, setting_value) VALUES
+    ('social.instagram', ''),
+    ('social.facebook', ''),
+    ('social.youtube', ''),
+    ('brand.tagline', 'Complete Family Store'),
+    ('brand.legacy', '88 Years of Legacy Since 1938'),
+    ('brand.about', 'BSC Textiles has served families since 1938. From its early beginnings, the store has grown into a trusted family retail destination with three stores across Karnataka.')`).catch(() => { });
+    await execute(`INSERT IGNORE INTO qr_codes
+    (unique_code, entity_type, entity_id, location_id, label, destination_type, landing_page, animation_enabled, social_enabled, status)
+    VALUES ('BSC-GENERAL-WEBSITE', 'general', 0, NULL, 'BSC Textiles — General Website', 'website', 'home', 1, 1, 'active')`).catch(() => { });
 }
 //# sourceMappingURL=ensureMallSchema.js.map
