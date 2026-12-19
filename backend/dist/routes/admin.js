@@ -11,6 +11,7 @@ import { EmailService } from '../services/EmailService.js';
 import { processEmailQueue } from '../lib/mailer.js';
 import { config } from '../config.js';
 import { validateEnvironment } from '../lib/envValidation.js';
+import { allowedLocationIds } from '../lib/scope.js';
 import { getIO } from '../realtime/io.js';
 /** JSON columns arrive already parsed from mysql2; legacy string rows still need parsing. */
 function parseAuditJson(value) {
@@ -416,13 +417,18 @@ adminRouter.get('/login-audit', requireAny('settings.manage', 'audit.view', 'adm
     const offset = Math.max(0, Number(req.query.offset) || 0);
     const location = typeof req.query.location === 'string' ? req.query.location.trim() : '';
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
-    const isGlobal = (user.roleLevel ?? 0) >= 70 || user.roleSlug === 'super_admin';
-    const allowedLocIds = user.allowedLocations?.map((l) => l.id) ?? (user.locationId ? [user.locationId] : []);
+    const allowedLocIds = await allowedLocationIds(user);
     const conditions = [];
     const params = [];
-    if (!isGlobal && allowedLocIds.length > 0) {
-        conditions.push(`e.location_id IN (${allowedLocIds.map(() => '?').join(',')})`);
-        params.push(...allowedLocIds);
+    if (allowedLocIds !== null) {
+        if (allowedLocIds.length === 0) {
+            conditions.push('a.employee_id = ?');
+            params.push(user.id);
+        }
+        else {
+            conditions.push(`e.location_id IN (${allowedLocIds.map(() => '?').join(',')})`);
+            params.push(...allowedLocIds);
+        }
     }
     if (location) {
         conditions.push(`(l.code = ? OR l.name LIKE ? OR a.location_name LIKE ?)`);

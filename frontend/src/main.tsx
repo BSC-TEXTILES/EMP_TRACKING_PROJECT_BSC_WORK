@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import './index.css';
 import { App } from './App';
 import { AuthProvider } from './contexts/AuthContext';
+import { LocationProvider } from './contexts/LocationContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { RealtimeProvider } from './contexts/RealtimeContext';
 import { NativeShell } from './components/mobile/NativeShell';
@@ -96,11 +97,13 @@ void initNativeSession().finally(() => {
       <BrowserRouter>
         <ToastProvider>
           <AuthProvider>
-            <RealtimeProvider>
-              <NativeShell>
-                <App />
-              </NativeShell>
-            </RealtimeProvider>
+            <LocationProvider>
+              <RealtimeProvider>
+                <NativeShell>
+                  <App />
+                </NativeShell>
+              </RealtimeProvider>
+            </LocationProvider>
           </AuthProvider>
         </ToastProvider>
       </BrowserRouter>

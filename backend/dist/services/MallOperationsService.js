@@ -6,7 +6,7 @@ import { recordAudit } from '../lib/audit.js';
 import { hashPassword } from '../lib/crypto.js';
 import { addDays, daysBetween, formatDateDDMMYYYY, formatTime24, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
-import { allowedLocationIds, idsFilterSql, visibleEmployeeIds } from '../lib/scope.js';
+import { allowedLocationIds, idsFilterSql, rawAllowedLocationIds, visibleEmployeeIds } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
 export function isEmployeeOnlyUser(user) {
     const perms = user.permissions ?? [];
@@ -53,17 +53,19 @@ export class MallOperationsService {
         const opDate = today();
         const empOnly = isEmployeeOnlyUser(user);
         const allowedLocs = await allowedLocationIds(user);
+        const rawAllowedLocs = await rawAllowedLocationIds(user);
         if (requestedLocationId) {
-            assertValidLocationAccess(allowedLocs, requestedLocationId);
+            assertValidLocationAccess(rawAllowedLocs, requestedLocationId);
         }
-        const effectiveLocs = requestedLocationId ? [requestedLocationId] : allowedLocs;
+        const activeLocId = requestedLocationId ?? (allowedLocs && allowedLocs.length === 1 ? allowedLocs[0] : undefined);
+        const effectiveLocs = activeLocId ? [activeLocId] : allowedLocs;
         let empIds = empOnly ? [user.id] : await visibleEmployeeIds(user, 'employees');
-        if (!empOnly && requestedLocationId && empIds !== null && empIds.length > 0) {
-            const locEmpRows = await query(`SELECT id FROM employees WHERE location_id = ? AND id IN (${empIds.map(() => '?').join(',')})`, [requestedLocationId, ...empIds]);
+        if (!empOnly && activeLocId && empIds !== null && empIds.length > 0) {
+            const locEmpRows = await query(`SELECT id FROM employees WHERE location_id = ? AND id IN (${empIds.map(() => '?').join(',')})`, [activeLocId, ...empIds]);
             empIds = locEmpRows.map((r) => Number(r.id));
         }
-        else if (!empOnly && requestedLocationId && empIds === null) {
-            const locEmpRows = await query('SELECT id FROM employees WHERE location_id = ?', [requestedLocationId]);
+        else if (!empOnly && activeLocId && empIds === null) {
+            const locEmpRows = await query('SELECT id FROM employees WHERE location_id = ?', [activeLocId]);
             empIds = locEmpRows.map((r) => Number(r.id));
         }
         const empScope = idsFilterSql(empIds, 'e.id');
@@ -153,16 +155,16 @@ export class MallOperationsService {
         const totalT = Number(checklistRow?.total_tasks_sum ?? 0);
         const answeredT = Number(checklistRow?.answered_sum ?? 0);
         const checklistCompletionPercent = totalT > 0 ? Math.round((answeredT / totalT) * 1000) / 10 : 0;
-        const locRows = await query(allowedLocs === null
+        const locRows = await query(rawAllowedLocs === null
             ? 'SELECT id, code, name FROM locations WHERE is_active = 1 ORDER BY name'
-            : allowedLocs.length > 0
-                ? `SELECT id, code, name FROM locations WHERE is_active = 1 AND id IN (${allowedLocs.map(() => '?').join(',')}) ORDER BY name`
-                : 'SELECT id, code, name FROM locations WHERE 1 = 0', allowedLocs ?? []);
+            : rawAllowedLocs.length > 0
+                ? `SELECT id, code, name FROM locations WHERE is_active = 1 AND id IN (${rawAllowedLocs.map(() => '?').join(',')}) ORDER BY name`
+                : 'SELECT id, code, name FROM locations WHERE 1 = 0', rawAllowedLocs ?? []);
         return {
             operationalDate: opDate,
             operationalDateFormatted: formatDateDDMMYYYY(opDate),
             isEmployeeOnly: empOnly,
-            selectedLocationId: requestedLocationId ?? null,
+            selectedLocationId: requestedLocationId ?? (allowedLocs && allowedLocs.length === 1 ? allowedLocs[0] : null),
             availableLocations: locRows.map((l) => ({ id: Number(l.id), code: String(l.code), name: String(l.name) })),
             userContext: {
                 id: user.id,

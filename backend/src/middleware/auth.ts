@@ -2,6 +2,9 @@ import jwt from 'jsonwebtoken';
 import type { NextFunction, Request, Response } from 'express';
 import { config } from '../config.js';
 import { ApiError } from '../lib/http.js';
+import { runWithSelectedLocation } from '../lib/locationContext.js';
+import { rawAllowedLocationIds } from '../lib/scope.js';
+import { queryOne } from '../db/index.js';
 import { AuthService, type AuthUser } from '../services/AuthService.js';
 
 /** Routes that accept a mobile media token (`?mt=`): file downloads and report exports. */
@@ -10,6 +13,18 @@ const MEDIA_PATHS = /^\/api\/(?:files\/\d+|exports)\/?$/;
 export interface AuthedRequest extends Request {
   user?: AuthUser;
   authToken?: string;
+}
+
+async function resolveSelectedLocationHeader(req: Request, user: AuthUser): Promise<number | null> {
+  const raw = req.get('x-location-id');
+  if (!raw || raw === 'all') return null;
+  const id = Number(raw);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const loc = await queryOne<{ code: string }>('SELECT code FROM locations WHERE id = ? AND is_active = 1', [id]).catch(() => null);
+  if (!loc || loc.code === 'ALL') return null;
+  const allowed = await rawAllowedLocationIds(user);
+  if (allowed !== null && !allowed.includes(id)) return null;
+  return id;
 }
 
 export async function authenticate(req: AuthedRequest, _res: Response, next: NextFunction): Promise<void> {
@@ -27,7 +42,8 @@ export async function authenticate(req: AuthedRequest, _res: Response, next: Nex
         if (!mediaUser) throw ApiError.unauthorized('This link has expired. Refresh the page.');
         req.user = mediaUser;
         _res.setHeader('Referrer-Policy', 'no-referrer');
-        next();
+        const selectedLocationId = await resolveSelectedLocationHeader(req, mediaUser);
+        runWithSelectedLocation(selectedLocationId, () => next());
         return;
       }
       throw ApiError.unauthorized();
@@ -38,7 +54,8 @@ export async function authenticate(req: AuthedRequest, _res: Response, next: Nex
     _res.setHeader('X-Access-Expires-At', String(payload.exp * 1000));
     req.user = user;
     req.authToken = candidate;
-    next();
+    const selectedLocationId = await resolveSelectedLocationHeader(req, user);
+    runWithSelectedLocation(selectedLocationId, () => next());
   } catch (error) {
     next(error);
   }

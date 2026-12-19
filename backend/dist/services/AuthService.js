@@ -106,8 +106,11 @@ export class AuthService {
             allowedLocations = await query(`SELECT l.id, l.name, l.code, l.city 
          FROM locations l 
          WHERE l.is_active = 1 
-           AND (l.id = ? OR l.id IN (SELECT el.location_id FROM employee_locations el WHERE el.employee_id = ?))
-         ORDER BY l.name`, [row.location_id ?? 0, row.id]);
+           AND (l.id = ?
+                OR l.id IN (SELECT el.location_id FROM employee_locations el WHERE el.employee_id = ?)
+                OR l.id IN (SELECT f.location_id FROM employee_floor_access fa JOIN mall_floors f ON f.id = fa.floor_id WHERE fa.employee_id = ?)
+                OR l.id IN (SELECT f.location_id FROM employee_section_access sa JOIN mall_sections s ON s.id = sa.section_id JOIN mall_floors f ON f.id = s.floor_id WHERE sa.employee_id = ?))
+         ORDER BY l.name`, [row.location_id ?? 0, row.id, row.id, row.id]);
         }
         return {
             id: Number(row.id),

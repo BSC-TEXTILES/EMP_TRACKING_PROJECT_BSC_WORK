@@ -6,6 +6,7 @@ import { EmployeeService } from '../services/EmployeeService.js';
 import { recordAudit } from '../lib/audit.js';
 import { rateLimit } from '../middleware/security.js';
 import { query } from '../db/index.js';
+import { rawAllowedLocationIds } from '../lib/scope.js';
 import type { AuthedRequest } from '../middleware/auth.js';
 
 export const employeesRouter = Router();
@@ -62,9 +63,20 @@ employeesRouter.get(
 employeesRouter.get(
   '/locations',
   asyncHandler(async (req: AuthedRequest, res) => {
-    const locations = await query<{ id: number; code: string; name: string; is_active: number }>(
-      'SELECT id, code, name, is_active FROM locations WHERE is_active = 1 ORDER BY name',
-    );
+    const user = currentUser(req);
+    const allowed = await rawAllowedLocationIds(user);
+    if (allowed !== null && allowed.length === 0) {
+      res.json({ locations: [] });
+      return;
+    }
+    const locations = allowed === null
+      ? await query<{ id: number; code: string; name: string; is_active: number }>(
+          'SELECT id, code, name, is_active FROM locations WHERE is_active = 1 ORDER BY name',
+        )
+      : await query<{ id: number; code: string; name: string; is_active: number }>(
+          `SELECT id, code, name, is_active FROM locations WHERE is_active = 1 AND id IN (${allowed.map(() => '?').join(',')}) ORDER BY name`,
+          allowed,
+        );
     res.json({ locations: locations.map((l) => ({ id: l.id, code: l.code, name: l.name, isActive: Boolean(l.is_active) })) });
   }),
 );

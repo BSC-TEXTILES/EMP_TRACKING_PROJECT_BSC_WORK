@@ -28,6 +28,7 @@ userAccessRouter.put('/employees/:id', asyncHandler(async (req, res) => {
             delete: z.boolean(),
             export: z.boolean(),
             approve: z.boolean(),
+            manage: z.boolean().optional(),
         })),
         idCardPermissions: z.record(z.string(), z.boolean()).optional(),
         allLocations: z.boolean().optional(),

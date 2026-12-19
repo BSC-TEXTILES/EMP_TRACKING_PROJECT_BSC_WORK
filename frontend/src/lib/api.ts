@@ -18,9 +18,38 @@ const BASE = isNative ? `${API_ORIGIN}/api` : (import.meta.env.VITE_API_BASE ?? 
 /** Cookies on the website; Bearer tokens in the mobile app. */
 const CREDENTIALS: RequestCredentials = isNative ? 'omit' : 'include';
 
-function authHeaders(headers: Headers = new Headers()): Headers {
+const LOCATION_STORAGE_KEY = 'wfm_selected_location_id';
+
+let activeLocationId: string | null = (() => {
+  try {
+    const saved = localStorage.getItem(LOCATION_STORAGE_KEY);
+    return saved && saved !== 'all' ? saved : null;
+  } catch {
+    return null;
+  }
+})();
+
+export function getActiveLocationId(): string | null {
+  return activeLocationId;
+}
+
+export function setActiveLocationId(id: string | null): void {
+  const normalized = id && id !== 'all' ? String(id) : null;
+  activeLocationId = normalized;
+  try {
+    if (normalized) localStorage.setItem(LOCATION_STORAGE_KEY, normalized);
+    else localStorage.removeItem(LOCATION_STORAGE_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+function authHeaders(headers: Headers = new Headers(), includeLocation = true): Headers {
   const tokens = isNative ? nativeTokens() : null;
   if (tokens && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${tokens.accessToken}`);
+  if (includeLocation && activeLocationId && !headers.has('X-Location-Id')) {
+    headers.set('X-Location-Id', activeLocationId);
+  }
   return headers;
 }
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -170,7 +199,7 @@ async function request<T>(path: string, options: RequestInit = {}, retried = fal
       await ensureFreshAccess().catch(() => undefined);
     }
   }
-  const headers = authHeaders(new Headers(options.headers));
+  const headers = authHeaders(new Headers(options.headers), !publicAuth);
   if (options.body !== undefined && options.body !== null && !(options.body instanceof FormData) && !isRawBody(options.body)) {
     headers.set('Content-Type', 'application/json');
   }
@@ -323,6 +352,7 @@ async function uploadSingle(file: File, options: UploadOptions): Promise<Uploade
     xhr.open('POST', `${BASE}/files/upload`, true);
     xhr.withCredentials = !isNative;
     if (bearer) xhr.setRequestHeader('Authorization', `Bearer ${bearer}`);
+    if (activeLocationId) xhr.setRequestHeader('X-Location-Id', activeLocationId);
     xhr.timeout = 5 * 60_000;
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) notifyProgress(options, event.loaded, event.total);
@@ -472,6 +502,9 @@ export function downloadReport(params: Record<string, string | number | undefine
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== '') search.set(key, String(value));
+  }
+  if (activeLocationId && !search.has('locationId')) {
+    search.set('locationId', activeLocationId);
   }
   if (isNative) {
     void openExternal(`/api/exports?${search.toString()}`);

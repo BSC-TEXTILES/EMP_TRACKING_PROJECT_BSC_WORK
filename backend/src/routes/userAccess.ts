@@ -43,6 +43,7 @@ userAccessRouter.put(
             delete: z.boolean(),
             export: z.boolean(),
             approve: z.boolean(),
+            manage: z.boolean().optional(),
           }),
         ),
         idCardPermissions: z.record(z.string(), z.boolean()).optional(),

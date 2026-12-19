@@ -135,6 +135,15 @@ mallRouter.get('/audit/dashboard', asyncHandler(async (req, res) => {
     const q = req.query;
     res.json(await StoreAuditService.dashboard(currentUser(req), { date: q.date, locationId: optNum(q.locationId) }));
 }));
+mallRouter.get('/audit/managers', asyncHandler(async (req, res) => {
+    res.json(await StoreAuditService.getAuthorisedManagers(currentUser(req)));
+}));
+mallRouter.put('/audit/managers', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        employeeIds: z.array(z.coerce.number().int().positive()).max(3),
+    }), req.body);
+    res.json(await StoreAuditService.setAuthorisedManagers(currentUser(req), body.employeeIds, clientIp(req)));
+}));
 mallRouter.get('/checklist', asyncHandler(async (req, res) => {
     const q = req.query;
     res.json(await StoreAuditService.getAudit(currentUser(req), {

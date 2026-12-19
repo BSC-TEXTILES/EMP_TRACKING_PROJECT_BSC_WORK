@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
+import { useLocationScope } from '../../contexts/LocationContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Badge, Card, Skeleton } from '../../components/ui';
 import { Donut, LineChart } from '../../components/Charts';
@@ -68,8 +69,8 @@ function formatINR(value: number): string {
 
 export default function MallOverview() {
   const { has, canAny, user } = useAuth();
+  const { selectedLocationId: locationId, setSelectedLocationId: setLocationId } = useLocationScope();
   const [data, setData] = useState<OverviewResponse | null>(null);
-  const [locationId, setLocationId] = useState('');
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {

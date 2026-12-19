@@ -1,9 +1,27 @@
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
 import { ApiError } from '../lib/http.js';
+import { runWithSelectedLocation } from '../lib/locationContext.js';
+import { rawAllowedLocationIds } from '../lib/scope.js';
+import { queryOne } from '../db/index.js';
 import { AuthService } from '../services/AuthService.js';
 /** Routes that accept a mobile media token (`?mt=`): file downloads and report exports. */
 const MEDIA_PATHS = /^\/api\/(?:files\/\d+|exports)\/?$/;
+async function resolveSelectedLocationHeader(req, user) {
+    const raw = req.get('x-location-id');
+    if (!raw || raw === 'all')
+        return null;
+    const id = Number(raw);
+    if (!Number.isInteger(id) || id <= 0)
+        return null;
+    const loc = await queryOne('SELECT code FROM locations WHERE id = ? AND is_active = 1', [id]).catch(() => null);
+    if (!loc || loc.code === 'ALL')
+        return null;
+    const allowed = await rawAllowedLocationIds(user);
+    if (allowed !== null && !allowed.includes(id))
+        return null;
+    return id;
+}
 export async function authenticate(req, _res, next) {
     try {
         const token = req.cookies?.[config.cookieName];
@@ -20,7 +38,8 @@ export async function authenticate(req, _res, next) {
                     throw ApiError.unauthorized('This link has expired. Refresh the page.');
                 req.user = mediaUser;
                 _res.setHeader('Referrer-Policy', 'no-referrer');
-                next();
+                const selectedLocationId = await resolveSelectedLocationHeader(req, mediaUser);
+                runWithSelectedLocation(selectedLocationId, () => next());
                 return;
             }
             throw ApiError.unauthorized();
@@ -32,7 +51,8 @@ export async function authenticate(req, _res, next) {
         _res.setHeader('X-Access-Expires-At', String(payload.exp * 1000));
         req.user = user;
         req.authToken = candidate;
-        next();
+        const selectedLocationId = await resolveSelectedLocationHeader(req, user);
+        runWithSelectedLocation(selectedLocationId, () => next());
     }
     catch (error) {
         next(error);

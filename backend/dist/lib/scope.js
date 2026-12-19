@@ -1,5 +1,6 @@
 import { query, queryOne } from '../db/index.js';
 import { ApiError } from './http.js';
+import { getSelectedLocationId } from './locationContext.js';
 /** All employee ids in the reporting subtree rooted at the given manager (inclusive). */
 export async function subtreeIds(rootId) {
     const rows = await query(`WITH RECURSIVE subtree AS (
@@ -22,8 +23,39 @@ export async function visibleEmployeeIds(user, module) {
     if (user.permissions.includes(`${module}.view.all`))
         return locationEmployeeIds(user);
     if (user.permissions.includes(`${module}.view.team`))
-        return subtreeIds(user.id);
+        return restrictEmployeeIds(user, await subtreeIds(user.id));
     return [user.id];
+}
+/**
+ * Narrows a candidate employee list to the actor's permitted locations, floors
+ * and sections. Managers keep their reporting tree, but never employees from a
+ * location, floor or section they are not assigned to.
+ */
+export async function restrictEmployeeIds(user, ids) {
+    if (ids.length === 0)
+        return [];
+    const locations = await allowedLocationIds(user);
+    const { floorIds, sectionIds } = await structuralScope(user);
+    if (locations === null && floorIds === null && sectionIds === null)
+        return ids;
+    const where = [`id IN (${ids.map(() => '?').join(',')})`];
+    const params = [...ids];
+    if (locations !== null) {
+        if (locations.length === 0)
+            return [user.id];
+        where.push(`location_id IN (${locations.map(() => '?').join(',')})`);
+        params.push(...locations);
+    }
+    if (floorIds) {
+        where.push(`floor_id IN (${floorIds.map(() => '?').join(',')})`);
+        params.push(...floorIds);
+    }
+    if (sectionIds) {
+        where.push(`section_id IN (${sectionIds.map(() => '?').join(',')})`);
+        params.push(...sectionIds);
+    }
+    const rows = await query(`SELECT id FROM employees WHERE ${where.join(' AND ')}`, params);
+    return rows.map((row) => Number(row.id));
 }
 export function canViewAll(user, module) {
     const perms = user.permissions ?? [];
@@ -48,7 +80,8 @@ export async function assertEmployeeAccess(user, targetId, module = 'employees')
         throw ApiError.forbidden('This employee belongs to a location outside your access.');
     }
     if (perms.includes(`${module}.view.team`)) {
-        if (await isInSubtree(user.id, targetId))
+        const visible = await restrictEmployeeIds(user, await subtreeIds(user.id));
+        if (visible.includes(targetId))
             return;
     }
     throw ApiError.forbidden('You do not have access to this employee record');
@@ -77,11 +110,11 @@ export function idsFilterSql(ids, column) {
 }
 // ------------------------------ Location scope ------------------------------
 /**
- * Locations whose organisation-wide data the user may see. `null` means every
- * location (permission `locations.view.all`). Otherwise the user's primary
- * location plus any additional locations granted in employee_locations.
+ * True permitted locations for the user from DB/permissions, ignoring any
+ * request-level active location selection header (`X-Location-Id`).
+ * Use this for location-switcher dropdowns and validating header values.
  */
-export async function allowedLocationIds(user) {
+export async function rawAllowedLocationIds(user) {
     if (user.permissions.includes('locations.view.all') || user.permissions.includes('*'))
         return null;
     const profile = await queryOne('SELECT all_locations, full_project_access FROM user_access_profiles WHERE employee_id = ?', [user.id]).catch(() => null);
@@ -97,7 +130,60 @@ export async function allowedLocationIds(user) {
     const ids = new Set(rows.map((row) => Number(row.location_id)));
     if (user.locationId)
         ids.add(Number(user.locationId));
+    // Floor and section assignments narrow the location scope. A floor manager
+    // assigned to DAV First Floor cannot select another DAV floor or location.
+    const [floorRows, sectionRows] = await Promise.all([
+        query('SELECT f.location_id FROM employee_floor_access a JOIN mall_floors f ON f.id = a.floor_id WHERE a.employee_id = ?', [user.id]).catch(() => []),
+        query('SELECT f.location_id FROM employee_section_access a JOIN mall_sections s ON s.id = a.section_id JOIN mall_floors f ON f.id = s.floor_id WHERE a.employee_id = ?', [user.id]).catch(() => []),
+    ]);
+    const narrowed = [...new Set([...floorRows, ...sectionRows].map((r) => Number(r.location_id)).filter((n) => Number.isInteger(n) && n > 0))];
+    if (narrowed.length > 0)
+        return narrowed;
     return [...ids];
+}
+/** Floor/section ids granted to a user, or null when not restricted at that level. */
+async function structuralScope(user) {
+    if (user.permissions.includes('*') || user.permissions.includes('locations.view.all'))
+        return { floorIds: null, sectionIds: null };
+    const [floors, sections] = await Promise.all([
+        query('SELECT floor_id FROM employee_floor_access WHERE employee_id = ?', [user.id]).catch(() => []),
+        query('SELECT section_id FROM employee_section_access WHERE employee_id = ?', [user.id]).catch(() => []),
+    ]);
+    return {
+        floorIds: floors.length ? floors.map((r) => Number(r.floor_id)) : null,
+        sectionIds: sections.length ? sections.map((r) => Number(r.section_id)) : null,
+    };
+}
+export async function structuralEmployeeIds(user) {
+    const { floorIds, sectionIds } = await structuralScope(user);
+    if (floorIds === null && sectionIds === null)
+        return null;
+    const where = [];
+    const params = [];
+    if (floorIds) {
+        where.push(`e.floor_id IN (${floorIds.map(() => '?').join(',')})`);
+        params.push(...floorIds);
+    }
+    if (sectionIds) {
+        where.push(`e.section_id IN (${sectionIds.map(() => '?').join(',')})`);
+        params.push(...sectionIds);
+    }
+    const rows = await query(`SELECT e.id FROM employees e WHERE ${where.join(' AND ')}`, params);
+    return rows.map((r) => Number(r.id));
+}
+/**
+ * Locations whose organisation-wide data the user may see for the current
+ * request. When a valid `X-Location-Id` is active in the request context,
+ * scope is narrowed strictly to that single location.
+ */
+export async function allowedLocationIds(user) {
+    const allowed = await rawAllowedLocationIds(user);
+    const selected = getSelectedLocationId();
+    if (selected !== null) {
+        if (allowed === null || allowed.includes(selected))
+            return [selected];
+    }
+    return allowed;
 }
 /**
  * SQL restricting an employee-id column to the user's permitted locations, for
@@ -106,24 +192,57 @@ export async function allowedLocationIds(user) {
  */
 export async function locationEmployeeClause(user, column) {
     const ids = await allowedLocationIds(user);
-    if (ids === null)
+    const { floorIds, sectionIds } = await structuralScope(user);
+    if (ids === null && floorIds === null && sectionIds === null)
         return { clause: '1 = 1', params: [] };
-    if (ids.length === 0)
+    if (ids !== null && ids.length === 0)
         return { clause: `${column} = ?`, params: [user.id] };
+    const where = [];
+    const params = [];
+    if (ids !== null) {
+        where.push(`le.location_id IN (${ids.map(() => '?').join(',')})`);
+        params.push(...ids);
+    }
+    if (floorIds) {
+        where.push(`le.floor_id IN (${floorIds.map(() => '?').join(',')})`);
+        params.push(...floorIds);
+    }
+    if (sectionIds) {
+        where.push(`le.section_id IN (${sectionIds.map(() => '?').join(',')})`);
+        params.push(...sectionIds);
+    }
     return {
-        clause: `${column} IN (SELECT le.id FROM employees le WHERE le.location_id IN (${ids.map(() => '?').join(',')}))`,
-        params: ids,
+        clause: `${column} IN (SELECT le.id FROM employees le WHERE ${where.join(' AND ')})`,
+        params,
     };
 }
 /** Employee ids inside the user's permitted locations (null = unrestricted). */
 export async function locationEmployeeIds(user) {
     const ids = await allowedLocationIds(user);
-    if (ids === null)
+    const { floorIds, sectionIds } = await structuralScope(user);
+    if (ids === null && floorIds === null && sectionIds === null)
         return null;
-    if (ids.length === 0)
-        return [user.id];
-    const rows = await query(`SELECT id FROM employees WHERE location_id IN (${ids.map(() => '?').join(',')})`, ids);
-    return [...new Set([user.id, ...rows.map((row) => Number(row.id))])];
+    if (ids !== null && ids.length === 0)
+        return getSelectedLocationId() !== null ? [] : [user.id];
+    const where = [];
+    const params = [];
+    if (ids !== null) {
+        where.push(`location_id IN (${ids.map(() => '?').join(',')})`);
+        params.push(...ids);
+    }
+    if (floorIds) {
+        where.push(`floor_id IN (${floorIds.map(() => '?').join(',')})`);
+        params.push(...floorIds);
+    }
+    if (sectionIds) {
+        where.push(`section_id IN (${sectionIds.map(() => '?').join(',')})`);
+        params.push(...sectionIds);
+    }
+    const rows = await query(`SELECT id FROM employees WHERE ${where.join(' AND ')}`, params);
+    const empIds = rows.map((row) => Number(row.id));
+    if (getSelectedLocationId() !== null)
+        return empIds;
+    return [...new Set([user.id, ...empIds])];
 }
 /**
  * Validates an explicit location filter (e.g. ?locationId=). Returns the id to
@@ -131,15 +250,16 @@ export async function locationEmployeeIds(user) {
  * user's scope is rejected rather than silently widened.
  */
 export async function requestedLocation(user, raw) {
-    if (raw === undefined || raw === null || raw === '' || raw === 'all')
-        return null;
+    if (raw === undefined || raw === null || raw === '' || raw === 'all') {
+        return getSelectedLocationId();
+    }
     const id = Number(raw);
     if (!Number.isInteger(id) || id <= 0)
         throw ApiError.badRequest('Invalid location filter.');
     const loc = await queryOne('SELECT code FROM locations WHERE id = ?', [id]);
     if (loc?.code === 'ALL')
-        return null;
-    const allowed = await allowedLocationIds(user);
+        return getSelectedLocationId();
+    const allowed = await rawAllowedLocationIds(user);
     if (allowed !== null && !allowed.includes(id))
         throw ApiError.forbidden('You do not have access to that location.');
     return id;

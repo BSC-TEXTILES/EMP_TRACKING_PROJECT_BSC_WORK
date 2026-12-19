@@ -103,7 +103,7 @@ export function mobileCors(req, res, next) {
     res.setHeader('Access-Control-Expose-Headers', 'X-Access-Expires-At, Content-Disposition, Retry-After');
     if (req.method === 'OPTIONS') {
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Requested-With');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Requested-With, X-Location-Id');
         res.setHeader('Access-Control-Max-Age', '600');
         res.status(204).end();
         return;

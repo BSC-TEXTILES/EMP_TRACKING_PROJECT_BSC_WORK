@@ -209,6 +209,26 @@ mallRouter.get(
 );
 
 mallRouter.get(
+  '/audit/managers',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json(await StoreAuditService.getAuthorisedManagers(currentUser(req)));
+  }),
+);
+
+mallRouter.put(
+  '/audit/managers',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(
+      z.object({
+        employeeIds: z.array(z.coerce.number().int().positive()).max(3),
+      }),
+      req.body,
+    );
+    res.json(await StoreAuditService.setAuthorisedManagers(currentUser(req), body.employeeIds, clientIp(req)));
+  }),
+);
+
+mallRouter.get(
   '/checklist',
   asyncHandler(async (req: AuthedRequest, res) => {
     const q = req.query as Record<string, string | undefined>;

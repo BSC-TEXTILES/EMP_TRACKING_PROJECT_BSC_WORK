@@ -37,6 +37,8 @@ import { hrRouter } from './hr.js';
 import { travelRouter } from './travel.js';
 import { mallRouter } from './mall.js';
 import { userAccessRouter } from './userAccess.js';
+import { triggerRulesRouter } from './triggerRules.js';
+import { qrPublicRouter, qrRouter } from './qr.js';
 import { asyncHandler } from '../lib/http.js';
 
 export const apiRouter = Router();
@@ -85,6 +87,9 @@ apiRouter.use('/issues', issuesRouter);
 apiRouter.use('/hr', hrRouter);
 apiRouter.use('/travel', travelRouter);
 apiRouter.use('/mall', mallRouter);
+apiRouter.use('/qr', qrPublicRouter);
+apiRouter.use('/qr', qrRouter);
+apiRouter.use('/user-access/trigger-rules', triggerRulesRouter);
 apiRouter.use('/user-access', userAccessRouter);
 apiRouter.use('/downloads', publicDownloadsRouter);
 apiRouter.use('/location-schedules', locationOfficeSchedulesRouter);

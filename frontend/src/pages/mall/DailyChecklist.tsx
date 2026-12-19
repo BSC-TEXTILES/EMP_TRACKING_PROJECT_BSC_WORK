@@ -73,6 +73,9 @@ interface Setup {
   defaultLocationId: number | null;
   canManage: boolean;
   employeeOnly: boolean;
+  isAuthorisedManager?: boolean;
+  managerAllowlistConfigured?: boolean;
+  canConfigureManagers?: boolean;
 }
 
 interface Assignee { id: number; name: string; code: string; designation: string | null; floorName: string | null }
@@ -97,7 +100,7 @@ function summarize(rows: { department: string; status: ItemStatus }[]): Summary 
   const map = new Map<string, SectionSummary>();
   let compliant = 0, needAction = 0, na = 0, unanswered = 0;
   for (const r of rows) {
-    const s = map.get(r.department) ?? { department: r.department, totalTasks: 0, compliant: 0, needAction: 0, na: 0, unanswered: 0, scorable: 0, score: null, scoreLabel: 'N/A' };
+    const s = map.get(r.department) ?? { department: r.department, totalTasks: 0, compliant: 0, needAction: 0, na: 0, unanswered: 0, scorable: 0, score: null, scoreLabel: 'Not Scored' };
     s.totalTasks++;
     if (r.status === 'compliant') { s.compliant++; compliant++; }
     else if (r.status === 'need_action') { s.needAction++; needAction++; }
@@ -106,7 +109,7 @@ function summarize(rows: { department: string; status: ItemStatus }[]): Summary 
     map.set(r.department, s);
   }
   const score = (c: number, d: number) => (d > 0 ? Math.round((c / d) * 10000) / 100 : null);
-  const label = (v: number | null) => (v === null ? 'N/A' : `${Number(v.toFixed(1))}%`);
+  const label = (v: number | null) => (v === null ? 'Not Scored' : `${Number(v.toFixed(1))}%`);
   const sections = [...map.values()].map((s) => {
     const scorable = s.totalTasks - s.na - s.unanswered;
     const v = score(s.compliant, scorable);
@@ -191,11 +194,14 @@ export default function DailyChecklist() {
   };
 
   const tabs = [
-    { value: 'dashboard', label: 'Audit Dashboard' },
+    ...(setup?.isAuthorisedManager ? [{ value: 'dashboard', label: 'Audit Dashboard' }] : []),
     { value: 'checklist', label: 'Opening / Closing Checklist' },
     { value: 'history', label: 'History & Reports' },
     ...(setup?.canManage ? [{ value: 'sop', label: 'SOP Master' }] : []),
+    ...(setup?.canConfigureManagers ? [{ value: 'managers', label: 'Authorised Managers (3)' }] : []),
   ];
+
+  const effectiveTab = tabs.some((t) => t.value === tab) ? tab : 'checklist';
 
   return (
     <div className="space-y-4">
@@ -204,13 +210,16 @@ export default function DailyChecklist() {
         description="Morning opening and night closing SOP checklists, scored per section, with issue tracking and the official BSC audit report."
         actions={<Link to="/mall/audit-issues" className="btn-secondary btn-sm">Issues &amp; Corrective Actions</Link>}
       />
-      <Tabs tabs={tabs} value={tab} onChange={setTab} />
+      <Tabs tabs={tabs} value={effectiveTab} onChange={setTab} />
       {setupError && <Card className="card-pad text-sm text-red-700">{setupError}</Card>}
       {!setup && !setupError && <Card className="card-pad"><Skeleton lines={6} /></Card>}
-      {setup && tab === 'dashboard' && <AuditDashboard setup={setup} onOpen={(p) => { const n = new URLSearchParams(p); n.set('tab', 'checklist'); setParams(n); }} />}
-      {setup && tab === 'checklist' && <ChecklistWorkspace setup={setup} />}
-      {setup && tab === 'history' && <AuditHistory setup={setup} />}
-      {setup && tab === 'sop' && setup.canManage && <SopMaster setup={setup} />}
+      {setup && effectiveTab === 'dashboard' && setup.isAuthorisedManager && (
+        <AuditDashboard setup={setup} onOpen={(p) => { const n = new URLSearchParams(p); n.set('tab', 'checklist'); setParams(n); }} />
+      )}
+      {setup && effectiveTab === 'checklist' && <ChecklistWorkspace setup={setup} />}
+      {setup && effectiveTab === 'history' && <AuditHistory setup={setup} />}
+      {setup && effectiveTab === 'sop' && setup.canManage && <SopMaster setup={setup} />}
+      {setup && effectiveTab === 'managers' && setup.canConfigureManagers && <AuthorisedManagersPanel />}
     </div>
   );
 }
@@ -1172,5 +1181,116 @@ function SopMaster({ setup }: { setup: Setup }) {
         )}
       </Modal>
     </div>
+  );
+}
+
+// ------------------------------------------------ Authorised Managers (3 Slots)
+
+interface ManagerSlotResponse {
+  maxManagers: number;
+  isCurrentUserAuthorisedManager: boolean;
+  canConfigure: boolean;
+  envOverrideCodes: string[];
+  managers: {
+    slotNumber: number;
+    employeeId: number;
+    employeeCode: string;
+    fullName: string;
+    email: string | null;
+    designation: string | null;
+    locationName: string | null;
+  }[];
+}
+
+function AuthorisedManagersPanel() {
+  const toast = useToast();
+  const [assignees, setAssignees] = useState<Assignee[]>([]);
+  const [slots, setSlots] = useState<[string, string, string]>(['', '', '']);
+  const [envCodes, setEnvCodes] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [mgrRes, empRes] = await Promise.all([
+        api.get<ManagerSlotResponse>('/mall/audit/managers'),
+        api.get<{ assignees: Assignee[] }>('/mall/audit/assignees'),
+      ]);
+      const next: [string, string, string] = ['', '', ''];
+      mgrRes.managers.forEach((m, idx) => {
+        if (idx < 3) next[idx] = String(m.employeeId);
+      });
+      setSlots(next);
+      setEnvCodes(mgrRes.envOverrideCodes ?? []);
+      setAssignees(empRes.assignees ?? []);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const employeeIds = slots.map((s) => Number(s)).filter((n) => Number.isInteger(n) && n > 0);
+      await api.put('/mall/audit/managers', { employeeIds });
+      toast.success('Authorised audit managers updated (max 3 accounts).');
+      await load();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) return <Card className="card-pad"><Skeleton lines={4} /></Card>;
+
+  return (
+    <Card className="card-pad space-y-4">
+      <div>
+        <h2 className="text-base font-semibold text-ink-900">Authorised Audit Managers (3 Slots)</h2>
+        <p className="mt-1 text-xs text-ink-500">
+          Only the 3 configured manager accounts below can view the consolidated section-wise audit dashboard, inspect other employees&apos; submitted reports, and verify/reopen audits. Enforced on both backend APIs and the UI.
+        </p>
+        {envCodes.length > 0 && (
+          <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            Environment override active (`SOP_AUDIT_MANAGER_CODES`): <strong>{envCodes.join(', ')}</strong>
+          </p>
+        )}
+      </div>
+      <div className="grid gap-3 md:grid-cols-3">
+        {[0, 1, 2].map((idx) => (
+          <Field key={idx} label={`Authorised Manager ${idx + 1}`}>
+            <select
+              className="input"
+              value={slots[idx]}
+              onChange={(e) => {
+                const copy: [string, string, string] = [...slots] as [string, string, string];
+                copy[idx] = e.target.value;
+                setSlots(copy);
+              }}
+            >
+              <option value="">— Empty slot —</option>
+              {assignees.map((emp) => (
+                <option key={emp.id} value={String(emp.id)}>
+                  {emp.name} ({emp.code}){emp.designation ? ` · ${emp.designation}` : ''}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ))}
+      </div>
+      <div className="flex items-center justify-end gap-2">
+        <button type="button" className="btn-primary btn-sm" disabled={saving} onClick={save}>
+          {saving ? 'Saving…' : 'Save Authorised Managers'}
+        </button>
+      </div>
+    </Card>
   );
 }

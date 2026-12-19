@@ -2,6 +2,8 @@ import { query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { ApiError } from '../lib/http.js';
 import { emitToEmployee } from '../realtime/io.js';
+import { TriggerRuleService } from './TriggerRuleService.js';
+import { structuralEmployeeIds } from '../lib/scope.js';
 export const ID_CARD_PERMISSIONS = [
     { code: 'id_card.view', label: 'View Employee ID Card' },
     { code: 'id_card.create', label: 'Create Employee ID Card' },
@@ -281,6 +283,42 @@ export const MODULE_CATALOG = [
     },
     // ADMINISTRATION
     {
+        key: 'user_access',
+        label: 'User Access & Permissions',
+        category: 'ADMINISTRATION',
+        actions: {
+            view: ['roles.manage', 'employees.view.all', 'employees.manage'],
+            create: ['roles.manage'],
+            edit: ['roles.manage'],
+            manage: ['roles.manage'],
+        },
+    },
+    {
+        key: 'trigger_rules',
+        label: 'Trigger Rules',
+        category: 'ADMINISTRATION',
+        actions: {
+            view: ['roles.manage', 'locations.manage'],
+            create: ['roles.manage'],
+            edit: ['roles.manage'],
+            delete: ['roles.manage'],
+            manage: ['roles.manage'],
+        },
+    },
+    {
+        key: 'qr_management',
+        label: 'QR Code Management',
+        category: 'ADMINISTRATION',
+        actions: {
+            view: ['roles.manage', 'locations.manage', 'org.manage'],
+            create: ['locations.manage', 'org.manage', 'roles.manage'],
+            edit: ['locations.manage', 'org.manage', 'roles.manage'],
+            delete: ['locations.manage', 'org.manage', 'roles.manage'],
+            export: ['locations.manage', 'org.manage', 'roles.manage'],
+            manage: ['locations.manage', 'org.manage', 'roles.manage'],
+        },
+    },
+    {
         key: 'organization',
         label: 'Organisation & Office Times',
         category: 'ADMINISTRATION',
@@ -340,7 +378,8 @@ function countRoleDefaultModules(rolePermSet) {
             hasAny(mod.actions.edit) ||
             hasAny(mod.actions.delete) ||
             hasAny(mod.actions.export) ||
-            hasAny(mod.actions.approve);
+            hasAny(mod.actions.approve) ||
+            hasAny(mod.actions.manage);
         if (view)
             count += 1;
     }
@@ -358,19 +397,30 @@ export class UserAccessService {
             }
             clauses.push("r.slug <> 'super_admin'");
             const allowedLocs = actor.allowedLocations?.length
-                ? actor.allowedLocations
+                ? actor.allowedLocations.map((loc) => Number(loc.id))
                 : actor.locationId
-                    ? [actor.locationId]
+                    ? [Number(actor.locationId)]
                     : [];
             if (allowedLocs.length > 0) {
                 clauses.push(`e.location_id IN (${allowedLocs.map(() => '?').join(',')})`);
                 params.push(...allowedLocs);
             }
         }
+        if (!isFullAccessAdmin(actor)) {
+            const structural = await structuralEmployeeIds(actor);
+            if (structural !== null) {
+                if (structural.length === 0)
+                    clauses.push('1 = 0');
+                else {
+                    clauses.push(`e.id IN (${structural.map(() => '?').join(',')})`);
+                    params.push(...structural);
+                }
+            }
+        }
         if (options?.search?.trim()) {
             const term = `%${options.search.trim()}%`;
-            clauses.push('(e.full_name LIKE ? OR e.email LIKE ? OR e.employee_code LIKE ?)');
-            params.push(term, term, term);
+            clauses.push('(e.full_name LIKE ? OR e.email LIKE ? OR e.employee_code LIKE ? OR e.mobile LIKE ?)');
+            params.push(term, term, term, term);
         }
         const orderBy = (() => {
             switch (options?.sortBy) {
@@ -471,6 +521,10 @@ export class UserAccessService {
             if (String(emp.role_slug) === 'super_admin' || Number(emp.role_level ?? 0) > (actor.roleLevel ?? 0)) {
                 throw ApiError.forbidden('You cannot view or modify access for a higher-ranked role.');
             }
+            const structural = await structuralEmployeeIds(actor);
+            if (structural !== null && !structural.includes(targetEmployeeId)) {
+                throw ApiError.forbidden('This employee is outside your assigned floor or section.');
+            }
         }
         const profile = await queryOne('SELECT * FROM user_access_profiles WHERE employee_id = ?', [targetEmployeeId]);
         const rolePermRows = await query('SELECT p.code FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ?', [emp.role_id]);
@@ -489,7 +543,8 @@ export class UserAccessService {
             const del = hasAny(mod.actions.delete);
             const exp = hasAny(mod.actions.export);
             const approve = hasAny(mod.actions.approve);
-            const view = hasAny(mod.actions.view) || create || edit || del || exp || approve;
+            const manage = hasAny(mod.actions.manage ?? mod.actions.edit ?? mod.actions.approve);
+            const view = hasAny(mod.actions.view) || create || edit || del || exp || approve || manage;
             return {
                 moduleKey: mod.key,
                 view,
@@ -498,6 +553,7 @@ export class UserAccessService {
                 delete: del,
                 export: exp,
                 approve,
+                manage,
             };
         });
         const modules = MODULE_CATALOG.map((mod) => {
@@ -510,6 +566,7 @@ export class UserAccessService {
                     delete: Boolean(mod.actions.delete),
                     export: Boolean(mod.actions.export),
                     approve: Boolean(mod.actions.approve),
+                    manage: Boolean(mod.actions.manage ?? mod.actions.edit ?? mod.actions.approve ?? mod.actions.create),
                 };
             }
             const saved = savedMap.get(mod.key);
@@ -523,9 +580,10 @@ export class UserAccessService {
                         delete: Boolean(saved.can_delete),
                         export: Boolean(saved.can_export),
                         approve: Boolean(saved.can_approve),
+                        manage: Boolean(saved.can_manage),
                     };
                 }
-                return { moduleKey: mod.key, view: false, create: false, edit: false, delete: false, export: false, approve: false };
+                return { moduleKey: mod.key, view: false, create: false, edit: false, delete: false, export: false, approve: false, manage: false };
             }
             const def = roleDefaultModules.find((d) => d.moduleKey === mod.key);
             return { ...def };
@@ -541,7 +599,7 @@ export class UserAccessService {
                         : rolePermSet.has(p.code);
         }
         // Store, Floor & Section Access
-        const [locations, floors, sections, empLocs, empFloors, empSections, auditLogs] = await Promise.all([
+        const [locations, floors, sections, empLocs, empFloors, empSections, auditLogs, directoryEmployees] = await Promise.all([
             query('SELECT id, code, name FROM locations WHERE is_active = 1 ORDER BY name'),
             query('SELECT id, location_id, code, name FROM mall_floors WHERE is_active = 1 ORDER BY sort_order, name'),
             query('SELECT id, floor_id, code, name FROM mall_sections WHERE is_active = 1 ORDER BY name'),
@@ -554,6 +612,10 @@ export class UserAccessService {
          WHERE pcl.target_employee_id = ?
          ORDER BY pcl.created_at DESC
          LIMIT 50`, [targetEmployeeId]),
+            query(`SELECT e.id, e.employee_code, e.full_name, e.email, e.location_id, e.floor_id, e.section_id,
+                r.name AS role_name, l.code AS location_code
+         FROM employees e JOIN roles r ON r.id = e.role_id LEFT JOIN locations l ON l.id = e.location_id
+         WHERE e.status <> 'deleted' ORDER BY e.full_name LIMIT 2000`),
         ]);
         const assignedLocationIds = new Set(empLocs.map((r) => Number(r.location_id)));
         if (emp.location_id && assignedLocationIds.size === 0)
@@ -600,6 +662,18 @@ export class UserAccessService {
                     code: String(s.code),
                     name: String(s.name),
                 })),
+                availableEmployees: directoryEmployees
+                    .filter((e) => isFullAccessAdmin(actor) || !actor.allowedLocations?.length || actor.allowedLocations.some((l) => l.id === Number(e.location_id)))
+                    .map((e) => ({
+                    id: Number(e.id),
+                    employeeCode: String(e.employee_code),
+                    fullName: String(e.full_name),
+                    locationId: e.location_id ? Number(e.location_id) : null,
+                    locationCode: e.location_code ? String(e.location_code) : null,
+                    floorId: e.floor_id ? Number(e.floor_id) : null,
+                    sectionId: e.section_id ? Number(e.section_id) : null,
+                    roleName: String(e.role_name),
+                })),
             },
             auditLogs: auditLogs.map((l) => ({
                 id: Number(l.id),
@@ -624,6 +698,10 @@ export class UserAccessService {
             if (emp.role_slug === 'super_admin' || Number(emp.role_level ?? 0) > (actor.roleLevel ?? 0)) {
                 throw ApiError.forbidden('You cannot modify access for a higher-ranked role.');
             }
+            const structural = await structuralEmployeeIds(actor);
+            if (structural !== null && !structural.includes(targetEmployeeId)) {
+                throw ApiError.forbidden('This employee is outside your assigned floor or section.');
+            }
             if (input.permissionMode === 'full_access' || input.fullProjectAccess) {
                 throw ApiError.forbidden('Only Super Admin or Full Access Administrators can grant Full Project Access.');
             }
@@ -635,6 +713,8 @@ export class UserAccessService {
         const prevProfile = await queryOne('SELECT * FROM user_access_profiles WHERE employee_id = ?', [targetEmployeeId]);
         const allPermRows = await query('SELECT id, code FROM permissions');
         const permIdByCode = new Map(allPermRows.map((p) => [p.code, Number(p.id)]));
+        const prevLocationRows = await query('SELECT location_id FROM employee_locations WHERE employee_id = ?', [targetEmployeeId]);
+        const prevLocationIds = new Set(prevLocationRows.map((r) => Number(r.location_id)));
         await transaction(async (conn) => {
             await conn.query(`INSERT INTO user_access_profiles (employee_id, permission_mode, full_project_access, id_card_mode, all_locations, updated_by)
          VALUES (?, ?, ?, ?, ?, ?)
@@ -648,16 +728,20 @@ export class UserAccessService {
             await conn.query('DELETE FROM user_module_permissions WHERE employee_id = ?', [targetEmployeeId]);
             const grantedCodes = new Set();
             for (const m of input.modules) {
-                const anyAction = m.create || m.edit || m.delete || m.export || m.approve;
-                const canView = fullAccess ? true : (m.view || anyAction);
+                const anyAction = m.create || m.edit || m.delete || m.export || m.approve || Boolean(m.manage);
+                // Removing View must remove every dependent permission, even if the
+                // caller still sent create/edit/delete/export/approve/manage as true.
+                void anyAction;
+                const canView = fullAccess ? true : Boolean(m.view);
                 const canCreate = fullAccess ? true : (canView && m.create);
                 const canEdit = fullAccess ? true : (canView && m.edit);
                 const canDelete = fullAccess ? true : (canView && m.delete);
                 const canExport = fullAccess ? true : (canView && m.export);
                 const canApprove = fullAccess ? true : (canView && m.approve);
+                const canManage = fullAccess ? true : (canView && Boolean(m.manage));
                 await conn.query(`INSERT INTO user_module_permissions
-             (employee_id, module_key, can_view, can_create, can_edit, can_delete, can_export, can_approve, updated_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+             (employee_id, module_key, can_view, can_create, can_edit, can_delete, can_export, can_approve, can_manage, updated_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
                     targetEmployeeId,
                     m.moduleKey,
                     canView ? 1 : 0,
@@ -666,6 +750,7 @@ export class UserAccessService {
                     canDelete ? 1 : 0,
                     canExport ? 1 : 0,
                     canApprove ? 1 : 0,
+                    canManage ? 1 : 0,
                     actor.id,
                 ]);
                 const def = MODULE_CATALOG.find((c) => c.key === m.moduleKey);
@@ -682,6 +767,8 @@ export class UserAccessService {
                         def.actions.export?.forEach((c) => grantedCodes.add(c));
                     if (canApprove)
                         def.actions.approve?.forEach((c) => grantedCodes.add(c));
+                    if (canManage)
+                        (def.actions.manage ?? def.actions.edit ?? def.actions.approve)?.forEach((c) => grantedCodes.add(c));
                 }
             }
             // Add granular ID Card permissions
@@ -754,7 +841,31 @@ export class UserAccessService {
         });
         // Immediate real-time permission refresh for active user sessions
         emitToEmployee(targetEmployeeId, 'permissions:updated', { employeeId: targetEmployeeId });
-        return { ok: true, mode, fullAccess, idCardMode };
+        // Backend trigger rules react to the persisted change (for example, revoke
+        // protected data access immediately when a location was removed).
+        const nextLocationIds = input.locationIds ?? [...prevLocationIds];
+        const removedLocationIds = [...prevLocationIds].filter((id) => !nextLocationIds.includes(id));
+        const triggerPayload = {
+            employeeId: targetEmployeeId,
+            employeeName: emp.full_name,
+            roleSlug: emp.role_slug,
+            locationId: nextLocationIds[0] ?? null,
+            locationIds: nextLocationIds,
+            removedLocationIds,
+            floorIds: input.floorIds ?? [],
+            sectionIds: input.sectionIds ?? [],
+            floorId: input.floorIds?.[0] ?? null,
+            sectionId: input.sectionIds?.[0] ?? null,
+            mode,
+        };
+        await TriggerRuleService.run('permission.saved', triggerPayload, actor.id).catch(() => 0);
+        if (removedLocationIds.length > 0)
+            await TriggerRuleService.run('location.access_removed', triggerPayload, actor.id).catch(() => 0);
+        if ((input.sectionIds ?? []).length > 0)
+            await TriggerRuleService.run('section.assigned', triggerPayload, actor.id).catch(() => 0);
+        if ((input.floorIds ?? []).length > 0)
+            await TriggerRuleService.run('location.assigned', triggerPayload, actor.id).catch(() => 0);
+        return { ok: true, mode, fullAccess, idCardMode, removedLocationIds, triggersExecuted: true };
     }
 }
 //# sourceMappingURL=UserAccessService.js.map

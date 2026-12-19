@@ -4,6 +4,7 @@ import { authenticate, currentUser, requireAny } from '../middleware/auth.js';
 import { AnalyticsService } from '../services/AnalyticsService.js';
 import { KpiService } from '../services/KpiService.js';
 import { today } from '../lib/dates.js';
+import { assertEmployeeAccess } from '../lib/scope.js';
 export const analyticsRouter = Router();
 analyticsRouter.use(authenticate, requireAny('analytics.view', 'analytics.view.all', 'admin.dashboard'));
 analyticsRouter.get('/overview', asyncHandler(async (req, res) => {
@@ -19,6 +20,7 @@ analyticsRouter.get('/overview', asyncHandler(async (req, res) => {
 }));
 analyticsRouter.get('/employee/:id/performance', asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
+    await assertEmployeeAccess(currentUser(req), id, 'analytics');
     const period = String(req.query.period ?? today().slice(0, 7));
     res.json(await AnalyticsService.employeePerformance(id, period));
 }));

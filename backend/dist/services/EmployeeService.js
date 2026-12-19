@@ -4,7 +4,7 @@ import { recordAudit } from '../lib/audit.js';
 import { hashPassword, passwordIssues } from '../lib/crypto.js';
 import { toIso } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
-import { allowedLocationIds, assertEmployeeAccess, locationEmployeeClause, requestedLocation, subtreeIds } from '../lib/scope.js';
+import { allowedLocationIds, assertEmployeeAccess, locationEmployeeClause, rawAllowedLocationIds, requestedLocation, restrictEmployeeIds, subtreeIds } from '../lib/scope.js';
 import { NotificationService } from './NotificationService.js';
 import { ChatService } from './ChatService.js';
 import { GroupService } from './GroupService.js';
@@ -14,7 +14,7 @@ async function employeeScope(user) {
     if (user.permissions.includes('employees.view.all') || user.roleLevel >= 90)
         return locationEmployeeClause(user, 'e.id');
     if (user.permissions.includes('employees.view.team')) {
-        const ids = await subtreeIds(user.id);
+        const ids = await restrictEmployeeIds(user, await subtreeIds(user.id));
         if (ids.length === 0)
             return { clause: '1 = 0', params: [] };
         return { clause: `e.id IN (${ids.map(() => '?').join(',')})`, params: ids };
@@ -776,7 +776,7 @@ export class EmployeeService {
         return { ok: true, changed: true, location: loc };
     }
     static async getUserAllowedLocations(user) {
-        const allowed = await allowedLocationIds(user);
+        const allowed = await rawAllowedLocationIds(user);
         if (allowed === null) {
             return query("SELECT id, code, name, city FROM locations WHERE is_active = 1 AND code IN ('ALL', 'BEL', 'DAV', 'SHI', 'HQ') ORDER BY FIELD(code, 'ALL', 'HQ', 'BEL', 'DAV', 'SHI')");
         }

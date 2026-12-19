@@ -59,15 +59,15 @@ export default function UserAccessManagement() {
   return (
     <div className="w-full space-y-4">
       <PageHeader
-        title="User-Wise Module & ID Card Access"
-        description="Configure custom module permissions, Full Project Access, and ID Card access per employee."
+        title="User Access"
+        description="Manage individual permissions, location/floor/section access, trigger rules and access history."
       />
 
       <Card className="card-pad">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <input
             className="input max-w-md"
-            placeholder="Search by employee name, email, or ID…"
+            placeholder="Search by name, employee ID, email, or mobile…"
             value={search}
             onChange={(e) => { setSearch(e.target.value); setPage(1); }}
           />

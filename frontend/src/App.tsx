@@ -42,6 +42,8 @@ const OfficeTimesAdmin = lazyWithRetry(() => import('./pages/OfficeTimesAdmin'),
 const Analytics = lazyWithRetry(() => import('./pages/Analytics'), 'analytics');
 const RolesAdmin = lazyWithRetry(() => import('./pages/RolesAdmin'), 'roles-admin');
 const UserAccessManagement = lazyWithRetry(() => import('./pages/UserAccessManagement'), 'user-access');
+const QrManagement = lazyWithRetry(() => import('./pages/QrManagement'), 'qr-management');
+const BscExperience = lazyWithRetry(() => import('./pages/BscExperience'), 'qr-experience');
 const EmailConfiguration = lazyWithRetry(() => import('./pages/EmailConfiguration'), 'email-config');
 const Notifications = lazyWithRetry(() => import('./pages/Notifications'), 'notifications');
 const Calls = lazyWithRetry(() => import('./pages/Calls'), 'calls');
@@ -119,6 +121,7 @@ export function App() {
       <PWAInstallPrompt />
       <Routes>
         <Route path="/setup" element={<Setup />} />
+        <Route path="/qr/:code/:page?/:slug?" element={<BscExperience />} />
         <Route
           path="/login"
           element={
@@ -200,6 +203,7 @@ export function App() {
           <Route path="analytics" element={<RequireAdmin><Analytics /></RequireAdmin>} />
           <Route path="admin/roles" element={<RequireAdmin><RolesAdmin /></RequireAdmin>} />
           <Route path="admin/user-access" element={<RequireAdmin><UserAccessManagement /></RequireAdmin>} />
+          <Route path="admin/qr-codes" element={<RequireAdmin><QrManagement /></RequireAdmin>} />
           <Route path="admin/settings" element={<Navigate to="/" replace />} />
           <Route path="admin/email" element={<RequireAdmin><EmailConfiguration /></RequireAdmin>} />
           <Route path="notifications" element={<Notifications />} />

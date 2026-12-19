@@ -8,6 +8,7 @@ import { emitToEmployees } from '../realtime/io.js';
 import { toIso } from '../lib/dates.js';
 import { NotificationService } from '../services/NotificationService.js';
 import { EmployeeService } from '../services/EmployeeService.js';
+import { allowedLocationIds } from '../lib/scope.js';
 import { PushService, verifyCallActionToken } from '../services/PushService.js';
 import {
   RECONNECT_GRACE_SECONDS,
@@ -153,21 +154,24 @@ callsRouter.get(
   '/contacts',
   asyncHandler(async (req: AuthedRequest, res) => {
     const user = currentUser(req);
-    const isGlobal = (user.roleLevel ?? 0) >= 70 || user.roleSlug === 'super_admin';
-    const allowedLocIds = user.allowedLocations?.map((l) => l.id) ?? (user.locationId ? [user.locationId] : []);
+    const allowedLocIds = await allowedLocationIds(user);
 
     let whereClause = "e.status = 'active' AND e.id != ?";
     const params: unknown[] = [user.id];
 
-    if (!isGlobal && allowedLocIds.length > 0) {
-      // Allow contacts in the same location, or HQ, or their direct manager/reportees
-      whereClause += ` AND (
-        e.location_id IN (${allowedLocIds.map(() => '?').join(',')})
-        OR l.code IN ('HQ', 'HUB')
-        OR e.id = ?
-        OR e.manager_id = ?
-      )`;
-      params.push(...allowedLocIds, user.managerId ?? 0, user.id);
+    if (allowedLocIds !== null) {
+      if (allowedLocIds.length === 0) {
+        whereClause += ` AND (e.id = ? OR e.manager_id = ?)`;
+        params.push(user.managerId ?? 0, user.id);
+      } else {
+        // Restrict contacts to the active/permitted location(s) (plus direct manager/reportees)
+        whereClause += ` AND (
+          e.location_id IN (${allowedLocIds.map(() => '?').join(',')})
+          OR e.id = ?
+          OR e.manager_id = ?
+        )`;
+        params.push(...allowedLocIds, user.managerId ?? 0, user.id);
+      }
     }
 
     const rows = await query<CallParticipant>(`
@@ -242,13 +246,12 @@ callsRouter.post(
     if (!target) throw ApiError.notFound('Employee not found or inactive');
     if (target.id === user.id) throw ApiError.badRequest('Cannot call yourself');
 
-    // 2. Location-based authorization
+    // 2. Location-based authorization (fail-closed if caller has no location access)
     const callerAllowedLocs = await EmployeeService.getUserAllowedLocations(user);
     const hasCrossLocationAccess =
       user.roleSlug === 'super_admin' ||
       (user.roleLevel ?? 0) >= 80 ||
       user.permissions.includes('locations.view.all') ||
-      callerAllowedLocs.length === 0 ||
       (target.locationId && callerAllowedLocs.some((l) => l.id === target.locationId));
 
     if (!hasCrossLocationAccess) {

@@ -11,6 +11,7 @@ import { EmailService } from '../services/EmailService.js';
 import { processEmailQueue } from '../lib/mailer.js';
 import { config } from '../config.js';
 import { validateEnvironment } from '../lib/envValidation.js';
+import { allowedLocationIds } from '../lib/scope.js';
 import { getIO } from '../realtime/io.js';
 import type { AuthedRequest } from '../middleware/auth.js';
 
@@ -517,15 +518,19 @@ adminRouter.get(
     const location = typeof req.query.location === 'string' ? req.query.location.trim() : '';
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
 
-    const isGlobal = (user.roleLevel ?? 0) >= 70 || user.roleSlug === 'super_admin';
-    const allowedLocIds = user.allowedLocations?.map((l) => l.id) ?? (user.locationId ? [user.locationId] : []);
+    const allowedLocIds = await allowedLocationIds(user);
 
     const conditions: string[] = [];
     const params: unknown[] = [];
 
-    if (!isGlobal && allowedLocIds.length > 0) {
-      conditions.push(`e.location_id IN (${allowedLocIds.map(() => '?').join(',')})`);
-      params.push(...allowedLocIds);
+    if (allowedLocIds !== null) {
+      if (allowedLocIds.length === 0) {
+        conditions.push('a.employee_id = ?');
+        params.push(user.id);
+      } else {
+        conditions.push(`e.location_id IN (${allowedLocIds.map(() => '?').join(',')})`);
+        params.push(...allowedLocIds);
+      }
     }
 
     if (location) {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { useLocationScope } from '../contexts/LocationContext';
 import { useRealtime, useSocketEvent } from '../contexts/RealtimeContext';
 import { useToast } from '../contexts/ToastContext';
 import { api, errorMessage } from '../lib/api';
@@ -35,6 +36,7 @@ const AVAILABILITY_OPTIONS: { key: string; label: string; color: string; dot: st
 
 export function AppShell() {
   const { user, logout, has, canAny, unreadNotifications, setUnreadNotifications, refresh: refreshAuth } = useAuth();
+  const { selectedLocationId, selectedLocation, availableLocations, canSwitchLocation, locationVersion, setSelectedLocationId } = useLocationScope();
   const displayName = user?.fullName ?? '';
   const displayCode = user?.employeeCode ?? '';
   const displayDept = user?.departmentName ?? 'Organisation';
@@ -302,6 +304,7 @@ export function AppShell() {
             { to: '/mall/employee-import', label: 'Employee Data Import', icon: 'file', show: canAny('employees.manage', 'roles.manage', 'admin.dashboard') || isAdministrative },
             { to: '/mall/store-directory', label: 'Store Directory', icon: 'building', show: has('mall.overview.view') || canAny('checklist.view.all', 'checklist.view.own') || isAdministrative },
             { to: '/admin/user-access', label: 'User Access', icon: 'shield', show: canAny('roles.manage', 'employees.manage', 'admin.dashboard') || isAdministrative },
+            { to: '/admin/qr-codes', label: 'QR Code Management', icon: 'building', show: canAny('roles.manage', 'locations.manage', 'org.manage') || isAdministrative },
           ],
         },
         {
@@ -383,6 +386,7 @@ export function AppShell() {
                 },
                 { to: '/admin/roles', label: 'Roles & Access', icon: 'shield', show: has('roles.manage') },
                 { to: '/admin/user-access', label: 'User Access & ID Card', icon: 'shield', show: canAny('roles.manage', 'employees.manage', 'admin.dashboard') },
+                { to: '/admin/qr-codes', label: 'QR Code Management', icon: 'building', show: canAny('roles.manage', 'locations.manage', 'org.manage') },
                 {
                   to: '/admin/email',
                   label: 'Email delivery',
@@ -656,6 +660,29 @@ export function AppShell() {
             )}
 
             <div className="ml-auto flex items-center gap-1.5 md:ml-0">
+              {canSwitchLocation ? (
+                <select
+                  aria-label="Active store location filter"
+                  title="Filter all modules by store location"
+                  className="input h-8 w-auto max-w-[190px] py-0 pl-2.5 pr-7 text-xs font-medium"
+                  value={selectedLocationId}
+                  onChange={(e) => setSelectedLocationId(e.target.value)}
+                >
+                  <option value="">All Permitted Stores</option>
+                  {availableLocations.map((loc) => (
+                    <option key={loc.id} value={String(loc.id)}>
+                      {loc.code} · {loc.name}
+                    </option>
+                  ))}
+                </select>
+              ) : selectedLocation ? (
+                <span
+                  className="hidden items-center gap-1 rounded-lg border border-ink-200 bg-ink-50 px-2.5 py-1 text-[11px] font-medium text-ink-700 sm:inline-flex"
+                  title={`Scoped to ${selectedLocation.name}`}
+                >
+                  {selectedLocation.code} · {selectedLocation.name}
+                </span>
+              ) : null}
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -910,13 +937,13 @@ export function AppShell() {
         <main className={cx('mx-auto w-full flex-1 px-4 py-4 sm:px-5 sm:py-5', location.pathname.startsWith('/tasks') ? 'max-w-[1920px]' : 'max-w-[1680px]', isNative && 'pb-[calc(5rem+env(safe-area-inset-bottom))]')}>
           {isNative ? (
             <PullToRefresh onRefresh={pullRefresh}>
-              <ErrorBoundary key={refreshKey}>
+              <ErrorBoundary key={`${refreshKey}-${locationVersion}`}>
                 <Outlet />
               </ErrorBoundary>
             </PullToRefresh>
           ) : (
-            <ErrorBoundary key={location.pathname}>
-              <div key={location.pathname} className="page-enter">
+            <ErrorBoundary key={`${location.pathname}-${locationVersion}`}>
+              <div key={`${location.pathname}-${locationVersion}`} className="page-enter">
                 <Outlet />
               </div>
             </ErrorBoundary>
