@@ -716,10 +716,11 @@ export class OrgAssignmentService {
         });
       }
 
-      if (input.target.departmentHeadId !== undefined && input.target.departmentId) {
+      const headDeptId = input.target.departmentId ?? input.match.departmentId;
+      if (input.target.departmentHeadId !== undefined && headDeptId) {
         await conn.query('UPDATE departments SET head_employee_id = ? WHERE id = ?', [
           input.target.departmentHeadId,
-          input.target.departmentId,
+          headDeptId,
         ]);
       }
 

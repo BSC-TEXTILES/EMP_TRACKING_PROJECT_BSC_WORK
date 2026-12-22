@@ -268,7 +268,7 @@ export default function BulkOrgAssignmentModal({
     if (enableDesignation) target.designationId = targetDesigId ? Number(targetDesigId) : null;
     if (enableRole && targetRoleId) target.roleId = Number(targetRoleId);
     if (enableManager) target.managerId = targetManagerId ? Number(targetManagerId) : null;
-    if (enableDeptHead && enableDepartment && targetDeptId) {
+    if (enableDeptHead && ((enableDepartment && targetDeptId) || filterDeptId)) {
       target.departmentHeadId = targetDeptHeadId ? Number(targetDeptHeadId) : null;
     }
     if (enableStatus) target.status = targetStatus;
@@ -815,34 +815,35 @@ export default function BulkOrgAssignmentModal({
                   <option value="inactive">Inactive</option>
                 </select>
               </div>
-            </div>
 
-            {enableDepartment && targetDeptId && (
-              <div className="rounded-lg border border-ink-200 p-2.5 flex flex-wrap items-center gap-3">
+              {/* Department Head */}
+              <div className="rounded-lg border border-ink-200 p-2.5 space-y-1.5 sm:col-span-2">
                 <label className="flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={enableDeptHead}
                     onChange={(e) => setEnableDeptHead(e.target.checked)}
                   />
-                  <span>Also update Target Department Head</span>
+                  <span>Department Head (Full Name)</span>
                 </label>
-                {enableDeptHead && (
-                  <select
-                    className="input py-1 text-xs min-w-[220px]"
-                    value={targetDeptHeadId}
-                    onChange={(e) => setTargetDeptHeadId(e.target.value)}
-                  >
-                    <option value="">Unassigned / Clear</option>
-                    {(scopedOptions?.managers ?? []).map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.fullName} ({m.employeeCode})
-                      </option>
-                    ))}
-                  </select>
+                <select
+                  className="input py-1.5 text-xs w-full"
+                  disabled={!enableDeptHead}
+                  value={targetDeptHeadId}
+                  onChange={(e) => setTargetDeptHeadId(e.target.value)}
+                >
+                  <option value="">Unassigned / Clear</option>
+                  {(scopedOptions?.managers ?? []).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.fullName} ({m.employeeCode})
+                    </option>
+                  ))}
+                </select>
+                {enableDeptHead && !(enableDepartment && targetDeptId) && !filterDeptId && (
+                  <p className="text-[11px] text-amber-700">Select a Target Department or Current Department filter to assign this Department Head.</p>
                 )}
               </div>
-            )}
+            </div>
 
             <div>
               <label className="block text-[11px] font-medium text-ink-600 mb-1">Audit Reason / Note (Optional)</label>
