@@ -107,6 +107,10 @@ export default function BulkOrgAssignmentModal({
   const [filterDesigId, setFilterDesigId] = useState<string>('');
   const [filterRoleId, setFilterRoleId] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<string>('active');
+  const [filterSearch, setFilterSearch] = useState<string>('');
+  const [matchedList, setMatchedList] = useState<{ id: number; employeeCode: string; fullName: string; locationCode: string | null; departmentName: string | null; designationTitle: string | null }[]>([]);
+  const [pickedEmpIds, setPickedEmpIds] = useState<number[]>([]);
+  const [loadingMatched, setLoadingMatched] = useState(false);
 
   // Enabled target fields (only checked fields are updated)
   const [enableLocation, setEnableLocation] = useState(false);
@@ -155,6 +159,8 @@ export default function BulkOrgAssignmentModal({
     setFilterDesigId(initialFilter?.designationId ? String(initialFilter.designationId) : '');
     setFilterRoleId(initialFilter?.roleId ? String(initialFilter.roleId) : '');
     setFilterStatus(initialFilter?.status ?? 'active');
+    setFilterSearch('');
+    setPickedEmpIds([]);
 
     setEnableLocation(false);
     setEnableDepartment(true);
@@ -205,6 +211,26 @@ export default function BulkOrgAssignmentModal({
       .finally(() => setLoadingOptions(false));
   }, [open, effectiveLocationId]);
 
+  useEffect(() => {
+    if (!open || initialSingleEmployee || (initialEmployeeIds && initialEmployeeIds.length > 0)) return;
+    const timer = window.setTimeout(() => {
+      const qs = new URLSearchParams();
+      if (filterLocId) qs.set('locationId', filterLocId);
+      if (filterDeptId) qs.set('departmentId', filterDeptId);
+      if (filterFloorId) qs.set('floorId', filterFloorId);
+      if (filterSectionId) qs.set('sectionId', filterSectionId);
+      if (filterStatus && filterStatus !== 'all') qs.set('status', filterStatus);
+      if (filterSearch.trim()) qs.set('search', filterSearch.trim());
+      setLoadingMatched(true);
+      api
+        .get<{ employees: { id: number; employeeCode: string; fullName: string; locationCode: string | null; departmentName: string | null; designationTitle: string | null }[] }>(`/store-org/employees?${qs.toString()}`)
+        .then((res) => setMatchedList(res.employees.slice(0, 100)))
+        .catch(() => setMatchedList([]))
+        .finally(() => setLoadingMatched(false));
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [open, initialSingleEmployee, initialEmployeeIds, filterLocId, filterDeptId, filterFloorId, filterSectionId, filterStatus, filterSearch]);
+
   const buildPayload = () => {
     const match: Record<string, unknown> = {};
     if (initialSingleEmployee) {
@@ -220,6 +246,9 @@ export default function BulkOrgAssignmentModal({
     } else if (initialEmployeeIds && initialEmployeeIds.length > 0) {
       match.employeeIds = initialEmployeeIds;
       if (filterLocId) match.locationId = Number(filterLocId);
+    } else if (pickedEmpIds.length > 0) {
+      match.employeeIds = pickedEmpIds;
+      if (filterLocId) match.locationId = Number(filterLocId);
     } else {
       if (filterLocId) match.locationId = Number(filterLocId);
       if (filterDeptId) match.departmentId = Number(filterDeptId);
@@ -228,6 +257,7 @@ export default function BulkOrgAssignmentModal({
       if (filterDesigId) match.designationId = Number(filterDesigId);
       if (filterRoleId) match.roleId = Number(filterRoleId);
       if (filterStatus && filterStatus !== 'all') match.status = filterStatus;
+      if (filterSearch.trim()) match.search = filterSearch.trim();
     }
 
     const target: Record<string, unknown> = {};
@@ -406,9 +436,26 @@ export default function BulkOrgAssignmentModal({
           ) : (
             /* Filter-based selection */
             <div className="rounded-xl border border-ink-200 bg-ink-50/60 p-3 space-y-2.5">
-              <p className="text-xs font-semibold uppercase tracking-wide text-ink-600">
-                1. Match Employees by Filter
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-ink-600">
+                  1. Match Employees by Filter or Employee Full Name
+                </p>
+                {pickedEmpIds.length > 0 && (
+                  <button type="button" className="text-[11px] font-semibold text-brand-700 hover:underline" onClick={() => setPickedEmpIds([])}>
+                    Clear {pickedEmpIds.length} picked
+                  </button>
+                )}
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-ink-600 mb-1">Employee Full Name or Employee ID</label>
+                <input
+                  type="search"
+                  className="input py-1.5 text-xs w-full"
+                  placeholder="Type employee full name or ID (e.g. A H Basamma or S1-0253)…"
+                  value={filterSearch}
+                  onChange={(e) => setFilterSearch(e.target.value)}
+                />
+              </div>
               <div className="grid gap-2.5 sm:grid-cols-3">
                 <div>
                   <label className="block text-[11px] font-medium text-ink-600 mb-1">Store Location</label>
@@ -501,6 +548,54 @@ export default function BulkOrgAssignmentModal({
                     <option value="inactive">Inactive Only</option>
                     <option value="all">All Statuses</option>
                   </select>
+                </div>
+              </div>
+
+              {/* Pick Specific Employees by Full Name */}
+              <div className="rounded-lg border border-ink-200 bg-white p-2">
+                <div className="flex items-center justify-between text-[11px] text-ink-500 mb-1.5">
+                  <span>
+                    {loadingMatched
+                      ? 'Loading matching employees…'
+                      : `Matching Employees (${matchedList.length}${matchedList.length === 100 ? '+' : ''}) — check specific names or leave unchecked to update all matched`}
+                  </span>
+                  {matchedList.length > 0 && (
+                    <button
+                      type="button"
+                      className="font-semibold text-brand-700 hover:underline"
+                      onClick={() => {
+                        const allPicked = matchedList.every((m) => pickedEmpIds.includes(m.id));
+                        setPickedEmpIds(allPicked ? [] : matchedList.map((m) => m.id));
+                      }}
+                    >
+                      {matchedList.every((m) => pickedEmpIds.includes(m.id)) ? 'Uncheck All' : 'Select All Shown'}
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-32 overflow-y-auto divide-y divide-ink-100 text-xs">
+                  {matchedList.map((emp) => (
+                    <label key={emp.id} className="flex items-center justify-between gap-2 py-1 px-1 hover:bg-ink-50 cursor-pointer">
+                      <span className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={pickedEmpIds.includes(emp.id)}
+                          onChange={() =>
+                            setPickedEmpIds((prev) =>
+                              prev.includes(emp.id) ? prev.filter((x) => x !== emp.id) : [...prev, emp.id],
+                            )
+                          }
+                        />
+                        <span className="font-medium text-ink-900 truncate">{emp.fullName}</span>
+                        <span className="font-mono text-[11px] text-ink-500">{emp.employeeCode}</span>
+                      </span>
+                      <span className="text-[11px] text-ink-500 shrink-0">
+                        {emp.locationCode ?? '—'} · {emp.departmentName ?? 'Unassigned'}
+                      </span>
+                    </label>
+                  ))}
+                  {!loadingMatched && matchedList.length === 0 && (
+                    <p className="py-2 text-center text-[11px] text-ink-400">No employees match the current filter.</p>
+                  )}
                 </div>
               </div>
             </div>

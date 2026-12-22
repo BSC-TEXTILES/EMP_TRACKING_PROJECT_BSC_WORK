@@ -128,6 +128,14 @@ async function employeeScope(user, f, asOf) {
             where.push('e.designation_id = ?');
             params.push(f.designationId);
         }
+        if (f.gender && ['male', 'female', 'other'].includes(f.gender)) {
+            where.push('e.gender = ?');
+            params.push(f.gender);
+        }
+        if (f.shiftCode && f.shiftCode !== 'all') {
+            where.push("COALESCE(e.shift_code, IF(e.gender = 'female', 'FEM2', 'MEN2')) = ?");
+            params.push(f.shiftCode);
+        }
     }
     const term = f.search?.trim().slice(0, 80);
     if (term) {
@@ -172,6 +180,7 @@ function registerDerivedSql(scope, date) {
              e.designation_id, dg.title AS designation_title,
              e.gender, e.shift_code,
              a.arrival_time, a.shift_start_time, a.scheduled_closing_time, a.grooming_checklist_json,
+             a.source AS raw_source, a.check_in_at,
              a.status AS raw_status, ${norm} AS norm_status, a.half_day_session, a.notes,
              a.updated_at AS marked_at, mb.full_name AS marked_by_name,
              ${holidaySubquery('name')} AS holiday_name,
@@ -189,7 +198,7 @@ function registerDerivedSql(scope, date) {
     ) x`;
     return { sql, params: [date, date, date, date, ...scope.params] };
 }
-function statusFilterSql(status, type) {
+function statusFilterSql(status, type, lateOnly, graceMinutes = 15) {
     const clauses = [];
     const params = [];
     if (status && status !== 'all') {
@@ -210,7 +219,16 @@ function statusFilterSql(status, type) {
         clauses.push("t.eff_status = 'half_day' AND t.eff_session = ?");
         params.push(type);
     }
+    if (lateOnly) {
+        clauses.push(`(t.eff_status IN ('present','half_day','on_duty') AND TIME_TO_SEC(COALESCE(t.arrival_time, DATE_FORMAT(t.check_in_at, '%H:%i'), '10:00')) > TIME_TO_SEC(COALESCE(t.shift_start_time, '10:00')) + (? * 60))`);
+        params.push(graceMinutes);
+    }
     return { clause: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
+}
+function parseMinutes(hhmm, fallback) {
+    const raw = hhmm && /^\d{2}:\d{2}/.test(hhmm) ? hhmm.slice(0, 5) : fallback;
+    const [h, m] = raw.split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
 }
 function emptySummary() {
     return {
@@ -225,6 +243,9 @@ function emptySummary() {
         weeklyOffCount: 0,
         holidayCount: 0,
         notMarkedCount: 0,
+        lateArrivalsCount: 0,
+        groomingCompletedCount: 0,
+        groomingPendingCount: 0,
         attendanceUnits: 0,
     };
 }
@@ -289,12 +310,21 @@ export class AttendanceRegisterService {
     static async getRegister(user, filters) {
         const date = filters.date && isValidIsoDate(filters.date) ? filters.date : today();
         const pageSize = PAGE_SIZES.includes(Number(filters.pageSize)) ? Number(filters.pageSize) : 50;
+        const graceSetting = await getSettings(['attendance_grace_minutes']);
+        const graceMinutes = Math.max(0, Number(graceSetting.attendance_grace_minutes ?? 15) || 15);
         const scope = await employeeScope(user, filters, { from: date, to: date });
         const derived = registerDerivedSql(scope, date);
-        const sf = statusFilterSql(filters.status, filters.attendanceType);
+        const sf = statusFilterSql(filters.status, filters.attendanceType, filters.lateOnly, graceMinutes);
         // Cards follow every filter except the status/type filter, so the breakdown stays meaningful.
-        const [summaryRows, countRow] = await Promise.all([
+        const [summaryRows, lateRow, groomStatsRows, countRow] = await Promise.all([
             query(`SELECT t.eff_status, t.eff_session, COUNT(*) AS n FROM (${derived.sql}) t GROUP BY t.eff_status, t.eff_session`, derived.params),
+            queryOne(`SELECT COUNT(*) AS n FROM (${derived.sql}) t
+         WHERE t.eff_status IN ('present','half_day','on_duty')
+           AND TIME_TO_SEC(COALESCE(t.arrival_time, DATE_FORMAT(t.check_in_at, '%H:%i'), '10:00')) > TIME_TO_SEC(COALESCE(t.shift_start_time, '10:00')) + (? * 60)`, [...derived.params, graceMinutes]),
+            query(`SELECT t.employee_id,
+                (SELECT COUNT(*) FROM employee_grooming_checklists g
+                 WHERE g.employee_id = t.employee_id AND g.work_date = ? AND g.status = 'completed') AS done_cnt
+         FROM (${derived.sql}) t`, [date, ...derived.params]).catch(() => []),
             queryOne(`SELECT COUNT(*) AS n FROM (${derived.sql}) t ${sf.clause}`, [...derived.params, ...sf.params]),
         ]);
         const summary = emptySummary();
@@ -331,6 +361,13 @@ export class AttendanceRegisterService {
                 default: summary.notMarkedCount += n;
             }
         }
+        summary.lateArrivalsCount = Number(lateRow?.n ?? 0);
+        for (const g of groomStatsRows) {
+            if (Number(g.done_cnt) >= 4)
+                summary.groomingCompletedCount += 1;
+            else
+                summary.groomingPendingCount += 1;
+        }
         const total = Number(countRow?.n ?? 0);
         const totalPages = Math.max(1, Math.ceil(total / pageSize));
         const page = Math.min(Math.max(1, Number(filters.page) || 1), totalPages);
@@ -338,7 +375,24 @@ export class AttendanceRegisterService {
         const rows = await query(`SELECT t.* FROM (${derived.sql}) t ${sf.clause}
        ORDER BY t.full_name ASC, t.employee_id ASC
        LIMIT ${pageSize} OFFSET ${offset}`, [...derived.params, ...sf.params]);
-        const holidays = await AttendanceRegisterService.holidaysOnDate(user, date, filters.locationId);
+        const pageEmpIds = rows.map((r) => Number(r.employee_id));
+        const [groomRows, policyRows, holidays] = await Promise.all([
+            pageEmpIds.length > 0
+                ? query(`SELECT employee_id, item_key, item_label, status, checked_at, remarks
+             FROM employee_grooming_checklists
+             WHERE work_date = ? AND employee_id IN (${pageEmpIds.map(() => '?').join(',')})`, [date, ...pageEmpIds]).catch(() => [])
+                : Promise.resolve([]),
+            query(`SELECT location_id, department_id, section_id, designation_id, gender, item_key, item_label, sort_order
+         FROM grooming_checklist_policies WHERE is_active = 1 ORDER BY sort_order ASC, id ASC`).catch(() => []),
+            AttendanceRegisterService.holidaysOnDate(user, date, filters.locationId),
+        ]);
+        const groomByEmp = new Map();
+        for (const g of groomRows) {
+            const eid = Number(g.employee_id);
+            if (!groomByEmp.has(eid))
+                groomByEmp.set(eid, new Map());
+            groomByEmp.get(eid).set(g.item_key, { status: g.status, checkedAt: g.checked_at ? String(g.checked_at) : null, remarks: g.remarks });
+        }
         return {
             date,
             dateFormatted: formatDateDDMMYYYY(date),
@@ -391,6 +445,69 @@ export class AttendanceRegisterService {
                         catch {
                             return {};
                         }
+                    })(),
+                    groomingItems: (() => {
+                        const empId = Number(r.employee_id);
+                        const savedMap = groomByEmp.get(empId);
+                        const legacyMap = (() => {
+                            if (!r.grooming_checklist_json)
+                                return {};
+                            try {
+                                return JSON.parse(String(r.grooming_checklist_json));
+                            }
+                            catch {
+                                return {};
+                            }
+                        })();
+                        const applicable = policyRows.filter((p) => {
+                            if (p.location_id && Number(p.location_id) !== Number(r.location_id))
+                                return false;
+                            if (p.department_id && Number(p.department_id) !== Number(r.department_id))
+                                return false;
+                            if (p.section_id && Number(p.section_id) !== Number(r.section_id))
+                                return false;
+                            if (p.designation_id && Number(p.designation_id) !== Number(r.designation_id))
+                                return false;
+                            if (p.gender && p.gender !== r.gender)
+                                return false;
+                            return true;
+                        });
+                        const items = applicable.length > 0
+                            ? applicable
+                            : [
+                                ...(r.gender === 'female' ? [{ item_key: 'hair_tied', item_label: 'Hair tied' }] : []),
+                                { item_key: 'shoes', item_label: 'Shoes' },
+                                { item_key: 'decent_dress', item_label: 'Decent dress' },
+                                { item_key: 'no_phone', item_label: 'No phone' },
+                                { item_key: 'no_chocolate', item_label: 'No chocolate' },
+                            ];
+                        return items.map((it) => {
+                            const saved = savedMap?.get(it.item_key);
+                            const status = saved?.status ?? (legacyMap[it.item_key] ? 'completed' : 'pending');
+                            return {
+                                key: it.item_key,
+                                label: it.item_label,
+                                status,
+                                checkedAt: saved?.checkedAt ?? null,
+                                remarks: saved?.remarks ?? null,
+                            };
+                        });
+                    })(),
+                    isQrVerified: r.raw_source === 'qr' || Boolean(r.check_in_at),
+                    qrCheckInAt: r.check_in_at ? String(r.check_in_at) : null,
+                    isLateArrival: (() => {
+                        if (!['present', 'half_day', 'on_duty'].includes(effStatus))
+                            return false;
+                        const arr = r.arrival_time ?? (r.check_in_at ? String(r.check_in_at).slice(11, 16) : null) ?? '10:00';
+                        const shiftStart = r.shift_start_time ?? '10:00';
+                        return parseMinutes(arr, '10:00') > parseMinutes(shiftStart, '10:00') + graceMinutes;
+                    })(),
+                    lateMinutes: (() => {
+                        if (!['present', 'half_day', 'on_duty'].includes(effStatus))
+                            return 0;
+                        const arr = r.arrival_time ?? (r.check_in_at ? String(r.check_in_at).slice(11, 16) : null) ?? '10:00';
+                        const shiftStart = r.shift_start_time ?? '10:00';
+                        return Math.max(0, parseMinutes(arr, '10:00') - parseMinutes(shiftStart, '10:00'));
                     })(),
                     status: effStatus,
                     halfDaySession: r.eff_session ?? null,
@@ -472,7 +589,9 @@ export class AttendanceRegisterService {
                 arrivalTime: e.arrivalTime ?? null,
                 shiftStartTime: e.shiftStartTime ?? null,
                 scheduledClosingTime: e.scheduledClosingTime ?? null,
+                shiftCode: e.shiftCode ?? null,
                 groomingChecklistJson: e.groomingChecklist ? JSON.stringify(e.groomingChecklist) : null,
+                groomingItems: e.groomingItems ?? null,
             });
         }
         const entries = [...byEmployee.values()];
@@ -487,7 +606,7 @@ export class AttendanceRegisterService {
         }
         const ids = entries.map((e) => e.employeeId);
         const placeholders = ids.map(() => '?').join(',');
-        const employees = await query(`SELECT e.id, e.full_name, e.status,
+        const employees = await query(`SELECT e.id, e.location_id, e.full_name, e.status,
               ${holidaySubquery('name')} AS holiday_name, ${holidaySubquery('holiday_type')} AS holiday_type
        FROM employees e WHERE e.id IN (${placeholders})`, [input.date, input.date, ...ids]);
         const empMap = new Map(employees.map((e) => [Number(e.id), e]));
@@ -516,7 +635,8 @@ export class AttendanceRegisterService {
         const source = input.source ?? 'register';
         const result = await transaction(async (conn) => {
             // Lock existing rows so concurrent saves for the same employees serialise cleanly.
-            const existing = await txQuery(conn, `SELECT employee_id, status, half_day_session, updated_at FROM attendance
+            const existing = await txQuery(conn, `SELECT employee_id, status, half_day_session, arrival_time, shift_start_time, scheduled_closing_time, grooming_checklist_json, updated_at
+         FROM attendance
          WHERE work_date = ? AND session_number = 1 AND employee_id IN (${placeholders}) FOR UPDATE`, [input.date, ...ids]);
             const before = new Map(existing.map((r) => [Number(r.employee_id), r]));
             const conflicts = [];
@@ -535,7 +655,7 @@ export class AttendanceRegisterService {
                         continue;
                     }
                 }
-                const hasExtra = Boolean(e.arrivalTime || e.shiftStartTime || e.scheduledClosingTime || e.groomingChecklistJson);
+                const hasExtra = Boolean(e.arrivalTime || e.shiftStartTime || e.scheduledClosingTime || e.shiftCode || e.groomingChecklistJson || e.groomingItems?.length);
                 if (prev && prevStatus === e.status && prevSession === e.session && (e.notes === null || e.notes === undefined) && !hasExtra) {
                     unchanged += 1;
                     continue;
@@ -545,7 +665,7 @@ export class AttendanceRegisterService {
            ON DUPLICATE KEY UPDATE
              status = VALUES(status),
              half_day_session = VALUES(half_day_session),
-             source = 'register',
+             source = IF(source = 'qr', 'qr', 'register'),
              notes = COALESCE(VALUES(notes), notes),
              arrival_time = COALESCE(VALUES(arrival_time), arrival_time),
              shift_start_time = COALESCE(VALUES(shift_start_time), shift_start_time),
@@ -563,16 +683,49 @@ export class AttendanceRegisterService {
                     e.groomingChecklistJson ?? null,
                     user.id,
                 ]);
+                if (e.shiftCode) {
+                    await txExecute(conn, 'UPDATE employees SET shift_code = ? WHERE id = ?', [e.shiftCode, e.employeeId]);
+                }
+                if (e.groomingItems && e.groomingItems.length > 0) {
+                    for (const gItem of e.groomingItems) {
+                        await txExecute(conn, `INSERT INTO employee_grooming_checklists (employee_id, work_date, item_key, item_label, status, checked_by, checked_at, remarks)
+               VALUES (?, ?, ?, ?, ?, ?, IF(? = 'completed', NOW(3), NULL), ?)
+               ON DUPLICATE KEY UPDATE
+                 item_label = VALUES(item_label),
+                 status = VALUES(status),
+                 checked_by = VALUES(checked_by),
+                 checked_at = IF(VALUES(status) = 'completed', COALESCE(checked_at, NOW(3)), NULL),
+                 remarks = COALESCE(VALUES(remarks), remarks)`, [e.employeeId, input.date, gItem.key, gItem.label ?? gItem.key, gItem.status, user.id, gItem.status, gItem.remarks ?? null]);
+                    }
+                }
+                else if (e.groomingChecklistJson) {
+                    const parsed = JSON.parse(e.groomingChecklistJson);
+                    for (const [k, checked] of Object.entries(parsed)) {
+                        const st = checked ? 'completed' : 'pending';
+                        await txExecute(conn, `INSERT INTO employee_grooming_checklists (employee_id, work_date, item_key, item_label, status, checked_by, checked_at)
+               VALUES (?, ?, ?, ?, ?, ?, IF(? = 'completed', NOW(3), NULL))
+               ON DUPLICATE KEY UPDATE
+                 status = VALUES(status),
+                 checked_by = VALUES(checked_by),
+                 checked_at = IF(VALUES(status) = 'completed', COALESCE(checked_at, NOW(3)), NULL)`, [e.employeeId, input.date, k, k.replace(/_/g, ' '), st, user.id, st]);
+                    }
+                }
+                const empLocId = empMap.get(e.employeeId)?.location_id ?? null;
+                const prevTimes = prev ? JSON.stringify({ arrivalTime: prev.arrival_time, shiftStartTime: prev.shift_start_time, scheduledClosingTime: prev.scheduled_closing_time }) : null;
+                const newTimes = JSON.stringify({ arrivalTime: e.arrivalTime ?? prev?.arrival_time ?? null, shiftStartTime: e.shiftStartTime ?? prev?.shift_start_time ?? null, scheduledClosingTime: e.scheduledClosingTime ?? prev?.scheduled_closing_time ?? null });
+                const prevGroom = prev?.grooming_checklist_json ?? null;
+                const newGroom = e.groomingItems ? JSON.stringify(e.groomingItems) : (e.groomingChecklistJson ?? prevGroom);
                 logRows.push([
-                    e.employeeId, input.date, prev?.status ?? null, prevSession, e.status, e.session, source, batchId,
-                    overrideIds.has(e.employeeId) ? 1 : 0, overrideIds.has(e.employeeId) ? overrideReason : e.notes, user.id, ip ?? null,
+                    e.employeeId, empLocId, input.date, prev?.status ?? null, prevSession, e.status, e.session, source, batchId,
+                    overrideIds.has(e.employeeId) ? 1 : 0, overrideIds.has(e.employeeId) ? overrideReason : e.notes,
+                    prevTimes, newTimes, prevGroom, newGroom, user.id, ip ?? null,
                 ]);
                 saved += 1;
             }
             if (logRows.length > 0) {
                 await txExecute(conn, `INSERT INTO attendance_change_log
-             (employee_id, work_date, before_status, before_session, after_status, after_session, change_source, batch_id, is_override, reason, changed_by, ip_address)
-           VALUES ${logRows.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`, logRows.flat());
+             (employee_id, location_id, work_date, before_status, before_session, after_status, after_session, change_source, batch_id, is_override, reason, previous_times_json, new_times_json, previous_grooming_json, new_grooming_json, changed_by, ip_address)
+           VALUES ${logRows.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`, logRows.flat());
             }
             return { saved, unchanged, conflicts };
         }, { retryDeadlocks: true });
@@ -1103,6 +1256,89 @@ export class AttendanceRegisterService {
         }
         if (lines.length === 0)
             doc.text('No employees matched the selected filters.', 24, yPos);
+        doc.end();
+        return { buffer: await done, filename, contentType: 'application/pdf' };
+    }
+    /** Exports daily attendance, shift timings, late status, and grooming compliance in Excel or PDF. */
+    static async exportDaily(user, f, format, ip) {
+        const date = f.date && isValidIsoDate(f.date) ? f.date : today();
+        const graceSetting = await getSettings(['attendance_grace_minutes']);
+        const graceMinutes = Math.max(0, Number(graceSetting.attendance_grace_minutes ?? 15) || 15);
+        const scope = await employeeScope(user, f, { from: date, to: date });
+        const derived = registerDerivedSql(scope, date);
+        const sf = statusFilterSql(f.status, f.attendanceType, f.lateOnly, graceMinutes);
+        const rows = await query(`SELECT t.* FROM (${derived.sql}) t ${sf.clause} ORDER BY t.full_name ASC, t.employee_id ASC LIMIT 2000`, [...derived.params, ...sf.params]);
+        const empIds = rows.map((r) => Number(r.employee_id));
+        const groomRows = empIds.length > 0
+            ? await query(`SELECT employee_id, status FROM employee_grooming_checklists WHERE work_date = ? AND employee_id IN (${empIds.map(() => '?').join(',')})`, [date, ...empIds]).catch(() => [])
+            : [];
+        const groomCounts = new Map();
+        for (const g of groomRows) {
+            const eid = Number(g.employee_id);
+            const cur = groomCounts.get(eid) ?? { done: 0, total: 0 };
+            if (g.status !== 'not_applicable')
+                cur.total += 1;
+            if (g.status === 'completed')
+                cur.done += 1;
+            groomCounts.set(eid, cur);
+        }
+        await recordAudit({ actorId: user.id, action: 'attendance.daily_export', entityType: 'attendance', after: { date, format, rows: rows.length }, ip });
+        const filename = `bsc-daily-attendance-${date}.${format}`;
+        if (format === 'xlsx') {
+            const wb = new ExcelJS.Workbook();
+            const ws = wb.addWorksheet(`Daily ${date}`);
+            ws.addRow([`BSC Textiles — Daily Attendance & Grooming Report (${date})`]).font = { bold: true, size: 13 };
+            const header = ws.addRow(['Emp ID', 'Employee', 'Loc', 'Floor', 'Section', 'Designation', 'Gender', 'Shift', 'Arrival', 'Shift Start', 'Closing', 'Late', 'Grooming', 'Status']);
+            header.font = { bold: true };
+            for (const r of rows) {
+                const eff = r.eff_status;
+                const arr = r.arrival_time ?? (r.check_in_at ? String(r.check_in_at).slice(11, 16) : '10:00');
+                const shiftStart = r.shift_start_time ?? '10:00';
+                const closing = r.scheduled_closing_time ?? (r.gender === 'female' ? '20:00' : '21:00');
+                const isLate = ['present', 'half_day', 'on_duty'].includes(eff) && parseMinutes(arr, '10:00') > parseMinutes(shiftStart, '10:00') + graceMinutes;
+                const gc = groomCounts.get(Number(r.employee_id));
+                const groomStr = gc && gc.total > 0 ? `${gc.done}/${gc.total}` : '0/4';
+                ws.addRow([
+                    r.employee_code,
+                    r.full_name,
+                    r.location_code ?? '—',
+                    r.floor_name ?? 'Unassigned',
+                    r.section_name ?? 'General',
+                    r.designation_title ?? 'Staff',
+                    r.gender ?? '—',
+                    r.shift_code ?? (r.gender === 'female' ? 'FEM2' : 'MEN2'),
+                    arr,
+                    shiftStart,
+                    closing,
+                    isLate ? 'Late' : 'On Time',
+                    groomStr,
+                    statusLabel(eff, r.eff_session, r.holiday_type),
+                ]);
+            }
+            return { buffer: Buffer.from(await wb.xlsx.writeBuffer()), filename, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+        }
+        const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 24 });
+        const chunks = [];
+        doc.on('data', (c) => chunks.push(c));
+        const done = new Promise((resolve) => doc.on('end', () => resolve(Buffer.concat(chunks))));
+        doc.font('Helvetica-Bold').fontSize(12).text(`BSC Textiles — Daily Attendance & Grooming Report (${date})`, 24, 24);
+        let y = 50;
+        doc.font('Helvetica-Bold').fontSize(8).text('Emp ID | Name | Loc | Floor/Section | Shift | Arrival | Closing | Grooming | Status', 24, y);
+        y += 14;
+        doc.font('Helvetica').fontSize(7.5);
+        for (const r of rows) {
+            if (y > doc.page.height - 30) {
+                doc.addPage();
+                y = 30;
+            }
+            const gc = groomCounts.get(Number(r.employee_id));
+            const groomStr = gc && gc.total > 0 ? `${gc.done}/${gc.total}` : '0/4';
+            const arr = r.arrival_time ?? (r.check_in_at ? String(r.check_in_at).slice(11, 16) : '10:00');
+            const closing = r.scheduled_closing_time ?? (r.gender === 'female' ? '20:00' : '21:00');
+            const line = `${r.employee_code} | ${r.full_name} | ${r.location_code ?? '—'} | ${r.floor_name ?? 'Unassigned'}/${r.section_name ?? 'General'} | ${r.shift_code ?? (r.gender === 'female' ? 'FEM2' : 'MEN2')} | ${arr} | ${closing} | ${groomStr} | ${statusLabel(r.eff_status, r.eff_session, r.holiday_type)}`;
+            doc.text(line, 24, y, { width: doc.page.width - 48, lineBreak: false });
+            y += 11;
+        }
         doc.end();
         return { buffer: await done, filename, contentType: 'application/pdf' };
     }

@@ -80,6 +80,10 @@ function registerFilters(q: Record<string, string | undefined>) {
     sectionId: positiveId(q.sectionId),
     departmentId: positiveId(q.departmentId),
     designationId: positiveId(q.designationId),
+    shiftCode: typeof q.shiftCode === 'string' ? q.shiftCode : undefined,
+    gender: typeof q.gender === 'string' ? q.gender : undefined,
+    groomingStatus: typeof q.groomingStatus === 'string' ? q.groomingStatus : undefined,
+    lateOnly: q.lateOnly === 'true',
     search: typeof q.search === 'string' ? q.search : undefined,
     status: typeof q.status === 'string' ? q.status : undefined,
     attendanceType: typeof q.attendanceType === 'string' ? q.attendanceType : undefined,
@@ -128,7 +132,14 @@ mallRouter.post(
               arrivalTime: z.string().max(10).nullable().optional(),
               shiftStartTime: z.string().max(10).nullable().optional(),
               scheduledClosingTime: z.string().max(10).nullable().optional(),
+              shiftCode: z.string().max(24).nullable().optional(),
               groomingChecklist: z.record(z.string(), z.boolean()).nullable().optional(),
+              groomingItems: z.array(z.object({
+                key: z.string().max(48),
+                label: z.string().max(120).optional(),
+                status: z.enum(['completed', 'pending', 'not_applicable']),
+                remarks: z.string().max(255).nullable().optional(),
+              })).nullable().optional(),
             }),
           )
           .min(1)
@@ -715,6 +726,22 @@ mallRouter.post(
     res.json(
       await MallOperationsService.importEmployeesExcel(currentUser(req), file.buffer, file.originalname, locationId, clientIp(req)),
     );
+  }),
+);
+
+mallRouter.get(
+  '/attendance-register/export-daily',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const format = req.query.format === 'pdf' ? 'pdf' : 'xlsx';
+    const { buffer, filename, contentType } = await AttendanceRegisterService.exportDaily(
+      currentUser(req),
+      registerFilters(req.query as Record<string, string | undefined>),
+      format,
+      clientIp(req),
+    );
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
   }),
 );
 

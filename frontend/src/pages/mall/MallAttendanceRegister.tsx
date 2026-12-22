@@ -37,6 +37,11 @@ interface AttendanceRow {
   shiftStartTime: string;
   scheduledClosingTime: string;
   groomingChecklist: Record<string, boolean>;
+  groomingItems?: { key: string; label: string; status: 'completed' | 'pending' | 'not_applicable'; checkedAt: string | null; remarks: string | null }[];
+  isQrVerified?: boolean;
+  qrCheckInAt?: string | null;
+  isLateArrival?: boolean;
+  lateMinutes?: number;
   status: EffectiveStatus;
   halfDaySession: HalfSession | null;
   statusLabel: string;
@@ -61,6 +66,9 @@ interface Summary {
   weeklyOffCount: number;
   holidayCount: number;
   notMarkedCount: number;
+  lateArrivalsCount?: number;
+  groomingCompletedCount?: number;
+  groomingPendingCount?: number;
   attendanceUnits: number;
 }
 
@@ -90,10 +98,12 @@ interface SaveResponse {
 type Draft = {
   status: RegisterStatus;
   session: HalfSession | null;
+  shiftCode?: string;
   arrivalTime?: string;
   shiftStartTime?: string;
   scheduledClosingTime?: string;
   groomingChecklist?: Record<string, boolean>;
+  groomingItems?: { key: string; label?: string; status: 'completed' | 'pending' | 'not_applicable'; remarks?: string | null }[];
 };
 
 const SHIFT_START_OPTIONS = [
@@ -135,7 +145,23 @@ function pageList(page: number, totalPages: number): (number | '…')[] {
   return out;
 }
 
-function SummaryCard({ label, value, hint, tone, icon }: { label: string; value: number | string; hint: string; tone: string; icon: 'users' | 'user' | 'clock' | 'leave' | 'calendar' | 'activity' | 'check' }) {
+function SummaryCard({
+  label,
+  value,
+  hint,
+  tone,
+  icon,
+  active,
+  onClick,
+}: {
+  label: string;
+  value: number | string;
+  hint: string;
+  tone: string;
+  icon: 'users' | 'user' | 'clock' | 'leave' | 'calendar' | 'activity' | 'check';
+  active?: boolean;
+  onClick?: () => void;
+}) {
   const tones: Record<string, { border: string; text: string; bg: string }> = {
     emerald: { border: 'border-l-emerald-600', text: 'text-emerald-700', bg: 'bg-emerald-50 text-emerald-700' },
     sky: { border: 'border-l-sky-500', text: 'text-sky-700', bg: 'bg-sky-50 text-sky-700' },
@@ -146,8 +172,10 @@ function SummaryCard({ label, value, hint, tone, icon }: { label: string; value:
     slate: { border: 'border-l-ink-400', text: 'text-ink-700', bg: 'bg-ink-100 text-ink-600' },
   };
   const t = tones[tone] ?? tones.slate;
-  return (
-    <Card className={`border-l-4 p-4 ${t.border}`}>
+  const card = (
+    <Card
+      className={`border-l-4 p-4 transition ${t.border} ${onClick ? 'cursor-pointer hover:shadow-sm' : ''} ${active ? 'ring-2 ring-brand-500 bg-brand-50/40' : ''}`}
+    >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-[11px] font-semibold uppercase tracking-wider text-ink-500">{label}</p>
@@ -160,6 +188,11 @@ function SummaryCard({ label, value, hint, tone, icon }: { label: string; value:
       </div>
     </Card>
   );
+  return onClick ? (
+    <button type="button" className="text-left w-full" onClick={onClick}>
+      {card}
+    </button>
+  ) : card;
 }
 
 export default function MallAttendanceRegister() {
@@ -175,6 +208,9 @@ export default function MallAttendanceRegister() {
   const [sectionId, setSectionId] = useState('');
   const [departmentId, setDepartmentId] = useState('');
   const [designationId, setDesignationId] = useState('');
+  const [shiftFilter, setShiftFilter] = useState('');
+  const [genderFilter, setGenderFilter] = useState('');
+  const [lateOnly, setLateOnly] = useState(false);
   const [statusFilter, setStatusFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [page, setPage] = useState(1);
@@ -214,6 +250,9 @@ export default function MallAttendanceRegister() {
       if (sectionId) params.set('sectionId', sectionId);
       if (departmentId) params.set('departmentId', departmentId);
       if (designationId) params.set('designationId', designationId);
+      if (shiftFilter) params.set('shiftCode', shiftFilter);
+      if (genderFilter) params.set('gender', genderFilter);
+      if (lateOnly) params.set('lateOnly', 'true');
       if (statusFilter) params.set('status', statusFilter);
       if (typeFilter) params.set('attendanceType', typeFilter);
       const res = await api.get<RegisterResponse>(`/mall/attendance-register?${params.toString()}`);
@@ -226,7 +265,7 @@ export default function MallAttendanceRegister() {
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
-  }, [date, page, pageSize, search, locationId, floorId, sectionId, departmentId, designationId, statusFilter, typeFilter]);
+  }, [date, page, pageSize, search, locationId, floorId, sectionId, departmentId, designationId, shiftFilter, genderFilter, lateOnly, statusFilter, typeFilter]);
 
   useEffect(() => {
     if (viewMode === 'daily') void load();
@@ -235,7 +274,7 @@ export default function MallAttendanceRegister() {
   // Selection only ever covers rows on screen: clear it whenever the visible set changes.
   useEffect(() => {
     setSelected(new Set());
-  }, [date, page, pageSize, search, locationId, floorId, sectionId, departmentId, designationId, statusFilter, typeFilter]);
+  }, [date, page, pageSize, search, locationId, floorId, sectionId, departmentId, designationId, shiftFilter, genderFilter, lateOnly, statusFilter, typeFilter]);
 
   useEffect(() => {
     const onRefresh = () => void load();
@@ -328,7 +367,9 @@ export default function MallAttendanceRegister() {
         arrivalTime: d.arrivalTime ?? row?.arrivalTime,
         shiftStartTime: d.shiftStartTime ?? row?.shiftStartTime,
         scheduledClosingTime: d.scheduledClosingTime ?? row?.scheduledClosingTime,
+        shiftCode: d.shiftCode ?? row?.shiftCode ?? undefined,
         groomingChecklist: d.groomingChecklist ?? row?.groomingChecklist,
+        groomingItems: d.groomingItems,
         // Optimistic concurrency: the server skips rows changed by someone else since we loaded them.
         ...(row ? { expectedMarkedAt: row.isMarked ? row.markedAt : null } : {}),
       };
@@ -402,6 +443,9 @@ export default function MallAttendanceRegister() {
       setSectionId('');
       setDepartmentId('');
       setDesignationId('');
+      setShiftFilter('');
+      setGenderFilter('');
+      setLateOnly(false);
       setStatusFilter('');
       setTypeFilter('');
       setPage(1);
@@ -522,25 +566,74 @@ export default function MallAttendanceRegister() {
             </div>
           )}
 
-          {/* Summary cards (follow every filter except status/type) */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
-            <SummaryCard label="Present (Full Day)" value={s?.presentCount ?? '—'} hint="Full-day present" tone="emerald" icon="users" />
+          {/* Summary cards (follow every filter except status/type; click to filter) */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <SummaryCard
-              label="Half Day"
+              label="Total Scheduled Employees"
+              value={s?.total ?? '—'}
+              hint={s ? `Holiday ${s.holidayCount} · Weekly off ${s.weeklyOffCount}` : 'Active scheduled'}
+              tone="slate"
+              icon="users"
+              active={!statusFilter && !lateOnly}
+              onClick={() => guarded(() => { setStatusFilter(''); setLateOnly(false); setPage(1); })}
+            />
+            <SummaryCard
+              label="Present Employees"
+              value={s?.presentCount ?? '—'}
+              hint="Full-day present"
+              tone="emerald"
+              icon="check"
+              active={statusFilter === 'present' && !lateOnly}
+              onClick={() => guarded(() => { setStatusFilter(statusFilter === 'present' ? '' : 'present'); setLateOnly(false); setPage(1); })}
+            />
+            <SummaryCard
+              label="Absent Employees"
+              value={s?.absentCount ?? '—'}
+              hint="Marked absent"
+              tone="red"
+              icon="user"
+              active={statusFilter === 'absent'}
+              onClick={() => guarded(() => { setStatusFilter(statusFilter === 'absent' ? '' : 'absent'); setLateOnly(false); setPage(1); })}
+            />
+            <SummaryCard
+              label="Half-Day Employees"
               value={s?.halfDayCount ?? '—'}
               hint={s ? `Morning ${s.morningHalfCount} · Afternoon ${s.afternoonHalfCount}` : 'Morning / afternoon'}
               tone="sky"
               icon="clock"
+              active={statusFilter === 'half_day'}
+              onClick={() => guarded(() => { setStatusFilter(statusFilter === 'half_day' ? '' : 'half_day'); setLateOnly(false); setPage(1); })}
             />
-            <SummaryCard label="Absent" value={s?.absentCount ?? '—'} hint="Marked absent" tone="red" icon="user" />
-            <SummaryCard label="On Leave" value={s?.onLeaveCount ?? '—'} hint="Leave recorded" tone="violet" icon="leave" />
-            <SummaryCard label="On Duty" value={s?.onDutyCount ?? '—'} hint="Working off-site" tone="teal" icon="activity" />
-            <SummaryCard label="Not Marked" value={s?.notMarkedCount ?? '—'} hint="Pending attendance entry" tone="amber" icon="clock" />
             <SummaryCard
-              label="Holiday / Weekly Off"
-              value={s ? s.holidayCount + s.weeklyOffCount : '—'}
-              hint={s ? `Holiday ${s.holidayCount} · Weekly off ${s.weeklyOffCount}` : 'Non-working day'}
-              tone="slate"
+              label="Late Arrivals"
+              value={s?.lateArrivalsCount ?? '—'}
+              hint="Past shift start + grace"
+              tone="amber"
+              icon="clock"
+              active={lateOnly}
+              onClick={() => guarded(() => { setLateOnly(!lateOnly); setStatusFilter(''); setPage(1); })}
+            />
+            <SummaryCard
+              label="Not Marked"
+              value={s?.notMarkedCount ?? '—'}
+              hint="Pending attendance entry"
+              tone="violet"
+              icon="activity"
+              active={statusFilter === 'not_marked'}
+              onClick={() => guarded(() => { setStatusFilter(statusFilter === 'not_marked' ? '' : 'not_marked'); setLateOnly(false); setPage(1); })}
+            />
+            <SummaryCard
+              label="Grooming Completed"
+              value={s?.groomingCompletedCount ?? '—'}
+              hint="Checklist passed"
+              tone="teal"
+              icon="check"
+            />
+            <SummaryCard
+              label="Grooming Pending"
+              value={s?.groomingPendingCount ?? '—'}
+              hint="Checklist incomplete"
+              tone="amber"
               icon="calendar"
             />
           </div>
@@ -620,6 +713,23 @@ export default function MallAttendanceRegister() {
                 </select>
               </div>
               <div>
+                <label className="label">Shift</label>
+                <select className="input" value={shiftFilter} onChange={(e) => { const v = e.target.value; guarded(() => { setShiftFilter(v); setPage(1); }); }}>
+                  <option value="">All Shifts</option>
+                  <option value="FEM2">FEM2</option>
+                  <option value="MEN2">MEN2</option>
+                  <option value="GEN">GEN</option>
+                </select>
+              </div>
+              <div>
+                <label className="label">Gender</label>
+                <select className="input" value={genderFilter} onChange={(e) => { const v = e.target.value; guarded(() => { setGenderFilter(v); setPage(1); }); }}>
+                  <option value="">All Genders</option>
+                  <option value="female">Female</option>
+                  <option value="male">Male</option>
+                </select>
+              </div>
+              <div>
                 <label className="label">Attendance Type</label>
                 <select className="input" value={typeFilter} onChange={(e) => { const v = e.target.value; guarded(() => { setTypeFilter(v); setPage(1); }); }}>
                   <option value="">All Types</option>
@@ -629,10 +739,54 @@ export default function MallAttendanceRegister() {
                   <option value="afternoon">Afternoon Half</option>
                 </select>
               </div>
-              <div className="flex items-end">
-                <button type="button" className="btn-secondary w-full" onClick={clearFilters}>
+              <div className="flex items-end gap-1.5">
+                <button type="button" className="btn-secondary flex-1" onClick={clearFilters}>
                   <Icon name="filter" size={14} />
-                  <span>Clear Filters</span>
+                  <span>Clear filters</span>
+                </button>
+              </div>
+              <div className="flex items-end gap-1.5">
+                <button
+                  type="button"
+                  className="btn-secondary flex-1 text-xs"
+                  onClick={() => {
+                    const p = new URLSearchParams({ date, format: 'xlsx' });
+                    if (search) p.set('search', search);
+                    if (locationId) p.set('locationId', locationId);
+                    if (floorId) p.set('floorId', floorId);
+                    if (sectionId) p.set('sectionId', sectionId);
+                    if (departmentId) p.set('departmentId', departmentId);
+                    if (designationId) p.set('designationId', designationId);
+                    if (shiftFilter) p.set('shiftCode', shiftFilter);
+                    if (genderFilter) p.set('gender', genderFilter);
+                    if (lateOnly) p.set('lateOnly', 'true');
+                    if (statusFilter) p.set('status', statusFilter);
+                    if (typeFilter) p.set('attendanceType', typeFilter);
+                    window.open(`/api/mall/attendance-register/export-daily?${p.toString()}`, '_blank');
+                  }}
+                >
+                  Excel
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary flex-1 text-xs"
+                  onClick={() => {
+                    const p = new URLSearchParams({ date, format: 'pdf' });
+                    if (search) p.set('search', search);
+                    if (locationId) p.set('locationId', locationId);
+                    if (floorId) p.set('floorId', floorId);
+                    if (sectionId) p.set('sectionId', sectionId);
+                    if (departmentId) p.set('departmentId', departmentId);
+                    if (designationId) p.set('designationId', designationId);
+                    if (shiftFilter) p.set('shiftCode', shiftFilter);
+                    if (genderFilter) p.set('gender', genderFilter);
+                    if (lateOnly) p.set('lateOnly', 'true');
+                    if (statusFilter) p.set('status', statusFilter);
+                    if (typeFilter) p.set('attendanceType', typeFilter);
+                    window.open(`/api/mall/attendance-register/export-daily?${p.toString()}`, '_blank');
+                  }}
+                >
+                  PDF
                 </button>
               </div>
             </div>
@@ -707,29 +861,47 @@ export default function MallAttendanceRegister() {
                           />
                         </th>
                       )}
-                      <th className="w-14">SL.</th>
-                      <th className="w-28">Employee ID</th>
-                      <th>Employee</th>
-                      <th>Location</th>
-                      <th>Floor</th>
-                      <th>Section</th>
-                      <th>Department</th>
-                      <th>Designation</th>
-                      <th>Attendance Type</th>
-                      <th>Attendance Status</th>
-                      <th className="w-72">Actions</th>
+                      <th className="min-w-[240px]">Employee</th>
+                      <th className="w-28">Gender / Shift</th>
+                      <th className="w-36">Arrival</th>
+                      <th className="w-32">Shift Start</th>
+                      <th className="w-40">Scheduled Leave / Closing</th>
+                      <th className="min-w-[190px]">Grooming Checklist</th>
+                      <th className="w-60">Attendance</th>
                     </tr>
                   </thead>
                   <tbody>
                     {records.map((row) => {
                       const eff = effective(row);
                       const effStatus: EffectiveStatus = eff.status || 'not_marked';
-                      const typeText =
-                        effStatus === 'present' || effStatus === 'on_duty'
-                          ? 'Full Day'
-                          : effStatus === 'half_day'
-                            ? eff.session === 'afternoon' ? 'Afternoon Half' : eff.session === 'morning' ? 'Morning Half' : 'Half Day'
-                            : '—';
+                      const rowDraft = draft[row.employeeId];
+                      const arrivalVal = rowDraft?.arrivalTime ?? row.arrivalTime ?? '10:00';
+                      const shiftStartVal = rowDraft?.shiftStartTime ?? row.shiftStartTime ?? '10:00';
+                      const closingVal = rowDraft?.scheduledClosingTime ?? row.scheduledClosingTime ?? (row.gender === 'female' ? '20:00' : '21:00');
+                      const groomingList = rowDraft?.groomingItems ?? row.groomingItems ?? groomingItemsFor(row.gender).map((g) => ({
+                        key: g.key,
+                        label: g.label,
+                        status: (row.groomingChecklist?.[g.key] ? 'completed' : 'pending') as 'completed' | 'pending' | 'not_applicable',
+                      }));
+                      const updateExtra = (patch: Partial<Draft>) => {
+                        setDraft((prev) => {
+                          const existing = prev[row.employeeId];
+                          const fallbackStatus: RegisterStatus =
+                            existing?.status ??
+                            (row.status !== 'not_marked' ? (row.status as RegisterStatus) : 'present');
+                          const fallbackSession: HalfSession | null =
+                            existing?.session ?? (fallbackStatus === 'half_day' ? row.halfDaySession : null);
+                          return {
+                            ...prev,
+                            [row.employeeId]: {
+                              ...existing,
+                              status: fallbackStatus,
+                              session: fallbackSession,
+                              ...patch,
+                            },
+                          };
+                        });
+                      };
                       const isHolidayRow = row.dayType === 'government_holiday' || row.dayType === 'company_holiday';
                       return (
                         <tr key={row.employeeId} className={eff.pending ? 'bg-brand-50/50' : isHolidayRow ? 'bg-amber-50/40' : undefined}>
@@ -750,28 +922,109 @@ export default function MallAttendanceRegister() {
                               />
                             </td>
                           )}
-                          <td className="text-ink-500 tabular-nums">{row.sl}</td>
-                          <td className="font-mono font-semibold text-brand-800">{row.employeeCode}</td>
                           <td>
-                            <div className="flex items-center gap-2.5">
+                            <div className="flex items-start gap-2.5">
                               <Avatar name={row.fullName} src={row.photoUrl} size={32} />
-                              <p className="truncate font-semibold text-ink-900">{row.fullName}</p>
+                              <div className="min-w-0">
+                                <p className="truncate font-semibold text-ink-900">{row.fullName}</p>
+                                <p className="text-[11px] text-ink-500">
+                                  <span className="font-mono font-semibold text-brand-700">{row.employeeCode}</span>
+                                  {row.locationCode ? ` · ${row.locationCode}` : ''}
+                                  {' · '}
+                                  {row.floorName} / {row.sectionName}
+                                </p>
+                                <p className="text-[11px] text-ink-400">
+                                  Current attendance:{' '}
+                                  <span className={eff.pending ? 'font-semibold text-brand-700' : 'text-ink-600'}>
+                                    {eff.pending ? `${statusText(effStatus, eff.session)} (unsaved)` : row.statusLabel}
+                                  </span>
+                                </p>
+                                {row.holidayName && <span className="text-[11px] text-amber-700">{row.holidayName}</span>}
+                              </div>
                             </div>
                           </td>
-                          <td title={row.locationName ?? undefined}>{row.locationCode ?? '—'}</td>
-                          <td>{row.floorName}</td>
-                          <td>{row.sectionName}</td>
-                          <td>{row.departmentName}</td>
-                          <td>{row.designationTitle}</td>
-                          <td className="whitespace-nowrap text-ink-700">{typeText}</td>
+                          <td className="text-xs">
+                            <p className="font-medium text-ink-800 capitalize">{row.gender ?? '—'}</p>
+                            <p className="text-[11px] text-ink-500 uppercase">{rowDraft?.shiftCode ?? row.shiftCode ?? (row.gender === 'female' ? 'FEM2' : 'MEN2')}</p>
+                          </td>
                           <td>
-                            <div className="flex flex-col items-start gap-0.5">
-                              <Badge tone={statusTone(effStatus)}>
-                                {eff.pending ? statusText(effStatus, eff.session) : effStatus === 'holiday' ? (row.statusLabel) : statusText(effStatus, eff.session)}
-                              </Badge>
-                              {row.holidayName && <span className="text-[11px] text-amber-700">{row.holidayName}</span>}
-                              {!row.holidayName && row.isAutoStatus && <span className="text-[11px] text-ink-400">from calendar</span>}
-                              {eff.pending && <span className="text-[11px] font-semibold text-brand-700">unsaved</span>}
+                            <div className="space-y-1">
+                              <input
+                                type="time"
+                                aria-label={`Arrival for ${row.fullName}`}
+                                className="input h-8 w-28 py-0 text-xs"
+                                disabled={!data?.canEdit}
+                                value={arrivalVal}
+                                onChange={(e) => updateExtra({ arrivalTime: e.target.value })}
+                              />
+                              <div className="flex flex-wrap gap-1">
+                                {row.isQrVerified && <Badge tone="success">QR</Badge>}
+                                {row.isLateArrival && <Badge tone="warning">Late +{row.lateMinutes ?? 0}m</Badge>}
+                              </div>
+                            </div>
+                          </td>
+                          <td>
+                            <select
+                              aria-label={`Shift start for ${row.fullName}`}
+                              className="input h-8 w-28 py-0 text-xs"
+                              disabled={!data?.canEdit}
+                              value={shiftStartVal}
+                              onChange={(e) => updateExtra({ shiftStartTime: e.target.value })}
+                            >
+                              {SHIFT_START_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <input
+                              type="time"
+                              aria-label={`Scheduled closing for ${row.fullName}`}
+                              className="input h-8 w-28 py-0 text-xs"
+                              disabled={!data?.canEdit}
+                              value={closingVal}
+                              onChange={(e) => updateExtra({ scheduledClosingTime: e.target.value })}
+                            />
+                          </td>
+                          <td>
+                            <div className="flex flex-col gap-1 text-xs text-ink-700">
+                              {groomingList.map((item) => (
+                                <div key={item.key} className="flex items-center justify-between gap-2">
+                                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      disabled={!data?.canEdit}
+                                      checked={item.status === 'completed'}
+                                      onChange={(e) => {
+                                        const nextStatus: 'completed' | 'pending' = e.target.checked ? 'completed' : 'pending';
+                                        const nextList = groomingList.map((x) =>
+                                          x.key === item.key ? { ...x, status: nextStatus } : x,
+                                        );
+                                        updateExtra({ groomingItems: nextList });
+                                      }}
+                                    />
+                                    <span className={item.status === 'not_applicable' ? 'line-through text-ink-400' : ''}>{item.label}</span>
+                                  </label>
+                                  {data?.canEdit && (
+                                    <button
+                                      type="button"
+                                      className={`text-[10px] px-1 rounded border ${item.status === 'not_applicable' ? 'border-brand-500 text-brand-700 bg-brand-50' : 'border-ink-200 text-ink-400 hover:text-ink-600'}`}
+                                      title="Toggle Not Applicable"
+                                      onClick={() => {
+                                        const nextStatus: 'pending' | 'not_applicable' = item.status === 'not_applicable' ? 'pending' : 'not_applicable';
+                                        const nextList = groomingList.map((x) =>
+                                          x.key === item.key ? { ...x, status: nextStatus } : x,
+                                        );
+                                        updateExtra({ groomingItems: nextList });
+                                      }}
+                                    >
+                                      N/A
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
                             </div>
                           </td>
                           <td>
@@ -806,15 +1059,6 @@ export default function MallAttendanceRegister() {
                                   <option value="afternoon">Afternoon</option>
                                 </select>
                               )}
-                              <button
-                                type="button"
-                                className="btn-ghost btn-sm px-1.5"
-                                title="Shift & Grooming Checklist"
-                                aria-label={`Shift and grooming for ${row.fullName}`}
-                                onClick={() => setGroomingRow(row)}
-                              >
-                                <Icon name="clock" size={14} />
-                              </button>
                               <button
                                 type="button"
                                 className="btn-ghost btn-sm px-1.5"

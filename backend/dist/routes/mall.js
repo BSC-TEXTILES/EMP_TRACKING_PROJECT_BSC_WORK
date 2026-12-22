@@ -52,6 +52,10 @@ function registerFilters(q) {
         sectionId: positiveId(q.sectionId),
         departmentId: positiveId(q.departmentId),
         designationId: positiveId(q.designationId),
+        shiftCode: typeof q.shiftCode === 'string' ? q.shiftCode : undefined,
+        gender: typeof q.gender === 'string' ? q.gender : undefined,
+        groomingStatus: typeof q.groomingStatus === 'string' ? q.groomingStatus : undefined,
+        lateOnly: q.lateOnly === 'true',
         search: typeof q.search === 'string' ? q.search : undefined,
         status: typeof q.status === 'string' ? q.status : undefined,
         attendanceType: typeof q.attendanceType === 'string' ? q.attendanceType : undefined,
@@ -84,7 +88,14 @@ mallRouter.post('/attendance-register', asyncHandler(async (req, res) => {
             arrivalTime: z.string().max(10).nullable().optional(),
             shiftStartTime: z.string().max(10).nullable().optional(),
             scheduledClosingTime: z.string().max(10).nullable().optional(),
+            shiftCode: z.string().max(24).nullable().optional(),
             groomingChecklist: z.record(z.string(), z.boolean()).nullable().optional(),
+            groomingItems: z.array(z.object({
+                key: z.string().max(48),
+                label: z.string().max(120).optional(),
+                status: z.enum(['completed', 'pending', 'not_applicable']),
+                remarks: z.string().max(255).nullable().optional(),
+            })).nullable().optional(),
         }))
             .min(1)
             .max(500),
@@ -459,6 +470,13 @@ mallRouter.post('/employees/import', uploadExcel.single('file'), asyncHandler(as
         throw ApiError.badRequest('Please upload an .xlsx or .csv file.');
     const locationId = req.body?.locationId ? Number(req.body.locationId) : undefined;
     res.json(await MallOperationsService.importEmployeesExcel(currentUser(req), file.buffer, file.originalname, locationId, clientIp(req)));
+}));
+mallRouter.get('/attendance-register/export-daily', asyncHandler(async (req, res) => {
+    const format = req.query.format === 'pdf' ? 'pdf' : 'xlsx';
+    const { buffer, filename, contentType } = await AttendanceRegisterService.exportDaily(currentUser(req), registerFilters(req.query), format, clientIp(req));
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
 }));
 // ---------------------------------------------- Monthly Attendance Matrix (P/A)
 mallRouter.get('/attendance/monthly', asyncHandler(async (req, res) => {
