@@ -42,8 +42,8 @@ export async function visibleEmployeeIds(user: AuthUser, module: string): Promis
 export async function restrictEmployeeIds(user: AuthUser, ids: number[]): Promise<number[]> {
   if (ids.length === 0) return [];
   const locations = await allowedLocationIds(user);
-  const { floorIds, sectionIds } = await structuralScope(user);
-  if (locations === null && floorIds === null && sectionIds === null) return ids;
+  const { floorIds, departmentIds, sectionIds } = await structuralScope(user);
+  if (locations === null && floorIds === null && departmentIds === null && sectionIds === null) return ids;
   const where: string[] = [`id IN (${ids.map(() => '?').join(',')})`];
   const params: unknown[] = [...ids];
   if (locations !== null) {
@@ -52,6 +52,7 @@ export async function restrictEmployeeIds(user: AuthUser, ids: number[]): Promis
     params.push(...locations);
   }
   if (floorIds) { where.push(`floor_id IN (${floorIds.map(() => '?').join(',')})`); params.push(...floorIds); }
+  if (departmentIds) { where.push(`department_id IN (${departmentIds.map(() => '?').join(',')})`); params.push(...departmentIds); }
   if (sectionIds) { where.push(`section_id IN (${sectionIds.map(() => '?').join(',')})`); params.push(...sectionIds); }
   const rows = await query<{ id: number }>(`SELECT id FROM employees WHERE ${where.join(' AND ')}`, params);
   return rows.map((row) => Number(row.id));
@@ -129,36 +130,58 @@ export async function rawAllowedLocationIds(user: AuthUser): Promise<number[] | 
   );
   const ids = new Set(rows.map((row) => Number(row.location_id)));
   if (user.locationId) ids.add(Number(user.locationId));
-  // Floor and section assignments narrow the location scope. A floor manager
-  // assigned to DAV First Floor cannot select another DAV floor or location.
-  const [floorRows, sectionRows] = await Promise.all([
+  // Floor, department and section assignments narrow the location scope.
+  const [floorRows, deptRows, sectionRows, supRows] = await Promise.all([
     query<{ location_id: number | null }>('SELECT f.location_id FROM employee_floor_access a JOIN mall_floors f ON f.id = a.floor_id WHERE a.employee_id = ?', [user.id]).catch(() => []),
-    query<{ location_id: number | null }>('SELECT f.location_id FROM employee_section_access a JOIN mall_sections s ON s.id = a.section_id JOIN mall_floors f ON f.id = s.floor_id WHERE a.employee_id = ?', [user.id]).catch(() => []),
+    query<{ location_id: number | null }>('SELECT d.location_id FROM employee_department_access a JOIN departments d ON d.id = a.department_id WHERE a.employee_id = ?', [user.id]).catch(() => []),
+    query<{ location_id: number | null }>('SELECT COALESCE(s.location_id, f.location_id) AS location_id FROM employee_section_access a JOIN mall_sections s ON s.id = a.section_id LEFT JOIN mall_floors f ON f.id = s.floor_id WHERE a.employee_id = ?', [user.id]).catch(() => []),
+    query<{ location_id: number | null }>('SELECT location_id FROM supervisor_assignments WHERE employee_id = ? AND is_active = 1', [user.id]).catch(() => []),
   ]);
-  const narrowed = [...new Set([...floorRows, ...sectionRows].map((r) => Number(r.location_id)).filter((n) => Number.isInteger(n) && n > 0))];
+  const narrowed = [...new Set([...floorRows, ...deptRows, ...sectionRows, ...supRows].map((r) => Number(r.location_id)).filter((n) => Number.isInteger(n) && n > 0))];
   if (narrowed.length > 0) return narrowed;
   return [...ids];
 }
 
-/** Floor/section ids granted to a user, or null when not restricted at that level. */
-async function structuralScope(user: AuthUser): Promise<{ floorIds: number[] | null; sectionIds: number[] | null }> {
-  if (user.permissions.includes('*') || user.permissions.includes('locations.view.all')) return { floorIds: null, sectionIds: null };
-  const [floors, sections] = await Promise.all([
+/** Floor/department/section ids granted to a user, or null when not restricted at that level. */
+export async function structuralScope(user: AuthUser): Promise<{
+  floorIds: number[] | null;
+  departmentIds: number[] | null;
+  sectionIds: number[] | null;
+}> {
+  if (user.roleSlug === 'super_admin' || user.permissions.includes('*') || user.permissions.includes('locations.view.all')) {
+    return { floorIds: null, departmentIds: null, sectionIds: null };
+  }
+  const [floors, depts, sections, supAssignments] = await Promise.all([
     query<{ floor_id: number }>('SELECT floor_id FROM employee_floor_access WHERE employee_id = ?', [user.id]).catch(() => []),
+    query<{ department_id: number }>('SELECT department_id FROM employee_department_access WHERE employee_id = ?', [user.id]).catch(() => []),
     query<{ section_id: number }>('SELECT section_id FROM employee_section_access WHERE employee_id = ?', [user.id]).catch(() => []),
+    query<{ scope_type: string; floor_id: number | null; department_id: number | null; section_id: number | null }>(
+      'SELECT scope_type, floor_id, department_id, section_id FROM supervisor_assignments WHERE employee_id = ? AND is_active = 1',
+      [user.id],
+    ).catch(() => []),
   ]);
+  const floorSet = new Set(floors.map((r) => Number(r.floor_id)));
+  const deptSet = new Set(depts.map((r) => Number(r.department_id)));
+  const sectionSet = new Set(sections.map((r) => Number(r.section_id)));
+  for (const sa of supAssignments) {
+    if (sa.scope_type === 'floor' && sa.floor_id) floorSet.add(Number(sa.floor_id));
+    if (sa.scope_type === 'department' && sa.department_id) deptSet.add(Number(sa.department_id));
+    if (sa.scope_type === 'section' && sa.section_id) sectionSet.add(Number(sa.section_id));
+  }
   return {
-    floorIds: floors.length ? floors.map((r) => Number(r.floor_id)) : null,
-    sectionIds: sections.length ? sections.map((r) => Number(r.section_id)) : null,
+    floorIds: floorSet.size ? [...floorSet] : null,
+    departmentIds: deptSet.size ? [...deptSet] : null,
+    sectionIds: sectionSet.size ? [...sectionSet] : null,
   };
 }
 
 export async function structuralEmployeeIds(user: AuthUser): Promise<number[] | null> {
-  const { floorIds, sectionIds } = await structuralScope(user);
-  if (floorIds === null && sectionIds === null) return null;
+  const { floorIds, departmentIds, sectionIds } = await structuralScope(user);
+  if (floorIds === null && departmentIds === null && sectionIds === null) return null;
   const where: string[] = [];
   const params: unknown[] = [];
   if (floorIds) { where.push(`e.floor_id IN (${floorIds.map(() => '?').join(',')})`); params.push(...floorIds); }
+  if (departmentIds) { where.push(`e.department_id IN (${departmentIds.map(() => '?').join(',')})`); params.push(...departmentIds); }
   if (sectionIds) { where.push(`e.section_id IN (${sectionIds.map(() => '?').join(',')})`); params.push(...sectionIds); }
   const rows = await query<{ id: number }>(`SELECT e.id FROM employees e WHERE ${where.join(' AND ')}`, params);
   return rows.map((r) => Number(r.id));
@@ -185,13 +208,14 @@ export async function allowedLocationIds(user: AuthUser): Promise<number[] | nul
  */
 export async function locationEmployeeClause(user: AuthUser, column: string): Promise<{ clause: string; params: unknown[] }> {
   const ids = await allowedLocationIds(user);
-  const { floorIds, sectionIds } = await structuralScope(user);
-  if (ids === null && floorIds === null && sectionIds === null) return { clause: '1 = 1', params: [] };
+  const { floorIds, departmentIds, sectionIds } = await structuralScope(user);
+  if (ids === null && floorIds === null && departmentIds === null && sectionIds === null) return { clause: '1 = 1', params: [] };
   if (ids !== null && ids.length === 0) return { clause: `${column} = ?`, params: [user.id] };
   const where: string[] = [];
   const params: unknown[] = [];
   if (ids !== null) { where.push(`le.location_id IN (${ids.map(() => '?').join(',')})`); params.push(...ids); }
   if (floorIds) { where.push(`le.floor_id IN (${floorIds.map(() => '?').join(',')})`); params.push(...floorIds); }
+  if (departmentIds) { where.push(`le.department_id IN (${departmentIds.map(() => '?').join(',')})`); params.push(...departmentIds); }
   if (sectionIds) { where.push(`le.section_id IN (${sectionIds.map(() => '?').join(',')})`); params.push(...sectionIds); }
   return {
     clause: `${column} IN (SELECT le.id FROM employees le WHERE ${where.join(' AND ')})`,
@@ -202,18 +226,73 @@ export async function locationEmployeeClause(user: AuthUser, column: string): Pr
 /** Employee ids inside the user's permitted locations (null = unrestricted). */
 export async function locationEmployeeIds(user: AuthUser): Promise<number[] | null> {
   const ids = await allowedLocationIds(user);
-  const { floorIds, sectionIds } = await structuralScope(user);
-  if (ids === null && floorIds === null && sectionIds === null) return null;
+  const { floorIds, departmentIds, sectionIds } = await structuralScope(user);
+  if (ids === null && floorIds === null && departmentIds === null && sectionIds === null) return null;
   if (ids !== null && ids.length === 0) return getSelectedLocationId() !== null ? [] : [user.id];
   const where: string[] = [];
   const params: unknown[] = [];
   if (ids !== null) { where.push(`location_id IN (${ids.map(() => '?').join(',')})`); params.push(...ids); }
   if (floorIds) { where.push(`floor_id IN (${floorIds.map(() => '?').join(',')})`); params.push(...floorIds); }
+  if (departmentIds) { where.push(`department_id IN (${departmentIds.map(() => '?').join(',')})`); params.push(...departmentIds); }
   if (sectionIds) { where.push(`section_id IN (${sectionIds.map(() => '?').join(',')})`); params.push(...sectionIds); }
   const rows = await query<{ id: number }>(`SELECT id FROM employees WHERE ${where.join(' AND ')}`, params);
   const empIds = rows.map((row) => Number(row.id));
   if (getSelectedLocationId() !== null) return empIds;
   return [...new Set([user.id, ...empIds])];
+}
+
+/** Asserts the user has access to a specific location, floor, department, or section. */
+export async function assertLocationAccess(user: AuthUser, locationId: number): Promise<void> {
+  const allowed = await rawAllowedLocationIds(user);
+  if (allowed !== null && !allowed.includes(locationId)) {
+    throw ApiError.forbidden('You do not have access to this store location.');
+  }
+}
+
+export async function assertFloorAccess(user: AuthUser, floorId: number): Promise<void> {
+  const floor = await queryOne<{ location_id: number | null }>('SELECT location_id FROM mall_floors WHERE id = ?', [floorId]);
+  if (!floor) throw ApiError.notFound('Floor not found.');
+  if (floor.location_id) await assertLocationAccess(user, Number(floor.location_id));
+  const { floorIds } = await structuralScope(user);
+  if (floorIds !== null && !floorIds.includes(floorId)) {
+    throw ApiError.forbidden('You do not have access to this floor.');
+  }
+}
+
+export async function assertDepartmentAccess(user: AuthUser, departmentId: number): Promise<void> {
+  const dept = await queryOne<{ location_id: number | null; floor_id: number | null }>(
+    'SELECT location_id, floor_id FROM departments WHERE id = ?',
+    [departmentId],
+  );
+  if (!dept) throw ApiError.notFound('Department not found.');
+  if (dept.location_id) await assertLocationAccess(user, Number(dept.location_id));
+  const { floorIds, departmentIds } = await structuralScope(user);
+  if (floorIds !== null && dept.floor_id && !floorIds.includes(Number(dept.floor_id))) {
+    throw ApiError.forbidden('You do not have access to this floor department.');
+  }
+  if (departmentIds !== null && !departmentIds.includes(departmentId)) {
+    throw ApiError.forbidden('You do not have access to this department.');
+  }
+}
+
+export async function assertSectionAccess(user: AuthUser, sectionId: number): Promise<void> {
+  const sec = await queryOne<{ location_id: number | null; floor_id: number | null; department_id: number | null }>(
+    `SELECT COALESCE(s.location_id, f.location_id) AS location_id, s.floor_id, s.department_id
+     FROM mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id WHERE s.id = ?`,
+    [sectionId],
+  );
+  if (!sec) throw ApiError.notFound('Section not found.');
+  if (sec.location_id) await assertLocationAccess(user, Number(sec.location_id));
+  const { floorIds, departmentIds, sectionIds } = await structuralScope(user);
+  if (floorIds !== null && sec.floor_id && !floorIds.includes(Number(sec.floor_id))) {
+    throw ApiError.forbidden('You do not have access to this floor section.');
+  }
+  if (departmentIds !== null && sec.department_id && !departmentIds.includes(Number(sec.department_id))) {
+    throw ApiError.forbidden('You do not have access to this department section.');
+  }
+  if (sectionIds !== null && !sectionIds.includes(sectionId)) {
+    throw ApiError.forbidden('You do not have access to this section.');
+  }
 }
 
 /**

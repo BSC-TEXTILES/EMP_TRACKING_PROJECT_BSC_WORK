@@ -60,6 +60,15 @@ const MallReports = lazyWithRetry(() => import('./pages/mall/MallReports'), 'mal
 const EmployeeDataImport = lazyWithRetry(() => import('./pages/mall/EmployeeDataImport'), 'employee-import');
 const StoreDirectory = lazyWithRetry(() => import('./pages/mall/StoreDirectory'), 'store-directory');
 const MyEmployeeDetails = lazyWithRetry(() => import('./pages/mall/EmployeePortal').then((m) => ({ default: m.MyEmployeeDetails })), 'my-details');
+const StoreStructureAdmin = lazyWithRetry(() => import('./pages/StoreStructureAdmin'), 'store-structure-admin');
+const DepartmentAttendance = lazyWithRetry(() => import('./pages/DepartmentAttendance'), 'department-attendance');
+const DepartmentStock = lazyWithRetry(() => import('./pages/DepartmentStock'), 'department-stock');
+const RoleSopManagement = lazyWithRetry(() => import('./pages/RoleSopManagement'), 'role-sop');
+const StoreTasks = lazyWithRetry(() => import('./pages/StoreTasks'), 'store-tasks');
+const DepartmentIssues = lazyWithRetry(() => import('./pages/DepartmentIssues'), 'department-issues');
+const DepartmentEod = lazyWithRetry(() => import('./pages/DepartmentEod'), 'department-eod');
+const ConsolidatedEodDashboard = lazyWithRetry(() => import('./pages/ConsolidatedEodDashboard'), 'consolidated-eod');
+const WhatsAppEodSharing = lazyWithRetry(() => import('./pages/WhatsAppEodSharing'), 'whatsapp-eod');
 
 function FullPageLoader() {
   return (
@@ -171,6 +180,14 @@ export function App() {
           <Route path="my/attendance" element={<Attendance />} />
           <Route path="my/checklist" element={<DailyChecklist />} />
           <Route path="attendance" element={<Attendance />} />
+          <Route path="department-attendance" element={<DepartmentAttendance />} />
+          <Route path="department-stock" element={<DepartmentStock />} />
+          <Route path="role-sop" element={<RoleSopManagement />} />
+          <Route path="store-tasks" element={<StoreTasks />} />
+          <Route path="department-issues" element={<DepartmentIssues />} />
+          <Route path="department-eod" element={<DepartmentEod />} />
+          <Route path="consolidated-eod" element={<RequireAdmin><ConsolidatedEodDashboard /></RequireAdmin>} />
+          <Route path="whatsapp-eod" element={<RequireAdmin><WhatsAppEodSharing /></RequireAdmin>} />
           <Route path="tasks" element={<Tasks />} />
           <Route path="reports" element={<DailyReports />} />
           <Route path="chat" element={<Chat />} />
@@ -199,6 +216,7 @@ export function App() {
           <Route path="travel" element={<RequireAdmin><TravelBookingDashboard /></RequireAdmin>} />
           <Route path="organization" element={<RequireAdmin><Organization /></RequireAdmin>} />
           <Route path="admin/organization" element={<RequireAdmin><OrganizationSettings /></RequireAdmin>} />
+          <Route path="admin/store-structure" element={<RequireAdmin><StoreStructureAdmin /></RequireAdmin>} />
           <Route path="admin/office-times" element={<RequireAdmin><OfficeTimesAdmin /></RequireAdmin>} />
           <Route path="analytics" element={<RequireAdmin><Analytics /></RequireAdmin>} />
           <Route path="admin/roles" element={<RequireAdmin><RolesAdmin /></RequireAdmin>} />

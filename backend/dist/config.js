@@ -250,6 +250,12 @@ export const config = {
     cookieName: 'wfm_session',
     /** Directory containing public APK downloads (default: frontend/public/downloads). */
     publicDownloadsDir: process.env.PUBLIC_DOWNLOADS_DIR ?? path.join(rootDir, 'frontend/public/downloads'),
+    whatsapp: {
+        apiVersion: process.env.WHATSAPP_API_VERSION ?? 'v21.0',
+        phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID ?? '',
+        accessToken: process.env.WHATSAPP_CLOUD_API_TOKEN ?? '',
+        webhookVerifyToken: process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN ?? '',
+    },
 };
 if (config.isProd && (config.jwtSecret.length < 32 || config.jwtSecret.includes('development-only')))
     throw new Error('Production JWT_SECRET must be a strong secret of at least 32 characters');

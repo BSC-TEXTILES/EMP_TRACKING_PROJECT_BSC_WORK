@@ -1,0 +1,50 @@
+-- 080: Automated Department-Wise End-of-Day (EOD) Reports & Auditable Revisions
+
+CREATE TABLE IF NOT EXISTS department_eod_reports (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  eod_no VARCHAR(32) NOT NULL,
+  business_date DATE NOT NULL,
+  location_id BIGINT UNSIGNED NOT NULL,
+  floor_id BIGINT UNSIGNED NULL,
+  department_id BIGINT UNSIGNED NOT NULL,
+  section_id BIGINT UNSIGNED NULL,
+  supervisor_id BIGINT UNSIGNED NOT NULL,
+  status ENUM('draft','submitted','under_review','approved','rejected','revision_requested') NOT NULL DEFAULT 'draft',
+  is_locked TINYINT(1) NOT NULL DEFAULT 0,
+  revision_no INT NOT NULL DEFAULT 1,
+  snapshot_json LONGTEXT NOT NULL,
+  supervisor_remarks TEXT NULL,
+  exception_reason VARCHAR(500) NULL,
+  validation_warnings_json TEXT NULL,
+  submitted_at DATETIME(3) NULL,
+  reviewed_by BIGINT UNSIGNED NULL,
+  reviewed_at DATETIME(3) NULL,
+  review_note VARCHAR(500) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_eod_no (eod_no),
+  UNIQUE KEY uq_eod_date_scope (business_date, location_id, department_id, section_id),
+  KEY idx_eod_loc_date (location_id, business_date, status),
+  KEY idx_eod_sup (supervisor_id, business_date),
+  CONSTRAINT fk_eod_loc FOREIGN KEY (location_id) REFERENCES locations (id) ON DELETE CASCADE,
+  CONSTRAINT fk_eod_floor FOREIGN KEY (floor_id) REFERENCES mall_floors (id) ON DELETE SET NULL,
+  CONSTRAINT fk_eod_dept FOREIGN KEY (department_id) REFERENCES departments (id) ON DELETE CASCADE,
+  CONSTRAINT fk_eod_sec FOREIGN KEY (section_id) REFERENCES mall_sections (id) ON DELETE SET NULL,
+  CONSTRAINT fk_eod_sup FOREIGN KEY (supervisor_id) REFERENCES employees (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_eod_rev_by FOREIGN KEY (reviewed_by) REFERENCES employees (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS department_eod_revisions (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  eod_id BIGINT UNSIGNED NOT NULL,
+  revision_no INT NOT NULL,
+  actor_id BIGINT UNSIGNED NOT NULL,
+  action VARCHAR(48) NOT NULL,
+  snapshot_json LONGTEXT NOT NULL,
+  supervisor_remarks TEXT NULL,
+  reason VARCHAR(500) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_eod_rev_eod (eod_id, revision_no),
+  CONSTRAINT fk_eod_rev_eod FOREIGN KEY (eod_id) REFERENCES department_eod_reports (id) ON DELETE CASCADE,
+  CONSTRAINT fk_eod_rev_actor FOREIGN KEY (actor_id) REFERENCES employees (id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
