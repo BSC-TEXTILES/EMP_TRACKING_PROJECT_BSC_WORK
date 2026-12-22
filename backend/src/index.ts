@@ -188,6 +188,8 @@ async function ensureDatabaseReady(): Promise<void> {
 
         const { ensureMallAndAccessSchema } = await import('./db/ensureMallSchema.js');
         await ensureMallAndAccessSchema();
+        const { ensureStoreOpsSchema } = await import('./db/ensureStoreOpsSchema.js');
+        await ensureStoreOpsSchema();
 
         // Startup only guarantees the two root accounts exist. It never rewrites, fabricates
         // or deletes existing employee records (production data safety).

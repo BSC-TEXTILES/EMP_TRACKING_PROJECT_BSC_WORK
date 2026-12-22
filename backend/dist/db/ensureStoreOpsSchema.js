@@ -1,0 +1,449 @@
+import { execute } from './index.js';
+async function safeAlter(sql) {
+    try {
+        await execute(sql);
+    }
+    catch (err) {
+        const code = err?.code;
+        if (code !== 'ER_DUP_FIELDNAME' && code !== 'ER_DUP_KEYNAME' && code !== 'ER_CANT_DROP_FIELD_OR_KEY') {
+            console.warn('[ensureStoreOpsSchema] alter note:', code || err?.message);
+        }
+    }
+}
+async function safeExec(sql, params = []) {
+    try {
+        await execute(sql, params);
+    }
+    catch (err) {
+        console.warn('[ensureStoreOpsSchema] exec note:', err?.code || err?.message);
+    }
+}
+/**
+ * Ensures all Store Operations, EOD, SOP, Stock, Issues, Tasks, and WhatsApp EOD tables,
+ * columns, indexes, and reference seeds (migrations 074-081) exist in MySQL on startup.
+ * Idempotent and non-destructive: safe to run on every boot.
+ */
+export async function ensureStoreOpsSchema() {
+    // ---- 074: Store Org Structure & Role Mapping ----
+    await safeAlter('ALTER TABLE departments ADD COLUMN location_id BIGINT UNSIGNED NULL AFTER code');
+    await safeAlter('ALTER TABLE departments ADD COLUMN floor_id BIGINT UNSIGNED NULL AFTER location_id');
+    await safeAlter('ALTER TABLE departments ADD KEY idx_departments_location_floor (location_id, floor_id, is_active)');
+    await safeAlter('ALTER TABLE mall_floors ADD COLUMN supervisor_employee_id BIGINT UNSIGNED NULL AFTER sort_order');
+    await safeAlter('ALTER TABLE mall_sections ADD COLUMN location_id BIGINT UNSIGNED NULL AFTER id');
+    await safeAlter('ALTER TABLE mall_sections ADD COLUMN supervisor_employee_id BIGINT UNSIGNED NULL AFTER department_id');
+    await safeExec(`UPDATE mall_sections s
+     JOIN mall_floors f ON f.id = s.floor_id
+     SET s.location_id = f.location_id
+     WHERE s.location_id IS NULL AND f.location_id IS NOT NULL`);
+    await safeAlter('ALTER TABLE employees ADD COLUMN assigned_supervisor_id BIGINT UNSIGNED NULL AFTER manager_id');
+    await safeAlter('ALTER TABLE employees ADD KEY idx_employees_assigned_supervisor (assigned_supervisor_id)');
+    await safeExec(`CREATE TABLE IF NOT EXISTS employee_department_access (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    employee_id BIGINT UNSIGNED NOT NULL,
+    department_id BIGINT UNSIGNED NOT NULL,
+    granted_by BIGINT UNSIGNED NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_emp_dept_access (employee_id, department_id),
+    KEY idx_eda_dept (department_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    await safeExec(`CREATE TABLE IF NOT EXISTS supervisor_assignments (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    employee_id BIGINT UNSIGNED NOT NULL,
+    location_id BIGINT UNSIGNED NOT NULL,
+    scope_type ENUM('store', 'floor', 'department', 'section') NOT NULL,
+    floor_id BIGINT UNSIGNED NULL,
+    department_id BIGINT UNSIGNED NULL,
+    section_id BIGINT UNSIGNED NULL,
+    role_id BIGINT UNSIGNED NULL,
+    is_primary TINYINT(1) NOT NULL DEFAULT 1,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    assigned_by BIGINT UNSIGNED NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    KEY idx_sup_assign_emp (employee_id, is_active),
+    KEY idx_sup_assign_loc (location_id, scope_type, is_active),
+    KEY idx_sup_assign_floor (floor_id, is_active),
+    KEY idx_sup_assign_dept (department_id, is_active),
+    KEY idx_sup_assign_sec (section_id, is_active)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    await safeExec(`INSERT IGNORE INTO locations (name, code, city, state, country, timezone, is_active) VALUES
+    ('Davanagere', 'DAV', 'Davanagere', 'Karnataka', 'India', 'Asia/Kolkata', 1),
+    ('Shivamogga', 'SHI', 'Shivamogga', 'Karnataka', 'India', 'Asia/Kolkata', 1),
+    ('Belagavi', 'BEL', 'Belagavi', 'Karnataka', 'India', 'Asia/Kolkata', 1)`);
+    await safeExec(`INSERT IGNORE INTO mall_floors (location_id, name, code, sort_order, is_active)
+    SELECT l.id, f.name, f.code, f.sort_order, 1
+    FROM locations l
+    CROSS JOIN (
+      SELECT 'Ground Floor' AS name, 'GF' AS code, 1 AS sort_order
+      UNION ALL SELECT 'First Floor', 'FF', 2
+      UNION ALL SELECT 'Central Operations & Billing', 'CO', 3
+    ) f
+    WHERE l.code IN ('DAV', 'SHI', 'BEL')`);
+    const deptSeeds = [
+        ['Billing', 'BILL', 'CO', 'Billing & Cashier Operations'],
+        ['Saree Department', 'SAREE', 'GF', 'Ground Floor Saree & Ethnic Wear'],
+        ['Kids Department', 'KIDS', 'FF', 'First Floor Kids Wear'],
+        ['Ladies Department', 'LADIES', 'FF', 'First Floor Ladies Wear'],
+        ['Mens Department', 'MENS', 'FF', 'First Floor Mens Wear'],
+        ['Central Operations', 'COPS', 'CO', 'VM, Data Analyst, Stock, Tailors, Packing & Maintenance'],
+    ];
+    for (const [name, suffix, floorCode, desc] of deptSeeds) {
+        await safeExec(`INSERT IGNORE INTO departments (name, code, location_id, floor_id, description, is_active)
+       SELECT ?, CONCAT(l.code, '-', ?), l.id,
+              (SELECT id FROM mall_floors WHERE location_id = l.id AND code = ? LIMIT 1),
+              ?, 1
+       FROM locations l WHERE l.code IN ('DAV', 'SHI', 'BEL')`, [name, suffix, floorCode, desc]);
+    }
+    const sectionSeeds = [
+        ['Billing Counter', 'SEC-BILL', 'CO', 'BILL'],
+        ['Cashier Desk', 'SEC-CASH', 'CO', 'BILL'],
+        ['Silk & Bridal Sarees', 'SEC-SAREE-1', 'GF', 'SAREE'],
+        ['Daily & Fancy Sarees', 'SEC-SAREE-2', 'GF', 'SAREE'],
+        ['Kids Section', 'SEC-KIDS', 'FF', 'KIDS'],
+        ['Ladies Section', 'SEC-LADIES', 'FF', 'LADIES'],
+        ['Mens Section', 'SEC-MENS', 'FF', 'MENS'],
+        ['Stock & Packing', 'SEC-STOCK', 'CO', 'COPS'],
+        ['Tailoring & Alterations', 'SEC-TAILOR', 'CO', 'COPS'],
+        ['Visual Merchandising & Maintenance', 'SEC-VM', 'CO', 'COPS'],
+    ];
+    for (const [secName, secSuffix, floorCode, deptSuffix] of sectionSeeds) {
+        await safeExec(`INSERT IGNORE INTO mall_sections (location_id, floor_id, department_id, name, code, is_active)
+       SELECT l.id,
+              (SELECT id FROM mall_floors WHERE location_id = l.id AND code = ? LIMIT 1),
+              (SELECT id FROM departments WHERE code = CONCAT(l.code, '-', ?) LIMIT 1),
+              ?, CONCAT(l.code, '-', ?), 1
+       FROM locations l WHERE l.code IN ('DAV', 'SHI', 'BEL')`, [floorCode, deptSuffix, secName, secSuffix]);
+    }
+    const designationSeeds = [
+        ['Billing Supervisor', 10],
+        ['Cashier Supervisor', 10],
+        ['Ground Floor Supervisor', 12],
+        ['Saree Department Head', 13],
+        ['Saree Section Supervisor', 10],
+        ['First Floor Supervisor', 12],
+        ['Kids Supervisor', 10],
+        ['Ladies Supervisor', 10],
+        ['Mens Supervisor', 10],
+        ['Section Supervisor', 10],
+        ['Visual Merchandising (VM)', 8],
+        ['Data Analyst', 9],
+        ['Floor Operations Manager', 15],
+        ['Assistant Store Manager', 14],
+        ['Junior Admin Manager', 11],
+        ['Stock Inward/Outward Manager', 11],
+        ['Tailors', 5],
+        ['Packing Supervisor', 9],
+        ['Floor Maintenance Supervisor', 9],
+    ];
+    for (const [title, level] of designationSeeds) {
+        await safeExec(`INSERT INTO designations (title, department_id, level, is_active)
+       SELECT ?, NULL, ?, 1
+       FROM DUAL
+       WHERE NOT EXISTS (SELECT 1 FROM designations WHERE title = ? AND department_id IS NULL)`, [title, level, title]);
+    }
+    // ---- 075: Department Attendance Workflow ----
+    await safeAlter('ALTER TABLE attendance_corrections ADD COLUMN requested_status VARCHAR(24) NULL AFTER requested_check_out');
+    await safeAlter('ALTER TABLE attendance_corrections ADD COLUMN requested_by BIGINT UNSIGNED NULL AFTER employee_id');
+    await safeExec(`CREATE TABLE IF NOT EXISTS attendance_submissions (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    work_date DATE NOT NULL,
+    location_id BIGINT UNSIGNED NULL,
+    floor_id BIGINT UNSIGNED NULL,
+    department_id BIGINT UNSIGNED NULL,
+    section_id BIGINT UNSIGNED NULL,
+    submitted_by BIGINT UNSIGNED NOT NULL,
+    total_employees INT NOT NULL DEFAULT 0,
+    present_count INT NOT NULL DEFAULT 0,
+    absent_count INT NOT NULL DEFAULT 0,
+    half_day_count INT NOT NULL DEFAULT 0,
+    leave_count INT NOT NULL DEFAULT 0,
+    weekly_off_count INT NOT NULL DEFAULT 0,
+    holiday_count INT NOT NULL DEFAULT 0,
+    not_marked_count INT NOT NULL DEFAULT 0,
+    notes VARCHAR(255) NULL,
+    submitted_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    KEY idx_att_sub_date_loc (work_date, location_id),
+    KEY idx_att_sub_dept (work_date, department_id),
+    KEY idx_att_sub_sec (work_date, section_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    // ---- 076: Department Stock Management ----
+    await safeAlter('ALTER TABLE stock_items ADD COLUMN department_id BIGINT UNSIGNED NULL AFTER floor_id');
+    await safeExec(`CREATE TABLE IF NOT EXISTS department_stock_daily (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    stock_date DATE NOT NULL,
+    location_id BIGINT UNSIGNED NOT NULL,
+    floor_id BIGINT UNSIGNED NULL,
+    department_id BIGINT UNSIGNED NOT NULL,
+    section_id BIGINT UNSIGNED NULL,
+    unit VARCHAR(24) NOT NULL DEFAULT 'pcs',
+    opening_stock_balance DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    opening_stock_date DATE NOT NULL,
+    prev_closing_balance DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    inward_qty DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    cartons_received INT NOT NULL DEFAULT 0,
+    cartons_opened INT NOT NULL DEFAULT 0,
+    items_opened_from_cartons DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    outward_qty DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    damaged_qty DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    closing_stock DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    verification_status ENUM('pending','verified','rejected') NOT NULL DEFAULT 'pending',
+    verified_by BIGINT UNSIGNED NULL,
+    verified_at DATETIME(3) NULL,
+    verification_note VARCHAR(255) NULL,
+    created_by BIGINT UNSIGNED NOT NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_dept_stock_daily (stock_date, location_id, department_id, section_id, unit),
+    KEY idx_dsd_date_loc (stock_date, location_id),
+    KEY idx_dsd_dept (department_id, stock_date),
+    KEY idx_dsd_verify (verification_status, stock_date)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    await safeExec(`CREATE TABLE IF NOT EXISTS department_stock_transactions (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    daily_id BIGINT UNSIGNED NOT NULL,
+    stock_date DATE NOT NULL,
+    location_id BIGINT UNSIGNED NOT NULL,
+    floor_id BIGINT UNSIGNED NULL,
+    department_id BIGINT UNSIGNED NOT NULL,
+    section_id BIGINT UNSIGNED NULL,
+    tx_type ENUM('opening','inward','opened','outward','damaged','correction') NOT NULL,
+    quantity DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    cartons_count INT NOT NULL DEFAULT 0,
+    unit VARCHAR(24) NOT NULL DEFAULT 'pcs',
+    supplier_name VARCHAR(160) NULL,
+    reference_no VARCHAR(80) NULL,
+    destination_department_id BIGINT UNSIGNED NULL,
+    destination_name VARCHAR(160) NULL,
+    damage_reason VARCHAR(255) NULL,
+    evidence_file_id BIGINT UNSIGNED NULL,
+    evidence_url VARCHAR(500) NULL,
+    responsible_employee_id BIGINT UNSIGNED NULL,
+    authorized_by_employee_id BIGINT UNSIGNED NULL,
+    tx_timestamp DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    remarks VARCHAR(500) NULL,
+    is_correction TINYINT(1) NOT NULL DEFAULT 0,
+    correction_of_tx_id BIGINT UNSIGNED NULL,
+    created_by BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_dst_daily (daily_id, created_at),
+    KEY idx_dst_loc_date (location_id, stock_date, tx_type),
+    KEY idx_dst_dept_date (department_id, stock_date),
+    KEY idx_dst_ref (location_id, tx_type, reference_no)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    // ---- 077: Role-Wise SOP Management ----
+    await safeExec(`CREATE TABLE IF NOT EXISTS role_sop_templates (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    code VARCHAR(64) NOT NULL,
+    title VARCHAR(200) NOT NULL,
+    description VARCHAR(500) NULL,
+    category VARCHAR(80) NOT NULL,
+    location_id BIGINT UNSIGNED NULL,
+    floor_id BIGINT UNSIGNED NULL,
+    department_id BIGINT UNSIGNED NULL,
+    section_id BIGINT UNSIGNED NULL,
+    designation_id BIGINT UNSIGNED NULL,
+    role_id BIGINT UNSIGNED NULL,
+    shift ENUM('morning','evening','night','both') NOT NULL DEFAULT 'both',
+    time_slot VARCHAR(64) NULL,
+    deadline_time TIME NULL,
+    sort_order INT NOT NULL DEFAULT 1,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_by BIGINT UNSIGNED NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_role_sop_tpl_code (code),
+    KEY idx_rst_cat_active (category, is_active),
+    KEY idx_rst_role (role_id, is_active),
+    KEY idx_rst_loc_dept (location_id, department_id, is_active)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    await safeExec(`CREATE TABLE IF NOT EXISTS role_sop_submissions (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    sop_date DATE NOT NULL,
+    template_id BIGINT UNSIGNED NOT NULL,
+    location_id BIGINT UNSIGNED NULL,
+    floor_id BIGINT UNSIGNED NULL,
+    department_id BIGINT UNSIGNED NULL,
+    section_id BIGINT UNSIGNED NULL,
+    employee_id BIGINT UNSIGNED NOT NULL,
+    status ENUM('pending','completed','not_completed','not_applicable') NOT NULL DEFAULT 'pending',
+    remarks VARCHAR(500) NULL,
+    photo_evidence_url VARCHAR(500) NULL,
+    completed_at DATETIME(3) NULL,
+    corrective_action VARCHAR(500) NULL,
+    deadline_at DATETIME(3) NULL,
+    verification_status ENUM('pending','verified','rejected') NOT NULL DEFAULT 'pending',
+    verified_by BIGINT UNSIGNED NULL,
+    verified_at DATETIME(3) NULL,
+    verification_note VARCHAR(255) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_role_sop_sub (sop_date, template_id, employee_id),
+    KEY idx_rss_date_emp (sop_date, employee_id, status),
+    KEY idx_rss_loc_dept (sop_date, location_id, department_id),
+    KEY idx_rss_verify (verification_status, sop_date)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    // ---- 078: Store Task Deadlines & EOD ----
+    await safeAlter('ALTER TABLE tasks ADD COLUMN location_id BIGINT UNSIGNED NULL AFTER department_id');
+    await safeAlter('ALTER TABLE tasks ADD COLUMN section_id BIGINT UNSIGNED NULL AFTER location_id');
+    await safeAlter('ALTER TABLE tasks ADD COLUMN assigned_date DATE NULL AFTER manager_id');
+    await safeAlter('ALTER TABLE tasks ADD COLUMN acknowledged_at DATETIME(3) NULL AFTER start_date');
+    await safeAlter('ALTER TABLE tasks ADD COLUMN photo_evidence_url VARCHAR(500) NULL AFTER remarks');
+    await safeExec(`CREATE TABLE IF NOT EXISTS task_deadline_extensions (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    task_id BIGINT UNSIGNED NOT NULL,
+    requested_by BIGINT UNSIGNED NOT NULL,
+    current_due_date DATE NULL,
+    current_due_time TIME NULL,
+    requested_due_date DATE NOT NULL,
+    requested_due_time TIME NULL,
+    reason VARCHAR(500) NOT NULL,
+    status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+    reviewed_by BIGINT UNSIGNED NULL,
+    reviewed_at DATETIME(3) NULL,
+    review_note VARCHAR(255) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_tde_task (task_id, status)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    await safeExec(`CREATE TABLE IF NOT EXISTS task_history (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    task_id BIGINT UNSIGNED NOT NULL,
+    actor_id BIGINT UNSIGNED NOT NULL,
+    event_type VARCHAR(48) NOT NULL,
+    from_status VARCHAR(24) NULL,
+    to_status VARCHAR(24) NULL,
+    previous_due_date DATE NULL,
+    new_due_date DATE NULL,
+    progress INT NULL,
+    notes VARCHAR(500) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_th_task (task_id, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    // ---- 079: Department Issues & Queries ----
+    await safeAlter('ALTER TABLE issues ADD COLUMN section_id BIGINT UNSIGNED NULL AFTER department_id');
+    await safeAlter('ALTER TABLE issues ADD COLUMN attachment_url VARCHAR(500) NULL AFTER resolution');
+    await safeExec(`CREATE TABLE IF NOT EXISTS department_queries (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    query_no VARCHAR(32) NOT NULL,
+    location_id BIGINT UNSIGNED NOT NULL,
+    department_id BIGINT UNSIGNED NULL,
+    section_id BIGINT UNSIGNED NULL,
+    target_role ENUM('section_supervisor','department_head','floor_operations_manager','assistant_store_manager','store_manager') NOT NULL,
+    assigned_to BIGINT UNSIGNED NULL,
+    raised_by BIGINT UNSIGNED NOT NULL,
+    subject VARCHAR(200) NOT NULL,
+    question TEXT NOT NULL,
+    attachment_url VARCHAR(500) NULL,
+    status ENUM('open','answered','closed') NOT NULL DEFAULT 'open',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_dq_no (query_no),
+    KEY idx_dq_loc_dept (location_id, department_id, status),
+    KEY idx_dq_raised (raised_by, status),
+    KEY idx_dq_assigned (assigned_to, status)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    await safeExec(`CREATE TABLE IF NOT EXISTS department_query_replies (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    query_id BIGINT UNSIGNED NOT NULL,
+    author_id BIGINT UNSIGNED NOT NULL,
+    message TEXT NOT NULL,
+    attachment_url VARCHAR(500) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_dqr_query (query_id, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    // ---- 080: Department EOD Reports ----
+    await safeExec(`CREATE TABLE IF NOT EXISTS department_eod_reports (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    eod_no VARCHAR(32) NOT NULL,
+    business_date DATE NOT NULL,
+    location_id BIGINT UNSIGNED NOT NULL,
+    floor_id BIGINT UNSIGNED NULL,
+    department_id BIGINT UNSIGNED NOT NULL,
+    section_id BIGINT UNSIGNED NULL,
+    supervisor_id BIGINT UNSIGNED NOT NULL,
+    status ENUM('draft','submitted','under_review','approved','rejected','revision_requested') NOT NULL DEFAULT 'draft',
+    is_locked TINYINT(1) NOT NULL DEFAULT 0,
+    revision_no INT NOT NULL DEFAULT 1,
+    snapshot_json LONGTEXT NOT NULL,
+    supervisor_remarks TEXT NULL,
+    exception_reason VARCHAR(500) NULL,
+    validation_warnings_json TEXT NULL,
+    submitted_at DATETIME(3) NULL,
+    reviewed_by BIGINT UNSIGNED NULL,
+    reviewed_at DATETIME(3) NULL,
+    review_note VARCHAR(500) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_eod_no (eod_no),
+    UNIQUE KEY uq_eod_date_scope (business_date, location_id, department_id, section_id),
+    KEY idx_eod_loc_date (location_id, business_date, status),
+    KEY idx_eod_sup (supervisor_id, business_date)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    await safeExec(`CREATE TABLE IF NOT EXISTS department_eod_revisions (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    eod_id BIGINT UNSIGNED NOT NULL,
+    revision_no INT NOT NULL,
+    actor_id BIGINT UNSIGNED NOT NULL,
+    action VARCHAR(48) NOT NULL,
+    snapshot_json LONGTEXT NOT NULL,
+    supervisor_remarks TEXT NULL,
+    reason VARCHAR(500) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_eod_rev_eod (eod_id, revision_no)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    // ---- 081: WhatsApp EOD Sharing ----
+    await safeExec(`CREATE TABLE IF NOT EXISTS whatsapp_eod_recipients (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    location_id BIGINT UNSIGNED NULL,
+    role_type ENUM('store_manager','assistant_store_manager','floor_operations_manager','senior_management','authorized_contact') NOT NULL,
+    employee_id BIGINT UNSIGNED NULL,
+    recipient_name VARCHAR(120) NOT NULL,
+    phone_number VARCHAR(24) NOT NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_by BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_wa_recip_loc_phone (location_id, phone_number),
+    KEY idx_wa_recip_loc (location_id, is_active)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    await safeExec(`CREATE TABLE IF NOT EXISTS whatsapp_eod_deliveries (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    report_type ENUM('department_eod','consolidated_eod') NOT NULL,
+    share_mode ENUM('pdf_and_summary','summary_only') NOT NULL DEFAULT 'pdf_and_summary',
+    report_id BIGINT UNSIGNED NULL,
+    business_date DATE NOT NULL,
+    location_id BIGINT UNSIGNED NOT NULL,
+    recipient_id BIGINT UNSIGNED NULL,
+    phone_number VARCHAR(24) NOT NULL,
+    recipient_name VARCHAR(120) NOT NULL,
+    dedupe_key VARCHAR(160) NOT NULL,
+    provider_message_id VARCHAR(160) NULL,
+    message_body TEXT NOT NULL,
+    secure_pdf_token VARCHAR(96) NULL,
+    token_expires_at DATETIME(3) NULL,
+    status ENUM('pending','sent','delivered','read','failed') NOT NULL DEFAULT 'pending',
+    failure_reason VARCHAR(500) NULL,
+    retry_count INT NOT NULL DEFAULT 0,
+    last_retry_at DATETIME(3) NULL,
+    sent_by BIGINT UNSIGNED NOT NULL,
+    sent_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_wa_dedupe (dedupe_key),
+    KEY idx_wa_deliv_date (business_date, location_id, status),
+    KEY idx_wa_deliv_report (report_type, report_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    await safeExec(`CREATE TABLE IF NOT EXISTS whatsapp_eod_retry_logs (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    delivery_id BIGINT UNSIGNED NOT NULL,
+    attempt_no INT NOT NULL,
+    status ENUM('sent','failed') NOT NULL,
+    provider_message_id VARCHAR(160) NULL,
+    failure_reason VARCHAR(500) NULL,
+    retried_by BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_wa_retry_deliv (delivery_id, attempt_no)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+}
+//# sourceMappingURL=ensureStoreOpsSchema.js.map

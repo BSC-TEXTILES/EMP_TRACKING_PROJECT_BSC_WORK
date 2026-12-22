@@ -65,7 +65,7 @@ export default function Issues() {
 
   // Fetch locations
   useEffect(() => {
-    api.get<{ locations: any[] }>('/locations')
+    api.get<{ locations: any[] }>('/employees/locations')
       .then((res) => setLocations(res.locations ?? []))
       .catch(() => undefined);
   }, []);
