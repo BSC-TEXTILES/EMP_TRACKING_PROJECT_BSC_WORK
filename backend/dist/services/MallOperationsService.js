@@ -92,7 +92,7 @@ export class MallOperationsService {
         };
         const attScope = idsFilterSql(empIds, 'a.employee_id');
         const attRow = await safeQueryOne(`SELECT
-         SUM(CASE WHEN a.status IN ('present','half_day') THEN 1 ELSE 0 END) AS present_cnt,
+         SUM(CASE WHEN a.status IN ('present','half_day','on_duty') THEN 1 ELSE 0 END) AS present_cnt,
          SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END) AS absent_cnt
        FROM attendance a
        JOIN employees e ON e.id = a.employee_id
@@ -141,7 +141,7 @@ export class MallOperationsService {
          ORDER BY cnt DESC
          LIMIT 6`, empScope.params).catch(() => []),
             query(`SELECT DATE_FORMAT(a.work_date, '%d-%m') AS work_date,
-                SUM(CASE WHEN a.status IN ('present','half_day') THEN 1 ELSE 0 END) AS present_cnt
+                SUM(CASE WHEN a.status IN ('present','half_day','on_duty') THEN 1 ELSE 0 END) AS present_cnt
          FROM attendance a
          JOIN employees e ON e.id = a.employee_id
          WHERE a.work_date >= DATE_SUB(?, INTERVAL 6 DAY) AND a.work_date <= ? AND e.status = 'active' ${attScope.clause}
@@ -297,143 +297,7 @@ export class MallOperationsService {
         });
         return { id: res.insertId };
     }
-    // --------------------------------------------------- Daily Attendance Register
-    static async getAttendanceRegister(user, filters) {
-        const workDate = filters.date && /^\d{4}-\d{2}-\d{2}$/.test(filters.date) ? filters.date : today();
-        const empOnly = isEmployeeOnlyUser(user);
-        const empIds = empOnly ? [user.id] : await visibleEmployeeIds(user, 'attendance');
-        const scope = idsFilterSql(empIds, 'e.id');
-        const clauses = ["e.status = 'active'", scope.clause.replace(/^\s*AND\s+/i, '') || '1=1'];
-        const params = [...scope.params];
-        if (filters.locationId && !empOnly) {
-            clauses.push('e.location_id = ?');
-            params.push(filters.locationId);
-        }
-        if (filters.floorId && !empOnly) {
-            clauses.push('e.floor_id = ?');
-            params.push(filters.floorId);
-        }
-        if (filters.sectionId && !empOnly) {
-            clauses.push('e.section_id = ?');
-            params.push(filters.sectionId);
-        }
-        if (filters.designationId && !empOnly) {
-            clauses.push('e.designation_id = ?');
-            params.push(filters.designationId);
-        }
-        if (filters.search?.trim()) {
-            const term = `%${filters.search.trim()}%`;
-            clauses.push('(e.full_name LIKE ? OR e.employee_code LIKE ? OR CAST(e.id AS CHAR) LIKE ?)');
-            params.push(term, term, term);
-        }
-        const rows = await query(`SELECT e.id AS employee_id, e.employee_code, e.full_name, e.mobile, e.photo_url,
-              e.location_id, l.code AS location_code, l.name AS location_name,
-              e.floor_id, mf.name AS floor_name,
-              e.section_id, ms.name AS section_name,
-              e.designation_id, dg.title AS designation_title,
-              a.status AS attendance_status, a.notes AS attendance_notes,
-              a.check_in_at, a.check_out_at, a.updated_at AS marked_at
-       FROM employees e
-       LEFT JOIN locations l ON l.id = e.location_id
-       LEFT JOIN mall_floors mf ON mf.id = e.floor_id
-       LEFT JOIN mall_sections ms ON ms.id = e.section_id
-       LEFT JOIN designations dg ON dg.id = e.designation_id
-       LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ?
-       WHERE ${clauses.join(' AND ')}
-       ORDER BY e.full_name ASC`, [workDate, ...params]);
-        let presentCount = 0;
-        let absentCount = 0;
-        let notMarkedCount = 0;
-        const records = rows.map((r, idx) => {
-            const rawStatus = r.attendance_status ? String(r.attendance_status) : null;
-            const status = rawStatus === 'present' || rawStatus === 'half_day'
-                ? 'present'
-                : rawStatus === 'absent'
-                    ? 'absent'
-                    : 'not_marked';
-            if (status === 'present')
-                presentCount++;
-            else if (status === 'absent')
-                absentCount++;
-            else
-                notMarkedCount++;
-            return {
-                sl: idx + 1,
-                employeeId: Number(r.employee_id),
-                employeeCode: String(r.employee_code),
-                fullName: String(r.full_name),
-                photoUrl: r.photo_url ? String(r.photo_url) : null,
-                locationId: r.location_id ? Number(r.location_id) : null,
-                locationCode: r.location_code ? String(r.location_code) : null,
-                locationName: r.location_name ? String(r.location_name) : null,
-                floorId: r.floor_id ? Number(r.floor_id) : null,
-                floorName: r.floor_name ? String(r.floor_name) : 'Unassigned',
-                sectionId: r.section_id ? Number(r.section_id) : null,
-                sectionName: r.section_name ? String(r.section_name) : 'General',
-                designationId: r.designation_id ? Number(r.designation_id) : null,
-                designationTitle: r.designation_title ? String(r.designation_title) : 'Staff',
-                status,
-                rawStatus,
-                notes: r.attendance_notes ? String(r.attendance_notes) : null,
-                markedAt: r.marked_at ? String(r.marked_at) : null,
-            };
-        });
-        const canEdit = !empOnly &&
-            (user.permissions.includes('attendance.manage') ||
-                user.permissions.includes('employees.manage') ||
-                user.roleSlug === 'super_admin' ||
-                (user.roleLevel ?? 0) >= 50);
-        return {
-            date: workDate,
-            dateFormatted: formatDateDDMMYYYY(workDate),
-            canEdit,
-            summary: {
-                total: records.length,
-                presentCount,
-                absentCount,
-                notMarkedCount,
-            },
-            records,
-        };
-    }
-    static async saveAttendanceRegister(user, input, ip) {
-        if (isEmployeeOnlyUser(user)) {
-            throw ApiError.forbidden('Employees are not authorized to edit the attendance register.');
-        }
-        const canEdit = user.permissions.includes('attendance.manage') ||
-            user.permissions.includes('employees.manage') ||
-            user.roleSlug === 'super_admin' ||
-            (user.roleLevel ?? 0) >= 50;
-        if (!canEdit) {
-            throw ApiError.forbidden('You do not have permission to update attendance.');
-        }
-        const visibleIds = await visibleEmployeeIds(user, 'attendance');
-        for (const entry of input.entries) {
-            if (visibleIds !== null && !visibleIds.includes(entry.employeeId)) {
-                throw ApiError.forbidden(`Employee ${entry.employeeId} is outside your permitted scope.`);
-            }
-        }
-        await transaction(async (conn) => {
-            for (const entry of input.entries) {
-                await conn.query(`INSERT INTO attendance (employee_id, work_date, status, source, notes, marked_by)
-           VALUES (?, ?, ?, 'register', ?, ?)
-           ON DUPLICATE KEY UPDATE
-             status = VALUES(status),
-             source = 'register',
-             notes = COALESCE(VALUES(notes), notes),
-             marked_by = VALUES(marked_by)`, [entry.employeeId, input.date, entry.status, entry.notes ?? null, user.id]);
-            }
-        });
-        await recordAudit({
-            actorId: user.id,
-            action: 'mall.attendance.register_save',
-            entityType: 'attendance',
-            after: { date: input.date, count: input.entries.length },
-            ip: ip,
-        });
-        broadcastEvent('mall:updated', { module: 'attendance', date: input.date });
-        return { ok: true, saved: input.entries.length, date: input.date };
-    }
+    // Daily Attendance Register lives in AttendanceRegisterService.
     // ------------------------------------------------ Daily Floor Audit Checklist
     static async listSopTasks(user, filters) {
         const clauses = ['1=1'];

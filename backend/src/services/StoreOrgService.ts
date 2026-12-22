@@ -246,7 +246,14 @@ export class StoreOrgService {
               h.full_name AS head_name, h.employee_code AS head_code,
               d.description, d.is_active,
               (SELECT COUNT(*) FROM mall_sections s WHERE s.department_id = d.id AND s.is_active = 1) AS section_count,
-              (SELECT COUNT(*) FROM employees e WHERE e.department_id = d.id AND e.status = 'active') AS employee_count
+              (SELECT COUNT(*) FROM employees e WHERE e.department_id = d.id AND e.status = 'active') AS employee_count,
+              (SELECT GROUP_CONCAT(DISTINCT g.title ORDER BY g.title SEPARATOR '||')
+               FROM employees e2
+               JOIN designations g ON g.id = e2.designation_id
+               WHERE e2.department_id = d.id AND e2.status = 'active') AS active_designations,
+              (SELECT GROUP_CONCAT(DISTINCT g2.title ORDER BY g2.title SEPARATOR '||')
+               FROM designations g2
+               WHERE g2.department_id = d.id AND g2.is_active = 1) AS linked_designations
        FROM departments d
        LEFT JOIN locations l ON l.id = d.location_id
        LEFT JOIN mall_floors f ON f.id = d.floor_id
@@ -255,24 +262,35 @@ export class StoreOrgService {
        ORDER BY l.name ASC, f.sort_order ASC, d.name ASC`,
       params,
     );
-    return rows.map((r) => ({
-      id: Number(r.id),
-      name: String(r.name),
-      code: String(r.code),
-      locationId: r.location_id ? Number(r.location_id) : null,
-      locationName: r.location_name ? String(r.location_name) : null,
-      locationCode: r.location_code ? String(r.location_code) : null,
-      floorId: r.floor_id ? Number(r.floor_id) : null,
-      floorName: r.floor_name ? String(r.floor_name) : null,
-      parentId: r.parent_id ? Number(r.parent_id) : null,
-      headEmployeeId: r.head_employee_id ? Number(r.head_employee_id) : null,
-      headName: r.head_name ? String(r.head_name) : null,
-      headCode: r.head_code ? String(r.head_code) : null,
-      description: r.description ? String(r.description) : null,
-      isActive: Boolean(r.is_active),
-      sectionCount: Number(r.section_count ?? 0),
-      employeeCount: Number(r.employee_count ?? 0),
-    }));
+    return rows.map((r) => {
+      const merged = new Set<string>();
+      for (const raw of [r.active_designations, r.linked_designations]) {
+        if (raw) {
+          for (const title of String(raw).split('||')) {
+            if (title.trim()) merged.add(title.trim());
+          }
+        }
+      }
+      return {
+        id: Number(r.id),
+        name: String(r.name),
+        code: String(r.code),
+        locationId: r.location_id ? Number(r.location_id) : null,
+        locationName: r.location_name ? String(r.location_name) : null,
+        locationCode: r.location_code ? String(r.location_code) : null,
+        floorId: r.floor_id ? Number(r.floor_id) : null,
+        floorName: r.floor_name ? String(r.floor_name) : null,
+        parentId: r.parent_id ? Number(r.parent_id) : null,
+        headEmployeeId: r.head_employee_id ? Number(r.head_employee_id) : null,
+        headName: r.head_name ? String(r.head_name) : null,
+        headCode: r.head_code ? String(r.head_code) : null,
+        description: r.description ? String(r.description) : null,
+        isActive: Boolean(r.is_active),
+        sectionCount: Number(r.section_count ?? 0),
+        employeeCount: Number(r.employee_count ?? 0),
+        assignedDesignations: [...merged],
+      };
+    });
   }
 
   static async createDepartment(
@@ -298,6 +316,11 @@ export class StoreOrgService {
     const code = input.code.trim().toUpperCase();
     const dup = await queryOne<{ id: number }>('SELECT id FROM departments WHERE code = ?', [code]);
     if (dup) throw ApiError.conflict(`Department code "${code}" already exists.`);
+    const dupName = await queryOne<{ id: number }>(
+      'SELECT id FROM departments WHERE LOWER(name) = LOWER(?) AND COALESCE(location_id, 0) = COALESCE(?, 0)',
+      [input.name.trim(), input.locationId ?? null],
+    );
+    if (dupName) throw ApiError.conflict(`Department "${input.name.trim()}" already exists for this location.`);
 
     const res = await execute(
       'INSERT INTO departments (name, code, location_id, floor_id, head_employee_id, description, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)',
@@ -337,6 +360,13 @@ export class StoreOrgService {
       const code = input.code.trim().toUpperCase();
       const dup = await queryOne<{ id: number }>('SELECT id FROM departments WHERE code = ? AND id <> ?', [code, departmentId]);
       if (dup) throw ApiError.conflict(`Department code "${code}" already exists.`);
+    }
+    if (input.name !== undefined) {
+      const dupName = await queryOne<{ id: number }>(
+        'SELECT id FROM departments WHERE LOWER(name) = LOWER(?) AND COALESCE(location_id, 0) = COALESCE(?, 0) AND id <> ?',
+        [input.name.trim(), targetLoc ?? null, departmentId],
+      );
+      if (dupName) throw ApiError.conflict(`Department "${input.name.trim()}" already exists for this location.`);
     }
 
     const sets: string[] = [];

@@ -394,7 +394,11 @@ export class ActivityService {
     );
     if (leave) throw ApiError.forbidden('Monitoring is unavailable during approved leave.');
     const attendance = await queryOne<{ id: number; check_in_at: string | null; check_out_at: string | null }>(
-      'SELECT id, check_in_at, check_out_at FROM attendance WHERE employee_id = ? AND work_date = ?',
+      // Any open session counts: with multiple sessions per day (and register-marked rows without a
+      // check-in) the first row is not necessarily the one the employee is working in.
+      `SELECT id, check_in_at, check_out_at FROM attendance
+       WHERE employee_id = ? AND work_date = ?
+       ORDER BY (check_in_at IS NOT NULL AND check_out_at IS NULL) DESC, session_number DESC LIMIT 1`,
       [user.id, workDate],
     );
     if (!attendance?.check_in_at || attendance.check_out_at) {

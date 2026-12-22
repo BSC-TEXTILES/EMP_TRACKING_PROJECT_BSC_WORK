@@ -485,4 +485,65 @@ export async function ensureStoreOpsSchema(): Promise<void> {
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     KEY idx_wa_retry_deliv (delivery_id, attempt_no)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+  // ---- 082: Bulk Organisational Assignment Audit Logs ----
+  await safeExec(`CREATE TABLE IF NOT EXISTS org_assignment_audit_logs (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    bulk_batch_id VARCHAR(64) NULL,
+    operation_type ENUM('single', 'bulk', 'rollback') NOT NULL DEFAULT 'single',
+    employee_id BIGINT UNSIGNED NOT NULL,
+    employee_code VARCHAR(32) NOT NULL,
+    employee_name VARCHAR(160) NOT NULL,
+    previous_location_id BIGINT UNSIGNED NULL,
+    new_location_id BIGINT UNSIGNED NULL,
+    previous_location_name VARCHAR(120) NULL,
+    new_location_name VARCHAR(120) NULL,
+    previous_department_id BIGINT UNSIGNED NULL,
+    new_department_id BIGINT UNSIGNED NULL,
+    previous_department_name VARCHAR(120) NULL,
+    new_department_name VARCHAR(120) NULL,
+    previous_floor_id BIGINT UNSIGNED NULL,
+    new_floor_id BIGINT UNSIGNED NULL,
+    previous_floor_name VARCHAR(120) NULL,
+    new_floor_name VARCHAR(120) NULL,
+    previous_section_id BIGINT UNSIGNED NULL,
+    new_section_id BIGINT UNSIGNED NULL,
+    previous_section_name VARCHAR(120) NULL,
+    new_section_name VARCHAR(120) NULL,
+    previous_designation_id BIGINT UNSIGNED NULL,
+    new_designation_id BIGINT UNSIGNED NULL,
+    previous_designation_title VARCHAR(120) NULL,
+    new_designation_title VARCHAR(120) NULL,
+    previous_role_id BIGINT UNSIGNED NULL,
+    new_role_id BIGINT UNSIGNED NULL,
+    previous_role_name VARCHAR(120) NULL,
+    new_role_name VARCHAR(120) NULL,
+    previous_manager_id BIGINT UNSIGNED NULL,
+    new_manager_id BIGINT UNSIGNED NULL,
+    previous_manager_name VARCHAR(160) NULL,
+    new_manager_name VARCHAR(160) NULL,
+    previous_status VARCHAR(24) NULL,
+    new_status VARCHAR(24) NULL,
+    changed_fields_json TEXT NOT NULL,
+    reason VARCHAR(255) NULL,
+    updated_by BIGINT UNSIGNED NOT NULL,
+    updated_by_name VARCHAR(160) NOT NULL,
+    rolled_back_at DATETIME(3) NULL,
+    rolled_back_by BIGINT UNSIGNED NULL,
+    rollback_of_log_id BIGINT UNSIGNED NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_oaa_batch (bulk_batch_id),
+    KEY idx_oaa_emp (employee_id, created_at),
+    KEY idx_oaa_loc (new_location_id, created_at),
+    KEY idx_oaa_dept (new_department_id, created_at),
+    KEY idx_oaa_created (created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+  // ---- 083: Attendance Grooming Checklist & Shift Timings ----
+  await safeAlter("ALTER TABLE employees ADD COLUMN gender ENUM('male','female','other') NULL AFTER full_name");
+  await safeAlter('ALTER TABLE employees ADD COLUMN shift_code VARCHAR(24) NULL AFTER gender');
+  await safeAlter('ALTER TABLE attendance ADD COLUMN arrival_time VARCHAR(10) NULL AFTER notes');
+  await safeAlter('ALTER TABLE attendance ADD COLUMN shift_start_time VARCHAR(10) NULL AFTER arrival_time');
+  await safeAlter('ALTER TABLE attendance ADD COLUMN scheduled_closing_time VARCHAR(10) NULL AFTER shift_start_time');
+  await safeAlter('ALTER TABLE attendance ADD COLUMN grooming_checklist_json TEXT NULL AFTER scheduled_closing_time');
 }

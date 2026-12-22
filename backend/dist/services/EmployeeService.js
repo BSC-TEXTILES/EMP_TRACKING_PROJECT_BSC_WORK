@@ -220,7 +220,7 @@ export class EmployeeService {
                 SUM(t.status IN ('assigned','accepted','in_progress','on_hold','pending_approval')) AS active,
                 SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled','rejected')) AS overdue
          FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id WHERE ta.employee_id = ?`, [employeeId]),
-            queryOne(`SELECT SUM(status IN ('present','late','half_day')) AS present, SUM(is_late) AS late, COALESCE(SUM(total_minutes),0) AS minutes
+            queryOne(`SELECT SUM(status IN ('present','late','half_day','on_duty')) AS present, SUM(is_late) AS late, COALESCE(SUM(total_minutes),0) AS minutes
          FROM attendance WHERE employee_id = ? AND work_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')`, [employeeId]),
             queryOne(`SELECT COUNT(*) AS total, SUM(status NOT IN ('resolved','closed','cancelled')) AS open,
                 SUM(status IN ('resolved','closed')) AS resolved

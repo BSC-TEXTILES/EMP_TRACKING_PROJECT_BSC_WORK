@@ -62,7 +62,7 @@ describe('Mall Operations, Attendance Register, Floor Checklist, Stock, Sales & 
     expect(monthly.status, JSON.stringify(monthly.body)).toBe(200);
     const monthlyRow = monthly.body.rows.find((r: { employeeId: number }) => r.employeeId === firstEmp.employeeId);
     expect(monthlyRow).toBeDefined();
-    expect(monthlyRow.days[Number(opDate.slice(8, 10))]).toBe('A');
+    expect(monthlyRow.days[Number(opDate.slice(8, 10))].code).toBe('A');
 
     // 4. Daily Floor Audit Checklist (Morning & Night SOP + Add Task + Compliance Score)
     const addTask = await admin.post('/api/mall/sop-tasks').send({

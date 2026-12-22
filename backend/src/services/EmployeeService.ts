@@ -334,7 +334,7 @@ export class EmployeeService {
         [employeeId],
       ),
       queryOne<{ present: number; late: number; minutes: number }>(
-        `SELECT SUM(status IN ('present','late','half_day')) AS present, SUM(is_late) AS late, COALESCE(SUM(total_minutes),0) AS minutes
+        `SELECT SUM(status IN ('present','late','half_day','on_duty')) AS present, SUM(is_late) AS late, COALESCE(SUM(total_minutes),0) AS minutes
          FROM attendance WHERE employee_id = ? AND work_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')`,
         [employeeId],
       ),

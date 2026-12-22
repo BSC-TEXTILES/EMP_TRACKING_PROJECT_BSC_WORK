@@ -90,7 +90,7 @@ export class KpiService {
            AND (t.created_at BETWEEN ? AND ? OR t.completed_at BETWEEN ? AND ?)`, [employeeId, `${start} 00:00:00`, `${end} 23:59:59`, `${start} 00:00:00`, `${end} 23:59:59`]),
             queryOne(`SELECT COUNT(*) AS submitted, SUM(status = 'approved') AS approved
          FROM daily_work_reports WHERE employee_id = ? AND report_date BETWEEN ? AND ?`, [employeeId, start, end]),
-            queryOne(`SELECT SUM(status IN ('present','late','half_day')) AS present, SUM(is_late) AS late,
+            queryOne(`SELECT SUM(status IN ('present','late','half_day','on_duty')) AS present, SUM(is_late) AS late,
                 COALESCE(SUM(total_minutes),0) AS minutes, SUM(status = 'on_leave') AS leave_days
          FROM attendance WHERE employee_id = ? AND work_date BETWEEN ? AND ?`, [employeeId, start, end]),
             queryOne(`SELECT

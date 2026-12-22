@@ -354,6 +354,7 @@ export class DepartmentAttendanceService {
            VALUES (?, ?, ?, 'register', ?, ?)
            ON DUPLICATE KEY UPDATE
              status = VALUES(status),
+             half_day_session = NULL,
              source = 'register',
              notes = VALUES(notes),
              marked_by = VALUES(marked_by)`, [entry.employeeId, input.date, entry.status, entry.notes ?? null, user.id]);

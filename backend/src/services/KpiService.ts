@@ -126,7 +126,7 @@ export class KpiService {
         [employeeId, start, end],
       ),
       queryOne<{ present: number; late: number; minutes: number; leave_days: number }>(
-        `SELECT SUM(status IN ('present','late','half_day')) AS present, SUM(is_late) AS late,
+        `SELECT SUM(status IN ('present','late','half_day','on_duty')) AS present, SUM(is_late) AS late,
                 COALESCE(SUM(total_minutes),0) AS minutes, SUM(status = 'on_leave') AS leave_days
          FROM attendance WHERE employee_id = ? AND work_date BETWEEN ? AND ?`,
         [employeeId, start, end],

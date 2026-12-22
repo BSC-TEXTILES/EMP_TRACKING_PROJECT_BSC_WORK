@@ -86,7 +86,7 @@ export class HrService {
        FROM attendance a
        JOIN employees e ON e.id = a.employee_id
        WHERE a.work_date = CURDATE()
-         AND a.status IN ('present', 'late', 'half_day')
+         AND a.status IN ('present', 'late', 'half_day', 'on_duty')
          ${locFilter}`,
       locParams,
     );
@@ -805,8 +805,11 @@ export class HrService {
       gross_salary: number;
       total_deductions: number;
       net_salary: number;
+      location_id: number | null;
+      weekly_off_day: number | null;
+      joining_date: string | null;
     }>(
-      `SELECT e.id, 
+      `SELECT e.id, e.location_id, e.weekly_off_day, DATE_FORMAT(e.joining_date, '%Y-%m-%d') AS joining_date,
               COALESCE(es.gross_salary, 30000.00) AS gross_salary,
               COALESCE(es.total_deductions, 2000.00) AS total_deductions,
               COALESCE(es.net_salary, 28000.00) AS net_salary
@@ -819,37 +822,29 @@ export class HrService {
     const monthStr = String(month).padStart(2, '0');
     const daysInMonth = new Date(year, month, 0).getDate();
 
+    // One attendance value per employee per day, from the same records the attendance
+    // register and monthly sheet use (no double counting of multiple sessions).
+    // Pay is reduced only for recorded absences, unpaid half days (0.5), loss-of-pay leave
+    // and days before joining; weekly offs, holidays, paid leave and on-duty days are paid.
+    const { AttendanceRegisterService } = await import('./AttendanceRegisterService.js');
+    const computed = await AttendanceRegisterService.computeMonth(
+      employees.map((e) => ({ id: Number(e.id), location_id: e.location_id, weekly_off_day: e.weekly_off_day, joining_date: e.joining_date })),
+      `${year}-${monthStr}`,
+      { untilToday: false },
+    );
+    const attendanceById = new Map(computed.map((c) => [c.employeeId, c.totals]));
+
     let createdCount = 0;
     for (const emp of employees) {
-      // Calculate actual attendance in that month
-      const att = await queryOne<{ present: number; half_day: number }>(
-        `SELECT 
-          SUM(status IN ('present', 'late')) AS present,
-          SUM(status = 'half_day') AS half_day
-         FROM attendance
-         WHERE employee_id = ?
-           AND work_date >= ? AND work_date <= ?`,
-        [emp.id, `${year}-${monthStr}-01`, `${year}-${monthStr}-${daysInMonth}`],
-      );
-
-      // Approved leaves in that month
-      const leaves = await queryOne<{ leave_days: number }>(
-        `SELECT COALESCE(SUM(days), 0) AS leave_days
-         FROM leave_requests
-         WHERE employee_id = ?
-           AND status = 'approved'
-           AND start_date <= ? AND end_date >= ?`,
-        [emp.id, `${year}-${monthStr}-${daysInMonth}`, `${year}-${monthStr}-01`],
-      );
-
-      const presentCount = Number(att?.present ?? 0) + (Number(att?.half_day ?? 0) * 0.5);
-      const leaveDays = Number(leaves?.leave_days ?? 0);
-      // For payroll calculation, standard working days baseline is 26 or 30
-      const standardDays = 30.0;
-      // If attendance records exist, payable days = present + leaves, capped at standardDays;
-      // if it's the current/upcoming month, payable days default to standardDays
-      const payableDays = Math.min(standardDays, Math.max(presentCount + leaveDays, standardDays));
-      const payRatio = payableDays / standardDays;
+      const t = attendanceById.get(Number(emp.id));
+      if (!t) continue;
+      const presentCount = t.present + t.onDuty + 0.5 * (t.morningHalf + t.afternoonHalf);
+      const leaveDays = t.leave;
+      const standardDays = daysInMonth;
+      const deductions = t.absent + 0.5 * t.unpaidHalfDays + t.lwpDays + t.preJoiningDays;
+      const payableDays = Math.max(0, Math.min(standardDays, standardDays - deductions));
+      const payRatio = standardDays > 0 ? payableDays / standardDays : 0;
+      const workingDays = t.workingDays;
 
       const grossEarnings = Math.round(Number(emp.gross_salary) * payRatio * 100) / 100;
       const totalDeductions = Math.round(Number(emp.total_deductions) * payRatio * 100) / 100;
@@ -861,18 +856,18 @@ export class HrService {
           gross_earnings, total_deductions, net_pay, payment_status
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft')
          ON DUPLICATE KEY UPDATE
-          working_days = VALUES(working_days),
-          present_days = VALUES(present_days),
-          paid_leaves = VALUES(paid_leaves),
-          payable_days = VALUES(payable_days),
-          gross_earnings = VALUES(gross_earnings),
-          total_deductions = VALUES(total_deductions),
-          net_pay = VALUES(net_pay)`,
+          working_days = IF(payment_status = 'draft', VALUES(working_days), working_days),
+          present_days = IF(payment_status = 'draft', VALUES(present_days), present_days),
+          paid_leaves = IF(payment_status = 'draft', VALUES(paid_leaves), paid_leaves),
+          payable_days = IF(payment_status = 'draft', VALUES(payable_days), payable_days),
+          gross_earnings = IF(payment_status = 'draft', VALUES(gross_earnings), gross_earnings),
+          total_deductions = IF(payment_status = 'draft', VALUES(total_deductions), total_deductions),
+          net_pay = IF(payment_status = 'draft', VALUES(net_pay), net_pay)`,
         [
           emp.id,
           month,
           year,
-          standardDays,
+          workingDays,
           presentCount,
           leaveDays,
           payableDays,

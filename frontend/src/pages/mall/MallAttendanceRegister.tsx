@@ -1,11 +1,23 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, errorMessage } from '../../lib/api';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ApiError, api, errorMessage } from '../../lib/api';
 import { todayDateString } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
-import { Avatar, Badge, Card, EmptyState, Skeleton } from '../../components/ui';
+import { Avatar, Badge, Card, EmptyState, Modal, Skeleton } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import { MonthlyAttendanceMatrix } from '../../components/MonthlyAttendanceMatrix';
+import { HolidayCalendar } from '../../components/attendance/HolidayCalendar';
+import {
+  BULK_OPTIONS,
+  STATUS_OPTIONS,
+  statusText,
+  statusTone,
+  type EffectiveStatus,
+  type FilterOptions,
+  type HalfSession,
+  type RegisterStatus,
+  type SessionTimes,
+} from '../../components/attendance/attendanceShared';
 
 interface AttendanceRow {
   sl: number;
@@ -14,81 +26,215 @@ interface AttendanceRow {
   fullName: string;
   photoUrl?: string | null;
   locationCode: string | null;
+  locationName: string | null;
   floorName: string;
   sectionName: string;
+  departmentName: string;
   designationTitle: string;
-  status: 'present' | 'absent' | 'not_marked';
+  gender: 'male' | 'female' | 'other' | null;
+  shiftCode: string | null;
+  arrivalTime: string;
+  shiftStartTime: string;
+  scheduledClosingTime: string;
+  groomingChecklist: Record<string, boolean>;
+  status: EffectiveStatus;
+  halfDaySession: HalfSession | null;
+  statusLabel: string;
+  isMarked: boolean;
+  isAutoStatus: boolean;
+  dayType: 'working' | 'weekly_off' | 'government_holiday' | 'company_holiday';
+  holidayName: string | null;
   notes: string | null;
+  markedAt: string | null;
+  markedByName: string | null;
+}
+
+interface Summary {
+  total: number;
+  presentCount: number;
+  halfDayCount: number;
+  morningHalfCount: number;
+  afternoonHalfCount: number;
+  absentCount: number;
+  onLeaveCount: number;
+  onDutyCount: number;
+  weeklyOffCount: number;
+  holidayCount: number;
+  notMarkedCount: number;
+  attendanceUnits: number;
 }
 
 interface RegisterResponse {
   date: string;
   dateFormatted: string;
+  isFuture: boolean;
   canEdit: boolean;
-  summary: {
-    total: number;
-    presentCount: number;
-    absentCount: number;
-    notMarkedCount: number;
-  };
+  canOverride: boolean;
+  canManageHolidays: boolean;
+  sessionTimes: SessionTimes;
+  holidays: { name: string; type: 'government' | 'company'; description: string | null; locations: string[]; allLocations: boolean }[];
+  summary: Summary;
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
   records: AttendanceRow[];
 }
 
-interface StructureData {
-  floors: { id: number; name: string }[];
-  sections: { id: number; name: string }[];
-  designations: { id: number; title: string }[];
-  locations: { id: number; code: string; name: string }[];
+interface SaveResponse {
+  saved: number;
+  unchanged: number;
+  conflicts: { employeeId: number; fullName: string; currentStatus: string }[];
+}
+
+type Draft = {
+  status: RegisterStatus;
+  session: HalfSession | null;
+  arrivalTime?: string;
+  shiftStartTime?: string;
+  scheduledClosingTime?: string;
+  groomingChecklist?: Record<string, boolean>;
+};
+
+const SHIFT_START_OPTIONS = [
+  { value: '09:30', label: '09:30 AM' },
+  { value: '10:00', label: '10:00 AM' },
+  { value: '10:30', label: '10:30 AM' },
+  { value: '11:00', label: '11:00 AM' },
+  { value: '14:00', label: '02:00 PM' },
+];
+
+function groomingItemsFor(gender: 'male' | 'female' | 'other' | null) {
+  const base = [
+    { key: 'shoes', label: 'Shoes' },
+    { key: 'decent_dress', label: 'Decent dress' },
+    { key: 'no_phone', label: 'No phone' },
+    { key: 'no_chocolate', label: 'No chocolate' },
+  ];
+  return gender === 'female' ? [{ key: 'hair_tied', label: 'Hair tied' }, ...base] : base;
+}
+
+function useDebounced<T>(value: T, delay: number): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = window.setTimeout(() => setV(value), delay);
+    return () => window.clearTimeout(t);
+  }, [value, delay]);
+  return v;
+}
+
+function pageList(page: number, totalPages: number): (number | '…')[] {
+  if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1);
+  const out: (number | '…')[] = [1];
+  const start = Math.max(2, page - 1);
+  const end = Math.min(totalPages - 1, page + 1);
+  if (start > 2) out.push('…');
+  for (let p = start; p <= end; p += 1) out.push(p);
+  if (end < totalPages - 1) out.push('…');
+  out.push(totalPages);
+  return out;
+}
+
+function SummaryCard({ label, value, hint, tone, icon }: { label: string; value: number | string; hint: string; tone: string; icon: 'users' | 'user' | 'clock' | 'leave' | 'calendar' | 'activity' | 'check' }) {
+  const tones: Record<string, { border: string; text: string; bg: string }> = {
+    emerald: { border: 'border-l-emerald-600', text: 'text-emerald-700', bg: 'bg-emerald-50 text-emerald-700' },
+    sky: { border: 'border-l-sky-500', text: 'text-sky-700', bg: 'bg-sky-50 text-sky-700' },
+    red: { border: 'border-l-red-500', text: 'text-red-600', bg: 'bg-red-50 text-red-600' },
+    violet: { border: 'border-l-violet-500', text: 'text-violet-700', bg: 'bg-violet-50 text-violet-700' },
+    teal: { border: 'border-l-teal-500', text: 'text-teal-700', bg: 'bg-teal-50 text-teal-700' },
+    amber: { border: 'border-l-amber-500', text: 'text-amber-700', bg: 'bg-amber-50 text-amber-700' },
+    slate: { border: 'border-l-ink-400', text: 'text-ink-700', bg: 'bg-ink-100 text-ink-600' },
+  };
+  const t = tones[tone] ?? tones.slate;
+  return (
+    <Card className={`border-l-4 p-4 ${t.border}`}>
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-[11px] font-semibold uppercase tracking-wider text-ink-500">{label}</p>
+          <p className={`mt-1.5 text-2xl font-bold tabular-nums ${t.text}`}>{value}</p>
+          <p className="mt-0.5 truncate text-xs text-ink-500">{hint}</p>
+        </div>
+        <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${t.bg}`}>
+          <Icon name={icon} size={18} />
+        </div>
+      </div>
+    </Card>
+  );
 }
 
 export default function MallAttendanceRegister() {
   const toast = useToast();
+  const [viewMode, setViewMode] = useState<'daily' | 'monthly' | 'holidays'>('daily');
+  const [options, setOptions] = useState<FilterOptions | null>(null);
+
   const [date, setDate] = useState(() => todayDateString());
-  const [search, setSearch] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const search = useDebounced(searchInput.trim(), 350);
+  const [locationId, setLocationId] = useState('');
   const [floorId, setFloorId] = useState('');
   const [sectionId, setSectionId] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
   const [designationId, setDesignationId] = useState('');
-  const [locationId, setLocationId] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
 
-  const [structure, setStructure] = useState<StructureData | null>(null);
   const [data, setData] = useState<RegisterResponse | null>(null);
-  const [draft, setDraft] = useState<Record<number, 'present' | 'absent'>>({});
+  const [draft, setDraft] = useState<Record<number, Draft>>({});
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [bulkAction, setBulkAction] = useState('present');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [viewMode, setViewMode] = useState<'daily' | 'monthly'>('daily');
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [overrideOpen, setOverrideOpen] = useState<{ holidayName: string; message: string } | null>(null);
+  const [overrideReason, setOverrideReason] = useState('');
+  const [historyFor, setHistoryFor] = useState<AttendanceRow | null>(null);
+  const [history, setHistory] = useState<{ before: string; after: string; source: string; isOverride: boolean; reason: string | null; changedAt: string; changedBy: string | null }[] | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sessionForm, setSessionForm] = useState<SessionTimes | null>(null);
+  const requestSeq = useRef(0);
 
   useEffect(() => {
-    api.get<StructureData>('/mall/structure').then(setStructure).catch(() => {});
+    api.get<FilterOptions>('/mall/attendance-register/filters').then(setOptions).catch(() => {});
   }, []);
 
+  const dirtyCount = Object.keys(draft).length;
+
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     try {
-      const params = new URLSearchParams({ date });
-      if (search.trim()) params.set('search', search.trim());
+      const params = new URLSearchParams({ date, page: String(page), pageSize: String(pageSize) });
+      if (search) params.set('search', search);
+      if (locationId) params.set('locationId', locationId);
       if (floorId) params.set('floorId', floorId);
       if (sectionId) params.set('sectionId', sectionId);
+      if (departmentId) params.set('departmentId', departmentId);
       if (designationId) params.set('designationId', designationId);
-      if (locationId) params.set('locationId', locationId);
-
+      if (statusFilter) params.set('status', statusFilter);
+      if (typeFilter) params.set('attendanceType', typeFilter);
       const res = await api.get<RegisterResponse>(`/mall/attendance-register?${params.toString()}`);
+      if (seq !== requestSeq.current) return; // a newer request superseded this one
       setData(res);
-      setDraft({});
+      if (res.page !== page) setPage(res.page);
       setError('');
     } catch (err) {
-      setError(errorMessage(err));
+      if (seq === requestSeq.current) setError(errorMessage(err));
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  }, [date, search, floorId, sectionId, designationId, locationId]);
+  }, [date, page, pageSize, search, locationId, floorId, sectionId, departmentId, designationId, statusFilter, typeFilter]);
 
   useEffect(() => {
-    const t = window.setTimeout(() => void load(), 180);
-    return () => window.clearTimeout(t);
-  }, [load]);
+    if (viewMode === 'daily') void load();
+  }, [load, viewMode]);
+
+  // Selection only ever covers rows on screen: clear it whenever the visible set changes.
+  useEffect(() => {
+    setSelected(new Set());
+  }, [date, page, pageSize, search, locationId, floorId, sectionId, departmentId, designationId, statusFilter, typeFilter]);
 
   useEffect(() => {
     const onRefresh = () => void load();
@@ -96,89 +242,209 @@ export default function MallAttendanceRegister() {
     return () => window.removeEventListener('app:refresh', onRefresh);
   }, [load]);
 
-  useSocketEvent('mall:updated', () => {
-    if (Object.keys(draft).length === 0) void load();
-  });
+  const refreshIfClean = () => {
+    if (viewMode === 'daily' && Object.keys(draft).length === 0 && !saving) void load();
+  };
+  useSocketEvent('mall:updated', refreshIfClean);
+  useSocketEvent('attendance:updated', refreshIfClean);
 
-  const effectiveStatus = (row: AttendanceRow): 'present' | 'absent' | 'not_marked' =>
-    draft[row.employeeId] ?? row.status;
-
-  const records = data?.records ?? [];
-  const presentCount = records.filter((r) => effectiveStatus(r) === 'present').length;
-  const absentCount = records.filter((r) => effectiveStatus(r) === 'absent').length;
-  const notMarkedCount = records.filter((r) => effectiveStatus(r) === 'not_marked').length;
-  const dirtyCount = Object.keys(draft).length;
-
-  const totalPages = Math.max(1, Math.ceil(records.length / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const visibleRecords = useMemo(() => {
-    const start = (safePage - 1) * pageSize;
-    return records.slice(start, start + pageSize);
-  }, [records, safePage, pageSize]);
-
-  const markVisiblePresent = () => {
-    if (!data?.canEdit || visibleRecords.length === 0) return;
-    if (!window.confirm(`Mark all ${visibleRecords.length} visible employee(s) as Present for ${data.dateFormatted}?`)) return;
-    const next = { ...draft };
-    for (const r of visibleRecords) {
-      next[r.employeeId] = 'present';
-    }
-    setDraft(next);
+  /** Filter/date/page changes discard unsaved edits only after confirmation. */
+  const guarded = (apply: () => void) => {
+    if (dirtyCount > 0 && !window.confirm(`Discard ${dirtyCount} unsaved attendance change(s)?`)) return;
+    setDraft({});
+    apply();
   };
 
-  const save = async () => {
-    if (!data?.canEdit || saving) return;
-    const entries = Object.entries(draft).map(([empId, status]) => ({
-      employeeId: Number(empId),
-      status,
-    }));
-    if (entries.length === 0) {
+  const records = data?.records ?? [];
+  const effective = (row: AttendanceRow): Draft & { pending: boolean } => {
+    const d = draft[row.employeeId];
+    if (d) return { ...d, pending: true };
+    return { status: row.status === 'not_marked' ? ('' as RegisterStatus) : (row.status as RegisterStatus), session: row.halfDaySession, pending: false };
+  };
+
+  const setRowStatus = (row: AttendanceRow, status: RegisterStatus | '', session: HalfSession | null = null) => {
+    setDraft((prev) => {
+      const next = { ...prev };
+      if (!status) {
+        delete next[row.employeeId];
+        return next;
+      }
+      const original = row.status === status && (status !== 'half_day' || row.halfDaySession === session) && row.isMarked;
+      if (original) delete next[row.employeeId];
+      else next[row.employeeId] = { status, session: status === 'half_day' ? session : null };
+      return next;
+    });
+  };
+
+  const applyBulk = (target: 'selected' | 'visible', optionValue: string) => {
+    const opt = BULK_OPTIONS.find((o) => o.value === optionValue);
+    if (!opt || !data?.canEdit) return;
+    const rows = target === 'selected' ? records.filter((r) => selected.has(r.employeeId)) : records;
+    if (rows.length === 0) {
+      toast.info(target === 'selected' ? 'Select employees using the checkboxes first.' : 'No visible employees.');
+      return;
+    }
+    setDraft((prev) => {
+      const next = { ...prev };
+      for (const r of rows) next[r.employeeId] = { status: opt.status, session: opt.session };
+      return next;
+    });
+    toast.info(`${opt.label} staged for ${rows.length} employee(s). Review and click Save.`);
+  };
+
+  const halfMissing = Object.values(draft).filter((d) => d.status === 'half_day' && !d.session).length;
+
+  const draftSummary = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const d of Object.values(draft)) {
+      const key = statusText(d.status, d.session);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return [...counts.entries()];
+  }, [draft]);
+
+  const openConfirm = () => {
+    if (dirtyCount === 0) {
       toast.info('No attendance changes to save.');
       return;
     }
+    if (halfMissing > 0) {
+      toast.error(`Choose Morning or Afternoon for ${halfMissing} half-day entr${halfMissing === 1 ? 'y' : 'ies'}.`);
+      return;
+    }
+    setConfirmOpen(true);
+  };
+
+  const submit = async (override?: { reason: string }) => {
+    if (!data?.canEdit || saving) return;
+    const rowById = new Map(records.map((r) => [r.employeeId, r]));
+    const entries = Object.entries(draft).map(([id, d]) => {
+      const row = rowById.get(Number(id));
+      return {
+        employeeId: Number(id),
+        status: d.status,
+        halfDaySession: d.session,
+        arrivalTime: d.arrivalTime ?? row?.arrivalTime,
+        shiftStartTime: d.shiftStartTime ?? row?.shiftStartTime,
+        scheduledClosingTime: d.scheduledClosingTime ?? row?.scheduledClosingTime,
+        groomingChecklist: d.groomingChecklist ?? row?.groomingChecklist,
+        // Optimistic concurrency: the server skips rows changed by someone else since we loaded them.
+        ...(row ? { expectedMarkedAt: row.isMarked ? row.markedAt : null } : {}),
+      };
+    });
     setSaving(true);
     try {
-      await api.post('/mall/attendance-register', { date, entries });
-      toast.success(`Saved attendance for ${entries.length} employee(s) on ${data.dateFormatted}.`);
+      const res = await api.post<SaveResponse>('/mall/attendance-register', {
+        date,
+        entries,
+        source: entries.length > 1 ? 'bulk' : 'register',
+        ...(override ? { override } : {}),
+      });
+      setConfirmOpen(false);
+      setOverrideOpen(null);
+      setOverrideReason('');
+      setDraft({});
+      setSelected(new Set());
+      if (res.conflicts.length > 0) {
+        toast.error(
+          `${res.conflicts.length} employee(s) were changed by someone else and were not overwritten: ${res.conflicts
+            .slice(0, 3)
+            .map((c) => `${c.fullName} (now ${c.currentStatus})`)
+            .join(', ')}${res.conflicts.length > 3 ? '…' : ''}`,
+        );
+      }
+      toast.success(`Saved ${res.saved} change(s)${res.unchanged ? `, ${res.unchanged} already up to date` : ''} for ${data.dateFormatted}.`);
       await load();
     } catch (err) {
-      toast.error(errorMessage(err));
+      const details = err instanceof ApiError ? (err.details as { holiday?: boolean; holidayName?: string } | undefined) : undefined;
+      if (err instanceof ApiError && err.status === 409 && details?.holiday) {
+        setConfirmOpen(false);
+        if (data.canOverride) setOverrideOpen({ holidayName: details.holidayName ?? 'Holiday', message: err.message });
+        else toast.error(`${err.message} Ask HR or a Super Admin to override.`);
+      } else {
+        toast.error(errorMessage(err));
+      }
     } finally {
       setSaving(false);
     }
   };
 
-  const clearFilters = () => {
-    setSearch('');
-    setFloorId('');
-    setSectionId('');
-    setDesignationId('');
-    setLocationId('');
-    setPage(1);
+  const openHistory = async (row: AttendanceRow) => {
+    setHistoryFor(row);
+    setHistory(null);
+    try {
+      const res = await api.get<{ history: NonNullable<typeof history> }>(`/mall/attendance-register/history?employeeId=${row.employeeId}&date=${date}`);
+      setHistory(res.history);
+    } catch (err) {
+      toast.error(errorMessage(err));
+      setHistory([]);
+    }
   };
 
-  const showLocationFilter = (structure?.locations.length ?? 0) > 1;
-  const startIdx = records.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
-  const endIdx = Math.min(records.length, safePage * pageSize);
+  const saveSessionTimes = async () => {
+    if (!sessionForm) return;
+    try {
+      await api.put('/mall/attendance-settings', sessionForm);
+      toast.success('Half-day timings updated.');
+      setSettingsOpen(false);
+      await load();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+
+  const clearFilters = () =>
+    guarded(() => {
+      setSearchInput('');
+      setLocationId('');
+      setFloorId('');
+      setSectionId('');
+      setDepartmentId('');
+      setDesignationId('');
+      setStatusFilter('');
+      setTypeFilter('');
+      setPage(1);
+    });
+
+  // Dependent dropdowns: floors/sections/departments narrow to the chosen location/floor.
+  const floors = (options?.floors ?? []).filter((f) => !locationId || f.locationId === null || String(f.locationId) === locationId);
+  const sections = (options?.sections ?? []).filter(
+    (s) => (!floorId || String(s.floorId) === floorId) && (!locationId || s.locationId === null || String(s.locationId) === locationId),
+  );
+  const departments = (options?.departments ?? []).filter((d) => !locationId || d.locationId === null || String(d.locationId) === locationId);
+
+  const s = data?.summary;
+  const total = data?.total ?? 0;
+  const startIdx = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const endIdx = Math.min(total, page * pageSize);
+  const allVisibleSelected = records.length > 0 && records.every((r) => selected.has(r.employeeId));
+  const scopeLabel = [
+    locationId ? options?.locations.find((l) => String(l.id) === locationId)?.code : 'All permitted locations',
+    floorId ? options?.floors.find((f) => String(f.id) === floorId)?.name : null,
+    sectionId ? options?.sections.find((x) => String(x.id) === sectionId)?.name : null,
+    departmentId ? options?.departments.find((x) => String(x.id) === departmentId)?.name : null,
+  ].filter(Boolean).join(' › ');
 
   return (
     <div className="w-full space-y-4">
-      {/* Header & Action Toolbar */}
+      {/* Header */}
       <Card className="px-5 py-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex min-w-0 items-center gap-3.5">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-700 text-white">
               <Icon name="clock" size={19} />
             </div>
             <div className="min-w-0">
               <h1 className="text-lg font-semibold tracking-tight text-ink-900">
-                {viewMode === 'monthly' ? 'Monthly Attendance Sheet (P/A)' : 'Daily Attendance Register'}
+                {viewMode === 'monthly' ? 'Monthly Attendance Sheet' : viewMode === 'holidays' ? 'Holiday Calendar' : 'Daily Attendance Register'}
               </h1>
               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-ink-500">
                 <span>
                   {viewMode === 'monthly'
-                    ? 'Month-wide P/A matrix register with click-to-toggle status and daily totals.'
-                    : 'Manage and monitor employee attendance across all permitted locations.'}
+                    ? 'Full day, half day, leave, on duty, holidays and weekly offs for the month.'
+                    : viewMode === 'holidays'
+                      ? 'Government and company holidays per location (BEL, DAV, SHI).'
+                      : 'Mark full-day, half-day, leave and on-duty attendance for your permitted locations.'}
                 </span>
                 {viewMode === 'daily' && data && (
                   <span className="inline-flex items-center gap-1 rounded-md border border-ink-200 bg-ink-50 px-2 py-0.5 font-medium tabular-nums text-ink-700">
@@ -191,156 +457,175 @@ export default function MallAttendanceRegister() {
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border border-ink-200 bg-ink-50 p-0.5">
-              <button
-                type="button"
-                onClick={() => setViewMode('daily')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                  viewMode === 'daily' ? 'bg-brand-700 text-white shadow-xs' : 'text-ink-600 hover:text-ink-900'
-                }`}
-              >
-                <Icon name="check" size={13} />
-                <span>Daily Register</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('monthly')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                  viewMode === 'monthly' ? 'bg-brand-700 text-white shadow-xs' : 'text-ink-600 hover:text-ink-900'
-                }`}
-              >
-                <Icon name="calendar" size={13} />
-                <span>Monthly Sheet (P/A)</span>
-              </button>
+              {([
+                ['daily', 'check', 'Daily Register'],
+                ['monthly', 'calendar', 'Monthly Sheet'],
+                ['holidays', 'star', 'Holidays'],
+              ] as const).map(([mode, icon, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => (mode === viewMode ? undefined : guarded(() => setViewMode(mode)))}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                    viewMode === mode ? 'bg-brand-700 text-white shadow-xs' : 'text-ink-600 hover:text-ink-900'
+                  }`}
+                >
+                  <Icon name={icon} size={13} />
+                  <span>{label}</span>
+                </button>
+              ))}
             </div>
+            {viewMode === 'daily' && data?.canOverride && (
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                title="Half-day timings"
+                onClick={() => { setSessionForm(data.sessionTimes); setSettingsOpen(true); }}
+              >
+                <Icon name="settings" size={14} />
+                <span className="hidden sm:inline">Half-day timings</span>
+              </button>
+            )}
             {viewMode === 'daily' && data?.canEdit && (
-              <>
-                <button
-                  type="button"
-                  className="btn-secondary btn-sm"
-                  disabled={visibleRecords.length === 0 || saving}
-                  onClick={markVisiblePresent}
-                >
-                  <Icon name="users" size={14} />
-                  <span>Mark Visible Present</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary btn-sm"
-                  disabled={saving || dirtyCount === 0}
-                  onClick={() => void save()}
-                >
-                  <Icon name="check" size={14} />
-                  <span>{saving ? 'Saving…' : dirtyCount > 0 ? `Save / Update (${dirtyCount})` : 'Save / Update'}</span>
-                </button>
-              </>
+              <button type="button" className="btn-primary btn-sm" disabled={saving || dirtyCount === 0} onClick={openConfirm}>
+                <Icon name="save" size={14} />
+                <span>{saving ? 'Saving…' : dirtyCount > 0 ? `Save / Update (${dirtyCount})` : 'Save / Update'}</span>
+              </button>
             )}
           </div>
         </div>
       </Card>
 
-      {viewMode === 'monthly' ? (
-        <MonthlyAttendanceMatrix
-          floors={structure?.floors ?? []}
-          locations={structure?.locations ?? []}
-          canEdit={Boolean(data?.canEdit)}
-        />
-      ) : (
+      {viewMode === 'monthly' && <MonthlyAttendanceMatrix options={options} />}
+      {viewMode === 'holidays' && <HolidayCalendar locations={options?.locations ?? []} />}
+
+      {viewMode === 'daily' && (
         <>
-          {/* Three Equal-Height KPI Cards */}
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Card className="p-4 border-l-4 border-l-emerald-600">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Present Employees</p>
-                  <p className="mt-1.5 text-2xl font-bold tabular-nums text-emerald-700">{presentCount}</p>
-                  <p className="mt-0.5 text-xs text-ink-500">Marked present for selected filters</p>
-                </div>
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-                  <Icon name="users" size={20} />
-                </div>
+          {data && data.holidays.length > 0 && (
+            <div role="status" className="flex flex-wrap items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              <Icon name="star" size={18} className="mt-0.5 shrink-0" />
+              <div className="space-y-0.5">
+                {data.holidays.map((h) => (
+                  <p key={`${h.name}-${h.type}`}>
+                    <strong>{h.type === 'company' ? 'Company Holiday' : 'Government Holiday'}: {h.name}</strong>
+                    <span className="ml-2 text-amber-800">
+                      {h.allLocations ? 'All locations' : h.locations.join(', ')}
+                      {h.description ? ` · ${h.description}` : ''}
+                    </span>
+                  </p>
+                ))}
+                <p className="text-xs text-amber-800">
+                  Employees at these locations show as Holiday and are not counted absent. Marking normal attendance requires an authorised override.
+                </p>
               </div>
-            </Card>
+            </div>
+          )}
 
-            <Card className="p-4 border-l-4 border-l-red-500">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Absent Employees</p>
-                  <p className="mt-1.5 text-2xl font-bold tabular-nums text-red-600">{absentCount}</p>
-                  <p className="mt-0.5 text-xs text-ink-500">Marked absent for selected filters</p>
-                </div>
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-600">
-                  <Icon name="user" size={20} />
-                </div>
-              </div>
-            </Card>
-
-            <Card className="p-4 border-l-4 border-l-amber-500">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Not Marked</p>
-                  <p className="mt-1.5 text-2xl font-bold tabular-nums text-amber-700">{notMarkedCount}</p>
-                  <p className="mt-0.5 text-xs text-ink-500">Pending attendance entry</p>
-                </div>
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
-                  <Icon name="clock" size={20} />
-                </div>
-              </div>
-            </Card>
+          {/* Summary cards (follow every filter except status/type) */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
+            <SummaryCard label="Present (Full Day)" value={s?.presentCount ?? '—'} hint="Full-day present" tone="emerald" icon="users" />
+            <SummaryCard
+              label="Half Day"
+              value={s?.halfDayCount ?? '—'}
+              hint={s ? `Morning ${s.morningHalfCount} · Afternoon ${s.afternoonHalfCount}` : 'Morning / afternoon'}
+              tone="sky"
+              icon="clock"
+            />
+            <SummaryCard label="Absent" value={s?.absentCount ?? '—'} hint="Marked absent" tone="red" icon="user" />
+            <SummaryCard label="On Leave" value={s?.onLeaveCount ?? '—'} hint="Leave recorded" tone="violet" icon="leave" />
+            <SummaryCard label="On Duty" value={s?.onDutyCount ?? '—'} hint="Working off-site" tone="teal" icon="activity" />
+            <SummaryCard label="Not Marked" value={s?.notMarkedCount ?? '—'} hint="Pending attendance entry" tone="amber" icon="clock" />
+            <SummaryCard
+              label="Holiday / Weekly Off"
+              value={s ? s.holidayCount + s.weeklyOffCount : '—'}
+              hint={s ? `Holiday ${s.holidayCount} · Weekly off ${s.weeklyOffCount}` : 'Non-working day'}
+              tone="slate"
+              icon="calendar"
+            />
           </div>
 
-          {/* Smart Filters */}
-          <Card className="card-pad">
-            <div className={`grid gap-3 sm:grid-cols-2 ${showLocationFilter ? 'lg:grid-cols-7' : 'lg:grid-cols-6'}`}>
+          {/* Filters */}
+          <Card className="card-pad space-y-3">
+            <div className="relative">
+              <Icon name="search" size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+              <input
+                className="input h-11 pl-10 text-sm"
+                placeholder="Search by employee name, employee ID or mobile number…"
+                aria-label="Search employees"
+                value={searchInput}
+                onChange={(e) => { const v = e.target.value; guarded(() => { setSearchInput(v); setPage(1); }); }}
+              />
+              {searchInput.trim() !== search && (
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-ink-400">Searching…</span>
+              )}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-9">
               <div>
                 <label className="label">Attendance Date</label>
                 <input
                   type="date"
                   className="input font-medium"
                   value={date}
-                  max={todayDateString()}
-                  onChange={(e) => { setDate(e.target.value || todayDateString()); setPage(1); }}
+                  onChange={(e) => { const v = e.target.value || todayDateString(); guarded(() => { setDate(v); setPage(1); }); }}
                 />
               </div>
               <div>
-                <label className="label">Search Employee</label>
-                <div className="relative">
-                  <Icon name="search" size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
-                  <input
-                    className="input pl-8"
-                    placeholder="Name or Employee ID…"
-                    value={search}
-                    onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                  />
-                </div>
+                <label className="label">Location</label>
+                <select className="input" value={locationId} onChange={(e) => { const v = e.target.value; guarded(() => { setLocationId(v); setFloorId(''); setSectionId(''); setDepartmentId(''); setPage(1); }); }}>
+                  <option value="">All Permitted Stores</option>
+                  {options?.locations.map((l) => <option key={l.id} value={l.id}>{l.code} – {l.name}</option>)}
+                </select>
               </div>
-              {showLocationFilter && (
-                <div>
-                  <label className="label">Location</label>
-                  <select className="input" value={locationId} onChange={(e) => { setLocationId(e.target.value); setPage(1); }}>
-                    <option value="">All Permitted Stores</option>
-                    {structure?.locations.map((l) => <option key={l.id} value={l.id}>{l.code} · {l.name}</option>)}
-                  </select>
-                </div>
-              )}
               <div>
                 <label className="label">Floor</label>
-                <select className="input" value={floorId} onChange={(e) => { setFloorId(e.target.value); setPage(1); }}>
+                <select className="input" value={floorId} onChange={(e) => { const v = e.target.value; guarded(() => { setFloorId(v); setSectionId(''); setPage(1); }); }}>
                   <option value="">All Floors</option>
-                  {structure?.floors.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                  {floors.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                 </select>
               </div>
               <div>
                 <label className="label">Section</label>
-                <select className="input" value={sectionId} onChange={(e) => { setSectionId(e.target.value); setPage(1); }}>
+                <select className="input" value={sectionId} onChange={(e) => { const v = e.target.value; guarded(() => { setSectionId(v); setPage(1); }); }}>
                   <option value="">All Sections</option>
-                  {structure?.sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  {sections.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="label">Department</label>
+                <select className="input" value={departmentId} onChange={(e) => { const v = e.target.value; guarded(() => { setDepartmentId(v); setPage(1); }); }}>
+                  <option value="">All Departments</option>
+                  {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </select>
               </div>
               <div>
                 <label className="label">Designation</label>
-                <select className="input" value={designationId} onChange={(e) => { setDesignationId(e.target.value); setPage(1); }}>
+                <select className="input" value={designationId} onChange={(e) => { const v = e.target.value; guarded(() => { setDesignationId(v); setPage(1); }); }}>
                   <option value="">All Designations</option>
-                  {structure?.designations.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+                  {options?.designations.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="label">Attendance Status</label>
+                <select className="input" value={statusFilter} onChange={(e) => { const v = e.target.value; guarded(() => { setStatusFilter(v); setPage(1); }); }}>
+                  <option value="">All Statuses</option>
+                  <option value="present">Present</option>
+                  <option value="half_day">Half Day</option>
+                  <option value="absent">Absent</option>
+                  <option value="on_leave">Leave</option>
+                  <option value="on_duty">On Duty</option>
+                  <option value="weekly_off">Weekly Off</option>
+                  <option value="holiday">Holiday</option>
+                  <option value="not_marked">Not Marked</option>
+                </select>
+              </div>
+              <div>
+                <label className="label">Attendance Type</label>
+                <select className="input" value={typeFilter} onChange={(e) => { const v = e.target.value; guarded(() => { setTypeFilter(v); setPage(1); }); }}>
+                  <option value="">All Types</option>
+                  <option value="full_day">Full Day</option>
+                  <option value="half_day">Half Day (any)</option>
+                  <option value="morning">Morning Half</option>
+                  <option value="afternoon">Afternoon Half</option>
                 </select>
               </div>
               <div className="flex items-end">
@@ -352,111 +637,250 @@ export default function MallAttendanceRegister() {
             </div>
           </Card>
 
-          {/* Attendance Table */}
+          {/* Bulk toolbar */}
+          {data?.canEdit && (
+            <Card className="flex flex-wrap items-center gap-2 px-4 py-3 text-xs">
+              <span className="font-semibold text-ink-700">Bulk:</span>
+              <span className="rounded bg-ink-100 px-2 py-1 font-semibold text-ink-700">{selected.size} selected</span>
+              <select aria-label="Bulk attendance type" className="input h-8 w-auto py-0 text-xs" value={bulkAction} onChange={(e) => setBulkAction(e.target.value)}>
+                {BULK_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+              <button type="button" className="btn-secondary btn-sm" disabled={selected.size === 0} onClick={() => applyBulk('selected', bulkAction)}>
+                Apply to selected
+              </button>
+              <span className="mx-1 h-5 w-px bg-ink-200" />
+              <button type="button" className="btn-secondary btn-sm" disabled={records.length === 0} onClick={() => applyBulk('visible', 'present')}>
+                Mark visible Present ({records.length})
+              </button>
+              <button type="button" className="btn-secondary btn-sm" disabled={records.length === 0} onClick={() => applyBulk('visible', 'absent')}>
+                Mark visible Absent ({records.length})
+              </button>
+              {dirtyCount > 0 && (
+                <button type="button" className="btn-ghost btn-sm ml-auto text-red-600" onClick={() => setDraft({})}>
+                  Discard {dirtyCount} change(s)
+                </button>
+              )}
+              {data.isFuture && (
+                <span className="text-amber-700">Future date: only Leave, Weekly Off and Holiday can be recorded.</span>
+              )}
+            </Card>
+          )}
+
+          {/* Table */}
           <Card className="overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-200 bg-ink-50/60 px-4 py-2.5 text-xs text-ink-600">
               <span>
-                Showing <strong className="text-ink-900">{startIdx}–{endIdx}</strong> of <strong className="text-ink-900">{records.length}</strong> employee(s)
+                <strong className="text-ink-900">{total}</strong> matching employee(s) · {scopeLabel}
                 {dirtyCount > 0 && (
-                  <span className="ml-2 rounded bg-brand-100 px-2 py-0.5 font-semibold text-brand-800">
-                    {dirtyCount} unsaved change(s)
-                  </span>
+                  <span className="ml-2 rounded bg-brand-100 px-2 py-0.5 font-semibold text-brand-800">{dirtyCount} unsaved change(s)</span>
                 )}
               </span>
-              <div className="flex items-center gap-2">
-                <label className="text-ink-500">Show:</label>
-                <select
-                  aria-label="Rows per page"
-                  className="input h-7 w-auto py-0 text-xs"
-                  value={pageSize}
-                  onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
-                >
-                  <option value={25}>25</option>
-                  <option value={50}>50</option>
-                  <option value={100}>100</option>
-                  <option value={200}>200</option>
-                  <option value={1000}>All</option>
-                </select>
-              </div>
+              {data && (
+                <span className="text-ink-500">
+                  Half day: morning {data.sessionTimes.morningStart}–{data.sessionTimes.morningEnd}, afternoon {data.sessionTimes.afternoonStart}–{data.sessionTimes.afternoonEnd}
+                </span>
+              )}
             </div>
 
             {error ? (
               <p role="alert" className="p-5 text-sm text-red-600">{error}</p>
-            ) : loading ? (
-              <div className="p-5"><Skeleton lines={6} /></div>
+            ) : loading && !data ? (
+              <div className="p-5"><Skeleton lines={8} /></div>
             ) : records.length === 0 ? (
-              <EmptyState title="No employees found" description="Try adjusting the selected date or filters." />
+              <EmptyState
+                title="No employees found"
+                description={search ? `No employee matches “${search}” with the selected filters.` : 'Try another date, location, floor or section.'}
+              />
             ) : (
-              <div className="max-h-[65vh] overflow-auto">
+              <div className={`max-h-[65vh] overflow-auto ${loading ? 'opacity-60 transition-opacity' : ''}`}>
                 <table className="table-base">
                   <thead className="sticky top-0 z-10 shadow-2xs">
                     <tr>
-                      <th className="w-16">SL. No.</th>
-                      <th className="w-32">Employee ID</th>
-                      <th>Employee</th>
-                      <th>Floor</th>
-                      <th>Section</th>
-                      <th>Designation</th>
-                      <th className="w-36">Attendance Status</th>
-                      <th className="w-44 text-center">Actions</th>
+                      {data?.canEdit && (
+                        <th className="w-10">
+                          <input
+                            type="checkbox"
+                            aria-label="Select all visible"
+                            checked={allVisibleSelected}
+                            onChange={() => setSelected(allVisibleSelected ? new Set() : new Set(records.map((r) => r.employeeId)))}
+                          />
+                        </th>
+                      )}
+                      <th className="min-w-[230px]">Employee</th>
+                      <th className="w-28">Gender / Shift</th>
+                      <th className="w-32">Arrival</th>
+                      <th className="w-32">Shift Start</th>
+                      <th className="w-40">Scheduled Leave / Closing</th>
+                      <th className="min-w-[160px]">Grooming Checklist</th>
+                      <th className="w-56">Attendance</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleRecords.map((row) => {
-                      const st = effectiveStatus(row);
-                      const isModified = Boolean(draft[row.employeeId]);
+                    {records.map((row) => {
+                      const eff = effective(row);
+                      const effStatus: EffectiveStatus = eff.status || 'not_marked';
+                      const rowDraft = draft[row.employeeId];
+                      const arrivalVal = rowDraft?.arrivalTime ?? row.arrivalTime ?? '10:00';
+                      const shiftStartVal = rowDraft?.shiftStartTime ?? row.shiftStartTime ?? '10:00';
+                      const closingVal = rowDraft?.scheduledClosingTime ?? row.scheduledClosingTime ?? (row.gender === 'female' ? '20:00' : '21:00');
+                      const groomingVal = rowDraft?.groomingChecklist ?? row.groomingChecklist ?? {};
+                      const updateExtra = (patch: Partial<Draft>) => {
+                        setDraft((prev) => {
+                          const existing = prev[row.employeeId];
+                          const fallbackStatus: RegisterStatus =
+                            existing?.status ??
+                            (row.status !== 'not_marked' ? (row.status as RegisterStatus) : 'present');
+                          const fallbackSession: HalfSession | null =
+                            existing?.session ?? (fallbackStatus === 'half_day' ? row.halfDaySession : null);
+                          return {
+                            ...prev,
+                            [row.employeeId]: {
+                              ...existing,
+                              status: fallbackStatus,
+                              session: fallbackSession,
+                              ...patch,
+                            },
+                          };
+                        });
+                      };
+                      const isHolidayRow = row.dayType === 'government_holiday' || row.dayType === 'company_holiday';
                       return (
-                        <tr key={row.employeeId} className={isModified ? 'bg-brand-50/40' : undefined}>
-                          <td className="text-ink-500">{row.sl}</td>
-                          <td className="font-mono font-semibold text-brand-800">{row.employeeCode}</td>
+                        <tr key={row.employeeId} className={eff.pending ? 'bg-brand-50/50' : isHolidayRow ? 'bg-amber-50/40' : undefined}>
+                          {data?.canEdit && (
+                            <td>
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${row.fullName}`}
+                                checked={selected.has(row.employeeId)}
+                                onChange={() =>
+                                  setSelected((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(row.employeeId)) next.delete(row.employeeId);
+                                    else next.add(row.employeeId);
+                                    return next;
+                                  })
+                                }
+                              />
+                            </td>
+                          )}
                           <td>
-                            <div className="flex items-center gap-2.5">
+                            <div className="flex items-start gap-2.5">
                               <Avatar name={row.fullName} src={row.photoUrl} size={32} />
                               <div className="min-w-0">
                                 <p className="truncate font-semibold text-ink-900">{row.fullName}</p>
-                                {row.locationCode && (
-                                  <p className="text-[11px] text-ink-500">{row.locationCode}</p>
-                                )}
+                                <p className="text-[11px] text-ink-500">
+                                  <span className="font-mono font-semibold text-brand-700">{row.employeeCode}</span>
+                                  {' · '}
+                                  {row.floorName} / {row.sectionName}
+                                </p>
+                                <p className="text-[11px] text-ink-400">
+                                  Current attendance:{' '}
+                                  <span className={eff.pending ? 'font-semibold text-brand-700' : 'text-ink-600'}>
+                                    {eff.pending ? `${statusText(effStatus, eff.session)} (unsaved)` : row.statusLabel}
+                                  </span>
+                                </p>
+                                {row.holidayName && <span className="text-[11px] text-amber-700">{row.holidayName}</span>}
                               </div>
                             </div>
                           </td>
-                          <td>{row.floorName}</td>
-                          <td>{row.sectionName}</td>
-                          <td>{row.designationTitle}</td>
-                          <td>
-                            {st === 'present' ? (
-                              <Badge tone="success">Present</Badge>
-                            ) : st === 'absent' ? (
-                              <Badge tone="danger">Absent</Badge>
-                            ) : (
-                              <Badge tone="warning">Not Marked</Badge>
-                            )}
+                          <td className="text-xs">
+                            <p className="font-medium text-ink-800 capitalize">{row.gender ?? '—'}</p>
+                            <p className="text-[11px] text-ink-500 uppercase">{row.shiftCode ?? (row.gender === 'female' ? 'FEM2' : 'MEN2')}</p>
                           </td>
                           <td>
-                            <div className="flex items-center justify-center gap-1.5">
+                            <input
+                              type="time"
+                              aria-label={`Arrival for ${row.fullName}`}
+                              className="input h-8 w-28 py-0 text-xs"
+                              disabled={!data?.canEdit}
+                              value={arrivalVal}
+                              onChange={(e) => updateExtra({ arrivalTime: e.target.value })}
+                            />
+                          </td>
+                          <td>
+                            <select
+                              aria-label={`Shift start for ${row.fullName}`}
+                              className="input h-8 w-28 py-0 text-xs"
+                              disabled={!data?.canEdit}
+                              value={shiftStartVal}
+                              onChange={(e) => updateExtra({ shiftStartTime: e.target.value })}
+                            >
+                              {SHIFT_START_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <input
+                              type="time"
+                              aria-label={`Scheduled closing for ${row.fullName}`}
+                              className="input h-8 w-28 py-0 text-xs"
+                              disabled={!data?.canEdit}
+                              value={closingVal}
+                              onChange={(e) => updateExtra({ scheduledClosingTime: e.target.value })}
+                            />
+                          </td>
+                          <td>
+                            <div className="flex flex-col gap-1 text-xs text-ink-700">
+                              {groomingItemsFor(row.gender).map((item) => (
+                                <label key={item.key} className="inline-flex items-center gap-1.5 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    disabled={!data?.canEdit}
+                                    checked={Boolean(groomingVal[item.key])}
+                                    onChange={(e) =>
+                                      updateExtra({
+                                        groomingChecklist: { ...groomingVal, [item.key]: e.target.checked },
+                                      })
+                                    }
+                                  />
+                                  <span>{item.label}</span>
+                                </label>
+                              ))}
+                            </div>
+                          </td>
+                          <td>
+                            <div className="flex items-center gap-1.5">
+                              <select
+                                aria-label={`Attendance for ${row.fullName}`}
+                                className="input h-8 w-36 py-0 text-xs"
+                                disabled={!data?.canEdit}
+                                value={eff.status}
+                                onChange={(e) => {
+                                  const v = e.target.value as RegisterStatus | '';
+                                  setRowStatus(row, v, v === 'half_day' ? (eff.status === 'half_day' ? eff.session : null) : null);
+                                }}
+                              >
+                                <option value="">{row.isMarked ? '— select —' : 'Not Marked'}</option>
+                                {STATUS_OPTIONS.map((o) => (
+                                  <option key={o.value} value={o.value} disabled={Boolean(data?.isFuture) && ['present', 'half_day', 'absent', 'on_duty'].includes(o.value)}>
+                                    {o.label}
+                                  </option>
+                                ))}
+                              </select>
+                              {eff.status === 'half_day' && (
+                                <select
+                                  aria-label={`Half-day session for ${row.fullName}`}
+                                  className={`input h-8 w-28 py-0 text-xs ${!eff.session ? 'border-red-400 ring-1 ring-red-300' : ''}`}
+                                  disabled={!data?.canEdit}
+                                  value={eff.session ?? ''}
+                                  onChange={(e) => setRowStatus(row, 'half_day', (e.target.value || null) as HalfSession | null)}
+                                >
+                                  <option value="">Which half?</option>
+                                  <option value="morning">Morning</option>
+                                  <option value="afternoon">Afternoon</option>
+                                </select>
+                              )}
                               <button
                                 type="button"
-                                disabled={!data?.canEdit}
-                                onClick={() => setDraft((d) => ({ ...d, [row.employeeId]: 'present' }))}
-                                className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
-                                  st === 'present'
-                                    ? 'bg-emerald-600 text-white shadow-xs'
-                                    : 'border border-ink-300 bg-surface text-ink-600 hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-700'
-                                }`}
+                                className="btn-ghost btn-sm px-1.5"
+                                title="Change history"
+                                aria-label={`Change history for ${row.fullName}`}
+                                onClick={() => void openHistory(row)}
                               >
-                                Present
-                              </button>
-                              <button
-                                type="button"
-                                disabled={!data?.canEdit}
-                                onClick={() => setDraft((d) => ({ ...d, [row.employeeId]: 'absent' }))}
-                                className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
-                                  st === 'absent'
-                                    ? 'bg-red-600 text-white shadow-xs'
-                                    : 'border border-ink-300 bg-surface text-ink-600 hover:border-red-400 hover:bg-red-50 hover:text-red-700'
-                                }`}
-                              >
-                                Absent
+                                <Icon name="activity" size={14} />
                               </button>
                             </div>
                           </td>
@@ -468,24 +892,44 @@ export default function MallAttendanceRegister() {
               </div>
             )}
 
-            {records.length > pageSize && (
-              <div className="flex items-center justify-between border-t border-ink-200 px-4 py-2.5 text-xs text-ink-600">
-                <span>Page {safePage} of {totalPages}</span>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    className="btn-secondary btn-sm"
-                    disabled={safePage <= 1}
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+            {/* Footer: totals, page size, page numbers */}
+            {data && total > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-200 px-4 py-2.5 text-xs text-ink-600">
+                <span>
+                  Showing <strong className="text-ink-900">{startIdx}–{endIdx}</strong> of <strong className="text-ink-900">{total}</strong> employee(s)
+                  {s && total !== s.total && <span className="text-ink-500"> (filtered from {s.total} in this scope)</span>}
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-ink-500" htmlFor="att-page-size">Rows per page</label>
+                  <select
+                    id="att-page-size"
+                    className="input h-7 w-auto py-0 text-xs"
+                    value={pageSize}
+                    onChange={(e) => { const v = Number(e.target.value); guarded(() => { setPageSize(v); setPage(1); }); }}
                   >
+                    <option value={25}>25</option>
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                  </select>
+                  <button type="button" className="btn-secondary btn-sm" disabled={page <= 1} onClick={() => guarded(() => setPage(page - 1))}>
                     Previous
                   </button>
-                  <button
-                    type="button"
-                    className="btn-secondary btn-sm"
-                    disabled={safePage >= totalPages}
-                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  >
+                  {pageList(page, data.totalPages).map((p, i) =>
+                    p === '…' ? (
+                      <span key={`gap-${i}`} className="px-1 text-ink-400">…</span>
+                    ) : (
+                      <button
+                        key={p}
+                        type="button"
+                        aria-current={p === page ? 'page' : undefined}
+                        className={`min-w-[28px] rounded-md px-2 py-1 font-semibold tabular-nums ${p === page ? 'bg-brand-700 text-white' : 'border border-ink-200 hover:bg-ink-50'}`}
+                        onClick={() => p !== page && guarded(() => setPage(p))}
+                      >
+                        {p}
+                      </button>
+                    ),
+                  )}
+                  <button type="button" className="btn-secondary btn-sm" disabled={page >= data.totalPages} onClick={() => guarded(() => setPage(page + 1))}>
                     Next
                   </button>
                 </div>
@@ -494,6 +938,135 @@ export default function MallAttendanceRegister() {
           </Card>
         </>
       )}
+
+      {/* Save confirmation */}
+      <Modal
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        title="Confirm attendance update"
+        description="Only the employees listed below will be changed."
+        footer={
+          <>
+            <button type="button" className="btn-secondary" onClick={() => setConfirmOpen(false)}>Cancel</button>
+            <button type="button" className="btn-primary" disabled={saving} onClick={() => void submit()}>
+              {saving ? 'Saving…' : `Save ${dirtyCount} change(s)`}
+            </button>
+          </>
+        }
+      >
+        <dl className="grid grid-cols-[140px_1fr] gap-y-2 text-sm">
+          <dt className="text-ink-500">Attendance date</dt>
+          <dd className="font-semibold">{data?.dateFormatted}</dd>
+          <dt className="text-ink-500">Location</dt>
+          <dd>{locationId ? options?.locations.find((l) => String(l.id) === locationId)?.name : 'All permitted locations'}</dd>
+          <dt className="text-ink-500">Floor / Section</dt>
+          <dd>
+            {floorId ? options?.floors.find((f) => String(f.id) === floorId)?.name : 'All floors'} /{' '}
+            {sectionId ? options?.sections.find((x) => String(x.id) === sectionId)?.name : 'All sections'}
+          </dd>
+          <dt className="text-ink-500">Employees affected</dt>
+          <dd className="font-semibold">{dirtyCount}</dd>
+          <dt className="text-ink-500">Attendance type</dt>
+          <dd>
+            <ul className="space-y-0.5">
+              {draftSummary.map(([label, n]) => <li key={label}>{label}: <strong>{n}</strong></li>)}
+            </ul>
+          </dd>
+        </dl>
+      </Modal>
+
+      {/* Holiday override */}
+      <Modal
+        open={Boolean(overrideOpen)}
+        onClose={() => setOverrideOpen(null)}
+        title={`Holiday override — ${overrideOpen?.holidayName ?? ''}`}
+        description="This date is a holiday for some selected employees. The override is recorded in the audit log."
+        footer={
+          <>
+            <button type="button" className="btn-secondary" onClick={() => setOverrideOpen(null)}>Cancel</button>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={saving || overrideReason.trim().length < 5}
+              onClick={() => void submit({ reason: overrideReason.trim() })}
+            >
+              Override and save
+            </button>
+          </>
+        }
+      >
+        <p className="mb-3 text-sm text-ink-600">{overrideOpen?.message}</p>
+        <label className="label" htmlFor="override-reason">Reason (required)</label>
+        <textarea
+          id="override-reason"
+          className="input min-h-[80px]"
+          maxLength={500}
+          value={overrideReason}
+          onChange={(e) => setOverrideReason(e.target.value)}
+          placeholder="e.g. Store opened for festival sale; staff worked on the holiday"
+        />
+      </Modal>
+
+      {/* Change history */}
+      <Modal open={Boolean(historyFor)} onClose={() => setHistoryFor(null)} title={`Attendance history — ${historyFor?.fullName ?? ''}`} description={data?.dateFormatted}>
+        {history === null ? (
+          <Skeleton lines={3} />
+        ) : history.length === 0 ? (
+          <p className="text-sm text-ink-500">No register changes recorded for this date.</p>
+        ) : (
+          <ol className="space-y-2 text-sm">
+            {history.map((h, i) => (
+              <li key={i} className="rounded-lg border border-ink-200 px-3 py-2">
+                <p>
+                  <span className="text-ink-500">{h.before}</span> → <strong>{h.after}</strong>
+                  {h.isOverride && <Badge tone="warning" className="ml-2">Holiday override</Badge>}
+                </p>
+                <p className="text-xs text-ink-500">
+                  {h.changedBy ?? 'System'} · {h.changedAt} · {h.source}
+                  {h.reason ? ` · ${h.reason}` : ''}
+                </p>
+              </li>
+            ))}
+          </ol>
+        )}
+      </Modal>
+
+      {/* Half-day timing settings */}
+      <Modal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        title="Half-day timings"
+        description="Boundaries used for Morning and Afternoon half-day attendance."
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="btn-secondary" onClick={() => setSettingsOpen(false)}>Cancel</button>
+            <button type="button" className="btn-primary" onClick={() => void saveSessionTimes()}>Save timings</button>
+          </>
+        }
+      >
+        {sessionForm && (
+          <div className="grid grid-cols-2 gap-3">
+            {([
+              ['morningStart', 'Morning starts'],
+              ['morningEnd', 'Morning ends'],
+              ['afternoonStart', 'Afternoon starts'],
+              ['afternoonEnd', 'Afternoon ends'],
+            ] as const).map(([key, label]) => (
+              <div key={key}>
+                <label className="label" htmlFor={`st-${key}`}>{label}</label>
+                <input
+                  id={`st-${key}`}
+                  type="time"
+                  className="input"
+                  value={sessionForm[key]}
+                  onChange={(e) => setSessionForm({ ...sessionForm, [key]: e.target.value })}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

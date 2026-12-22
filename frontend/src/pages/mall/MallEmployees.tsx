@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, errorMessage } from '../../lib/api';
 import { formatDate } from '../../lib/format';
+import { useAuth } from '../../contexts/AuthContext';
+import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Avatar, Badge, Card, EmptyState, Modal, PageHeader, Skeleton } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import ManageAccessModal from '../../components/ManageAccessModal';
+import BulkOrgAssignmentModal, { type SingleEmployeePreset } from '../../components/BulkOrgAssignmentModal';
 
 interface EmployeeRow {
   id: number;
@@ -23,6 +26,10 @@ interface EmployeeRow {
   floorName: string | null;
   sectionId: number | null;
   sectionName: string | null;
+  departmentId?: number | null;
+  designationId?: number | null;
+  roleId?: number | null;
+  managerId?: number | null;
   roleName: string;
 }
 
@@ -34,15 +41,25 @@ interface StructureData {
 }
 
 export default function MallEmployees() {
+  const { user, has } = useAuth();
+  const canAssign =
+    user?.roleSlug === 'super_admin' ||
+    (user?.roleLevel ?? 0) >= 90 ||
+    has('org.manage') ||
+    has('employees.manage') ||
+    has('hierarchy.manage');
+
   const [items, setItems] = useState<EmployeeRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [structure, setStructure] = useState<StructureData | null>(null);
+  const [departments, setDepartments] = useState<{ id: number; name: string; code: string; locationId: number | null }[]>([]);
 
   const [search, setSearch] = useState('');
   const [floorId, setFloorId] = useState('');
   const [sectionId, setSectionId] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
   const [designationId, setDesignationId] = useState('');
   const [status, setStatus] = useState('');
   const [locationId, setLocationId] = useState('');
@@ -51,6 +68,10 @@ export default function MallEmployees() {
 
   const [selected, setSelected] = useState<EmployeeRow | null>(null);
   const [manageAccessId, setManageAccessId] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkSingleEmp, setBulkSingleEmp] = useState<SingleEmployeePreset | null>(null);
+  const [bulkEmpIds, setBulkEmpIds] = useState<number[] | undefined>(undefined);
   const [viewMode, setViewMode] = useState<'table' | 'floor_wise'>('table');
   const [sortBy, setSortBy] = useState<'name_asc' | 'name_desc' | 'code_asc' | 'code_desc' | 'floor_asc' | 'status'>('name_asc');
 
@@ -86,6 +107,9 @@ export default function MallEmployees() {
 
   useEffect(() => {
     api.get<StructureData>('/mall/structure').then(setStructure).catch(() => {});
+    api.get<{ departments: { id: number; name: string; code: string; locationId: number | null }[] }>('/store-org/departments')
+      .then((res) => setDepartments(res.departments))
+      .catch(() => {});
   }, []);
 
   const load = useCallback(async () => {
@@ -99,6 +123,7 @@ export default function MallEmployees() {
       if (search.trim()) params.set('search', search.trim());
       if (floorId) params.set('floorId', floorId);
       if (sectionId) params.set('sectionId', sectionId);
+      if (departmentId) params.set('departmentId', departmentId);
       if (designationId) params.set('designationId', designationId);
       if (status) params.set('status', status);
       if (locationId) params.set('locationId', locationId);
@@ -112,7 +137,15 @@ export default function MallEmployees() {
     } finally {
       setLoading(false);
     }
-  }, [search, floorId, sectionId, designationId, status, locationId, page, pageSize, sortBy]);
+  }, [search, floorId, sectionId, departmentId, designationId, status, locationId, page, pageSize, sortBy]);
+
+  useSocketEvent('employees:updated', () => void load());
+  useSocketEvent('departments:updated', () => void load());
+  useEffect(() => {
+    const handler = () => void load();
+    window.addEventListener('org:synced', handler);
+    return () => window.removeEventListener('org:synced', handler);
+  }, [load]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 200);
@@ -184,15 +217,44 @@ export default function MallEmployees() {
             {structure && structure.locations.length > 1 && (
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-ink-600">Location:</span>
-                <select className="input h-8 w-auto py-0 text-xs" value={locationId} onChange={(e) => { setLocationId(e.target.value); setPage(1); }}>
+                <select className="input h-8 w-auto py-0 text-xs" value={locationId} onChange={(e) => { setLocationId(e.target.value); setDepartmentId(''); setPage(1); }}>
                   <option value="">All Permitted Locations</option>
                   {structure.locations.map((l) => <option key={l.id} value={l.id}>{l.code} · {l.name}</option>)}
                 </select>
               </div>
             )}
+            <select
+              aria-label="Filter by department"
+              className="input h-8 w-auto py-0 text-xs"
+              value={departmentId}
+              onChange={(e) => { setDepartmentId(e.target.value); setPage(1); }}
+            >
+              <option value="">All Departments</option>
+              {departments
+                .filter((d) => !locationId || d.locationId === null || String(d.locationId) === locationId)
+                .map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({d.code})
+                  </option>
+                ))}
+            </select>
             <span className="text-xs text-ink-500">{total} employee(s) found</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {canAssign && (
+              <button
+                type="button"
+                className="btn-primary btn-sm inline-flex items-center gap-1.5"
+                onClick={() => {
+                  setBulkSingleEmp(null);
+                  setBulkEmpIds(selectedIds.length > 0 ? selectedIds : undefined);
+                  setBulkOpen(true);
+                }}
+              >
+                <Icon name="users" size={14} />
+                <span>{selectedIds.length > 0 ? `Bulk Assign (${selectedIds.length})` : 'Bulk Assign'}</span>
+              </button>
+            )}
             <div className="inline-flex rounded-md border border-ink-300 bg-ink-50 p-0.5">
               <button
                 type="button"
@@ -238,11 +300,35 @@ export default function MallEmployees() {
               <option value={200}>Show: 200</option>
               <option value={500}>Show: 500</option>
             </select>
-            <button type="button" className="btn-secondary btn-sm" onClick={clearFilters}>
+            <button type="button" className="btn-secondary btn-sm" onClick={() => { setDepartmentId(''); clearFilters(); }}>
               Clear Filters
             </button>
           </div>
         </div>
+
+        {canAssign && selectedIds.length > 0 && (
+          <div className="mt-2 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-brand-900">
+              {selectedIds.length} employee(s) selected
+            </span>
+            <div className="flex items-center gap-2">
+              <button type="button" className="btn-secondary btn-xs" onClick={() => setSelectedIds([])}>
+                Clear Selection
+              </button>
+              <button
+                type="button"
+                className="btn-primary btn-xs"
+                onClick={() => {
+                  setBulkSingleEmp(null);
+                  setBulkEmpIds(selectedIds);
+                  setBulkOpen(true);
+                }}
+              >
+                Bulk Assign ({selectedIds.length})
+              </button>
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* Master Table */}
@@ -298,6 +384,24 @@ export default function MallEmployees() {
             <table className="table-base">
               <thead>
                 <tr>
+                  {canAssign && (
+                    <th className="w-8">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all on page"
+                        checked={sortedItems.length > 0 && sortedItems.every((e) => selectedIds.includes(e.id))}
+                        onChange={() => {
+                          const allSelected = sortedItems.every((e) => selectedIds.includes(e.id));
+                          const pageIds = new Set(sortedItems.map((e) => e.id));
+                          setSelectedIds((prev) =>
+                            allSelected
+                              ? prev.filter((id) => !pageIds.has(id))
+                              : [...new Set([...prev, ...sortedItems.map((e) => e.id)])],
+                          );
+                        }}
+                      />
+                    </th>
+                  )}
                   <th>Employee ID</th>
                   <th>Name</th>
                   <th>Phone</th>
@@ -305,12 +409,26 @@ export default function MallEmployees() {
                   <th>Section</th>
                   <th>Designation</th>
                   <th>Status</th>
-                  <th className="text-right">Access</th>
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {sortedItems.map((emp) => (
                   <tr key={emp.id} className="cursor-pointer" onClick={() => setSelected(emp)}>
+                    {canAssign && (
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${emp.fullName}`}
+                          checked={selectedIds.includes(emp.id)}
+                          onChange={() =>
+                            setSelectedIds((prev) =>
+                              prev.includes(emp.id) ? prev.filter((x) => x !== emp.id) : [...prev, emp.id],
+                            )
+                          }
+                        />
+                      </td>
+                    )}
                     <td className="font-mono font-semibold text-brand-800">{emp.employeeCode}</td>
                     <td>
                       <div className="flex items-center gap-2.5">
@@ -331,13 +449,44 @@ export default function MallEmployees() {
                       </Badge>
                     </td>
                     <td className="text-right" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        className="btn-secondary btn-sm"
-                        onClick={() => setManageAccessId(emp.id)}
-                      >
-                        Manage Access
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        {canAssign && (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            onClick={() => {
+                              setBulkEmpIds(undefined);
+                              setBulkSingleEmp({
+                                id: emp.id,
+                                employeeCode: emp.employeeCode,
+                                fullName: emp.fullName,
+                                locationId: emp.locationId,
+                                locationName: emp.locationName,
+                                locationCode: emp.locationCode,
+                                departmentId: emp.departmentId ?? null,
+                                departmentName: emp.departmentName,
+                                floorId: emp.floorId,
+                                sectionId: emp.sectionId,
+                                designationId: emp.designationId ?? null,
+                                designationTitle: emp.designationTitle,
+                                roleId: emp.roleId ?? null,
+                                managerId: emp.managerId ?? null,
+                                status: emp.status,
+                              });
+                              setBulkOpen(true);
+                            }}
+                          >
+                            Assign
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          onClick={() => setManageAccessId(emp.id)}
+                        >
+                          Manage Access
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -391,6 +540,29 @@ export default function MallEmployees() {
         employeeId={manageAccessId}
         onClose={() => setManageAccessId(null)}
         onSaved={() => void load()}
+      />
+
+      <BulkOrgAssignmentModal
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        onSuccess={() => {
+          setSelectedIds([]);
+          void load();
+        }}
+        initialEmployeeIds={bulkEmpIds}
+        initialSingleEmployee={bulkSingleEmp}
+        initialFilter={
+          !bulkEmpIds && !bulkSingleEmp
+            ? {
+                locationId: locationId ? Number(locationId) : undefined,
+                departmentId: departmentId ? Number(departmentId) : undefined,
+                floorId: floorId ? Number(floorId) : undefined,
+                sectionId: sectionId ? Number(sectionId) : undefined,
+                designationId: designationId ? Number(designationId) : undefined,
+                status: status || undefined,
+              }
+            : undefined
+        }
       />
     </div>
   );

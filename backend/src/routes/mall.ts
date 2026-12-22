@@ -3,6 +3,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser } from '../middleware/auth.js';
+import { AttendanceRegisterService } from '../services/AttendanceRegisterService.js';
 import { MallOperationsService } from '../services/MallOperationsService.js';
 import { StoreAuditService } from '../services/StoreAuditService.js';
 import { StoreDirectoryService } from '../services/StoreDirectoryService.js';
@@ -65,20 +66,48 @@ mallRouter.post(
 );
 
 // --------------------------------------------------- Daily Attendance Register
+function positiveId(value: unknown): number | undefined {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : undefined;
+}
+
+function registerFilters(q: Record<string, string | undefined>) {
+  return {
+    date: q.date,
+    month: q.month,
+    locationId: positiveId(q.locationId),
+    floorId: positiveId(q.floorId),
+    sectionId: positiveId(q.sectionId),
+    departmentId: positiveId(q.departmentId),
+    designationId: positiveId(q.designationId),
+    search: typeof q.search === 'string' ? q.search : undefined,
+    status: typeof q.status === 'string' ? q.status : undefined,
+    attendanceType: typeof q.attendanceType === 'string' ? q.attendanceType : undefined,
+    page: q.page ? Number(q.page) : undefined,
+    pageSize: q.pageSize ? Number(q.pageSize) : undefined,
+  };
+}
+
 mallRouter.get(
   '/attendance-register',
   asyncHandler(async (req: AuthedRequest, res) => {
-    const q = req.query as Record<string, string | undefined>;
-    res.json(
-      await MallOperationsService.getAttendanceRegister(currentUser(req), {
-        date: q.date,
-        locationId: q.locationId ? Number(q.locationId) : undefined,
-        floorId: q.floorId ? Number(q.floorId) : undefined,
-        sectionId: q.sectionId ? Number(q.sectionId) : undefined,
-        designationId: q.designationId ? Number(q.designationId) : undefined,
-        search: q.search,
-      }),
-    );
+    res.json(await AttendanceRegisterService.getRegister(currentUser(req), registerFilters(req.query as Record<string, string | undefined>)));
+  }),
+);
+
+mallRouter.get(
+  '/attendance-register/filters',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json(await AttendanceRegisterService.filterOptions(currentUser(req)));
+  }),
+);
+
+mallRouter.get(
+  '/attendance-register/history',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const employeeId = positiveId(req.query.employeeId);
+    if (!employeeId || typeof req.query.date !== 'string') throw ApiError.badRequest('employeeId and date are required.');
+    res.json({ history: await AttendanceRegisterService.history(currentUser(req), employeeId, req.query.date) });
   }),
 );
 
@@ -92,16 +121,93 @@ mallRouter.post(
           .array(
             z.object({
               employeeId: z.coerce.number().int().positive(),
-              status: z.enum(['present', 'absent']),
+              status: z.enum(['present', 'half_day', 'absent', 'on_leave', 'leave', 'on_duty', 'weekly_off', 'holiday']),
+              halfDaySession: z.enum(['morning', 'afternoon']).nullable().optional(),
               notes: z.string().max(255).nullable().optional(),
+              expectedMarkedAt: z.string().max(40).nullable().optional(),
+              arrivalTime: z.string().max(10).nullable().optional(),
+              shiftStartTime: z.string().max(10).nullable().optional(),
+              scheduledClosingTime: z.string().max(10).nullable().optional(),
+              groomingChecklist: z.record(z.string(), z.boolean()).nullable().optional(),
             }),
           )
           .min(1)
           .max(500),
+        override: z.object({ reason: z.string().trim().max(500) }).nullable().optional(),
+        source: z.enum(['register', 'bulk', 'monthly']).optional(),
       }),
       req.body,
     );
-    res.json(await MallOperationsService.saveAttendanceRegister(currentUser(req), body, clientIp(req)));
+    res.json(await AttendanceRegisterService.save(currentUser(req), body, clientIp(req)));
+  }),
+);
+
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM');
+mallRouter.get(
+  '/attendance-settings',
+  asyncHandler(async (_req: AuthedRequest, res) => {
+    res.json(await AttendanceRegisterService.getSessionSettings());
+  }),
+);
+mallRouter.put(
+  '/attendance-settings',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(z.object({ morningStart: hhmm, morningEnd: hhmm, afternoonStart: hhmm, afternoonEnd: hhmm }), req.body);
+    res.json(await AttendanceRegisterService.updateSessionSettings(currentUser(req), body, clientIp(req)));
+  }),
+);
+
+// ------------------------------------------------------------ Holiday calendar
+const holidayBody = z.object({
+  name: z.string().trim().min(2).max(120),
+  date: isoDate,
+  type: z.enum(['government', 'company']),
+  description: z.string().trim().max(500).nullable().optional(),
+  locationIds: z.array(z.coerce.number().int().positive()).max(50).nullable(),
+});
+
+mallRouter.get(
+  '/holidays',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const q = req.query as Record<string, string | undefined>;
+    res.json(await AttendanceRegisterService.listHolidays(currentUser(req), { from: q.from, to: q.to, locationId: positiveId(q.locationId) }));
+  }),
+);
+mallRouter.get(
+  '/holidays/template',
+  asyncHandler(async (_req: AuthedRequest, res) => {
+    const { buffer, filename } = await AttendanceRegisterService.holidayTemplate();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
+  }),
+);
+mallRouter.post(
+  '/holidays/import',
+  uploadExcel.single('file'),
+  asyncHandler(async (req: AuthedRequest, res) => {
+    if (!req.file) throw ApiError.badRequest('Please upload an .xlsx or .csv file.');
+    res.json(await AttendanceRegisterService.importHolidays(currentUser(req), req.file.buffer, req.file.originalname, clientIp(req)));
+  }),
+);
+mallRouter.post(
+  '/holidays',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(holidayBody, req.body);
+    res.status(201).json(await AttendanceRegisterService.createHoliday(currentUser(req), body, clientIp(req)));
+  }),
+);
+mallRouter.put(
+  '/holidays/:groupKey',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(holidayBody, req.body);
+    res.json(await AttendanceRegisterService.updateHoliday(currentUser(req), String(req.params.groupKey).slice(0, 40), body, clientIp(req)));
+  }),
+);
+mallRouter.delete(
+  '/holidays/:groupKey',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json(await AttendanceRegisterService.deleteHoliday(currentUser(req), String(req.params.groupKey).slice(0, 40), clientIp(req)));
   }),
 );
 
@@ -616,12 +722,23 @@ mallRouter.post(
 mallRouter.get(
   '/attendance/monthly',
   asyncHandler(async (req: AuthedRequest, res) => {
-    const month = typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
-      ? req.query.month
-      : new Date().toISOString().slice(0, 7);
-    const locationId = req.query.locationId ? Number(req.query.locationId) : undefined;
-    const floorId = req.query.floorId ? Number(req.query.floorId) : undefined;
-    res.json(await StoreDirectoryService.getMonthlyAttendanceMatrix(currentUser(req), { month, locationId, floorId }));
+    res.json(await AttendanceRegisterService.getMonthly(currentUser(req), registerFilters(req.query as Record<string, string | undefined>)));
+  }),
+);
+
+mallRouter.get(
+  '/attendance/monthly/export',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const format = req.query.format === 'pdf' ? 'pdf' : 'xlsx';
+    const { buffer, filename, contentType } = await AttendanceRegisterService.exportMonthly(
+      currentUser(req),
+      registerFilters(req.query as Record<string, string | undefined>),
+      format,
+      clientIp(req),
+    );
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
   }),
 );
 

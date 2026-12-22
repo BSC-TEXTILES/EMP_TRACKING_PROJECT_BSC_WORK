@@ -4,6 +4,7 @@ import { asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser, requireAny } from '../middleware/auth.js';
 import { StoreOrgService } from '../services/StoreOrgService.js';
 import { EmployeeService } from '../services/EmployeeService.js';
+import { OrgAssignmentService } from '../services/OrgAssignmentService.js';
 export const storeOrgRouter = Router();
 storeOrgRouter.use(authenticate);
 const optInt = (v) => (v === undefined || v === '' || v === 'all' ? undefined : Number(v));
@@ -188,5 +189,101 @@ storeOrgRouter.put('/employees/:id/mapping', requireAny('org.manage', 'employees
 // Hierarchy View
 storeOrgRouter.get('/hierarchy', asyncHandler(async (req, res) => {
     res.json(await StoreOrgService.getHierarchy(currentUser(req), { locationId: optInt(req.query.locationId) }));
+}));
+// Location-wise scoped options (only departments/floors/sections/managers valid for that store)
+storeOrgRouter.get('/locations/:id/options', asyncHandler(async (req, res) => {
+    res.json(await OrgAssignmentService.locationOptions(currentUser(req), intParam(req.params.id)));
+}));
+// Department-wise employee list & CSV export
+storeOrgRouter.get('/departments/:id/employees', asyncHandler(async (req, res) => {
+    const result = await OrgAssignmentService.listDepartmentEmployees(currentUser(req), intParam(req.params.id), {
+        locationId: optInt(req.query.locationId),
+        floorId: optInt(req.query.floorId),
+        sectionId: optInt(req.query.sectionId),
+        designationId: optInt(req.query.designationId),
+        status: typeof req.query.status === 'string' && req.query.status ? req.query.status : undefined,
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
+        sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : undefined,
+        page: req.query.export === 'csv' ? 1 : optInt(req.query.page),
+        pageSize: req.query.export === 'csv' ? 500 : optInt(req.query.pageSize),
+    });
+    if (req.query.export === 'csv') {
+        const headers = ['Employee ID', 'Name', 'Location', 'Floor', 'Section', 'Department', 'Designation', 'Role', 'Reporting Manager', 'Status'];
+        const escape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const lines = [
+            headers.join(','),
+            ...result.items.map((e) => [e.employeeCode, e.fullName, e.locationName, e.floorName, e.sectionName, e.departmentName, e.designationTitle, e.roleName, e.managerName, e.status]
+                .map(escape)
+                .join(',')),
+        ];
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="department-${intParam(req.params.id)}-employees.csv"`);
+        res.send(lines.join('\n'));
+        return;
+    }
+    res.json(result);
+}));
+const assignmentMatchSchema = z.object({
+    employeeIds: z.array(z.coerce.number().int().positive()).max(500).optional(),
+    locationId: z.coerce.number().int().positive().optional(),
+    departmentId: z.coerce.number().int().positive().optional(),
+    floorId: z.coerce.number().int().positive().optional(),
+    sectionId: z.coerce.number().int().positive().optional(),
+    designationId: z.coerce.number().int().positive().optional(),
+    roleId: z.coerce.number().int().positive().optional(),
+    status: z.string().max(24).optional(),
+    search: z.string().max(120).optional(),
+    excludeEmployeeId: z.coerce.number().int().positive().optional(),
+});
+const assignmentTargetSchema = z.object({
+    locationId: z.coerce.number().int().positive().nullable().optional(),
+    departmentId: z.coerce.number().int().positive().nullable().optional(),
+    floorId: z.coerce.number().int().positive().nullable().optional(),
+    sectionId: z.coerce.number().int().positive().nullable().optional(),
+    designationId: z.coerce.number().int().positive().nullable().optional(),
+    roleId: z.coerce.number().int().positive().optional(),
+    managerId: z.coerce.number().int().positive().nullable().optional(),
+    departmentHeadId: z.coerce.number().int().positive().nullable().optional(),
+    status: z.enum(['active', 'inactive']).optional(),
+});
+storeOrgRouter.post('/assignments/preview', requireAny('org.manage', 'employees.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        match: assignmentMatchSchema,
+        target: assignmentTargetSchema,
+        operationType: z.enum(['single', 'bulk']).optional(),
+        reason: z.string().max(255).optional(),
+    }), req.body);
+    res.json(await OrgAssignmentService.previewAssignment(currentUser(req), body));
+}));
+storeOrgRouter.post('/assignments/execute', requireAny('org.manage', 'employees.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        match: assignmentMatchSchema,
+        target: assignmentTargetSchema,
+        operationType: z.enum(['single', 'bulk']).optional(),
+        reason: z.string().max(255).optional(),
+    }), req.body);
+    res.json(await OrgAssignmentService.executeAssignment(currentUser(req), body, clientIp(req)));
+}));
+storeOrgRouter.get('/assignments/history', asyncHandler(async (req, res) => {
+    res.json(await OrgAssignmentService.listAuditHistory(currentUser(req), {
+        locationId: optInt(req.query.locationId),
+        departmentId: optInt(req.query.departmentId),
+        employeeId: optInt(req.query.employeeId),
+        operationType: typeof req.query.operationType === 'string' ? req.query.operationType : undefined,
+        bulkBatchId: typeof req.query.bulkBatchId === 'string' ? req.query.bulkBatchId : undefined,
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
+        from: typeof req.query.from === 'string' ? req.query.from : undefined,
+        to: typeof req.query.to === 'string' ? req.query.to : undefined,
+        page: optInt(req.query.page),
+        pageSize: optInt(req.query.pageSize),
+    }));
+}));
+storeOrgRouter.post('/assignments/rollback', requireAny('org.manage', 'employees.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        logId: z.coerce.number().int().positive().optional(),
+        bulkBatchId: z.string().trim().min(3).max(64).optional(),
+        reason: z.string().max(255).optional(),
+    }), req.body);
+    res.json(await OrgAssignmentService.rollbackAssignment(currentUser(req), body, clientIp(req)));
 }));
 //# sourceMappingURL=storeOrg.js.map

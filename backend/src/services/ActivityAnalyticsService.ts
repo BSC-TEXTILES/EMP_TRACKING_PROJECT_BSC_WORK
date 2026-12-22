@@ -545,7 +545,7 @@ export class ActivityAnalyticsService {
         `SELECT COUNT(*) AS present_days, SUM(is_late = 1) AS late_days,
                 COALESCE(SUM(CASE WHEN check_out_at IS NULL AND work_date = ? THEN TIMESTAMPDIFF(MINUTE, check_in_at, NOW(3)) ELSE total_minutes END),0) AS minutes,
                 COALESCE(SUM(break_minutes),0) AS break_minutes
-         FROM attendance WHERE employee_id = ? AND work_date BETWEEN ? AND ? AND status IN ('present','late','half_day')`,
+         FROM attendance WHERE employee_id = ? AND work_date BETWEEN ? AND ? AND status IN ('present','late','half_day','on_duty')`,
         [today(), employeeId, start, end],
       ),
       query<Record<string, unknown>>(
@@ -1356,7 +1356,7 @@ export class ActivityAnalyticsService {
       ),
       queryOne<Record<string, unknown>>(
         `SELECT COUNT(*) AS days, COALESCE(SUM(total_minutes),0) AS minutes FROM attendance
-         WHERE employee_id = ? AND work_date BETWEEN ? AND ? AND status IN ('present','late','half_day')`,
+         WHERE employee_id = ? AND work_date BETWEEN ? AND ? AND status IN ('present','late','half_day','on_duty')`,
         [employeeId, start, end],
       ),
       queryOne<Record<string, unknown>>(
@@ -1446,7 +1446,7 @@ export class ActivityAnalyticsService {
     const rows = await query<Record<string, unknown>>(
       `SELECT e.id, e.full_name, e.employee_code, e.photo_url, d.name AS department_name, dg.title AS designation_title,
               (SELECT COALESCE(SUM(u.active_seconds),0) FROM application_usage_logs u WHERE u.employee_id = e.id AND DATE(u.started_at) BETWEEN ? AND ?) AS seconds,
-              (SELECT COUNT(*) FROM attendance a WHERE a.employee_id = e.id AND a.work_date BETWEEN ? AND ? AND a.status IN ('present','late','half_day')) AS attendance_days,
+              (SELECT COUNT(*) FROM attendance a WHERE a.employee_id = e.id AND a.work_date BETWEEN ? AND ? AND a.status IN ('present','late','half_day','on_duty')) AS attendance_days,
               (SELECT COUNT(*) FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id WHERE ta.employee_id = e.id AND DATE(COALESCE(t.completed_at, ta.completed_at)) BETWEEN ? AND ?) AS tasks_completed,
               (SELECT COUNT(*) FROM daily_activity_summaries s WHERE s.employee_id = e.id AND s.summary_date BETWEEN ? AND ? AND s.status IN ('submitted','approved','returned')) AS submitted_days,
               (SELECT AVG(w.score) FROM weekly_performance_reports w WHERE w.employee_id = e.id AND w.week_start BETWEEN ? AND ?) AS average_score

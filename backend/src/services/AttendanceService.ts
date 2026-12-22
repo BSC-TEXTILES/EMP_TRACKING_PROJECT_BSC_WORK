@@ -746,7 +746,7 @@ export class AttendanceService {
       [start, end],
     );
     const holidays = { total: holidayRows.length };
-    const present = rows.filter((r) => ['present', 'late', 'half_day'].includes(r.status));
+    const present = rows.filter((r) => ['present', 'late', 'half_day', 'on_duty'].includes(r.status));
     const presentDays = present.reduce((sum, r) => sum + Number(r.total), 0);
     const totalMinutes = present.reduce((sum, r) => sum + Number(r.minutes), 0);
     const lateDays = rows.reduce((sum, r) => sum + Number(r.late ?? 0), 0);
@@ -1038,11 +1038,16 @@ export class AttendanceService {
     for (let i = 0; i <= total; i += 1) {
       const date = addDays(start, i);
       if (isWeeklyOff(date, weeklyOffDay) || holidays.has(date)) continue;
+      // Half-day leave: the attended half is the opposite of the half taken as leave.
+      const attendedHalf = isHalf ? (halfDayOptions?.halfDaySlot === 'second_half' ? 'morning' : 'afternoon') : null;
       await execute(
-        `INSERT INTO attendance (employee_id, work_date, status, notes)
-         VALUES (?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE status = IF(check_in_at IS NULL, VALUES(status), status), notes = VALUES(notes)`,
-        [employeeId, date, status, note],
+        `INSERT INTO attendance (employee_id, work_date, status, half_day_session, notes)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           half_day_session = IF(check_in_at IS NULL, VALUES(half_day_session), half_day_session),
+           status = IF(check_in_at IS NULL, VALUES(status), status),
+           notes = VALUES(notes)`,
+        [employeeId, date, status, attendedHalf, note],
       );
     }
   }

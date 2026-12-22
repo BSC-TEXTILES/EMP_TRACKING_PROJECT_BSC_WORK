@@ -2326,7 +2326,7 @@ export class DailyTaskService {
       queryOne<{ total_employees: number; present: number; absent: number; late: number }>(
         `SELECT 
           COUNT(e.id) AS total_employees,
-          COALESCE(SUM(a.status IN ('present', 'half_day')), 0) AS present,
+          COALESCE(SUM(a.status IN ('present', 'half_day', 'on_duty')), 0) AS present,
           COALESCE(SUM(a.status = 'absent' OR a.id IS NULL), 0) AS absent,
           COALESCE(SUM(a.is_late = 1), 0) AS late
          FROM employees e

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import ReportingHierarchy from '../components/ReportingHierarchy';
+import DepartmentManagementTab from '../components/DepartmentManagementTab';
+import OrgAssignmentAuditSection from '../components/OrgAssignmentAuditSection';
 import { api, errorMessage } from '../lib/api';
 import { useDocumentTitle } from '../lib/hooks';
 import { useToast } from '../contexts/ToastContext';
@@ -424,33 +426,7 @@ export default function Organization() {
           <Skeleton lines={8} />
         </Card>
       ) : tab === 'departments' ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {structure.departments.map((department) => (
-            <Card key={department.id} className="card-pad">
-              <div className="flex items-start justify-between">
-                <div>
-                  <p className="text-sm font-semibold text-ink-900">{department.name}</p>
-                  <p className="text-xs text-ink-400">{department.code}</p>
-                </div>
-                <Badge tone="brand">{department.employeeCount} staff</Badge>
-              </div>
-              <p className="mt-2 text-xs text-ink-500">Head: {department.head_name ?? 'Unassigned'}</p>
-              <div className="mt-2 flex flex-wrap gap-1">
-                {structure.designations
-                  .filter((designation) => designation.departmentId === department.id)
-                  .slice(0, 6)
-                  .map((designation) => (
-                    <span
-                      key={designation.id}
-                      className="rounded-full bg-ink-100 px-2 py-0.5 text-[11px] text-ink-600"
-                    >
-                      {designation.title}
-                    </span>
-                  ))}
-              </div>
-            </Card>
-          ))}
-        </div>
+        <DepartmentManagementTab onSynced={() => void loadStructure()} />
       ) : tab === 'locations' ? (
         <div className="space-y-4">
           {/* Action & Filter Toolbar */}
@@ -1337,6 +1313,7 @@ function OrganisationChangeHistory() {
 
   return (
     <div className="space-y-4">
+      <OrgAssignmentAuditSection />
       {/* Controls & Filter Bar */}
       <Card className="card-pad space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

@@ -7,6 +7,7 @@ import { Avatar, Badge, Card, EmptyState, Field, Modal, Skeleton, StatCard, Tabs
 import { BarChart, LineChart } from './Charts';
 import { Icon } from './icons';
 import { cx, formatDate, formatDateTime, formatTime, minutesToHours, relativeTime, titleize } from '../lib/format';
+import BulkOrgAssignmentModal from './BulkOrgAssignmentModal';
 
 // ------------------------------------------------------------------ types
 
@@ -149,6 +150,8 @@ export default function ReportingHierarchy() {
   const [addingLocation, setAddingLocation] = useState(false);
   const [deletingLocation, setDeletingLocation] = useState<LocationSummary | null>(null);
   const [movingNode, setMovingNode] = useState<HierarchyNode | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkOpen, setBulkOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -162,6 +165,12 @@ export default function ReportingHierarchy() {
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  useEffect(() => {
+    const handler = () => void load();
+    window.addEventListener('org:synced', handler);
+    return () => window.removeEventListener('org:synced', handler);
   }, [load]);
 
   useSocketEvent('hierarchy:updated', () => {
@@ -240,9 +249,50 @@ export default function ReportingHierarchy() {
                     <option value="department">Group by department</option>
                   </select>
                 )}
+                {data.scope.canManage && view === 'tree' && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      onClick={() => {
+                        const visibleIds = filtered.filter((n) => !n.isRoot).map((n) => n.id);
+                        const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
+                        setSelectedIds(allSelected ? [] : visibleIds);
+                      }}
+                    >
+                      {filtered.filter((n) => !n.isRoot).length > 0 &&
+                      filtered.filter((n) => !n.isRoot).every((n) => selectedIds.includes(n.id))
+                        ? 'Clear Selection'
+                        : 'Select All'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm"
+                      onClick={() => setBulkOpen(true)}
+                    >
+                      {selectedIds.length > 0 ? `Bulk Assign (${selectedIds.length})` : 'Bulk Assign'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
+
+          {data.scope.canManage && selectedIds.length > 0 && (
+            <div className="rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-brand-900">
+                {selectedIds.length} employee(s) selected in Reporting Hierarchy
+              </span>
+              <div className="flex items-center gap-2">
+                <button type="button" className="btn-secondary btn-xs" onClick={() => setSelectedIds([])}>
+                  Clear Selection
+                </button>
+                <button type="button" className="btn-primary btn-xs" onClick={() => setBulkOpen(true)}>
+                  Bulk Assign ({selectedIds.length})
+                </button>
+              </div>
+            </div>
+          )}
 
           {view === 'tree' && (
             <TreeView
@@ -253,6 +303,10 @@ export default function ReportingHierarchy() {
               searching={Boolean(search.trim()) || department !== 'all'}
               collapsed={collapsed}
               canManage={data.scope.canManage}
+              selectedIds={selectedIds}
+              onToggleSelect={(id) =>
+                setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+              }
               onToggle={toggle}
               onOpen={setDrawer}
               onReload={load}
@@ -309,6 +363,24 @@ export default function ReportingHierarchy() {
           }}
         />
       )}
+
+      <BulkOrgAssignmentModal
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        onSuccess={() => {
+          setSelectedIds([]);
+          void load();
+        }}
+        initialEmployeeIds={selectedIds.length > 0 ? selectedIds : undefined}
+        initialFilter={
+          selectedIds.length === 0
+            ? {
+                locationId: location !== 'all' ? location : undefined,
+                departmentId: department !== 'all' ? department : undefined,
+              }
+            : undefined
+        }
+      />
     </div>
   );
 }
@@ -407,6 +479,8 @@ function NodeRow({
   hasChildren,
   isCollapsed,
   canManage,
+  selected,
+  onToggleSelect,
   isDragging,
   isDragOver,
   onToggle,
@@ -423,6 +497,8 @@ function NodeRow({
   hasChildren: boolean;
   isCollapsed: boolean;
   canManage: boolean;
+  selected?: boolean;
+  onToggleSelect?: () => void;
   isDragging?: boolean;
   isDragOver?: boolean;
   onToggle: () => void;
@@ -454,6 +530,15 @@ function NodeRow({
         !isDragging && !isDragOver && 'hover:border-brand-300 hover:shadow-sm',
       )}
     >
+      {isDraggable && onToggleSelect && (
+        <input
+          type="checkbox"
+          aria-label={`Select ${node.name}`}
+          checked={Boolean(selected)}
+          onChange={onToggleSelect}
+          onClick={(e) => e.stopPropagation()}
+        />
+      )}
       {isDraggable && (
         <span
           className="cursor-grab active:cursor-grabbing text-ink-300 hover:text-brand-600 p-0.5 rounded transition"
@@ -523,6 +608,8 @@ function TreeView({
   searching,
   collapsed,
   canManage,
+  selectedIds,
+  onToggleSelect,
   onToggle,
   onOpen,
   onReload,
@@ -536,6 +623,8 @@ function TreeView({
   searching: boolean;
   collapsed: Set<string>;
   canManage: boolean;
+  selectedIds: number[];
+  onToggleSelect: (id: number) => void;
   onToggle: (key: string) => void;
   onOpen: (id: number) => void;
   onReload: () => void;
@@ -677,6 +766,8 @@ function TreeView({
             hasChildren={kids.length > 0}
             isCollapsed={isCollapsed}
             canManage={canManage}
+            selected={selectedIds.includes(n.id)}
+            onToggleSelect={() => onToggleSelect(n.id)}
             isDragging={isDraggingThis}
             isDragOver={isOverThis}
             onToggle={() => onToggle(k)}
@@ -742,6 +833,8 @@ function TreeView({
                       hasChildren={false}
                       isCollapsed={false}
                       canManage={canManage}
+                      selected={selectedIds.includes(n.id)}
+                      onToggleSelect={() => onToggleSelect(n.id)}
                       onToggle={() => undefined}
                       onOpen={onOpen}
                       onMove={onMove}

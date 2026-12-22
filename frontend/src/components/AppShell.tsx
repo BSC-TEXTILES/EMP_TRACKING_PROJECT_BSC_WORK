@@ -495,20 +495,20 @@ export function AppShell() {
   };
 
   const renderSidebar = (collapsedMode: boolean) => (
-    <aside className={cx('flex h-full shrink-0 flex-col border-r border-[#082219] bg-[#103D2D] text-emerald-50', collapsedMode ? 'w-[68px]' : 'w-60')}>
+    <aside className={cx('flex h-full shrink-0 flex-col border-r border-[#082219] bg-[#103D2D] text-white', collapsedMode ? 'w-[68px]' : 'w-60')}>
       <div className={cx('flex items-center justify-between py-4', collapsedMode ? 'flex-col gap-2 px-2' : 'gap-2.5 px-4')}>
         <div className="flex min-w-0 items-center gap-2.5">
           <img src="/icons/icon.svg" alt="BSC Textiles" className="h-8 w-8 shrink-0 rounded-lg bg-white/10 p-0.5 object-contain" />
           {!collapsedMode && (
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold leading-tight text-white">BSC Textiles</p>
-              <p className="truncate text-[11px] text-emerald-200/75">{user.roleName}</p>
+              <p className="truncate text-[11px] text-white/75">{user.roleName}</p>
             </div>
           )}
         </div>
         <button
           type="button"
-          className="hidden rounded-md p-1.5 text-emerald-200/75 hover:bg-white/10 hover:text-white lg:block"
+          className="hidden rounded-md p-1.5 text-white/75 hover:bg-white/10 hover:text-white lg:block"
           onClick={() => setCollapsed((value) => !value)}
           aria-label={collapsedMode ? 'Expand navigation' : 'Collapse navigation'}
           title={collapsedMode ? 'Expand navigation' : 'Collapse navigation'}
@@ -527,7 +527,7 @@ export function AppShell() {
                 <button
                   type="button"
                   onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.label]: !prev[group.label] }))}
-                  className="flex w-full items-center justify-between px-2.5 pb-1.5 text-[11px] font-medium text-emerald-200/70 hover:text-white"
+                  className="flex w-full items-center justify-between px-2.5 pb-1.5 text-[11px] font-medium text-white/70 hover:text-white"
                 >
                   <span>{group.label}</span>
                   <span className="text-[10px] opacity-75">{isGroupCollapsed ? '▸' : '▾'}</span>
@@ -546,7 +546,7 @@ export function AppShell() {
                       <Icon name={item.icon} size={16} />
                       {!collapsedMode && <span className="flex-1 truncate">{item.label}</span>}
                       {!collapsedMode && item.to === '/chat' && user && (
-                        <span className="text-[11px] tabular-nums text-emerald-200/70">{onlineIds.length}</span>
+                        <span className="text-[11px] tabular-nums text-white/75">{onlineIds.length}</span>
                       )}
                     </NavLink>
                   ))}
@@ -566,7 +566,7 @@ export function AppShell() {
           {!collapsedMode && (
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium text-white">{user.fullName}</p>
-              <div className="flex items-center gap-1.5 text-[11px] text-ink-400">
+              <div className="flex items-center gap-1.5 text-[11px] text-white/75">
                 <span className={cx('h-1.5 w-1.5 rounded-full shrink-0', currentPresence.dot)} />
                 <span className="truncate">{currentPresence.label} · {user.employeeCode}</span>
               </div>
@@ -579,14 +579,14 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setPasswordModalOpen(true)}
-              className="text-[11px] text-ink-300 hover:text-white px-2 py-1 rounded hover:bg-white/10 text-left inline-flex items-center gap-1.5"
+              className="text-[11px] text-white/80 hover:text-white px-2 py-1 rounded hover:bg-white/10 text-left inline-flex items-center gap-1.5"
             >
               <Icon name="lock" size={13} />
               <span>Password</span>
             </button>
             <Link
               to="/notifications"
-              className="text-[11px] text-ink-300 hover:text-white px-2 py-1 rounded hover:bg-white/10 text-left inline-flex items-center gap-1.5"
+              className="text-[11px] text-white/80 hover:text-white px-2 py-1 rounded hover:bg-white/10 text-left inline-flex items-center gap-1.5"
             >
               <Icon name="bell" size={13} />
               <span>Alerts{unreadNotifications > 0 ? ` (${unreadNotifications})` : ''}</span>
@@ -595,7 +595,7 @@ export function AppShell() {
         )}
 
         {!collapsedMode && (
-          <div className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-2 text-[11px] text-emerald-100/75">
+          <div className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-2 text-[11px] text-white/80">
             <div className="flex items-center justify-between gap-2">
               <span className="truncate">Data as of {formatTime(now)}</span>
               <button

@@ -50,7 +50,7 @@ export class AnalyticsService {
                   (SELECT COUNT(*) FROM attendance a2 JOIN employees e3 ON e3.id = a2.employee_id
                      WHERE a2.work_date = CURDATE() AND a2.status = 'on_leave' AND ${empWhere.replace(/e\./g, 'e3.')}) AS on_leave
            FROM employees e WHERE ${empWhere}`, [...empParams, ...empParams, ...empParams]),
-            queryOne(`SELECT SUM(a.status IN ('present','late','half_day')) AS present, SUM(a.is_late) AS late,
+            queryOne(`SELECT SUM(a.status IN ('present','late','half_day','on_duty')) AS present, SUM(a.is_late) AS late,
                   SUM(a.status = 'absent') AS absent, COALESCE(SUM(a.total_minutes),0) AS total_minutes
            FROM attendance a JOIN employees e ON e.id = a.employee_id
            WHERE a.work_date = CURDATE() AND ${empWhere}`, empParams),
@@ -79,14 +79,14 @@ export class AnalyticsService {
                   SUM((SELECT COUNT(*) FROM task_assignments ta WHERE ta.employee_id = e.id)) AS total_tasks,
                   (SELECT AVG(k.total_score) FROM employee_kpi_records k
                      JOIN employees e2 ON e2.id = k.employee_id WHERE (e2.department_id <=> e.department_id) AND k.period = ?) AS avg_score,
-                  (SELECT CASE WHEN COUNT(a.id) > 0 THEN ROUND((COUNT(CASE WHEN a.status IN ('present','late','half_day') THEN 1 END) / COUNT(a.id)) * 100, 1) ELSE NULL END
+                  (SELECT CASE WHEN COUNT(a.id) > 0 THEN ROUND((COUNT(CASE WHEN a.status IN ('present','late','half_day','on_duty') THEN 1 END) / COUNT(a.id)) * 100, 1) ELSE NULL END
                      FROM attendance a JOIN employees e3 ON e3.id = a.employee_id
                      WHERE (e3.department_id <=> e.department_id) AND a.work_date BETWEEN ? AND ?) AS attendance
            FROM employees e LEFT JOIN departments d ON d.id = e.department_id
            WHERE ${empWhere}
            GROUP BY e.department_id, d.name
            ORDER BY employees DESC`, [to.slice(0, 7), from, to, ...empParams]),
-            query(`SELECT a.work_date AS day, SUM(a.status IN ('present','late','half_day')) AS present,
+            query(`SELECT a.work_date AS day, SUM(a.status IN ('present','late','half_day','on_duty')) AS present,
                   SUM(a.is_late) AS late, COALESCE(SUM(a.total_minutes),0) AS total_minutes
            FROM attendance a JOIN employees e ON e.id = a.employee_id
            WHERE a.work_date BETWEEN ? AND ? AND ${empWhere}
@@ -191,7 +191,7 @@ export class AnalyticsService {
             queryOne(`SELECT COUNT(*) AS assigned, SUM(t.status = 'completed') AS completed,
                 SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled')) AS overdue
          FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id WHERE ta.employee_id = ?`, [employeeId]),
-            queryOne(`SELECT SUM(status IN ('present','late','half_day')) AS present, COALESCE(SUM(total_minutes),0) AS minutes
+            queryOne(`SELECT SUM(status IN ('present','late','half_day','on_duty')) AS present, COALESCE(SUM(total_minutes),0) AS minutes
          FROM attendance WHERE employee_id = ? AND work_date BETWEEN ? AND ?`, [employeeId, monthStart, monthEnd]),
             queryOne('SELECT COUNT(*) AS submitted FROM daily_work_reports WHERE employee_id = ? AND report_date BETWEEN ? AND ?', [employeeId, monthStart, monthEnd]),
             queryOne(`SELECT COUNT(*) AS resolved FROM tickets WHERE assignee_id = ? AND status IN ('resolved','closed')`, [employeeId]),

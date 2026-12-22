@@ -178,6 +178,8 @@ async function ensureDatabaseReady() {
                 await ensureMallAndAccessSchema();
                 const { ensureStoreOpsSchema } = await import('./db/ensureStoreOpsSchema.js');
                 await ensureStoreOpsSchema();
+                const { ensureAttendanceSchema } = await import('./db/ensureAttendanceSchema.js');
+                await ensureAttendanceSchema();
                 // Startup only guarantees the two root accounts exist. It never rewrites, fabricates
                 // or deletes existing employee records (production data safety).
                 // Renukaradhya (renukaradhya@bsctextiles.in) is the only Super Admin and the root of the hierarchy
