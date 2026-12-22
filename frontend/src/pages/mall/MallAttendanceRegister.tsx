@@ -194,6 +194,7 @@ export default function MallAttendanceRegister() {
   const [history, setHistory] = useState<{ before: string; after: string; source: string; isOverride: boolean; reason: string | null; changedAt: string; changedBy: string | null }[] | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sessionForm, setSessionForm] = useState<SessionTimes | null>(null);
+  const [groomingRow, setGroomingRow] = useState<AttendanceRow | null>(null);
   const requestSeq = useRef(0);
 
   useEffect(() => {
@@ -706,43 +707,29 @@ export default function MallAttendanceRegister() {
                           />
                         </th>
                       )}
-                      <th className="min-w-[230px]">Employee</th>
-                      <th className="w-28">Gender / Shift</th>
-                      <th className="w-32">Arrival</th>
-                      <th className="w-32">Shift Start</th>
-                      <th className="w-40">Scheduled Leave / Closing</th>
-                      <th className="min-w-[160px]">Grooming Checklist</th>
-                      <th className="w-56">Attendance</th>
+                      <th className="w-14">SL.</th>
+                      <th className="w-28">Employee ID</th>
+                      <th>Employee</th>
+                      <th>Location</th>
+                      <th>Floor</th>
+                      <th>Section</th>
+                      <th>Department</th>
+                      <th>Designation</th>
+                      <th>Attendance Type</th>
+                      <th>Attendance Status</th>
+                      <th className="w-72">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {records.map((row) => {
                       const eff = effective(row);
                       const effStatus: EffectiveStatus = eff.status || 'not_marked';
-                      const rowDraft = draft[row.employeeId];
-                      const arrivalVal = rowDraft?.arrivalTime ?? row.arrivalTime ?? '10:00';
-                      const shiftStartVal = rowDraft?.shiftStartTime ?? row.shiftStartTime ?? '10:00';
-                      const closingVal = rowDraft?.scheduledClosingTime ?? row.scheduledClosingTime ?? (row.gender === 'female' ? '20:00' : '21:00');
-                      const groomingVal = rowDraft?.groomingChecklist ?? row.groomingChecklist ?? {};
-                      const updateExtra = (patch: Partial<Draft>) => {
-                        setDraft((prev) => {
-                          const existing = prev[row.employeeId];
-                          const fallbackStatus: RegisterStatus =
-                            existing?.status ??
-                            (row.status !== 'not_marked' ? (row.status as RegisterStatus) : 'present');
-                          const fallbackSession: HalfSession | null =
-                            existing?.session ?? (fallbackStatus === 'half_day' ? row.halfDaySession : null);
-                          return {
-                            ...prev,
-                            [row.employeeId]: {
-                              ...existing,
-                              status: fallbackStatus,
-                              session: fallbackSession,
-                              ...patch,
-                            },
-                          };
-                        });
-                      };
+                      const typeText =
+                        effStatus === 'present' || effStatus === 'on_duty'
+                          ? 'Full Day'
+                          : effStatus === 'half_day'
+                            ? eff.session === 'afternoon' ? 'Afternoon Half' : eff.session === 'morning' ? 'Morning Half' : 'Half Day'
+                            : '—';
                       const isHolidayRow = row.dayType === 'government_holiday' || row.dayType === 'company_holiday';
                       return (
                         <tr key={row.employeeId} className={eff.pending ? 'bg-brand-50/50' : isHolidayRow ? 'bg-amber-50/40' : undefined}>
@@ -763,82 +750,28 @@ export default function MallAttendanceRegister() {
                               />
                             </td>
                           )}
+                          <td className="text-ink-500 tabular-nums">{row.sl}</td>
+                          <td className="font-mono font-semibold text-brand-800">{row.employeeCode}</td>
                           <td>
-                            <div className="flex items-start gap-2.5">
+                            <div className="flex items-center gap-2.5">
                               <Avatar name={row.fullName} src={row.photoUrl} size={32} />
-                              <div className="min-w-0">
-                                <p className="truncate font-semibold text-ink-900">{row.fullName}</p>
-                                <p className="text-[11px] text-ink-500">
-                                  <span className="font-mono font-semibold text-brand-700">{row.employeeCode}</span>
-                                  {' · '}
-                                  {row.floorName} / {row.sectionName}
-                                </p>
-                                <p className="text-[11px] text-ink-400">
-                                  Current attendance:{' '}
-                                  <span className={eff.pending ? 'font-semibold text-brand-700' : 'text-ink-600'}>
-                                    {eff.pending ? `${statusText(effStatus, eff.session)} (unsaved)` : row.statusLabel}
-                                  </span>
-                                </p>
-                                {row.holidayName && <span className="text-[11px] text-amber-700">{row.holidayName}</span>}
-                              </div>
+                              <p className="truncate font-semibold text-ink-900">{row.fullName}</p>
                             </div>
                           </td>
-                          <td className="text-xs">
-                            <p className="font-medium text-ink-800 capitalize">{row.gender ?? '—'}</p>
-                            <p className="text-[11px] text-ink-500 uppercase">{row.shiftCode ?? (row.gender === 'female' ? 'FEM2' : 'MEN2')}</p>
-                          </td>
+                          <td title={row.locationName ?? undefined}>{row.locationCode ?? '—'}</td>
+                          <td>{row.floorName}</td>
+                          <td>{row.sectionName}</td>
+                          <td>{row.departmentName}</td>
+                          <td>{row.designationTitle}</td>
+                          <td className="whitespace-nowrap text-ink-700">{typeText}</td>
                           <td>
-                            <input
-                              type="time"
-                              aria-label={`Arrival for ${row.fullName}`}
-                              className="input h-8 w-28 py-0 text-xs"
-                              disabled={!data?.canEdit}
-                              value={arrivalVal}
-                              onChange={(e) => updateExtra({ arrivalTime: e.target.value })}
-                            />
-                          </td>
-                          <td>
-                            <select
-                              aria-label={`Shift start for ${row.fullName}`}
-                              className="input h-8 w-28 py-0 text-xs"
-                              disabled={!data?.canEdit}
-                              value={shiftStartVal}
-                              onChange={(e) => updateExtra({ shiftStartTime: e.target.value })}
-                            >
-                              {SHIFT_START_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td>
-                            <input
-                              type="time"
-                              aria-label={`Scheduled closing for ${row.fullName}`}
-                              className="input h-8 w-28 py-0 text-xs"
-                              disabled={!data?.canEdit}
-                              value={closingVal}
-                              onChange={(e) => updateExtra({ scheduledClosingTime: e.target.value })}
-                            />
-                          </td>
-                          <td>
-                            <div className="flex flex-col gap-1 text-xs text-ink-700">
-                              {groomingItemsFor(row.gender).map((item) => (
-                                <label key={item.key} className="inline-flex items-center gap-1.5 cursor-pointer">
-                                  <input
-                                    type="checkbox"
-                                    disabled={!data?.canEdit}
-                                    checked={Boolean(groomingVal[item.key])}
-                                    onChange={(e) =>
-                                      updateExtra({
-                                        groomingChecklist: { ...groomingVal, [item.key]: e.target.checked },
-                                      })
-                                    }
-                                  />
-                                  <span>{item.label}</span>
-                                </label>
-                              ))}
+                            <div className="flex flex-col items-start gap-0.5">
+                              <Badge tone={statusTone(effStatus)}>
+                                {eff.pending ? statusText(effStatus, eff.session) : effStatus === 'holiday' ? (row.statusLabel) : statusText(effStatus, eff.session)}
+                              </Badge>
+                              {row.holidayName && <span className="text-[11px] text-amber-700">{row.holidayName}</span>}
+                              {!row.holidayName && row.isAutoStatus && <span className="text-[11px] text-ink-400">from calendar</span>}
+                              {eff.pending && <span className="text-[11px] font-semibold text-brand-700">unsaved</span>}
                             </div>
                           </td>
                           <td>
@@ -873,6 +806,15 @@ export default function MallAttendanceRegister() {
                                   <option value="afternoon">Afternoon</option>
                                 </select>
                               )}
+                              <button
+                                type="button"
+                                className="btn-ghost btn-sm px-1.5"
+                                title="Shift & Grooming Checklist"
+                                aria-label={`Shift and grooming for ${row.fullName}`}
+                                onClick={() => setGroomingRow(row)}
+                              >
+                                <Icon name="clock" size={14} />
+                              </button>
                               <button
                                 type="button"
                                 className="btn-ghost btn-sm px-1.5"
@@ -1066,6 +1008,80 @@ export default function MallAttendanceRegister() {
             ))}
           </div>
         )}
+      </Modal>
+      {/* Shift & Grooming Modal */}
+      <Modal
+        open={Boolean(groomingRow)}
+        onClose={() => setGroomingRow(null)}
+        title={groomingRow ? `Shift & Grooming — ${groomingRow.fullName} (${groomingRow.employeeCode})` : 'Shift & Grooming'}
+        footer={
+          <button type="button" className="btn-primary btn-sm" onClick={() => setGroomingRow(null)}>
+            Done
+          </button>
+        }
+      >
+        {groomingRow && (() => {
+          const rowDraft = draft[groomingRow.employeeId];
+          const arrivalVal = rowDraft?.arrivalTime ?? groomingRow.arrivalTime ?? '10:00';
+          const shiftStartVal = rowDraft?.shiftStartTime ?? groomingRow.shiftStartTime ?? '10:00';
+          const closingVal = rowDraft?.scheduledClosingTime ?? groomingRow.scheduledClosingTime ?? (groomingRow.gender === 'female' ? '20:00' : '21:00');
+          const groomingVal = rowDraft?.groomingChecklist ?? groomingRow.groomingChecklist ?? {};
+          const updateExtra = (patch: Partial<Draft>) => {
+            setDraft((prev) => {
+              const existing = prev[groomingRow.employeeId];
+              const fallbackStatus: RegisterStatus =
+                existing?.status ??
+                (groomingRow.status !== 'not_marked' ? (groomingRow.status as RegisterStatus) : 'present');
+              const fallbackSession: HalfSession | null =
+                existing?.session ?? (fallbackStatus === 'half_day' ? groomingRow.halfDaySession : null);
+              return {
+                ...prev,
+                [groomingRow.employeeId]: {
+                  ...existing,
+                  status: fallbackStatus,
+                  session: fallbackSession,
+                  ...patch,
+                },
+              };
+            });
+          };
+          return (
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-medium text-ink-600 mb-1">Arrival</label>
+                  <input type="time" className="input h-8 w-full text-xs" disabled={!data?.canEdit} value={arrivalVal} onChange={(e) => updateExtra({ arrivalTime: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block font-medium text-ink-600 mb-1">Shift Start</label>
+                  <select className="input h-8 w-full text-xs" disabled={!data?.canEdit} value={shiftStartVal} onChange={(e) => updateExtra({ shiftStartTime: e.target.value })}>
+                    {SHIFT_START_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium text-ink-600 mb-1">Scheduled Closing</label>
+                  <input type="time" className="input h-8 w-full text-xs" disabled={!data?.canEdit} value={closingVal} onChange={(e) => updateExtra({ scheduledClosingTime: e.target.value })} />
+                </div>
+              </div>
+              <div>
+                <p className="font-semibold text-ink-700 mb-2">Grooming Checklist ({groomingRow.gender ?? 'Standard'} · {groomingRow.shiftCode ?? (groomingRow.gender === 'female' ? 'FEM2' : 'MEN2')})</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {groomingItemsFor(groomingRow.gender).map((item) => (
+                    <label key={item.key} className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        disabled={!data?.canEdit}
+                        checked={Boolean(groomingVal[item.key])}
+                        onChange={(e) => updateExtra({ groomingChecklist: { ...groomingVal, [item.key]: e.target.checked } })}
+                      />
+                      <span>{item.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
     </div>
   );
