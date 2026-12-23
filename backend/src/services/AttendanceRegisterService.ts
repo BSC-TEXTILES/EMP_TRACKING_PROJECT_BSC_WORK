@@ -448,7 +448,7 @@ export class AttendanceRegisterService {
     }
     summary.lateArrivalsCount = Number(lateRow?.n ?? 0);
     for (const g of groomStatsRows) {
-      if (Number(g.done_cnt) >= 4) summary.groomingCompletedCount += 1;
+      if (Number(g.done_cnt) >= 2) summary.groomingCompletedCount += 1;
       else summary.groomingPendingCount += 1;
     }
 
@@ -551,18 +551,17 @@ export class AttendanceRegisterService {
               return true;
             });
             const items = applicable.length > 0
-              ? applicable
+              ? applicable.filter((p) => p.item_key !== 'no_chocolate')
               : [
                   ...(r.gender === 'female' ? [{ item_key: 'hair_tied', item_label: 'Hair tied' }] : []),
                   { item_key: 'shoes', item_label: 'Shoes' },
-                  { item_key: 'decent_dress', item_label: 'Decent dress' },
-                  { item_key: 'no_phone', item_label: 'No phone' },
-                  { item_key: 'no_chocolate', item_label: 'No chocolate' },
+                  { item_key: 'decent_dress', item_label: 'Decent Dress' },
+                  { item_key: 'no_phone', item_label: 'No Phone' },
                 ];
             return items.map((it) => {
               const saved = savedMap?.get(it.item_key);
               const status: 'completed' | 'pending' | 'not_applicable' =
-                saved?.status ?? (legacyMap[it.item_key] ? 'completed' : 'pending');
+                saved?.status ?? (legacyMap[it.item_key] ? 'completed' : 'not_applicable');
               return {
                 key: it.item_key,
                 label: it.item_label,
@@ -1489,5 +1488,118 @@ export class AttendanceRegisterService {
     }
     doc.end();
     return { buffer: await done, filename, contentType: 'application/pdf' };
+  }
+
+  /**
+   * Automatically saves a single grooming checklist checkbox toggle in a transaction,
+   * recalculates selected/applicable/N/A counts, logs an audit entry, and broadcasts live sync.
+   */
+  static async toggleGroomingItem(
+    user: AuthUser,
+    input: {
+      employeeId: number;
+      date: string;
+      itemKey: string;
+      itemLabel?: string;
+      status: 'completed' | 'pending' | 'not_applicable';
+      remarks?: string | null;
+    },
+    ip?: string,
+  ) {
+    if (isEmployeeOnlyUser(user)) throw ApiError.forbidden('Employees are not authorized to edit grooming checklists.');
+    if (!canEditAttendance(user)) throw ApiError.forbidden('You do not have permission to update grooming checklists.');
+    if (!isValidIsoDate(input.date)) throw ApiError.badRequest('Select a valid date.');
+    if (input.itemKey === 'no_chocolate') throw ApiError.badRequest('Invalid checklist item.');
+
+    const visible = await visibleEmployeeIds(user, 'attendance');
+    if (visible !== null && !visible.includes(input.employeeId)) {
+      throw ApiError.forbidden('This employee is outside your permitted scope.');
+    }
+
+    const emp = await queryOne<{ id: number; location_id: number | null; gender: string | null; status: string }>(
+      'SELECT id, location_id, gender, status FROM employees WHERE id = ?',
+      [input.employeeId],
+    );
+    if (!emp) throw ApiError.notFound('Employee not found.');
+
+    const label = input.itemLabel?.trim() || input.itemKey.replace(/_/g, ' ');
+
+    const result = await transaction(async (conn) => {
+      const existing = await txQuery<{ status: string }>(
+        conn,
+        'SELECT status FROM employee_grooming_checklists WHERE employee_id = ? AND work_date = ? AND item_key = ? FOR UPDATE',
+        [input.employeeId, input.date, input.itemKey],
+      );
+      const prevStatus = existing[0]?.status ?? 'not_applicable';
+
+      await txExecute(
+        conn,
+        `INSERT INTO employee_grooming_checklists (employee_id, work_date, item_key, item_label, status, checked_by, checked_at, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, IF(? = 'completed', NOW(3), NULL), ?)
+         ON DUPLICATE KEY UPDATE
+           item_label = VALUES(item_label),
+           status = VALUES(status),
+           checked_by = VALUES(checked_by),
+           checked_at = IF(VALUES(status) = 'completed', NOW(3), NULL),
+           remarks = COALESCE(VALUES(remarks), remarks)`,
+        [input.employeeId, input.date, input.itemKey, label, input.status, user.id, input.status, input.remarks ?? null],
+      );
+
+      const allItems = await txQuery<{ item_key: string; item_label: string; status: 'completed' | 'pending' | 'not_applicable'; checked_at: string | null }>(
+        conn,
+        'SELECT item_key, item_label, status, checked_at FROM employee_grooming_checklists WHERE employee_id = ? AND work_date = ?',
+        [input.employeeId, input.date],
+      );
+
+      await txExecute(
+        conn,
+        `INSERT INTO attendance_change_log
+           (employee_id, location_id, work_date, before_status, after_status, change_source, reason, previous_grooming_json, new_grooming_json, changed_by, ip_address)
+         VALUES (?, ?, ?, ?, ?, 'grooming', ?, ?, ?, ?, ?)`,
+        [
+          input.employeeId,
+          emp.location_id ?? null,
+          input.date,
+          prevStatus,
+          input.status,
+          `Checklist ${label}: ${prevStatus} -> ${input.status}`,
+          JSON.stringify({ itemKey: input.itemKey, status: prevStatus }),
+          JSON.stringify({ itemKey: input.itemKey, status: input.status }),
+          user.id,
+          ip ?? null,
+        ],
+      );
+
+      const selectedCount = allItems.filter((i) => i.status === 'completed').length;
+      const naCount = allItems.filter((i) => i.status === 'not_applicable').length;
+      const applicableCount = allItems.filter((i) => i.status !== 'not_applicable').length;
+
+      return {
+        selectedCount,
+        naCount,
+        applicableCount,
+        isCompliant: selectedCount >= 2,
+        items: allItems.map((i) => ({
+          key: i.item_key,
+          label: i.item_label,
+          status: i.status,
+          checkedAt: i.checked_at ? String(i.checked_at) : null,
+        })),
+      };
+    });
+
+    await recordAudit({
+      actorId: user.id,
+      action: 'attendance.grooming_toggled',
+      entityType: 'attendance',
+      entityId: input.employeeId,
+      after: { date: input.date, itemKey: input.itemKey, status: input.status, selectedCount: result.selectedCount },
+      ip,
+    });
+
+    broadcastEvent('mall:updated', { module: 'attendance', date: input.date });
+    broadcastEvent('attendance:updated', { date: input.date, employeeId: input.employeeId });
+
+    return { ok: true, employeeId: input.employeeId, date: input.date, ...result };
   }
 }

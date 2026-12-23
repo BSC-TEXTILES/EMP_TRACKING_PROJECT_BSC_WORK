@@ -39,9 +39,8 @@ SELECT NULL, NULL, NULL, NULL, v.gender, v.item_key, v.item_label, v.sort_order,
 FROM (
   SELECT 'female' AS gender, 'hair_tied' AS item_key, 'Hair tied' AS item_label, 1 AS sort_order
   UNION ALL SELECT NULL, 'shoes', 'Shoes', 2
-  UNION ALL SELECT NULL, 'decent_dress', 'Decent dress', 3
-  UNION ALL SELECT NULL, 'no_phone', 'No phone', 4
-  UNION ALL SELECT NULL, 'no_chocolate', 'No chocolate', 5
+  UNION ALL SELECT NULL, 'decent_dress', 'Decent Dress', 3
+  UNION ALL SELECT NULL, 'no_phone', 'No Phone', 4
 ) v
 WHERE NOT EXISTS (SELECT 1 FROM grooming_checklist_policies LIMIT 1);
 

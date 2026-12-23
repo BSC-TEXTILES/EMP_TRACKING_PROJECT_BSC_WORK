@@ -576,11 +576,11 @@ export async function ensureStoreOpsSchema() {
     FROM (
       SELECT 'female' AS gender, 'hair_tied' AS item_key, 'Hair tied' AS item_label, 1 AS sort_order
       UNION ALL SELECT NULL, 'shoes', 'Shoes', 2
-      UNION ALL SELECT NULL, 'decent_dress', 'Decent dress', 3
-      UNION ALL SELECT NULL, 'no_phone', 'No phone', 4
-      UNION ALL SELECT NULL, 'no_chocolate', 'No chocolate', 5
+      UNION ALL SELECT NULL, 'decent_dress', 'Decent Dress', 3
+      UNION ALL SELECT NULL, 'no_phone', 'No Phone', 4
     ) v
     WHERE NOT EXISTS (SELECT 1 FROM grooming_checklist_policies LIMIT 1)`);
+    await safeExec("UPDATE grooming_checklist_policies SET is_active = 0 WHERE item_key = 'no_chocolate'");
     await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN previous_times_json TEXT NULL AFTER reason');
     await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN new_times_json TEXT NULL AFTER previous_times_json');
     await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN previous_grooming_json TEXT NULL AFTER new_times_json');

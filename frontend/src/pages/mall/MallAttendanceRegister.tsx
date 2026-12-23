@@ -117,9 +117,8 @@ const SHIFT_START_OPTIONS = [
 function groomingItemsFor(gender: 'male' | 'female' | 'other' | null) {
   const base = [
     { key: 'shoes', label: 'Shoes' },
-    { key: 'decent_dress', label: 'Decent dress' },
-    { key: 'no_phone', label: 'No phone' },
-    { key: 'no_chocolate', label: 'No chocolate' },
+    { key: 'decent_dress', label: 'Decent Dress' },
+    { key: 'no_phone', label: 'No Phone' },
   ];
   return gender === 'female' ? [{ key: 'hair_tied', label: 'Hair tied' }, ...base] : base;
 }
@@ -231,6 +230,7 @@ export default function MallAttendanceRegister() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sessionForm, setSessionForm] = useState<SessionTimes | null>(null);
   const [groomingRow, setGroomingRow] = useState<AttendanceRow | null>(null);
+  const [togglingKey, setTogglingKey] = useState<string | null>(null);
   const requestSeq = useRef(0);
 
   useEffect(() => {
@@ -300,6 +300,53 @@ export default function MallAttendanceRegister() {
     const d = draft[row.employeeId];
     if (d) return { ...d, pending: true };
     return { status: row.status === 'not_marked' ? ('' as RegisterStatus) : (row.status as RegisterStatus), session: row.halfDaySession, pending: false };
+  };
+
+  const autoToggleGrooming = async (
+    row: AttendanceRow,
+    item: { key: string; label?: string },
+    nextStatus: 'completed' | 'pending' | 'not_applicable',
+  ) => {
+    if (!data?.canEdit) return;
+    const lockKey = `${row.employeeId}:${item.key}`;
+    if (togglingKey === lockKey) return;
+    setTogglingKey(lockKey);
+    // Optimistically update the row's groomingItems immediately
+    setData((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        records: prev.records.map((r) => {
+          if (r.employeeId !== row.employeeId) return r;
+          const baseList = r.groomingItems ?? groomingItemsFor(r.gender).map((g) => ({
+            key: g.key,
+            label: g.label,
+            status: 'not_applicable' as const,
+            checkedAt: null,
+            remarks: null,
+          }));
+          return {
+            ...r,
+            groomingItems: baseList.map((x) => (x.key === item.key ? { ...x, status: nextStatus } : x)),
+          };
+        }),
+      };
+    });
+    try {
+      await api.post('/mall/attendance-register/grooming-toggle', {
+        employeeId: row.employeeId,
+        date,
+        itemKey: item.key,
+        itemLabel: item.label,
+        status: nextStatus,
+      });
+      await load();
+    } catch (err) {
+      toast.error(errorMessage(err));
+      await load();
+    } finally {
+      setTogglingKey(null);
+    }
   };
 
   const setRowStatus = (row: AttendanceRow, status: RegisterStatus | '', session: HalfSession | null = null) => {
@@ -990,41 +1037,54 @@ export default function MallAttendanceRegister() {
                           </td>
                           <td>
                             <div className="flex flex-col gap-1 text-xs text-ink-700">
-                              {groomingList.map((item) => (
-                                <div key={item.key} className="flex items-center justify-between gap-2">
-                                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                                    <input
-                                      type="checkbox"
-                                      disabled={!data?.canEdit}
-                                      checked={item.status === 'completed'}
-                                      onChange={(e) => {
-                                        const nextStatus: 'completed' | 'pending' = e.target.checked ? 'completed' : 'pending';
-                                        const nextList = groomingList.map((x) =>
-                                          x.key === item.key ? { ...x, status: nextStatus } : x,
-                                        );
-                                        updateExtra({ groomingItems: nextList });
-                                      }}
-                                    />
-                                    <span className={item.status === 'not_applicable' ? 'line-through text-ink-400' : ''}>{item.label}</span>
-                                  </label>
-                                  {data?.canEdit && (
-                                    <button
-                                      type="button"
-                                      className={`text-[10px] px-1 rounded border ${item.status === 'not_applicable' ? 'border-brand-500 text-brand-700 bg-brand-50' : 'border-ink-200 text-ink-400 hover:text-ink-600'}`}
-                                      title="Toggle Not Applicable"
-                                      onClick={() => {
-                                        const nextStatus: 'pending' | 'not_applicable' = item.status === 'not_applicable' ? 'pending' : 'not_applicable';
-                                        const nextList = groomingList.map((x) =>
-                                          x.key === item.key ? { ...x, status: nextStatus } : x,
-                                        );
-                                        updateExtra({ groomingItems: nextList });
-                                      }}
-                                    >
-                                      N/A
-                                    </button>
-                                  )}
-                                </div>
-                              ))}
+                              {groomingList.map((item) => {
+                                const isBusy = togglingKey === `${row.employeeId}:${item.key}`;
+                                return (
+                                  <div key={item.key} className="flex items-center justify-between gap-2">
+                                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        disabled={!data?.canEdit || isBusy}
+                                        checked={item.status === 'completed'}
+                                        onChange={(e) => {
+                                          const nextStatus = e.target.checked ? 'completed' : 'not_applicable';
+                                          void autoToggleGrooming(row, item, nextStatus);
+                                        }}
+                                      />
+                                      <span className={item.status === 'not_applicable' ? 'text-ink-400' : 'font-medium text-ink-900'}>
+                                        {item.label}
+                                        {item.status === 'not_applicable' ? ' (N/A)' : ''}
+                                      </span>
+                                    </label>
+                                    {data?.canEdit && (
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        className={`text-[10px] px-1 rounded border ${item.status === 'not_applicable' ? 'border-brand-500 text-brand-700 bg-brand-50' : 'border-ink-200 text-ink-400 hover:text-ink-600'}`}
+                                        title="Toggle Not Applicable"
+                                        onClick={() => {
+                                          const nextStatus = item.status === 'not_applicable' ? 'pending' : 'not_applicable';
+                                          void autoToggleGrooming(row, item, nextStatus);
+                                        }}
+                                      >
+                                        N/A
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                              {(() => {
+                                const selectedCount = groomingList.filter((x) => x.status === 'completed').length;
+                                const naCount = groomingList.filter((x) => x.status === 'not_applicable').length;
+                                return (
+                                  <div className="pt-0.5 flex items-center gap-1.5 text-[10px]">
+                                    <Badge tone={selectedCount >= 2 ? 'success' : 'neutral'}>
+                                      {selectedCount}/{groomingList.length} {selectedCount >= 2 ? 'Compliant' : 'Pending'}
+                                    </Badge>
+                                    {naCount > 0 && <span className="text-ink-400">{naCount} N/A</span>}
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </td>
                           <td>

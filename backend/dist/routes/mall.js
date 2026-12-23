@@ -471,6 +471,17 @@ mallRouter.post('/employees/import', uploadExcel.single('file'), asyncHandler(as
     const locationId = req.body?.locationId ? Number(req.body.locationId) : undefined;
     res.json(await MallOperationsService.importEmployeesExcel(currentUser(req), file.buffer, file.originalname, locationId, clientIp(req)));
 }));
+mallRouter.post('/attendance-register/grooming-toggle', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        employeeId: z.coerce.number().int().positive(),
+        date: isoDate,
+        itemKey: z.string().trim().min(1).max(48),
+        itemLabel: z.string().trim().max(120).optional(),
+        status: z.enum(['completed', 'pending', 'not_applicable']),
+        remarks: z.string().max(255).nullable().optional(),
+    }), req.body);
+    res.json(await AttendanceRegisterService.toggleGroomingItem(currentUser(req), body, clientIp(req)));
+}));
 mallRouter.get('/attendance-register/export-daily', asyncHandler(async (req, res) => {
     const format = req.query.format === 'pdf' ? 'pdf' : 'xlsx';
     const { buffer, filename, contentType } = await AttendanceRegisterService.exportDaily(currentUser(req), registerFilters(req.query), format, clientIp(req));
