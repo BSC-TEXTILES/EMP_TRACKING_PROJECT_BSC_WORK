@@ -539,6 +539,44 @@ export async function ensureStoreOpsSchema(): Promise<void> {
     KEY idx_oaa_created (created_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
+  // ---- 070: User Access Trigger Rules & can_manage column ----
+  await safeAlter('ALTER TABLE user_module_permissions ADD COLUMN can_manage TINYINT(1) NOT NULL DEFAULT 0 AFTER can_approve');
+
+  await safeExec(`CREATE TABLE IF NOT EXISTS access_trigger_rules (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name VARCHAR(150) NOT NULL,
+    event_type VARCHAR(64) NOT NULL,
+    role_slug VARCHAR(64) NULL,
+    user_id BIGINT UNSIGNED NULL,
+    location_id BIGINT UNSIGNED NULL,
+    floor_id BIGINT UNSIGNED NULL,
+    section_id BIGINT UNSIGNED NULL,
+    conditions JSON NULL,
+    actions JSON NOT NULL,
+    recipients JSON NULL,
+    is_enabled TINYINT(1) NOT NULL DEFAULT 1,
+    created_by BIGINT UNSIGNED NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    last_run_at DATETIME(3) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_access_trigger_name (name),
+    KEY idx_access_trigger_event (event_type, is_enabled)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+  await safeExec(`CREATE TABLE IF NOT EXISTS access_trigger_runs (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    rule_id BIGINT UNSIGNED NOT NULL,
+    event_type VARCHAR(64) NOT NULL,
+    target_employee_id BIGINT UNSIGNED NULL,
+    status ENUM('executed','skipped','failed') NOT NULL DEFAULT 'executed',
+    result JSON NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_access_trigger_runs_rule (rule_id, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
   // ---- 083: Attendance Grooming Checklist & Shift Timings ----
   await safeAlter("ALTER TABLE employees ADD COLUMN gender ENUM('male','female','other') NULL AFTER full_name");
   await safeAlter('ALTER TABLE employees ADD COLUMN shift_code VARCHAR(24) NULL AFTER gender');
