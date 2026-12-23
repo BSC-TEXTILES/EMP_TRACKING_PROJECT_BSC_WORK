@@ -47,6 +47,8 @@ export default function EditEmployeeModal({
   const toast = useToast();
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [resettingPw, setResettingPw] = useState(false);
+  const [generatedPw, setGeneratedPw] = useState<string | null>(null);
   const [locations, setLocations] = useState<{ id: number; name: string; code: string }[]>([]);
   const [options, setOptions] = useState<ScopedOptions | null>(null);
 
@@ -54,6 +56,7 @@ export default function EditEmployeeModal({
     fullName: '',
     employeeCode: '',
     email: '',
+    newPassword: '',
     mobile: '',
     gender: '',
     shiftCode: '',
@@ -75,6 +78,7 @@ export default function EditEmployeeModal({
   useEffect(() => {
     if (!employeeId) return;
     setLoading(true);
+    setGeneratedPw(null);
     Promise.all([
       api.get<EmployeeDetailResponse>(`/employees/${employeeId}`),
       api.get<{ locations: { id: number; name: string; code: string }[] }>('/store-org/locations'),
@@ -85,6 +89,7 @@ export default function EditEmployeeModal({
           fullName: emp.fullName ?? '',
           employeeCode: emp.employeeCode ?? '',
           email: emp.email ?? '',
+          newPassword: '',
           mobile: emp.mobile ?? '',
           gender: emp.gender ?? '',
           shiftCode: emp.shiftCode ?? '',
@@ -133,6 +138,9 @@ export default function EditEmployeeModal({
     try {
       await api.patch(`/employees/${employeeId}`, {
         fullName: form.fullName.trim(),
+        employeeCode: form.employeeCode.trim().toUpperCase() || undefined,
+        email: form.email.trim().toLowerCase() || undefined,
+        newPassword: form.newPassword.trim() || undefined,
         mobile: form.mobile.trim() || undefined,
         address: form.address.trim(),
         emergencyContact: form.emergencyContact.trim(),
@@ -213,7 +221,12 @@ export default function EditEmployeeModal({
                 />
               </Field>
               <Field label="Employee ID">
-                <input type="text" className="input text-sm bg-ink-100" disabled value={form.employeeCode} />
+                <input
+                  type="text"
+                  className="input text-sm uppercase font-mono"
+                  value={form.employeeCode}
+                  onChange={(e) => setForm((p) => ({ ...p, employeeCode: e.target.value.toUpperCase() }))}
+                />
               </Field>
               <Field label="Mobile (10 digits)">
                 <input
@@ -223,8 +236,13 @@ export default function EditEmployeeModal({
                   onChange={(e) => setForm((p) => ({ ...p, mobile: e.target.value }))}
                 />
               </Field>
-              <Field label="Email">
-                <input type="email" className="input text-sm bg-ink-100" disabled value={form.email} />
+              <Field label="Email (Login ID)">
+                <input
+                  type="email"
+                  className="input text-sm"
+                  value={form.email}
+                  onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
+                />
               </Field>
               <Field label="Gender">
                 <select
@@ -386,6 +404,18 @@ export default function EditEmployeeModal({
                   onChange={(e) => setForm((p) => ({ ...p, joiningDate: e.target.value }))}
                 />
               </Field>
+              <Field label="Employment Type">
+                <select
+                  className="input text-sm"
+                  value={form.employmentType}
+                  onChange={(e) => setForm((p) => ({ ...p, employmentType: e.target.value }))}
+                >
+                  <option value="full_time">Full Time</option>
+                  <option value="part_time">Part Time</option>
+                  <option value="contract">Contract</option>
+                  <option value="intern">Intern</option>
+                </select>
+              </Field>
               <Field label="Status">
                 <select
                   className="input text-sm"
@@ -397,6 +427,57 @@ export default function EditEmployeeModal({
                 </select>
               </Field>
             </div>
+          </div>
+
+          <div className="rounded-xl border border-ink-200 bg-ink-50/50 p-3 space-y-2.5">
+            <p className="text-xs font-semibold uppercase tracking-wide text-ink-600">User Credentials & Password</p>
+            <div className="grid gap-3 sm:grid-cols-[1fr_auto] items-end">
+              <Field label="Set New Password (leave blank to keep current password, min 6 chars)">
+                <input
+                  type="password"
+                  className="input text-sm"
+                  placeholder="Enter new password for this user…"
+                  value={form.newPassword}
+                  onChange={(e) => setForm((p) => ({ ...p, newPassword: e.target.value }))}
+                />
+              </Field>
+              <button
+                type="button"
+                className="btn-secondary btn-sm h-9"
+                disabled={resettingPw}
+                onClick={() => {
+                  if (!employeeId) return;
+                  setResettingPw(true);
+                  api
+                    .post<{ temporaryPassword: string }>(`/employees/${employeeId}/reset-password`, {})
+                    .then((res) => {
+                      setGeneratedPw(res.temporaryPassword);
+                      toast.success('Temporary password generated.');
+                    })
+                    .catch((err) => toast.error(errorMessage(err)))
+                    .finally(() => setResettingPw(false));
+                }}
+              >
+                {resettingPw ? 'Generating…' : 'Generate Temp Password'}
+              </button>
+            </div>
+            {generatedPw && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 flex items-center justify-between gap-2">
+                <span>
+                  New Temporary Password: <strong className="font-mono select-all">{generatedPw}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="btn-secondary btn-xs"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(generatedPw);
+                    toast.success('Copied password');
+                  }}
+                >
+                  Copy
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-2 border-t border-ink-100">

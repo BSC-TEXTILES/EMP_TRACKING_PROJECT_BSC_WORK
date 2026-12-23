@@ -357,14 +357,27 @@ export class EmployeeService {
             if (!code) {
                 throw ApiError.badRequest('Employee number cannot be empty.');
             }
-            if (!/^EMP(-[A-Z0-9]{2,5})?-\d{1,6}$/i.test(code)) {
-                throw ApiError.badRequest('Employee number must follow the format EMP-DVG-1604 (e.g. EMP-DVG-1604, EMP-BLG-1601, EMP-SMG-1601).');
+            if (!/^[A-Z0-9]{2,6}(-[A-Z0-9]{1,6}){1,2}$/i.test(code)) {
+                throw ApiError.badRequest('Employee ID must follow a valid format such as S1-0253 or EMP-DVG-1604.');
             }
             const duplicate = await queryOne('SELECT id FROM employees WHERE employee_code = ? AND id <> ?', [code, employeeId]);
             if (duplicate)
                 throw ApiError.conflict('That employee number is already assigned to another employee.');
             fields.push('employee_code = ?');
             params.push(code);
+        }
+        if (input.email !== undefined && canManageEmployees) {
+            const email = input.email.trim().toLowerCase();
+            const duplicate = await queryOne('SELECT id FROM employees WHERE LOWER(email) = ? AND id <> ?', [email, employeeId]);
+            if (duplicate)
+                throw ApiError.conflict('That email address is already assigned to another employee.');
+            fields.push('email = ?');
+            params.push(email);
+        }
+        if (input.newPassword && canManageEmployees) {
+            fields.push('password_hash = ?');
+            params.push(await hashPassword(input.newPassword));
+            fields.push('must_change_password = 0');
         }
         if (fields.length === 0)
             throw ApiError.badRequest('Nothing to update.');

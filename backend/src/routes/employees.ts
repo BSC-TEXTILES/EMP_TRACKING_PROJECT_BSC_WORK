@@ -197,13 +197,17 @@ employeesRouter.patch(
         photoUrl: z.string().max(255).optional(),
         gender: z.enum(['male', 'female', 'other']).nullable().optional(),
         shiftCode: z.string().max(24).nullable().optional(),
-        employeeCode: canManageEmployees ? z.string().max(24).optional() : z.undefined(),
+        email: canManageEmployees ? z.string().trim().email().max(160).optional() : z.undefined(),
+        employeeCode: canManageEmployees ? z.string().trim().min(2).max(24).optional() : z.undefined(),
+        newPassword: canManageEmployees ? z.string().min(6).max(128).optional() : z.undefined(),
       }),
       req.body,
     );
-    // Remove employeeCode from body if user doesn't have permission
+    // Remove admin-only fields if user doesn't have permission
     if (!canManageEmployees) {
       delete (body as Record<string, unknown>).employeeCode;
+      delete (body as Record<string, unknown>).email;
+      delete (body as Record<string, unknown>).newPassword;
     }
     await EmployeeService.update(id, user, body);
     res.json({ ok: true });
