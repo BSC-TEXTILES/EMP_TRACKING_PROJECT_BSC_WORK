@@ -249,6 +249,10 @@ export class EmployeeService {
             dateOfBirth: row.date_of_birth,
             address: row.address,
             emergencyContact: row.emergency_contact,
+            floorId: row.floor_id ? Number(row.floor_id) : null,
+            sectionId: row.section_id ? Number(row.section_id) : null,
+            gender: row.gender ?? null,
+            shiftCode: row.shift_code ?? null,
             departmentId: row.department_id ? Number(row.department_id) : null,
             departmentName: row.department_name,
             designationId: row.designation_id ? Number(row.designation_id) : null,
@@ -339,6 +343,14 @@ export class EmployeeService {
         if (input.photoUrl !== undefined) {
             fields.push('photo_url = ?');
             params.push(input.photoUrl);
+        }
+        if (input.gender !== undefined) {
+            fields.push('gender = ?');
+            params.push(input.gender || null);
+        }
+        if (input.shiftCode !== undefined) {
+            fields.push('shift_code = ?');
+            params.push(input.shiftCode ? input.shiftCode.trim().toUpperCase() : null);
         }
         if (input.employeeCode !== undefined && canManageEmployees) {
             const code = input.employeeCode.trim().toUpperCase();

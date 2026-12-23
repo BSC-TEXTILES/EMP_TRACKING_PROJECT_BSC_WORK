@@ -278,6 +278,10 @@ export class EmployeeService {
       date_of_birth: string | null;
       address: string | null;
       emergency_contact: string | null;
+      floor_id: number | null;
+      section_id: number | null;
+      gender?: 'male' | 'female' | 'other' | null;
+      shift_code?: string | null;
       department_id: number | null;
       designation_id: number | null;
       manager_id: number | null;
@@ -378,6 +382,10 @@ export class EmployeeService {
       dateOfBirth: row.date_of_birth,
       address: row.address,
       emergencyContact: row.emergency_contact,
+      floorId: row.floor_id ? Number(row.floor_id) : null,
+      sectionId: row.section_id ? Number(row.section_id) : null,
+      gender: row.gender ?? null,
+      shiftCode: row.shift_code ?? null,
       departmentId: row.department_id ? Number(row.department_id) : null,
       departmentName: row.department_name,
       designationId: row.designation_id ? Number(row.designation_id) : null,
@@ -441,6 +449,8 @@ export class EmployeeService {
       dateOfBirth?: string;
       photoUrl?: string;
       employeeCode?: string;
+      gender?: 'male' | 'female' | 'other' | null;
+      shiftCode?: string | null;
     },
   ) {
     await assertEmployeeAccess(actor, employeeId, 'employees');
@@ -479,6 +489,14 @@ export class EmployeeService {
     if (input.photoUrl !== undefined) {
       fields.push('photo_url = ?');
       params.push(input.photoUrl);
+    }
+    if (input.gender !== undefined) {
+      fields.push('gender = ?');
+      params.push(input.gender || null);
+    }
+    if (input.shiftCode !== undefined) {
+      fields.push('shift_code = ?');
+      params.push(input.shiftCode ? input.shiftCode.trim().toUpperCase() : null);
     }
     if (input.employeeCode !== undefined && canManageEmployees) {
       const code = input.employeeCode.trim().toUpperCase();
@@ -652,6 +670,10 @@ export class EmployeeService {
       status: string;
       email: string;
       mobile: string;
+      floor_id: number | null;
+      section_id: number | null;
+      gender?: 'male' | 'female' | 'other' | null;
+      shift_code?: string | null;
       department_id: number | null;
     }>('SELECT id, full_name, status, email, mobile, department_id FROM employees WHERE id = ?', [employeeId]);
     if (!employee) throw ApiError.notFound('Employee not found');

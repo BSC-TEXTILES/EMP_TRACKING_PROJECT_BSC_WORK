@@ -7,6 +7,7 @@ import { Avatar, Badge, Card, EmptyState, Modal, PageHeader, Skeleton } from '..
 import { Icon } from '../../components/icons';
 import ManageAccessModal from '../../components/ManageAccessModal';
 import BulkOrgAssignmentModal, { type SingleEmployeePreset } from '../../components/BulkOrgAssignmentModal';
+import EditEmployeeModal from '../../components/EditEmployeeModal';
 
 interface EmployeeRow {
   id: number;
@@ -30,6 +31,30 @@ interface EmployeeRow {
   designationId?: number | null;
   roleId?: number | null;
   managerId?: number | null;
+  roleName: string;
+  managerName?: string | null;
+}
+
+interface FullEmployeeDetail {
+  id: number;
+  employeeCode: string;
+  fullName: string;
+  email: string;
+  mobile: string;
+  photoUrl: string | null;
+  status: string;
+  employmentType: string;
+  joiningDate: string | null;
+  dateOfBirth: string | null;
+  address: string | null;
+  emergencyContact: string | null;
+  gender: string | null;
+  shiftCode: string | null;
+  locationName: string | null;
+  locationCode: string | null;
+  departmentName: string | null;
+  designationTitle: string | null;
+  managerName: string | null;
   roleName: string;
 }
 
@@ -67,7 +92,9 @@ export default function MallEmployees() {
   const [pageSize, setPageSize] = useState(25);
 
   const [selected, setSelected] = useState<EmployeeRow | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<FullEmployeeDetail | null>(null);
   const [manageAccessId, setManageAccessId] = useState<number | null>(null);
+  const [editEmployeeId, setEditEmployeeId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkSingleEmp, setBulkSingleEmp] = useState<SingleEmployeePreset | null>(null);
@@ -146,6 +173,14 @@ export default function MallEmployees() {
     window.addEventListener('org:synced', handler);
     return () => window.removeEventListener('org:synced', handler);
   }, [load]);
+
+  useEffect(() => {
+    if (!selected) {
+      setSelectedDetail(null);
+      return;
+    }
+    api.get<FullEmployeeDetail>(`/employees/${selected.id}`).then(setSelectedDetail).catch(() => setSelectedDetail(null));
+  }, [selected]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 200);
@@ -404,7 +439,9 @@ export default function MallEmployees() {
                   )}
                   <th>Employee ID</th>
                   <th>Name</th>
+                  <th>Location</th>
                   <th>Phone</th>
+                  <th>Department</th>
                   <th>Floor</th>
                   <th>Section</th>
                   <th>Designation</th>
@@ -435,13 +472,17 @@ export default function MallEmployees() {
                         <Avatar name={emp.fullName} src={emp.photoUrl} size={32} />
                         <div>
                           <p className="font-semibold text-ink-900">{emp.fullName}</p>
-                          <p className="text-xs text-ink-500">{emp.locationCode ?? '—'}</p>
+                          <p className="text-xs text-ink-500">{emp.roleName}</p>
                         </div>
                       </div>
                     </td>
+                    <td className="whitespace-nowrap text-xs font-medium text-ink-700">
+                      {emp.locationCode ? `${emp.locationCode} – ${emp.locationName ?? ''}` : (emp.locationName ?? '—')}
+                    </td>
                     <td>{emp.mobile || '—'}</td>
+                    <td>{emp.departmentName ?? 'Unassigned'}</td>
                     <td>{emp.floorName ?? 'Unassigned'}</td>
-                    <td>{emp.sectionName ?? emp.departmentName ?? 'General'}</td>
+                    <td>{emp.sectionName ?? 'General'}</td>
                     <td>{emp.designationTitle ?? 'Staff'}</td>
                     <td>
                       <Badge tone={emp.status === 'active' ? 'success' : 'neutral'}>
@@ -450,6 +491,15 @@ export default function MallEmployees() {
                     </td>
                     <td className="text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="inline-flex items-center gap-1.5">
+                        {canAssign && (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            onClick={() => setEditEmployeeId(emp.id)}
+                          >
+                            Edit
+                          </button>
+                        )}
                         {canAssign && (
                           <button
                             type="button"
@@ -524,17 +574,47 @@ export default function MallEmployees() {
                 </Badge>
               </div>
             </div>
-            <dl className="grid grid-cols-2 gap-3 text-sm">
+            <dl className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
               <div><dt className="text-xs text-ink-500">Employee ID</dt><dd className="font-mono font-semibold">{selected.employeeCode}</dd></div>
-              <div><dt className="text-xs text-ink-500">Phone</dt><dd className="font-medium">{selected.mobile || '—'}</dd></div>
-              <div><dt className="text-xs text-ink-500">Location</dt><dd className="font-medium">{selected.locationName ? `${selected.locationName} (${selected.locationCode})` : '—'}</dd></div>
+              <div><dt className="text-xs text-ink-500">Store Location</dt><dd className="font-semibold text-brand-800">{selected.locationName ? `${selected.locationCode ?? ''} – ${selected.locationName}` : '—'}</dd></div>
+              <div><dt className="text-xs text-ink-500">Department</dt><dd className="font-medium">{selectedDetail?.departmentName ?? selected.departmentName ?? 'Unassigned'}</dd></div>
               <div><dt className="text-xs text-ink-500">Floor</dt><dd className="font-medium">{selected.floorName ?? 'Unassigned'}</dd></div>
-              <div><dt className="text-xs text-ink-500">Section / Department</dt><dd className="font-medium">{selected.sectionName ?? selected.departmentName ?? 'General'}</dd></div>
-              <div><dt className="text-xs text-ink-500">Joining Date</dt><dd className="font-medium">{selected.joiningDate ? formatDate(selected.joiningDate) : '—'}</dd></div>
+              <div><dt className="text-xs text-ink-500">Section</dt><dd className="font-medium">{selected.sectionName ?? 'General'}</dd></div>
+              <div><dt className="text-xs text-ink-500">Designation</dt><dd className="font-medium">{selectedDetail?.designationTitle ?? selected.designationTitle ?? 'Staff'}</dd></div>
+              <div><dt className="text-xs text-ink-500">Reporting Manager</dt><dd className="font-medium">{selectedDetail?.managerName ?? '—'}</dd></div>
+              <div><dt className="text-xs text-ink-500">Phone</dt><dd className="font-medium">{selectedDetail?.mobile || selected.mobile || '—'}</dd></div>
+              <div><dt className="text-xs text-ink-500">Email</dt><dd className="font-medium truncate">{selectedDetail?.email || selected.email || '—'}</dd></div>
+              <div><dt className="text-xs text-ink-500">Gender / Shift</dt><dd className="font-medium capitalize">{selectedDetail?.gender ?? '—'} {selectedDetail?.shiftCode ? `(${selectedDetail.shiftCode})` : ''}</dd></div>
+              <div><dt className="text-xs text-ink-500">Joining Date</dt><dd className="font-medium">{selectedDetail?.joiningDate ? formatDate(selectedDetail.joiningDate) : (selected.joiningDate ? formatDate(selected.joiningDate) : '—')}</dd></div>
+              <div><dt className="text-xs text-ink-500">Employment Type</dt><dd className="font-medium capitalize">{(selectedDetail?.employmentType ?? 'full_time').replace('_', ' ')}</dd></div>
+              <div><dt className="text-xs text-ink-500">Date of Birth</dt><dd className="font-medium">{selectedDetail?.dateOfBirth ? formatDate(selectedDetail.dateOfBirth) : '—'}</dd></div>
+              <div><dt className="text-xs text-ink-500">Emergency Contact</dt><dd className="font-medium">{selectedDetail?.emergencyContact || '—'}</dd></div>
+              <div className="col-span-2 sm:col-span-3"><dt className="text-xs text-ink-500">Address</dt><dd className="font-medium">{selectedDetail?.address || '—'}</dd></div>
             </dl>
+            {canAssign && (
+              <div className="flex justify-end pt-2 border-t border-ink-100">
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  onClick={() => {
+                    const id = selected.id;
+                    setSelected(null);
+                    setEditEmployeeId(id);
+                  }}
+                >
+                  Edit Full Details
+                </button>
+              </div>
+            )}
           </div>
         )}
       </Modal>
+
+      <EditEmployeeModal
+        employeeId={editEmployeeId}
+        onClose={() => setEditEmployeeId(null)}
+        onSaved={() => void load()}
+      />
 
       <ManageAccessModal
         employeeId={manageAccessId}

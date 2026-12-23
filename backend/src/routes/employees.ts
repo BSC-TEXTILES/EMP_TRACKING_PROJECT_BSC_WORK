@@ -195,6 +195,8 @@ employeesRouter.patch(
         emergencyContact: z.string().max(64).optional(),
         dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         photoUrl: z.string().max(255).optional(),
+        gender: z.enum(['male', 'female', 'other']).nullable().optional(),
+        shiftCode: z.string().max(24).nullable().optional(),
         employeeCode: canManageEmployees ? z.string().max(24).optional() : z.undefined(),
       }),
       req.body,
