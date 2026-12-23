@@ -75,7 +75,7 @@ class SceneBoundary extends Component<{ children: ReactNode; onReset: () => void
 function Wordmark({ light = false, compact = false }: { light?: boolean; compact?: boolean }) {
   return (
     <span className="inline-flex items-center gap-3">
-      <img src="/icon.svg" alt="BSC Textiles logo" className={`${compact ? 'h-9 w-9' : 'h-12 w-12'} rounded-xl object-cover shadow-md ring-1 ring-black/10`} width={48} height={48} />
+      <img src="/bsc-logo.jpg" alt="BSC Textiles logo" className={`${compact ? 'h-9 w-9' : 'h-12 w-12'} rounded-xl object-cover shadow-md ring-1 ring-black/10`} width={48} height={48} />
       <span className="leading-tight">
         <span className={`block font-serif text-lg font-bold tracking-[0.12em] ${light ? 'text-[#f8f5ef]' : 'text-[#263d4a]'}`}>BSC TEXTILES</span>
         {!compact && <span className={`block text-[10px] font-medium uppercase tracking-[0.26em] ${light ? 'text-[#dce8e8]' : 'text-[#5c757c]'}`}>Complete Family Store</span>}
@@ -243,7 +243,7 @@ export default function BscExperience() {
   if (loading) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-5 bg-[#f8f5ef] px-6 text-center">
-        <img src="/icon.svg" alt="BSC Textiles" className="h-20 w-20 animate-pulse rounded-2xl shadow-lg" />
+        <img src="/bsc-logo.jpg" alt="BSC Textiles" className="h-20 w-20 animate-pulse rounded-2xl shadow-lg" />
         <p className="font-serif text-2xl font-semibold text-[#263d4a]">BSC Textiles</p>
         <p className="text-sm text-[#5c757c]">Preparing your store experience…</p>
         <div className="h-1 w-40 overflow-hidden rounded-full bg-[#e8e2d6]"><div className="h-full w-1/2 animate-[bsc-shimmer_1.2s_ease-in-out_infinite] rounded-full bg-[#722f37]" /></div>
@@ -255,7 +255,7 @@ export default function BscExperience() {
   if (redirecting) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#f8f5ef] px-6 text-center">
-        <img src="/icon.svg" alt="BSC Textiles" className="h-16 w-16 rounded-2xl shadow-md" />
+        <img src="/bsc-logo.jpg" alt="BSC Textiles" className="h-16 w-16 rounded-2xl shadow-md" />
         <p className="font-serif text-xl text-[#263d4a]">Opening your BSC destination…</p>
       </div>
     );
@@ -265,7 +265,7 @@ export default function BscExperience() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#f8f5ef] px-5 py-12">
         <div className="w-full max-w-md rounded-3xl border border-[#e0d6c7] bg-white p-8 text-center shadow-xl">
-          <img src="/icon.svg" alt="BSC Textiles" className="mx-auto h-16 w-16 rounded-2xl shadow-md" />
+          <img src="/bsc-logo.jpg" alt="BSC Textiles" className="mx-auto h-16 w-16 rounded-2xl shadow-md" />
           <h1 className="mt-5 font-serif text-2xl font-semibold text-[#263d4a]">QR code unavailable</h1>
           <p className="mt-2 text-sm leading-relaxed text-[#52656c]">{error || 'This QR code could not be opened.'}</p>
           <p className="mt-4 rounded-xl bg-[#f8f5ef] p-3 text-xs text-[#6b777b]">Please ask the BSC store team for a current QR code, or visit one of our stores in Belagavi, Davanagere or Shivamogga.</p>
@@ -322,7 +322,7 @@ export default function BscExperience() {
               <div className="relative" style={{ perspective: '1000px' }}>
                 <div className="absolute inset-0 -z-10 mx-auto h-full w-full rounded-[2rem] bg-[#c9a66b]/25 blur-2xl" />
                 <img
-                  src="/icon.svg"
+                  src="/bsc-logo.jpg"
                   alt="BSC Textiles original logo"
                   className="bsc-brand-logo mx-auto h-32 w-32 rounded-[1.75rem] object-cover shadow-[0_30px_80px_rgba(0,0,0,0.55)] ring-1 ring-[#e8d2a6]/50 sm:h-40 sm:w-40"
                 />
@@ -474,7 +474,7 @@ export default function BscExperience() {
                 <div className="relative mx-auto w-full max-w-md">
                   <div className="bsc-fabric-panel relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#365b60] to-[#263d4a] p-7 text-[#f8f5ef] shadow-2xl shadow-[#263d4a]/25">
                     <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.22em] text-[#dce8e8]/80"><span>BSC Textiles</span><span>Est. 1938</span></div>
-                    <img src="/icon.svg" alt="BSC Textiles logo" className="mx-auto mt-9 h-36 w-36 rounded-3xl object-cover shadow-2xl ring-1 ring-[#e8d2a6]/50" />
+                    <img src="/bsc-logo.jpg" alt="BSC Textiles logo" className="mx-auto mt-9 h-36 w-36 rounded-3xl object-cover shadow-2xl ring-1 ring-[#e8d2a6]/50" />
                     <div className="mt-9 text-center">
                       <p className="font-serif text-2xl font-semibold">{data.brand.tagline}</p>
                       <p className="mt-1 text-sm italic text-[#dce8e8]">{data.brand.legacy}</p>
@@ -700,7 +700,7 @@ export default function BscExperience() {
               </div>
               <aside className="space-y-4">
                 <div className="bsc-fabric-panel rounded-2xl bg-gradient-to-br from-[#263d4a] to-[#365b60] p-6 text-[#f8f5ef]">
-                  <img src="/icon.svg" alt="BSC Textiles logo" className="h-16 w-16 rounded-2xl shadow-lg" />
+                  <img src="/bsc-logo.jpg" alt="BSC Textiles logo" className="h-16 w-16 rounded-2xl shadow-lg" />
                   <p className="mt-4 font-serif text-2xl font-semibold">BSC Textiles</p>
                   <p className="text-xs uppercase tracking-[0.24em] text-[#dce8e8]">{data.brand.tagline}</p>
                 </div>
@@ -828,7 +828,7 @@ export default function BscExperience() {
           <section className="mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
             <div className="overflow-hidden rounded-3xl border border-[#e0d6c7] bg-white shadow-sm">
               <div className="bsc-fabric-panel bg-gradient-to-br from-[#263d4a] via-[#365b60] to-[#722f37] p-8 text-center text-[#f8f5ef] sm:p-12">
-                <img src="/icon.svg" alt="BSC Textiles logo" className="mx-auto h-20 w-20 rounded-2xl shadow-2xl ring-1 ring-[#e8d2a6]/40" />
+                <img src="/bsc-logo.jpg" alt="BSC Textiles logo" className="mx-auto h-20 w-20 rounded-2xl shadow-2xl ring-1 ring-[#e8d2a6]/40" />
                 <p className="mt-5 text-[10px] font-semibold uppercase tracking-[0.3em] text-[#e8d2a6]">Welcome to BSC Textiles</p>
                 <h1 className="mt-2 font-serif text-3xl font-semibold sm:text-4xl">Be part of the BSC family</h1>
                 <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-[#e8e2d6]">Follow us to explore our latest collections, designs, special occasions and store updates.</p>
@@ -912,7 +912,7 @@ export default function BscExperience() {
 function NotFound({ title, message, home, homeLabel }: { title: string; message: string; home: string; homeLabel: string }) {
   return (
     <div className="flex min-h-[45vh] flex-col items-center justify-center px-4 py-12 text-center">
-      <img src="/icon.svg" alt="BSC Textiles" className="h-16 w-16 rounded-2xl shadow-md" />
+      <img src="/bsc-logo.jpg" alt="BSC Textiles" className="h-16 w-16 rounded-2xl shadow-md" />
       <h1 className="mt-5 font-serif text-3xl font-semibold text-[#263d4a]">{title}</h1>
       <p className="mt-2 max-w-md text-sm text-[#52656c]">{message}</p>
       <Link to={home} className="mt-6 rounded-full bg-[#263d4a] px-6 py-3 text-sm font-semibold text-[#f8f5ef]">{homeLabel}</Link>

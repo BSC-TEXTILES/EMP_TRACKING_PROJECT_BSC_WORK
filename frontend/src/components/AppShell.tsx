@@ -498,7 +498,7 @@ export function AppShell() {
     <aside className={cx('flex h-full shrink-0 flex-col border-r border-[#082219] bg-[#103D2D] text-white', collapsedMode ? 'w-[68px]' : 'w-60')}>
       <div className={cx('flex items-center justify-between py-4', collapsedMode ? 'flex-col gap-2 px-2' : 'gap-2.5 px-4')}>
         <div className="flex min-w-0 items-center gap-2.5">
-          <img src="/icons/icon.svg" alt="BSC Textiles" className="h-8 w-8 shrink-0 rounded-lg bg-white/10 p-0.5 object-contain" />
+          <img src="/bsc-logo.jpg" alt="BSC Textiles" className="h-8 w-8 shrink-0 rounded-lg bg-white p-0.5 object-contain" />
           {!collapsedMode && (
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold leading-tight text-white">BSC Textiles</p>

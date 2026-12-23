@@ -9,7 +9,9 @@ import path from 'node:path';
 
 const ICON_SIZES = [72, 96, 128, 144, 152, 192, 384, 512, 1024];
 const FAVICON_SIZES = [16, 32, 48, 64, 128, 256];
-const SOURCE_SVG = path.resolve('public/icon.svg');
+const SOURCE_LOGO = fs.existsSync(path.resolve('public/bsc-logo.jpg'))
+  ? path.resolve('public/bsc-logo.jpg')
+  : path.resolve('public/icon.svg');
 const PUBLIC_DIR = path.resolve('public');
 const OUTPUT_DIR = path.resolve('public/icons');
 const ANDROID_RES_DIR = path.resolve('android/app/src/main/res');
@@ -19,8 +21,8 @@ const BADGE_SIZES = [72];
 const BADGE_SOURCE = path.resolve('public/icons/badge.svg');
 
 export async function generateIcons() {
-  if (!fs.existsSync(SOURCE_SVG)) {
-    console.error('Source SVG not found:', SOURCE_SVG);
+  if (!fs.existsSync(SOURCE_LOGO)) {
+    console.error('Source logo not found:', SOURCE_LOGO);
     process.exit(1);
   }
 
@@ -28,7 +30,7 @@ export async function generateIcons() {
     fs.mkdirSync(OUTPUT_DIR, { recursive: true });
   }
 
-  const svgBuffer = fs.readFileSync(SOURCE_SVG);
+  const svgBuffer = fs.readFileSync(SOURCE_LOGO);
 
   // 1. Generate Favicons in public/
   for (const size of FAVICON_SIZES) {
