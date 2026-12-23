@@ -573,8 +573,18 @@ export class OrgAssignmentService {
     const bulkBatchId = operationType === 'bulk' ? `BLK-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randomUUID().slice(0, 8).toUpperCase()}` : null;
 
     const result = await transaction(async (conn) => {
-      const matched = await this.resolveMatchedEmployees(user, input.match, conn);
-      if (matched.length === 0) {
+      const hasEmpField =
+        input.target.locationId !== undefined ||
+        input.target.departmentId !== undefined ||
+        input.target.floorId !== undefined ||
+        input.target.sectionId !== undefined ||
+        input.target.designationId !== undefined ||
+        input.target.roleId !== undefined ||
+        input.target.managerId !== undefined ||
+        input.target.status !== undefined;
+
+      const matched = hasEmpField ? await this.resolveMatchedEmployees(user, input.match, conn) : [];
+      if (hasEmpField && matched.length === 0 && input.target.departmentHeadId === undefined) {
         throw ApiError.badRequest('No matching employees found for assignment.');
       }
 
@@ -717,19 +727,22 @@ export class OrgAssignmentService {
       }
 
       const headDeptId = input.target.departmentId ?? input.match.departmentId;
+      let departmentHeadUpdated = false;
       if (input.target.departmentHeadId !== undefined && headDeptId) {
         await conn.query('UPDATE departments SET head_employee_id = ? WHERE id = ?', [
           input.target.departmentHeadId,
           headDeptId,
         ]);
+        departmentHeadUpdated = true;
       }
 
       return {
         bulkBatchId,
         operationType,
         totalMatched: matched.length,
-        updatedCount: updated.length,
+        updatedCount: updated.length + (departmentHeadUpdated && updated.length === 0 ? 1 : 0),
         skippedCount: skipped,
+        departmentHeadUpdated,
         updated,
       };
     });

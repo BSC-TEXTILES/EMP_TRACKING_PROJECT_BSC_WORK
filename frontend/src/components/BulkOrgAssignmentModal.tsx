@@ -96,7 +96,7 @@ export default function BulkOrgAssignmentModal({
 
   const [locations, setLocations] = useState<LocationOption[]>([]);
   const [scopedOptions, setScopedOptions] = useState<ScopedOptions | null>(null);
-  const [loadingOptions, setLoadingOptions] = useState(false);
+  const [allManagers, setAllManagers] = useState<{ id: number; employeeCode: string; fullName: string; locationCode?: string | null }[]>([]);
 
   // Selection mode
   const [singleScopeMode, setSingleScopeMode] = useState<'single' | 'matching'>('single');
@@ -192,6 +192,10 @@ export default function BulkOrgAssignmentModal({
         }
       })
       .catch(() => {});
+    api
+      .get<{ employees: { id: number; employeeCode: string; fullName: string; locationCode?: string | null }[] }>('/store-org/employees?status=active')
+      .then((res) => setAllManagers(res.employees))
+      .catch(() => {});
   }, [open, initialSingleEmployee, initialFilter]);
 
   const effectiveLocationId = useMemo(() => {
@@ -203,12 +207,10 @@ export default function BulkOrgAssignmentModal({
 
   useEffect(() => {
     if (!open || !effectiveLocationId) return;
-    setLoadingOptions(true);
     api
       .get<ScopedOptions>(`/store-org/locations/${effectiveLocationId}/options`)
       .then((res) => setScopedOptions(res))
-      .catch(() => setScopedOptions(null))
-      .finally(() => setLoadingOptions(false));
+      .catch(() => setScopedOptions(null));
   }, [open, effectiveLocationId]);
 
   useEffect(() => {
@@ -607,11 +609,10 @@ export default function BulkOrgAssignmentModal({
               <p className="text-xs font-semibold uppercase tracking-wide text-ink-600">
                 Select Fields to Update (Unchecked fields remain unchanged)
               </p>
-              {loadingOptions && <span className="text-[11px] text-ink-400">Loading store options…</span>}
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
-              {/* Department */}
+              {/* Target Department */}
               <div className="rounded-lg border border-ink-200 p-2.5 space-y-1.5">
                 <label className="flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
                   <input
@@ -634,6 +635,37 @@ export default function BulkOrgAssignmentModal({
                     </option>
                   ))}
                 </select>
+              </div>
+
+              {/* Department Head / Manager (always visible near top) */}
+              <div className="rounded-lg border border-ink-200 p-2.5 space-y-1.5">
+                <label className="flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={enableDeptHead}
+                    onChange={(e) => setEnableDeptHead(e.target.checked)}
+                  />
+                  <span>Department Manager / Head (Full Name)</span>
+                </label>
+                <select
+                  className="input py-1.5 text-xs w-full"
+                  disabled={!enableDeptHead}
+                  value={targetDeptHeadId}
+                  onChange={(e) => setTargetDeptHeadId(e.target.value)}
+                >
+                  <option value="">Unassigned / Clear</option>
+                  {(filterLocId || (enableLocation && targetLocId)
+                    ? (scopedOptions?.managers ?? [])
+                    : allManagers
+                  ).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.fullName} ({m.employeeCode})
+                    </option>
+                  ))}
+                </select>
+                {enableDeptHead && !(enableDepartment && targetDeptId) && !filterDeptId && (
+                  <p className="text-[11px] text-amber-700">Select a Target Department or Current Department filter.</p>
+                )}
               </div>
 
               {/* Location */}
@@ -815,34 +847,6 @@ export default function BulkOrgAssignmentModal({
                   <option value="inactive">Inactive</option>
                 </select>
               </div>
-
-              {/* Department Head */}
-              <div className="rounded-lg border border-ink-200 p-2.5 space-y-1.5 sm:col-span-2">
-                <label className="flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={enableDeptHead}
-                    onChange={(e) => setEnableDeptHead(e.target.checked)}
-                  />
-                  <span>Department Head (Full Name)</span>
-                </label>
-                <select
-                  className="input py-1.5 text-xs w-full"
-                  disabled={!enableDeptHead}
-                  value={targetDeptHeadId}
-                  onChange={(e) => setTargetDeptHeadId(e.target.value)}
-                >
-                  <option value="">Unassigned / Clear</option>
-                  {(scopedOptions?.managers ?? []).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.fullName} ({m.employeeCode})
-                    </option>
-                  ))}
-                </select>
-                {enableDeptHead && !(enableDepartment && targetDeptId) && !filterDeptId && (
-                  <p className="text-[11px] text-amber-700">Select a Target Department or Current Department filter to assign this Department Head.</p>
-                )}
-              </div>
             </div>
 
             <div>
@@ -976,10 +980,16 @@ export default function BulkOrgAssignmentModal({
               <button
                 type="button"
                 className="btn-primary btn-sm"
-                disabled={executing || preview.totalMatched === 0 || preview.invalidCount > 0 || preview.validCount - preview.unchangedCount === 0}
+                disabled={
+                  executing ||
+                  preview.invalidCount > 0 ||
+                  (!enableDeptHead && (preview.totalMatched === 0 || preview.validCount - preview.unchangedCount === 0))
+                }
                 onClick={() => void handleConfirm()}
               >
-                {executing ? 'Applying Changes…' : `Confirm Bulk Assignment (${preview.validCount - preview.unchangedCount})`}
+                {executing
+                  ? 'Applying Changes…'
+                  : `Confirm Bulk Assignment (${Math.max(preview.validCount - preview.unchangedCount, enableDeptHead ? 1 : 0)})`}
               </button>
             </div>
           </div>
