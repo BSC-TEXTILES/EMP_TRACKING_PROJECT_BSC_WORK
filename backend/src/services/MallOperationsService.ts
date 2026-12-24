@@ -1976,8 +1976,8 @@ export class MallOperationsService {
 
     const [locRows, floorRows, secRows, deptRows, desigRows, roleRows] = await Promise.all([
       query<{ id: number; code: string; name: string }>('SELECT id, code, name FROM locations'),
-      query<{ id: number; code: string; name: string }>('SELECT id, code, name FROM mall_floors'),
-      query<{ id: number; code: string; name: string }>('SELECT id, code, name FROM mall_sections'),
+      query<{ id: number; location_id: number | null; code: string; name: string }>('SELECT id, location_id, code, name FROM mall_floors'),
+      query<{ id: number; location_id: number | null; floor_id: number | null; code: string; name: string }>('SELECT id, location_id, floor_id, code, name FROM mall_sections'),
       query<{ id: number; name: string; code: string }>('SELECT id, name, code FROM departments'),
       query<{ id: number; title: string; code: string }>('SELECT id, title, code FROM designations'),
       query<{ id: number; slug: string; name: string }>('SELECT id, slug, name FROM roles'),
@@ -2014,6 +2014,9 @@ export class MallOperationsService {
         const locKey = getVal('location', 'store', 'locationcode');
         const floorKey = getVal('floor', 'floorcode');
         const secKey = getVal('section', 'sectioncode');
+        const genderRaw = getVal('gender').toLowerCase();
+        const gender = ['male', 'female', 'other'].includes(genderRaw) ? genderRaw : null;
+        const shiftCode = getVal('shift', 'shiftcode').toUpperCase() || null;
         const joiningRaw = getVal('joiningdate', 'doj');
         const joiningDate = /^\d{4}-\d{2}-\d{2}$/.test(joiningRaw) ? joiningRaw : today();
         const employmentType = getVal('employmenttype', 'type') || 'full_time';
@@ -2033,9 +2036,17 @@ export class MallOperationsService {
         if (locationId) assertValidLocationAccess(allowedLocs, locationId);
 
         const matchedFloor = floorRows.find(
+          (f) =>
+            (f.location_id === null || Number(f.location_id) === Number(locationId)) &&
+            (f.code.toLowerCase() === floorKey.toLowerCase() || f.name.toLowerCase() === floorKey.toLowerCase()),
+        ) ?? floorRows.find(
           (f) => f.code.toLowerCase() === floorKey.toLowerCase() || f.name.toLowerCase() === floorKey.toLowerCase(),
         );
-        const matchedSection = secRows.find(
+        let matchedSection = secRows.find(
+          (s) =>
+            (s.location_id === null || Number(s.location_id) === Number(locationId)) &&
+            (s.code.toLowerCase() === secKey.toLowerCase() || s.name.toLowerCase() === secKey.toLowerCase()),
+        ) ?? secRows.find(
           (s) => s.code.toLowerCase() === secKey.toLowerCase() || s.name.toLowerCase() === secKey.toLowerCase(),
         );
         const matchedRole = roleRows.find(
@@ -2085,6 +2096,23 @@ export class MallOperationsService {
           designationId = desig.id;
         }
 
+        if (secKey && !matchedSection) {
+          const baseCode = secKey.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 14) || 'SEC';
+          const locPrefix = matchedLoc?.code ? `${matchedLoc.code.toUpperCase()}-` : '';
+          const usedCodes = new Set(secRows.map((s) => s.code.toUpperCase()));
+          let code = `${locPrefix}${baseCode}`.slice(0, 20);
+          let suffix = 1;
+          while (usedCodes.has(code)) {
+            code = `${locPrefix}${baseCode}`.slice(0, 18) + suffix++;
+          }
+          const ins = await execute(
+            'INSERT INTO mall_sections (location_id, floor_id, department_id, name, code, is_active) VALUES (?, ?, ?, ?, ?, 1)',
+            [locationId, matchedFloor?.id ?? null, departmentId, secKey.slice(0, 120), code],
+          );
+          matchedSection = { id: ins.insertId, location_id: locationId, floor_id: matchedFloor?.id ?? null, code, name: secKey };
+          secRows.push(matchedSection);
+        }
+
         const existing = await queryOne<{ id: number }>(
           'SELECT id FROM employees WHERE employee_code = ? OR email = ? LIMIT 1',
           [employeeCode, email],
@@ -2099,6 +2127,8 @@ export class MallOperationsService {
                  location_id = COALESCE(?, location_id),
                  floor_id = COALESCE(?, floor_id),
                  section_id = COALESCE(?, section_id),
+                 gender = COALESCE(?, gender),
+                 shift_code = COALESCE(?, shift_code),
                  employment_type = ?, status = ?
              WHERE id = ?`,
             [
@@ -2109,6 +2139,8 @@ export class MallOperationsService {
               locationId,
               matchedFloor?.id ?? null,
               matchedSection?.id ?? null,
+              gender,
+              shiftCode,
               employmentType,
               status,
               existing.id,
@@ -2118,8 +2150,8 @@ export class MallOperationsService {
         } else {
           await execute(
             `INSERT INTO employees
-               (employee_code, full_name, email, mobile, password_hash, role_id, department_id, designation_id, location_id, floor_id, section_id, employment_type, status, joining_date)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               (employee_code, full_name, email, mobile, password_hash, role_id, department_id, designation_id, location_id, floor_id, section_id, gender, shift_code, employment_type, status, joining_date)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               employeeCode,
               fullName,
@@ -2132,6 +2164,8 @@ export class MallOperationsService {
               locationId,
               matchedFloor?.id ?? null,
               matchedSection?.id ?? null,
+              gender,
+              shiftCode,
               employmentType,
               status,
               joiningDate,
@@ -2162,6 +2196,8 @@ export class MallOperationsService {
       ip,
     });
     broadcastEvent('mall:updated', { module: 'employees' });
+    broadcastEvent('employees:updated', { importedRows });
+    broadcastEvent('departments:updated', { importedRows });
 
     return {
       totalRows,

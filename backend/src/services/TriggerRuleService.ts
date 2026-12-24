@@ -3,6 +3,7 @@ import { ApiError } from '../lib/http.js';
 import { recordAudit } from '../lib/audit.js';
 import { emitToEmployee } from '../realtime/io.js';
 import { NotificationService } from './NotificationService.js';
+import { rawAllowedLocationIds } from '../lib/scope.js';
 import type { AuthUser } from './AuthService.js';
 
 export const TRIGGER_EVENTS = [
@@ -106,13 +107,39 @@ export class TriggerRuleService {
        LEFT JOIN employees e ON e.id = run.target_employee_id
        ORDER BY run.created_at DESC LIMIT 200`,
     );
+    // Employees, floors and sections are scoped to the actor's permitted locations.
+    const scopedLocations = await rawAllowedLocationIds(actor);
+    const locationFilter = (column: string) => {
+      if (scopedLocations === null) return { clause: '', params: [] as unknown[] };
+      if (scopedLocations.length === 0) return { clause: ' AND 1 = 0', params: [] as unknown[] };
+      return {
+        clause: ` AND ${column} IN (${scopedLocations.map(() => '?').join(',')})`,
+        params: [...scopedLocations] as unknown[],
+      };
+    };
+    const empLoc = locationFilter('e.location_id');
+    const locLoc = locationFilter('id');
+    const floorLoc = locationFilter('location_id');
+    const sectionLoc = locationFilter('COALESCE(s.location_id, f.location_id)');
     const [employees, locations, floors, sections] = await Promise.all([
       query<{ id: number; full_name: string; employee_code: string; role_slug: string; location_id: number | null }>(
         `SELECT e.id, e.full_name, e.employee_code, r.slug AS role_slug, e.location_id
-         FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.status <> 'deleted' ORDER BY e.full_name LIMIT 1000`),
-      query<{ id: number; code: string; name: string }>('SELECT id, code, name FROM locations WHERE is_active = 1 ORDER BY name'),
-      query<{ id: number; location_id: number | null; name: string }>('SELECT id, location_id, name FROM mall_floors WHERE is_active = 1 ORDER BY sort_order, name'),
-      query<{ id: number; floor_id: number | null; name: string }>('SELECT id, floor_id, name FROM mall_sections WHERE is_active = 1 ORDER BY name'),
+         FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.status <> 'deleted'${empLoc.clause} ORDER BY e.full_name LIMIT 1000`,
+        empLoc.params,
+      ),
+      query<{ id: number; code: string; name: string }>(
+        `SELECT id, code, name FROM locations WHERE is_active = 1${locLoc.clause} ORDER BY name`,
+        locLoc.params,
+      ),
+      query<{ id: number; location_id: number | null; name: string }>(
+        `SELECT id, location_id, name FROM mall_floors WHERE is_active = 1${floorLoc.clause} ORDER BY sort_order, name`,
+        floorLoc.params,
+      ),
+      query<{ id: number; floor_id: number | null; name: string }>(
+        `SELECT s.id, s.floor_id, s.name FROM mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id
+         WHERE s.is_active = 1${sectionLoc.clause} ORDER BY s.name`,
+        sectionLoc.params,
+      ),
     ]);
     return {
       rules: rows.map(mapRule),

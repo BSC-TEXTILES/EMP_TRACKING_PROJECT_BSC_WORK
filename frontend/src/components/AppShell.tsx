@@ -53,6 +53,7 @@ export function AppShell() {
   const [search, setSearch] = useState('');
   const [notificationError, setNotificationError] = useState('');
   const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [markingAllRead, setMarkingAllRead] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [themeMode, setThemeMode] = useState<'light' | 'dark'>(() => resolvedTheme());
   const [now, setNow] = useState(() => new Date().toISOString());
@@ -64,6 +65,7 @@ export function AppShell() {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('wfm_sidebar_collapsed') === '1');
   const panelRef = useRef<HTMLDivElement | null>(null);
   const profileRef = useRef<HTMLDivElement | null>(null);
+  const mobileDrawerRef = useRef<HTMLDivElement | null>(null);
 
   const [presenceStatus, setPresenceStatus] = useState('active');
   const [signOutModalOpen, setSignOutModalOpen] = useState(false);
@@ -305,9 +307,7 @@ export function AppShell() {
             { to: '/mall/sales', label: 'Sales', icon: 'wallet', show: canAny('sales.view', 'sales.manage', 'admin.dashboard') || isAdministrative },
             { to: '/mall/reports', label: 'Reports', icon: 'report', show: canAny('mall.reports.view', 'reports.view.all', 'admin.dashboard') || isAdministrative },
             { to: '/mall/employee-import', label: 'Employee Data Import', icon: 'file', show: canAny('employees.manage', 'roles.manage', 'admin.dashboard') || isAdministrative },
-            { to: '/mall/store-directory', label: 'Store Directory', icon: 'building', show: has('mall.overview.view') || canAny('checklist.view.all', 'checklist.view.own') || isAdministrative },
-            { to: '/admin/user-access', label: 'User Access', icon: 'shield', show: canAny('roles.manage', 'employees.manage', 'admin.dashboard') || isAdministrative },
-            { to: '/admin/qr-codes', label: 'QR Code Management', icon: 'building', show: canAny('roles.manage', 'locations.manage', 'org.manage') || isAdministrative },
+            { to: '/mall/store-directory', label: 'Store Directory', icon: 'building', show: canAny('mall.overview.view', 'checklist.view.all', 'checklist.view.own') || isAdministrative },
           ],
         },
         {
@@ -353,8 +353,6 @@ export function AppShell() {
               items: [
                 { to: '/hr/dashboard', label: 'HR Dashboard', icon: 'dashboard', show: true },
                 { to: '/admin/employees', label: 'Employee Directory', icon: 'users', show: canAny('employees.view.team', 'employees.view.all') },
-                { to: '/attendance', label: 'Attendance Records', icon: 'clock', show: true },
-                { to: '/leave', label: 'Leave Approvals', icon: 'leave', show: true },
                 { to: '/hr/payroll', label: 'Salary & Payroll', icon: 'wallet', show: canAny('employees.manage', 'org.manage', 'admin.dashboard') },
                 { to: '/hr/documents', label: 'Employee Documents', icon: 'file', show: canAny('employees.manage', 'employees.view.all') },
                 { to: '/hr/travel', label: 'Travel & Ticket Booking', icon: 'ticket', show: true },
@@ -384,7 +382,7 @@ export function AppShell() {
                   to: '/admin/office-times',
                   label: 'Office times',
                   icon: 'clock',
-                  show: has('settings.manage') || has('org.manage') || (user?.roleLevel ?? 0) >= 60 || user?.roleSlug === 'super_admin',
+                  show: canAny('settings.manage', 'org.manage') || (user?.roleLevel ?? 0) >= 60 || user?.roleSlug === 'super_admin',
                 },
                 {
                   to: '/analytics',
@@ -429,6 +427,27 @@ export function AppShell() {
     setNotificationsOpen(false);
     setProfileOpen(false);
   }, [location.pathname]);
+
+  // Escape closes whichever shell overlay is open (dialogs handle their own Escape).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (mobileOpen) setMobileOpen(false);
+      if (notificationsOpen) setNotificationsOpen(false);
+      if (profileOpen) setProfileOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen, notificationsOpen, profileOpen]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    mobileDrawerRef.current?.focus();
+    return () => {
+      if (previous && document.contains(previous)) previous.focus();
+    };
+  }, [mobileOpen]);
 
   const loadNotifications = async () => {
     setNotificationsLoading(true);
@@ -494,8 +513,8 @@ export function AppShell() {
     setThemeMode(next);
   };
 
-  const renderSidebar = (collapsedMode: boolean) => (
-    <aside className={cx('flex h-full shrink-0 flex-col border-r border-[#082219] bg-[#103D2D] text-white', collapsedMode ? 'w-[68px]' : 'w-60')}>
+  const renderSidebar = (collapsedMode: boolean, isMobileDrawer = false) => (
+    <aside className={cx('flex h-full shrink-0 flex-col border-r border-brand-900 bg-brand-800 text-white', collapsedMode ? 'w-[68px]' : 'w-60')}>
       <div className={cx('flex items-center justify-between py-4', collapsedMode ? 'flex-col gap-2 px-2' : 'gap-2.5 px-4')}>
         <div className="flex min-w-0 items-center gap-2.5">
           <img src="/bsc-logo.jpg" alt="BSC Textiles" className="h-8 w-8 shrink-0 rounded-lg bg-white p-0.5 object-contain" />
@@ -508,12 +527,15 @@ export function AppShell() {
         </div>
         <button
           type="button"
-          className="hidden rounded-md p-1.5 text-white/75 hover:bg-white/10 hover:text-white lg:block"
-          onClick={() => setCollapsed((value) => !value)}
-          aria-label={collapsedMode ? 'Expand navigation' : 'Collapse navigation'}
-          title={collapsedMode ? 'Expand navigation' : 'Collapse navigation'}
+          className={cx('rounded-md p-1.5 text-white/75 hover:bg-white/10 hover:text-white', isMobileDrawer ? 'block' : 'hidden lg:block')}
+          onClick={() => {
+            if (isMobileDrawer) setMobileOpen(false);
+            else setCollapsed((value) => !value);
+          }}
+          aria-label={isMobileDrawer ? 'Close navigation' : collapsedMode ? 'Expand navigation' : 'Collapse navigation'}
+          title={isMobileDrawer ? 'Close navigation' : collapsedMode ? 'Expand navigation' : 'Collapse navigation'}
         >
-          <Icon name="menu" size={16} />
+          <Icon name={isMobileDrawer ? 'x' : 'menu'} size={16} />
         </button>
       </div>
       <nav className="scroll-area flex-1 space-y-3 px-2.5 pb-4">
@@ -634,16 +656,23 @@ export function AppShell() {
       </div>
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
-          <div className="absolute inset-0 bg-ink-900/60" onClick={() => setMobileOpen(false)} aria-hidden />
-          <div className="relative z-10 h-full w-60 bg-[#0f3323] safe-top safe-bottom">{renderSidebar(false)}</div>
+        <div className="fixed inset-0 z-40 flex lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
+          <button type="button" className="absolute inset-0 bg-ink-900/60" onClick={() => setMobileOpen(false)} aria-label="Close navigation" tabIndex={-1} />
+          <div
+            id="app-mobile-nav"
+            ref={mobileDrawerRef}
+            tabIndex={-1}
+            className="relative z-10 h-full w-60 bg-brand-800 outline-none safe-top safe-bottom"
+          >
+            {renderSidebar(false, true)}
+          </div>
         </div>
       )}
 
       <div className={cx('flex min-w-0 flex-1 flex-col transition-[margin] duration-200', collapsed ? 'lg:ml-[68px]' : 'lg:ml-60')}>
         <header className="sticky top-0 z-30 border-b border-ink-200 bg-surface safe-top">
           <div className="flex h-14 items-center gap-3 px-4 sm:px-5">
-            <button type="button" className={cx('btn-ghost btn-sm lg:hidden', isNative && 'hidden')} onClick={() => setMobileOpen(true)} aria-label="Open navigation">
+            <button type="button" className={cx('btn-ghost btn-sm lg:hidden', isNative && 'hidden')} onClick={() => setMobileOpen(true)} aria-label="Open navigation" aria-expanded={mobileOpen} aria-controls="app-mobile-nav">
               <Icon name="menu" size={20} />
             </button>
             <div className="min-w-0">
@@ -719,10 +748,14 @@ export function AppShell() {
                 <button
                   type="button"
                   className="btn-ghost relative"
-                  aria-label="Notifications"
+                  aria-label={unreadNotifications > 0 ? `Notifications (${unreadNotifications} unread)` : 'Notifications'}
+                  aria-expanded={notificationsOpen}
+                  aria-haspopup="true"
+                  aria-controls="app-notifications-panel"
                   onClick={() => {
                     setNotificationsOpen((open) => !open);
-                    if (!notificationsOpen) void loadNotifications();
+                    if (notificationsOpen) setProfileOpen(false);
+                    else void loadNotifications();
                   }}
                 >
                   <Icon name="bell" size={19} />
@@ -734,23 +767,28 @@ export function AppShell() {
                 </button>
 
                 {notificationsOpen && (
-                  <div className="absolute right-0 mt-2 w-[340px] max-w-[92vw] overflow-hidden rounded-xl border border-ink-200 bg-white shadow-xl">
+                  <div id="app-notifications-panel" className="absolute right-0 mt-2 w-[340px] max-w-[92vw] overflow-hidden rounded-xl border border-ink-200 bg-surface shadow-xl">
                     <div className="flex items-center justify-between border-b border-ink-200 px-4 py-2.5">
                       <p className="text-sm font-semibold">Notifications</p>
                       <button
                         type="button"
-                        className="text-xs font-medium text-brand-700 hover:underline"
+                        className="text-xs font-medium text-brand-700 hover:underline disabled:opacity-50"
+                        disabled={markingAllRead || unreadNotifications === 0}
                         onClick={async () => {
+                          setMarkingAllRead(true);
                           try {
                             await api.post('/notifications/read-all');
                             setUnreadNotifications(0);
                             setNotifications((prev) => prev.map((item) => ({ ...item, read: true })));
+                            toast.success('All notifications marked as read.');
                           } catch (error) {
-                            console.error(errorMessage(error));
+                            toast.error(errorMessage(error));
+                          } finally {
+                            setMarkingAllRead(false);
                           }
                         }}
                       >
-                        Mark all read
+                        {markingAllRead ? 'Marking…' : 'Mark all read'}
                       </button>
                     </div>
                     <div className="max-h-80 scroll-area">
@@ -770,12 +808,14 @@ export function AppShell() {
                             type="button"
                             className={cx('flex w-full gap-2 border-b border-ink-100 px-4 py-2.5 text-left hover:bg-ink-50', !item.read && 'bg-brand-50/50')}
                             onClick={async () => {
-                              try {
-                                await api.post(`/notifications/${item.id}/read`);
-                                setUnreadNotifications((prev) => Math.max(0, prev - 1));
-                                setNotifications((prev) => prev.map((entry) => (entry.id === item.id ? { ...entry, read: true } : entry)));
-                              } catch {
-                                /* ignore */
+                              if (!item.read) {
+                                try {
+                                  await api.post(`/notifications/${item.id}/read`);
+                                  setUnreadNotifications((prev) => Math.max(0, prev - 1));
+                                  setNotifications((prev) => prev.map((entry) => (entry.id === item.id ? { ...entry, read: true } : entry)));
+                                } catch (error) {
+                                  toast.error(errorMessage(error));
+                                }
                               }
                               setNotificationsOpen(false);
                               if (item.link) navigate(item.link);
@@ -809,7 +849,15 @@ export function AppShell() {
               </div>
 
               <div className="relative" ref={profileRef}>
-                <button type="button" className="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-ink-100 transition-colors cursor-pointer" onClick={() => setProfileOpen((open) => !open)}>
+                <button
+                  type="button"
+                  className="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-ink-100 transition-colors cursor-pointer"
+                  aria-label="Account menu"
+                  aria-expanded={profileOpen}
+                  aria-haspopup="true"
+                  aria-controls="app-profile-panel"
+                  onClick={() => { setProfileOpen((open) => !open); if (!profileOpen) setNotificationsOpen(false); }}
+                >
                   <div className="relative">
                     <Avatar name={displayName} src={user.photoUrl} size={32} />
                     <span className={cx('absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white', currentPresence.dot)} />
@@ -823,7 +871,8 @@ export function AppShell() {
                 </button>
                 {profileOpen && (
                   <div
-                    className="absolute right-0 mt-2 w-72 overflow-hidden rounded-xl border border-ink-200 bg-white shadow-xl z-50"
+                    id="app-profile-panel"
+                    className="absolute right-0 mt-2 w-72 overflow-hidden rounded-xl border border-ink-200 bg-surface shadow-xl z-50"
                     onMouseDown={(e) => e.stopPropagation()}
                   >
                     <div className="border-b border-ink-100 p-3.5 bg-ink-50/50">

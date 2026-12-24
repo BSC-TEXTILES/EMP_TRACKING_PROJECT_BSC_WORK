@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api, errorMessage } from '../../lib/api';
 import { formatDate } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Avatar, Badge, Card, EmptyState, Modal, PageHeader, Skeleton } from '../../components/ui';
 import { Icon } from '../../components/icons';
@@ -66,6 +68,8 @@ interface StructureData {
 }
 
 export default function MallEmployees() {
+  const navigate = useNavigate();
+  const toast = useToast();
   const { user, has } = useAuth();
   const canAssign =
     user?.roleSlug === 'super_admin' ||
@@ -73,6 +77,10 @@ export default function MallEmployees() {
     has('org.manage') ||
     has('employees.manage') ||
     has('hierarchy.manage');
+  const canDelete =
+    user?.roleSlug === 'super_admin' ||
+    (user?.roleLevel ?? 0) >= 90 ||
+    has('employees.manage');
 
   const [items, setItems] = useState<EmployeeRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -95,6 +103,8 @@ export default function MallEmployees() {
   const [selectedDetail, setSelectedDetail] = useState<FullEmployeeDetail | null>(null);
   const [manageAccessId, setManageAccessId] = useState<number | null>(null);
   const [editEmployeeId, setEditEmployeeId] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<EmployeeRow | 'bulk' | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkSingleEmp, setBulkSingleEmp] = useState<SingleEmployeePreset | null>(null);
@@ -279,6 +289,16 @@ export default function MallEmployees() {
             {canAssign && (
               <button
                 type="button"
+                className="btn-secondary btn-sm inline-flex items-center gap-1.5"
+                onClick={() => navigate('/mall/employee-import')}
+              >
+                <Icon name="file" size={14} />
+                <span>Bulk Import</span>
+              </button>
+            )}
+            {canAssign && (
+              <button
+                type="button"
                 className="btn-primary btn-sm inline-flex items-center gap-1.5"
                 onClick={() => {
                   setBulkSingleEmp(null);
@@ -361,6 +381,15 @@ export default function MallEmployees() {
               >
                 Bulk Assign ({selectedIds.length})
               </button>
+              {canDelete && (
+                <button
+                  type="button"
+                  className="btn-danger btn-xs"
+                  onClick={() => setDeleteTarget('bulk')}
+                >
+                  Bulk Delete ({selectedIds.length})
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -536,6 +565,15 @@ export default function MallEmployees() {
                         >
                           Manage Access
                         </button>
+                        {canDelete && (
+                          <button
+                            type="button"
+                            className="btn-danger btn-sm"
+                            onClick={() => setDeleteTarget(emp)}
+                          >
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -615,6 +653,61 @@ export default function MallEmployees() {
         onClose={() => setEditEmployeeId(null)}
         onSaved={() => void load()}
       />
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        title={
+          deleteTarget === 'bulk'
+            ? `Delete ${selectedIds.length} Selected Employee(s)`
+            : deleteTarget
+              ? `Delete Employee — ${deleteTarget.fullName} (${deleteTarget.employeeCode})`
+              : 'Delete Employee'
+        }
+        footer={
+          <>
+            <button type="button" className="btn-secondary btn-sm" disabled={deleting} onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn-danger btn-sm"
+              disabled={deleting}
+              onClick={async () => {
+                if (!deleteTarget) return;
+                setDeleting(true);
+                try {
+                  if (deleteTarget === 'bulk') {
+                    const res = await api.post<{ deletedCount: number }>('/employees/bulk-delete', { employeeIds: selectedIds });
+                    toast.success(`Deleted ${res.deletedCount} employee(s).`);
+                    setSelectedIds([]);
+                  } else {
+                    await api.del(`/employees/${deleteTarget.id}`);
+                    toast.success(`Deleted ${deleteTarget.fullName} (${deleteTarget.employeeCode}).`);
+                  }
+                  setDeleteTarget(null);
+                  window.dispatchEvent(new CustomEvent('org:synced'));
+                  void load();
+                } catch (err) {
+                  toast.error(errorMessage(err));
+                } finally {
+                  setDeleting(false);
+                }
+              }}
+            >
+              {deleting ? 'Deleting…' : 'Confirm Delete'}
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-ink-700">
+          {deleteTarget === 'bulk'
+            ? `Are you sure you want to remove ${selectedIds.length} selected employee(s) from active lists? Historical attendance, payroll, and audit records will be preserved.`
+            : deleteTarget
+              ? `Are you sure you want to delete ${deleteTarget.fullName} (${deleteTarget.employeeCode})? Historical attendance, payroll, and audit records will be preserved.`
+              : ''}
+        </p>
+      </Modal>
 
       <ManageAccessModal
         employeeId={manageAccessId}

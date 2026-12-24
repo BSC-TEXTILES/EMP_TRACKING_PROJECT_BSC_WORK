@@ -43,28 +43,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const toast = useCallback(
     (message: string, tone: ToastTone = 'info', title?: string, durationMs = 4500) => {
-      // Prevent rapid duplicate toast spamming within 3 seconds
+      // Prevent rapid duplicate toast spamming within 3 seconds.
       const now = Date.now();
-      let isDuplicate = false;
+      const id = counter + 1;
+      counter = id;
       setToasts((prev) => {
         if (prev.some((item) => item.message === message && now - item.createdAt < 3000)) {
-          isDuplicate = true;
           return prev;
         }
-        counter += 1;
-        const id = counter;
         const newToast: Toast = { id, message, title, tone, createdAt: now };
-
         // Keep at most 4 stacked notifications at a time to prevent screen clogging
         const trimmed = prev.length >= 4 ? prev.slice(prev.length - 3) : prev;
         return [...trimmed, newToast];
       });
-
-      if (!isDuplicate && durationMs > 0) {
-        const id = counter;
-        window.setTimeout(() => {
-          dismiss(id);
-        }, durationMs);
+      if (durationMs > 0) {
+        window.setTimeout(() => dismiss(id), durationMs);
       }
     },
     [dismiss],

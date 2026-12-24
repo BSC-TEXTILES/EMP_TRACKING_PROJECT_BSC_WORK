@@ -86,7 +86,7 @@ describe('role-based access control and hierarchy scope', () => {
     expect((await agent.get('/api/admin/settings')).status).toBe(403);
     expect((await agent.get('/api/admin/audit')).status).toBe(403);
     expect((await agent.get('/api/analytics/overview')).status).toBe(403);
-    expect((await agent.get('/api/employees/roles')).status).toBe(200);
+    expect((await agent.get('/api/employees/roles')).status).toBe(403);
   });
 
   it('limits a manager to their own reporting subtree when listing employees', async () => {

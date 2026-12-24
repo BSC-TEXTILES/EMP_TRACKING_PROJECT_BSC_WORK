@@ -65,7 +65,6 @@ export async function initNativePushNotifications(onNavigate?: (link: string) =>
     await PushNotifications.addListener('pushNotificationActionPerformed', (action: { notification: { data?: Record<string, string> } }) => {
       const data = action.notification.data;
       const link = data?.link || (data?.notificationId ? '/notifications' : '/');
-      console.log('[NativePush] Push tapped, navigating to:', link);
 
       if (onNavigate) {
         onNavigate(link);

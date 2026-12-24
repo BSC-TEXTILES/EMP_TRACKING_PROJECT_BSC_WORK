@@ -140,6 +140,13 @@ employeesRouter.patch('/:id', asyncHandler(async (req, res) => {
     await EmployeeService.update(id, user, body);
     res.json({ ok: true });
 }));
+employeesRouter.delete('/:id', requireAny('employees.manage'), asyncHandler(async (req, res) => {
+    res.json(await EmployeeService.deleteEmployee(intParam(req.params.id), currentUser(req), clientIp(req)));
+}));
+employeesRouter.post('/bulk-delete', requireAny('employees.manage'), asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({ employeeIds: z.array(z.coerce.number().int().positive()).min(1).max(200) }), req.body);
+    res.json(await EmployeeService.bulkDeleteEmployees(body.employeeIds, currentUser(req), clientIp(req)));
+}));
 employeesRouter.post('/:id/reset-password', requireAny('employees.manage'), rateLimit({ windowMs: 15 * 60_000, max: 20, keyPrefix: 'admin-password-reset' }), asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     res.set('Cache-Control', 'no-store');

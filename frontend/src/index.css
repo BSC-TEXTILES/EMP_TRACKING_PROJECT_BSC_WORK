@@ -118,7 +118,7 @@
     @apply flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium text-white/85 transition-colors hover:bg-white/10 hover:text-white;
   }
   .nav-link-active {
-    @apply bg-[#176B4A] text-white font-semibold shadow-xs;
+    @apply bg-brand-600 text-white font-semibold shadow-xs;
   }
   .bubble,
   .bubble-in,

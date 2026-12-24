@@ -47,6 +47,7 @@ employeesRouter.get(
 
 employeesRouter.get(
   '/roles',
+  requireAny('roles.manage', 'roles.view', 'org.manage', 'admin.dashboard'),
   asyncHandler(async (_req, res) => {
     res.json(await EmployeeService.rolePermissions());
   }),
@@ -211,6 +212,18 @@ employeesRouter.patch(
     }
     await EmployeeService.update(id, user, body);
     res.json({ ok: true });
+  }),
+);
+
+employeesRouter.post(
+  '/bulk-delete',
+  requireAny('employees.delete', 'employees.manage'),
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(
+      z.object({ employeeIds: z.array(z.coerce.number().int().positive()).min(1).max(200) }),
+      req.body,
+    );
+    res.json(await EmployeeService.bulkDeleteEmployees(body.employeeIds, currentUser(req), clientIp(req)));
   }),
 );
 
@@ -415,7 +428,7 @@ employeesRouter.get(
   requireAny('roles.manage', 'roles.view', 'org.manage', 'employees.manage', 'employees.view.all'),
   asyncHandler(async (req: AuthedRequest, res) => {
     const id = intParam(req.params.id);
-    res.json({ employees: await EmployeeService.getRoleEmployees(id) });
+    res.json({ employees: await EmployeeService.getRoleEmployees(currentUser(req), id) });
   }),
 );
 

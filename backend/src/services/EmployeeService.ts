@@ -9,7 +9,7 @@ import { NotificationService } from './NotificationService.js';
 import { ChatService } from './ChatService.js';
 import { GroupService } from './GroupService.js';
 import { HierarchyService } from './HierarchyService.js';
-import { emitToEmployee, getIO } from '../realtime/io.js';
+import { broadcastEvent, emitToEmployee, getIO } from '../realtime/io.js';
 import type { AuthUser } from './AuthService.js';
 
 export interface EmployeeListFilters {
@@ -86,7 +86,8 @@ const SELF_LOCATION_MIN_LEVEL = 50;
  * below your own (Super Admin may manage anyone except themselves).
  */
 async function assertCanManageEmployee(actor: AuthUser, employeeId: number, verb: string) {
-  if (employeeId === actor.id && actor.roleLevel < SUPER_ADMIN_LEVEL) {
+  const unrestricted = isUnrestrictedAdmin(actor);
+  if (employeeId === actor.id && !unrestricted) {
     throw ApiError.badRequest(`You cannot ${verb} your own account.`);
   }
   const target = await queryOne<{ level: number; name: string }>(
@@ -94,7 +95,7 @@ async function assertCanManageEmployee(actor: AuthUser, employeeId: number, verb
     [employeeId],
   );
   if (!target) throw ApiError.notFound('Employee not found');
-  if (actor.roleLevel < SUPER_ADMIN_LEVEL && Number(target.level) >= actor.roleLevel) {
+  if (!unrestricted && Number(target.level) >= Number(actor.roleLevel ?? 0)) {
     throw ApiError.forbidden(`You cannot ${verb} a ${target.name}: their role is the same as or above yours.`);
   }
 }
@@ -102,10 +103,60 @@ async function assertCanManageEmployee(actor: AuthUser, employeeId: number, verb
 /** You can only hand out roles at or below your own level, so nobody can escalate privileges. */
 async function assertCanAssignRole(actor: AuthUser, roleId: number | null | undefined) {
   if (!roleId) return;
-  const role = await queryOne<{ level: number; name: string }>('SELECT level, name FROM roles WHERE id = ?', [roleId]);
+  const role = await queryOne<{ level: number; name: string; slug: string }>('SELECT level, name, slug FROM roles WHERE id = ?', [roleId]);
   if (!role) throw ApiError.badRequest('That role does not exist.');
-  if (actor.roleLevel < SUPER_ADMIN_LEVEL && Number(role.level) > actor.roleLevel) {
+  if (!isUnrestrictedAdmin(actor) && (role.slug === 'super_admin' || Number(role.level) > Number(actor.roleLevel ?? 0))) {
     throw ApiError.forbidden(`You cannot assign the ${role.name} role: it ranks above your own.`);
+  }
+}
+
+/** Super Admin, wildcard holders and level-100 roles are not constrained by rank ceilings. */
+function isUnrestrictedAdmin(actor: AuthUser): boolean {
+  return (
+    actor.roleSlug === 'super_admin' ||
+    actor.permissions.includes('*') ||
+    Number(actor.roleLevel ?? 0) >= SUPER_ADMIN_LEVEL
+  );
+}
+
+/** True when the actor already holds every permission code in the supplied list. */
+function actorHoldsPermissions(actor: AuthUser, codes: Iterable<string>): boolean {
+  if (isUnrestrictedAdmin(actor)) return true;
+  const held = new Set(actor.permissions);
+  for (const code of codes) {
+    if (!held.has(code)) return false;
+  }
+  return true;
+}
+
+/**
+ * Role administration ceiling: only unrestricted admins may touch Super Admin or
+ * roles at/above their own level. Callers still check the roles.* authority first.
+ */
+function assertCanManageRole(
+  actor: AuthUser,
+  role: { level: number; name?: string | null; slug?: string | null },
+  verb: string,
+): void {
+  if (isUnrestrictedAdmin(actor)) return;
+  if (role.slug === 'super_admin' || Number(role.level) >= Number(actor.roleLevel ?? 0)) {
+    throw ApiError.forbidden(`You cannot ${verb} the ${role.name ?? 'selected'} role: it ranks at or above your own.`);
+  }
+}
+
+/** Rejects attempts to hand out permission codes the actor does not already hold. */
+function assertCanGrantPermissions(actor: AuthUser, codes: Iterable<string>): void {
+  if (actorHoldsPermissions(actor, codes)) return;
+  const held = new Set(actor.permissions);
+  const missing = [...new Set(codes)].filter((code) => !held.has(code));
+  throw ApiError.forbidden(
+    `You cannot grant permissions you do not hold: ${missing.slice(0, 4).join(', ')}${missing.length > 4 ? '…' : ''}.`,
+  );
+}
+
+function assertValidRoleLevel(level: number): void {
+  if (!Number.isInteger(level) || level < 1 || level > 100) {
+    throw ApiError.badRequest('Role level must be a whole number between 1 and 100.');
   }
 }
 
@@ -1113,9 +1164,10 @@ export class EmployeeService {
    * they can be registered again, and direct reports move up to the next manager.
    */
   static async remove(employeeId: number, actor: AuthUser, reason?: string) {
-    if (!actor.permissions.includes('employees.delete') && !actor.permissions.includes('employees.manage') && actor.roleLevel < 100) {
+    if (!actor.permissions.includes('employees.delete') && !actor.permissions.includes('employees.manage') && !isUnrestrictedAdmin(actor)) {
       throw ApiError.forbidden('You cannot delete employees.');
     }
+    if (employeeId === actor.id) throw ApiError.badRequest('You cannot delete your own account.');
     const target = await queryOne<{ id: number; full_name: string; employee_code: string; email: string; mobile: string; status: string; manager_id: number | null; role_slug: string }>(
       `SELECT e.id, e.full_name, e.employee_code, e.email, e.mobile, e.status, e.manager_id, r.slug AS role_slug
          FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.id = ?`,
@@ -1346,20 +1398,31 @@ export class EmployeeService {
     if (!actor.permissions.includes('roles.manage') && actor.roleSlug !== 'super_admin' && (actor.roleLevel ?? 0) < 90) {
       throw ApiError.forbidden('You cannot change the permission matrix.');
     }
-    const role = await queryOne<{ name: string; slug: string }>('SELECT name, slug FROM roles WHERE id = ?', [roleId]);
+    const role = await queryOne<{ name: string; slug: string; level: number }>('SELECT name, slug, level FROM roles WHERE id = ?', [roleId]);
     if (!role) throw ApiError.notFound('Role not found');
+    assertCanManageRole(actor, role, 'change permissions for');
+    const uniqueIds = [...new Set(permissionIds.filter((id) => Number.isInteger(id) && id > 0))];
+    if (uniqueIds.length !== permissionIds.length) throw ApiError.badRequest('One or more permission ids are invalid.');
+    const permissionRows = uniqueIds.length
+      ? await query<{ id: number; code: string }>(`SELECT id, code FROM permissions WHERE id IN (${uniqueIds.map(() => '?').join(',')})`, uniqueIds)
+      : [];
+    if (permissionRows.length !== uniqueIds.length) throw ApiError.badRequest('One or more selected permissions do not exist.');
+    assertCanGrantPermissions(actor, permissionRows.map((p) => p.code));
+
     const before = await query<{ permission_id: number }>('SELECT permission_id FROM role_permissions WHERE role_id = ?', [roleId]);
-    await execute('DELETE FROM role_permissions WHERE role_id = ?', [roleId]);
-    for (const permissionId of permissionIds) {
-      await execute('INSERT IGNORE INTO role_permissions (role_id, permission_id) VALUES (?, ?)', [roleId, permissionId]);
-    }
+    await transaction(async (conn) => {
+      await conn.execute('DELETE FROM role_permissions WHERE role_id = ?', [roleId]);
+      for (const permissionId of uniqueIds) {
+        await conn.execute('INSERT IGNORE INTO role_permissions (role_id, permission_id) VALUES (?, ?)', [roleId, permissionId]);
+      }
+    });
     await recordAudit({
       actorId: actor.id,
       action: 'role.permissions_updated',
       entityType: 'role',
       entityId: roleId,
       before: { permissions: before.map((b) => Number(b.permission_id)) },
-      after: { permissions: permissionIds },
+      after: { permissions: uniqueIds },
     });
     try {
       await execute(
@@ -1371,9 +1434,9 @@ export class EmployeeService {
           JSON.stringify({
             roleName: role.name,
             roleSlug: role.slug,
-            count: permissionIds.length,
-            addedCount: permissionIds.filter((p) => !before.some((b) => Number(b.permission_id) === p)).length,
-            removedCount: before.filter((b) => !permissionIds.includes(Number(b.permission_id))).length,
+            count: uniqueIds.length,
+            addedCount: uniqueIds.filter((p) => !before.some((b) => Number(b.permission_id) === p)).length,
+            removedCount: before.filter((b) => !uniqueIds.includes(Number(b.permission_id))).length,
           }),
           ip ?? null,
         ],
@@ -1384,7 +1447,17 @@ export class EmployeeService {
   }
 
   static async setUserPermission(employeeId: number, actor: AuthUser, permissionId: number, effect: 'grant' | 'deny' | 'clear') {
-    if (!actor.permissions.includes('roles.manage')) throw ApiError.forbidden('You cannot change user permissions.');
+    if (!actor.permissions.includes('roles.manage') && !isUnrestrictedAdmin(actor)) {
+      throw ApiError.forbidden('You cannot change user permissions.');
+    }
+    if (!['grant', 'deny', 'clear'].includes(effect)) throw ApiError.badRequest('Invalid permission effect.');
+    const permission = await queryOne<{ id: number; code: string }>('SELECT id, code FROM permissions WHERE id = ?', [permissionId]);
+    if (!permission) throw ApiError.badRequest('That permission does not exist.');
+    if (employeeId === actor.id && !isUnrestrictedAdmin(actor)) {
+      throw ApiError.badRequest('You cannot change your own permission overrides.');
+    }
+    await assertCanManageEmployee(actor, employeeId, 'change permissions for');
+    if (effect !== 'clear') assertCanGrantPermissions(actor, [permission.code]);
     if (effect === 'clear') {
       await execute('DELETE FROM user_permissions WHERE employee_id = ? AND permission_id = ?', [employeeId, permissionId]);
     } else {
@@ -1399,7 +1472,7 @@ export class EmployeeService {
       action: 'employee.permission_override',
       entityType: 'employee',
       entityId: employeeId,
-      after: { permissionId, effect },
+      after: { permissionId, permissionCode: permission.code, effect },
     });
   }
 
@@ -1687,14 +1760,30 @@ export class EmployeeService {
   static async updateRoleDetails(actor: AuthUser, roleId: number, input: { name?: string; slug?: string; description?: string; level?: number }) {
     const canManage = actor.permissions.includes('roles.manage') || actor.permissions.includes('org.manage') || actor.roleSlug === 'super_admin' || (actor.roleLevel ?? 0) >= 90;
     if (!canManage) throw ApiError.forbidden('You cannot manage roles.');
-    const role = await queryOne<{ id: number; slug: string; level: number; is_system: number }>('SELECT id, slug, level, is_system FROM roles WHERE id = ?', [roleId]);
+    const role = await queryOne<{ id: number; name: string; slug: string; level: number; is_system: number }>(
+      'SELECT id, name, slug, level, is_system FROM roles WHERE id = ?',
+      [roleId],
+    );
     if (!role) throw ApiError.notFound('Role not found');
-    if (role.slug === 'super_admin' && input.level !== undefined && input.level < 100) {
-      throw ApiError.badRequest('Super Admin role must remain at hierarchy level 100.');
+    assertCanManageRole(actor, role, 'edit');
+    if (input.level !== undefined) {
+      assertValidRoleLevel(input.level);
+      if (!isUnrestrictedAdmin(actor) && input.level >= Number(actor.roleLevel ?? 0)) {
+        throw ApiError.forbidden('You cannot move a role to your own level or above.');
+      }
+    }
+    if (role.slug === 'super_admin') {
+      if (input.level !== undefined && input.level < 100) {
+        throw ApiError.badRequest('Super Admin role must remain at hierarchy level 100.');
+      }
+      if (input.slug && input.slug.trim().toLowerCase() !== 'super_admin') {
+        throw ApiError.badRequest('Super Admin slug cannot be changed.');
+      }
     }
     const cleanSlug = input.slug ? input.slug.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_') : undefined;
     if (cleanSlug && cleanSlug !== role.slug) {
-      if (role.slug === 'super_admin') throw ApiError.badRequest('Super Admin slug cannot be changed.');
+      if (Number(role.is_system) === 1) throw ApiError.badRequest('System role slugs cannot be changed.');
+      if (cleanSlug === 'super_admin') throw ApiError.badRequest('That slug is reserved for the Super Admin role.');
       const exists = await queryOne<{ id: number }>('SELECT id FROM roles WHERE slug = ? AND id <> ?', [cleanSlug, roleId]);
       if (exists) throw ApiError.conflict('A role with that slug already exists.');
     }
@@ -1713,16 +1802,22 @@ export class EmployeeService {
     if (!canManage) throw ApiError.forbidden('You cannot create roles.');
     const slug = input.slug.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
     if (!slug) throw ApiError.badRequest('A valid role slug is required.');
+    if (slug === 'super_admin') throw ApiError.badRequest('That slug is reserved for the Super Admin role.');
+    const level = input.level ?? 20;
+    assertValidRoleLevel(level);
+    if (!isUnrestrictedAdmin(actor) && level >= Number(actor.roleLevel ?? 0)) {
+      throw ApiError.forbidden('You cannot create a role at or above your own hierarchy level.');
+    }
     const duplicate = await queryOne<{ id: number }>('SELECT id FROM roles WHERE slug = ?', [slug]);
     if (duplicate) throw ApiError.conflict('A role with that identifier already exists.');
     const result = await execute('INSERT INTO roles (name, slug, category, level, description) VALUES (?, ?, ?, ?, ?)', [
       input.name.trim(),
       slug,
       input.category ?? 'general',
-      input.level ?? 20,
+      level,
       input.description?.trim() || null,
     ]);
-    await recordAudit({ actorId: actor.id, action: 'role.created', entityType: 'role', entityId: result.insertId, after: input });
+    await recordAudit({ actorId: actor.id, action: 'role.created', entityType: 'role', entityId: result.insertId, after: { ...input, level } });
     return result.insertId;
   }
 
@@ -1731,28 +1826,36 @@ export class EmployeeService {
     if (!canManage) throw ApiError.forbidden('Only an administrator can delete roles.');
     const role = await queryOne<{ id: number; name: string; slug: string; level: number; is_system: number }>('SELECT id, name, slug, level, is_system FROM roles WHERE id = ?', [roleId]);
     if (!role) throw ApiError.notFound('Role not found');
+    assertCanManageRole(actor, role, 'delete');
     if (role.slug === 'super_admin' || role.level >= 100 || Number(role.is_system) === 1) {
       throw ApiError.badRequest('Core system roles like Super Admin cannot be deleted.');
     }
     const staff = await query<{ id: number }>("SELECT id FROM employees WHERE role_id = ? AND status NOT IN ('deleted', 'rejected')", [roleId]);
+    let targetRole: { id: number; name: string } | null = null;
     if (staff.length > 0) {
       if (!moveToRoleId) {
         throw ApiError.conflict(`${staff.length} active employee(s) are assigned to the "${role.name}" role. Choose a replacement role to transfer them to.`);
       }
       if (moveToRoleId === roleId) throw ApiError.badRequest('Choose a different replacement role.');
-      const targetRole = await queryOne<{ id: number; name: string }>('SELECT id, name FROM roles WHERE id = ?', [moveToRoleId]);
+      targetRole = await queryOne<{ id: number; name: string }>('SELECT id, name FROM roles WHERE id = ?', [moveToRoleId]);
       if (!targetRole) throw ApiError.badRequest('Target replacement role not found.');
-      const ids = staff.map((s) => Number(s.id));
-      await execute(`UPDATE employees SET role_id = ? WHERE id IN (${ids.map(() => '?').join(',')})`, [targetRole.id, ...ids]);
+      await assertCanAssignRole(actor, moveToRoleId);
     }
-    await execute('DELETE FROM role_permissions WHERE role_id = ?', [roleId]);
-    await execute('DELETE FROM roles WHERE id = ?', [roleId]);
+    await transaction(async (conn) => {
+      if (staff.length > 0 && targetRole) {
+        const ids = staff.map((s) => Number(s.id));
+        await conn.execute(`UPDATE employees SET role_id = ? WHERE id IN (${ids.map(() => '?').join(',')})`, [targetRole.id, ...ids]);
+      }
+      await conn.execute('DELETE FROM role_permissions WHERE role_id = ?', [roleId]);
+      await conn.execute('DELETE FROM role_locations WHERE role_id = ?', [roleId]);
+      await conn.execute('DELETE FROM roles WHERE id = ?', [roleId]);
+    });
     await recordAudit({ actorId: actor.id, action: 'role.deleted', entityType: 'role', entityId: roleId, before: role, ip });
     try {
       await execute(
         `INSERT INTO permission_audit_logs (actor_id, role_id, action, module, details, ip)
          VALUES (?, ?, 'role.deleted', 'roles', ?, ?)`,
-        [actor.id, roleId, JSON.stringify({ name: role.name, slug: role.slug, transferred: staff.length }), ip ?? null],
+        [actor.id, roleId, JSON.stringify({ name: role.name, slug: role.slug, transferred: staff.length, movedToRoleId: targetRole?.id ?? null }), ip ?? null],
       );
     } catch {
       /* audit log safe fallback */
@@ -1769,28 +1872,29 @@ export class EmployeeService {
       [sourceRoleId],
     );
     if (!source) throw ApiError.notFound('Source role not found');
+    assertCanManageRole(actor, source, 'duplicate');
 
     const suffix = Date.now().toString(36).slice(-4);
     const newName = `${source.name} (Copy)`;
     const newSlug = `${source.slug.slice(0, 50)}_copy_${suffix}`;
 
-    const res = await execute(
-      'INSERT INTO roles (name, slug, category, level, description) VALUES (?, ?, ?, ?, ?)',
-      [newName, newSlug, source.category || 'general', source.level, source.description],
-    );
-    const newRoleId = res.insertId;
-
-    // Clone all permissions
-    await execute(
-      'INSERT INTO role_permissions (role_id, permission_id) SELECT ?, permission_id FROM role_permissions WHERE role_id = ?',
-      [newRoleId, sourceRoleId],
-    );
-
-    // Clone all locations
-    await execute(
-      'INSERT INTO role_locations (role_id, location_id, granted_by) SELECT ?, location_id, ? FROM role_locations WHERE role_id = ?',
-      [newRoleId, actor.id, sourceRoleId],
-    );
+    const newRoleId = await transaction(async (conn) => {
+      const [res]: any = await conn.execute(
+        'INSERT INTO roles (name, slug, category, level, description) VALUES (?, ?, ?, ?, ?)',
+        [newName, newSlug, source.category || 'general', source.level, source.description],
+      );
+      const insertedId = Number(res.insertId);
+      // Clone all permissions and locations atomically with the role row.
+      await conn.execute(
+        'INSERT INTO role_permissions (role_id, permission_id) SELECT ?, permission_id FROM role_permissions WHERE role_id = ?',
+        [insertedId, sourceRoleId],
+      );
+      await conn.execute(
+        'INSERT INTO role_locations (role_id, location_id, granted_by) SELECT ?, location_id, ? FROM role_locations WHERE role_id = ?',
+        [insertedId, actor.id, sourceRoleId],
+      );
+      return insertedId;
+    });
 
     await recordAudit({
       actorId: actor.id,
@@ -1814,7 +1918,10 @@ export class EmployeeService {
     return { id: newRoleId, name: newName, slug: newSlug };
   }
 
-  static async getRoleEmployees(roleId: number) {
+  static async getRoleEmployees(actor: AuthUser, roleId: number) {
+    const scope = isUnrestrictedAdmin(actor)
+      ? { clause: '1 = 1', params: [] as unknown[] }
+      : await locationEmployeeClause(actor, 'e.id');
     const rows = await query<{
       id: number;
       employeeCode: string;
@@ -1836,9 +1943,9 @@ export class EmployeeService {
        LEFT JOIN departments d ON d.id = e.department_id
        LEFT JOIN designations dg ON dg.id = e.designation_id
        LEFT JOIN locations l ON l.id = e.location_id
-       WHERE e.role_id = ? AND e.status NOT IN ('deleted', 'rejected')
+       WHERE e.role_id = ? AND e.status NOT IN ('deleted', 'rejected') AND ${scope.clause}
        ORDER BY e.full_name ASC`,
-      [roleId],
+      [roleId, ...scope.params],
     );
     return rows;
   }
@@ -1847,8 +1954,13 @@ export class EmployeeService {
     const canManage = actor.permissions.includes('roles.manage') || actor.permissions.includes('org.manage') || actor.roleSlug === 'super_admin' || (actor.roleLevel ?? 0) >= 90;
     if (!canManage) throw ApiError.forbidden('You cannot assign roles to employees.');
 
-    const role = await queryOne<{ id: number; name: string; slug: string }>('SELECT id, name, slug FROM roles WHERE id = ?', [roleId]);
+    const role = await queryOne<{ id: number; name: string; slug: string; level: number }>('SELECT id, name, slug, level FROM roles WHERE id = ?', [roleId]);
     if (!role) throw ApiError.notFound('Role not found');
+    await assertCanAssignRole(actor, roleId);
+    if (employeeId === actor.id && !isUnrestrictedAdmin(actor)) {
+      throw ApiError.badRequest('You cannot change your own role.');
+    }
+    await assertCanManageEmployee(actor, employeeId, 'change the role of');
 
     const emp = await queryOne<{ id: number; full_name: string; role_id: number; role_name: string }>(
       'SELECT e.id, e.full_name, e.role_id, r.name AS role_name FROM employees e LEFT JOIN roles r ON r.id = e.role_id WHERE e.id = ?',
@@ -1903,20 +2015,36 @@ export class EmployeeService {
     const canManage = actor.permissions.includes('roles.manage') || actor.permissions.includes('org.manage') || actor.roleSlug === 'super_admin' || (actor.roleLevel ?? 0) >= 90;
     if (!canManage) throw ApiError.forbidden('You cannot change role location access.');
 
-    const role = await queryOne<{ id: number; name: string }>('SELECT id, name FROM roles WHERE id = ?', [roleId]);
+    const role = await queryOne<{ id: number; name: string; slug: string; level: number }>('SELECT id, name, slug, level FROM roles WHERE id = ?', [roleId]);
     if (!role) throw ApiError.notFound('Role not found');
-
-    await execute('DELETE FROM role_locations WHERE role_id = ?', [roleId]);
-    for (const locId of locationIds) {
-      await execute('INSERT IGNORE INTO role_locations (role_id, location_id, granted_by) VALUES (?, ?, ?)', [roleId, locId, actor.id]);
+    assertCanManageRole(actor, role, 'change locations for');
+    const locations = await EmployeeService.validateLocations(locationIds);
+    if (!isUnrestrictedAdmin(actor)) {
+      const allowed = await rawAllowedLocationIds(actor);
+      if (allowed !== null) {
+        const outside = locations.filter((id) => !allowed.includes(id));
+        if (outside.length > 0) {
+          throw ApiError.forbidden('You cannot grant a role access to locations outside your own scope.');
+        }
+      }
     }
+
+    await transaction(async (conn) => {
+      await conn.execute('DELETE FROM role_locations WHERE role_id = ?', [roleId]);
+      for (const locId of locations) {
+        await conn.execute(
+          'INSERT IGNORE INTO role_locations (role_id, location_id, granted_by) VALUES (?, ?, ?)',
+          [roleId, locId, actor.id],
+        );
+      }
+    });
 
     await recordAudit({
       actorId: actor.id,
       action: 'role.locations_updated',
       entityType: 'role',
       entityId: roleId,
-      after: { locationIds },
+      after: { locationIds: locations },
       ip,
     });
 
@@ -1924,13 +2052,13 @@ export class EmployeeService {
       await execute(
         `INSERT INTO permission_audit_logs (actor_id, role_id, action, module, details, ip)
          VALUES (?, ?, 'role.locations_updated', 'locations', ?, ?)`,
-        [actor.id, roleId, JSON.stringify({ roleName: role.name, locationIds }), ip ?? null],
+        [actor.id, roleId, JSON.stringify({ roleName: role.name, locationIds: locations }), ip ?? null],
       );
     } catch {
       /* ignore */
     }
 
-    return locationIds;
+    return locations;
   }
 
   static async getPermissionAuditLogs(limit = 60) {
@@ -1991,6 +2119,90 @@ export class EmployeeService {
     );
     await recordAudit({ actorId: actor.id, action: 'password.admin_reset', entityType: 'employee', entityId: targetId, ip, userAgent });
     return { temporaryPassword };
+  }
+
+  /**
+   * Atomically soft-deletes multiple employees in a single transaction using the
+   * same invariants as `remove()`: released email/mobile, reports re-parented,
+   * department heads cleared, sessions revoked, permission overrides deleted and
+   * the last active Super Admin protected.
+   */
+  static async bulkDeleteEmployees(employeeIds: number[], actor: AuthUser, ip?: string) {
+    if (!actor.permissions.includes('employees.delete') && !actor.permissions.includes('employees.manage') && !isUnrestrictedAdmin(actor)) {
+      throw ApiError.forbidden('You do not have permission to delete employees.');
+    }
+    const uniqueIds = [...new Set(employeeIds.filter((id) => Number.isInteger(id) && id > 0))];
+    if (uniqueIds.length === 0) throw ApiError.badRequest('Select at least one employee.');
+    if (uniqueIds.includes(actor.id)) throw ApiError.badRequest('You cannot delete your own account.');
+
+    const placeholders = uniqueIds.map(() => '?').join(',');
+    const rows = await query<{
+      id: number;
+      full_name: string;
+      employee_code: string;
+      email: string;
+      mobile: string;
+      status: string;
+      manager_id: number | null;
+      role_slug: string;
+    }>(
+      `SELECT e.id, e.full_name, e.employee_code, e.email, e.mobile, e.status, e.manager_id, r.slug AS role_slug
+       FROM employees e JOIN roles r ON r.id = e.role_id
+       WHERE e.id IN (${placeholders}) AND e.status <> 'deleted'`,
+      uniqueIds,
+    );
+    if (rows.length === 0) throw ApiError.notFound('No active/inactive employees found to delete.');
+
+    for (const row of rows) {
+      await assertCanManageEmployee(actor, row.id, 'delete');
+    }
+
+    const superAdminIds = rows.filter((row) => row.role_slug === 'super_admin').map((row) => row.id);
+    if (superAdminIds.length > 0) {
+      const others = await queryOne<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM employees e JOIN roles r ON r.id = e.role_id
+         WHERE r.slug = 'super_admin' AND e.status = 'active'
+           AND e.id NOT IN (${superAdminIds.map(() => '?').join(',')})`,
+        superAdminIds,
+      );
+      if (Number(others?.n ?? 0) === 0) throw ApiError.badRequest('You cannot delete the last Super Admin.');
+    }
+
+    const timestamp = Date.now();
+    await transaction(async (conn) => {
+      for (const row of rows) {
+        const [currentRows]: any = await conn.execute('SELECT manager_id FROM employees WHERE id = ?', [row.id]);
+        const currentManagerId = currentRows?.[0]?.manager_id ?? null;
+        await conn.execute('UPDATE employees SET manager_id = ? WHERE manager_id = ?', [currentManagerId, row.id]);
+        await conn.execute('UPDATE departments SET head_employee_id = NULL WHERE head_employee_id = ?', [row.id]);
+        await conn.execute(
+          `UPDATE employees
+              SET status = 'deleted', deactivated_at = NOW(3), manager_id = NULL,
+                  email = ?, mobile = ?
+            WHERE id = ?`,
+          [`deleted.${row.id}.${timestamp}@removed.invalid`, `DEL${row.id}`.slice(0, 20), row.id],
+        );
+        await conn.execute(
+          "UPDATE employee_sessions SET revoked_at = NOW(3), revoked_reason = 'account_deleted' WHERE employee_id = ? AND revoked_at IS NULL",
+          [row.id],
+        );
+        await conn.execute('DELETE FROM user_permissions WHERE employee_id = ?', [row.id]);
+      }
+    });
+
+    await recordAudit({
+      actorId: actor.id,
+      action: 'employee.bulk_deleted',
+      entityType: 'employee',
+      after: {
+        count: rows.length,
+        employees: rows.map((r) => ({ id: r.id, employeeCode: r.employee_code, name: r.full_name })),
+      },
+      ip,
+    });
+    broadcastEvent('employees:updated', { bulkDeletedCount: rows.length });
+    broadcastEvent('hierarchy:updated', { bulkDeletedCount: rows.length });
+    return { ok: true, deletedCount: rows.length };
   }
 }
 

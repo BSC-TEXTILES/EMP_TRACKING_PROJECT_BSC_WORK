@@ -66,13 +66,6 @@ if (!isNative && 'serviceWorker' in navigator) {
 
   // Handle messages from service worker
   navigator.serviceWorker.addEventListener('message', (event) => {
-    if (event.data?.type === 'VERSION_READY') {
-      console.log('[SW] Version ready:', event.data.version);
-    }
-    if (event.data?.type === 'UPDATE_CHECK') {
-      // Handle update notification
-      console.log('[SW] Update check:', event.data.manifest);
-    }
     if (event.data?.type === 'SYNC_COMPLETE') {
       window.dispatchEvent(new CustomEvent('sw:sync-complete'));
     }

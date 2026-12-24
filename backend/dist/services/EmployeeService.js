@@ -9,7 +9,7 @@ import { NotificationService } from './NotificationService.js';
 import { ChatService } from './ChatService.js';
 import { GroupService } from './GroupService.js';
 import { HierarchyService } from './HierarchyService.js';
-import { emitToEmployee, getIO } from '../realtime/io.js';
+import { broadcastEvent, emitToEmployee, getIO } from '../realtime/io.js';
 async function employeeScope(user) {
     if (user.permissions.includes('employees.view.all') || user.roleLevel >= 90)
         return locationEmployeeClause(user, 'e.id');
@@ -1587,6 +1587,68 @@ export class EmployeeService {
         await execute("UPDATE employee_sessions SET revoked_at = NOW(3), revoked_reason = 'admin_password_reset' WHERE employee_id = ? AND revoked_at IS NULL", [targetId]);
         await recordAudit({ actorId: actor.id, action: 'password.admin_reset', entityType: 'employee', entityId: targetId, ip, userAgent });
         return { temporaryPassword };
+    }
+    /** Soft-deletes an employee while preserving historical attendance, payroll, leave, and audit records. */
+    static async deleteEmployee(employeeId, actor, ip) {
+        if (!actor.permissions.includes('employees.manage') && actor.roleSlug !== 'super_admin' && !actor.permissions.includes('*')) {
+            throw ApiError.forbidden('You do not have permission to delete employees.');
+        }
+        if (employeeId === actor.id) {
+            throw ApiError.badRequest('You cannot delete your own account.');
+        }
+        await assertCanManageEmployee(actor, employeeId, 'delete');
+        const target = await queryOne('SELECT id, employee_code, full_name, status FROM employees WHERE id = ?', [employeeId]);
+        if (!target || target.status === 'deleted') {
+            throw ApiError.notFound('Employee not found.');
+        }
+        await transaction(async (conn) => {
+            await conn.query("UPDATE employees SET status = 'deleted' WHERE id = ?", [employeeId]);
+            await conn.query('UPDATE employee_sessions SET revoked_at = NOW(3) WHERE employee_id = ? AND revoked_at IS NULL', [employeeId]).catch(() => { });
+        });
+        await recordAudit({
+            actorId: actor.id,
+            action: 'employee.deleted',
+            entityType: 'employee',
+            entityId: employeeId,
+            before: { employeeCode: target.employee_code, fullName: target.full_name, status: target.status },
+            after: { status: 'deleted' },
+            ip,
+        });
+        broadcastEvent('employees:updated', { deletedId: employeeId });
+        broadcastEvent('hierarchy:updated', { deletedId: employeeId });
+        return { ok: true, id: employeeId };
+    }
+    /** Atomically soft-deletes multiple employees in a single transaction. */
+    static async bulkDeleteEmployees(employeeIds, actor, ip) {
+        if (!actor.permissions.includes('employees.manage') && actor.roleSlug !== 'super_admin' && !actor.permissions.includes('*')) {
+            throw ApiError.forbidden('You do not have permission to delete employees.');
+        }
+        const uniqueIds = [...new Set(employeeIds.filter((id) => Number.isInteger(id) && id > 0))];
+        if (uniqueIds.length === 0)
+            throw ApiError.badRequest('Select at least one employee.');
+        if (uniqueIds.includes(actor.id))
+            throw ApiError.badRequest('You cannot delete your own account.');
+        for (const id of uniqueIds) {
+            await assertCanManageEmployee(actor, id, 'delete');
+        }
+        const placeholders = uniqueIds.map(() => '?').join(',');
+        const rows = await query(`SELECT id, employee_code, full_name, status FROM employees WHERE id IN (${placeholders}) AND status <> 'deleted'`, uniqueIds);
+        if (rows.length === 0)
+            throw ApiError.notFound('No active/inactive employees found to delete.');
+        await transaction(async (conn) => {
+            await conn.query(`UPDATE employees SET status = 'deleted' WHERE id IN (${placeholders})`, uniqueIds);
+            await conn.query(`UPDATE employee_sessions SET revoked_at = NOW(3) WHERE employee_id IN (${placeholders}) AND revoked_at IS NULL`, uniqueIds).catch(() => { });
+        });
+        await recordAudit({
+            actorId: actor.id,
+            action: 'employee.bulk_deleted',
+            entityType: 'employee',
+            after: { count: rows.length, employeeCodes: rows.map((r) => r.employee_code) },
+            ip,
+        });
+        broadcastEvent('employees:updated', { bulkDeletedCount: rows.length });
+        broadcastEvent('hierarchy:updated', { bulkDeletedCount: rows.length });
+        return { ok: true, deletedCount: rows.length };
     }
 }
 /** 14-character temporary password that satisfies the password policy (upper, lower, digit, symbol). */

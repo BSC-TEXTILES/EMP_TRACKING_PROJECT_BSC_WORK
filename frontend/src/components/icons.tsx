@@ -116,7 +116,28 @@ const PATHS: Record<string, string[]> = {
   gripVertical: ['M9 5h.01', 'M9 12h.01', 'M9 19h.01', 'M15 5h.01', 'M15 12h.01', 'M15 19h.01'],
   arrowRightLeft: ['m16 3 4 4-4 4', 'M20 7H4', 'm8 21-4-4 4-4', 'M4 17h16'],
   printer: ['M6 9V2h12v7', 'M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2', 'M6 14h12v8H6z'],
+  // Icons referenced by kebab-case names or admin/RBAC screens.
+  arrowUp: ['m5 12 7-7 7 7', 'M12 19V5'],
+  battery: ['M4 8a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z', 'M22 11v2'],
+  copy: ['M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z', 'M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3'],
+  gauge: ['m12 14 4-4', 'M3.34 19a10 10 0 1 1 17.32 0'],
+  help: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3', 'M12 17h.01'],
+  home: ['m3 10 9-7 9 7', 'M5 9v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9'],
+  memory: ['M4 7h16v10H4z', 'M8 7V4', 'M12 7V4', 'M16 7V4', 'M8 20v-3', 'M12 20v-3', 'M16 20v-3', 'M2 10h2', 'M2 14h2', 'M20 10h2', 'M20 14h2'],
+  messageSquare: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
+  navigation: ['m3 11 19-9-9 19-2-8Z'],
+  radar: ['M19.07 4.93A10 10 0 0 0 6.99 3.34', 'M4 6h.01', 'M2.29 9.62a10 10 0 1 0 19.02-1.27', 'M16.24 7.76a6 6 0 1 0-8.01 8.91', 'M12 18h.01', 'M17.99 11.66a6 6 0 0 1-2.22 3.99', 'm13.41 13.41 4.18 4.18', 'M12 12a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z'],
+  signal: ['M2 20h.01', 'M7 20v-4', 'M12 20v-8', 'M17 20V8', 'M22 4v16'],
+  target: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12Z', 'M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z'],
+  upload: ['M12 21V9', 'm7 14 5-5 5 5', 'M4 3h16'],
 };
+
+function resolveIcon(name: string): string[] {
+  const direct = PATHS[name];
+  if (direct) return direct;
+  const camel = name.replace(/[-_]+([a-zA-Z0-9])/g, (_, char: string) => char.toUpperCase());
+  return PATHS[camel] ?? PATHS.alertTriangle;
+}
 
 export function Icon({
   name,
@@ -124,12 +145,12 @@ export function Icon({
   className = '',
   strokeWidth = 1.8,
 }: {
-  name: keyof typeof PATHS | string;
+  name: string;
   size?: number;
   className?: string;
   strokeWidth?: number;
 }) {
-  const paths = PATHS[name] ?? PATHS.dashboard;
+  const paths = resolveIcon(name);
   return (
     <svg
       width={size}

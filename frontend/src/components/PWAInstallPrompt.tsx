@@ -10,6 +10,7 @@ import {
   type InstallPlatform,
 } from '../lib/installPrompt';
 import { Icon } from './icons';
+import { hasOpenDialog } from './ui';
 
 const SHOW_AFTER_MS = 4000;
 /** After "Not now" the popup comes back while the sign-in page stays open. */
@@ -37,22 +38,32 @@ export function PWAInstallPrompt() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(() => hasOpenDialog() || document.body.hasAttribute('data-dialog-open'));
 
   // Track the browser's install capability (the install event can arrive at any time).
   useEffect(() => onInstallChange(() => setPlatform(installPlatform())), []);
 
-  // Shows a few seconds after the page opens, and again REPEAT_AFTER_MS after each
-  // "Not now" (changing nextShow re-arms the timer), until the app is installed.
+  // Never sit on top of a modal dialog; hide while one is open and resume afterwards.
+  useEffect(() => {
+    const sync = () => setDialogOpen(hasOpenDialog() || document.body.hasAttribute('data-dialog-open'));
+    window.addEventListener('app:dialog-change', sync);
+    sync();
+    return () => window.removeEventListener('app:dialog-change', sync);
+  }, []);
+
+  // Auto-show only on signed-out screens (sign-in / setup), a few seconds after the
+  // page opens, and again REPEAT_AFTER_MS after each "Not now", until installed.
   const [nextShow, setNextShow] = useState(SHOW_AFTER_MS);
   useEffect(() => {
-    if (nextShow <= 0 || runningInstalled()) return;
+    if (user || nextShow <= 0 || runningInstalled()) return;
     const timer = window.setTimeout(() => {
+      if (hasOpenDialog() || document.body.hasAttribute('data-dialog-open')) return;
       const p = installPlatform();
       setPlatform(p);
       if (p !== 'none' && !alreadyInstalled(p)) setOpen(true);
     }, nextShow);
     return () => window.clearTimeout(timer);
-  }, [nextShow]);
+  }, [nextShow, user]);
 
   // Opened on request (Settings) and closed when the browser reports the install.
   useEffect(() => {
@@ -113,6 +124,8 @@ export function PWAInstallPrompt() {
       setBusy(false);
     }
   };
+
+  if (dialogOpen) return null;
 
   if (done) {
     return (

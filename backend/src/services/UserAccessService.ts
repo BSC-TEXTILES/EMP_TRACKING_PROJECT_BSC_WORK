@@ -3,7 +3,7 @@ import { recordAudit } from '../lib/audit.js';
 import { ApiError } from '../lib/http.js';
 import { emitToEmployee } from '../realtime/io.js';
 import { TriggerRuleService } from './TriggerRuleService.js';
-import { structuralEmployeeIds } from '../lib/scope.js';
+import { rawAllowedLocationIds, structuralEmployeeIds } from '../lib/scope.js';
 import type { AuthUser } from './AuthService.js';
 
 export type AccessAction = 'view' | 'create' | 'edit' | 'delete' | 'export' | 'approve' | 'manage';
@@ -379,6 +379,21 @@ function isFullAccessAdmin(actor: AuthUser): boolean {
   );
 }
 
+/** Only Super Admin / wildcard holders may act on roles ranked at or above their own. */
+function isUnrestrictedAccessAdmin(actor: AuthUser): boolean {
+  return actor.roleSlug === 'super_admin' || actor.permissions.includes('*');
+}
+
+/** Trailing/NaN-safe integer coercion for pagination inputs. */
+function boundedInt(value: unknown, fallback: number, min: number, max: number): number {
+  const numeric = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numeric)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(numeric)));
+}
+
+const VALID_ACCESS_MODES: readonly PermissionMode[] = ['role_default', 'custom', 'full_access'];
+const VALID_ID_CARD_MODES: readonly IdCardMode[] = ['none', 'view_only', 'custom', 'full'];
+
 function assertCanManageAccess(actor: AuthUser, targetEmployeeId: number): void {
   const isManagerOrAdmin =
     isFullAccessAdmin(actor) ||
@@ -421,23 +436,23 @@ export class UserAccessService {
     const params: unknown[] = [];
 
     if (!isFullAccessAdmin(actor)) {
-      if (actor.roleLevel) {
-        clauses.push('r.level <= ?');
-        params.push(actor.roleLevel);
+      const actorLevel = Number(actor.roleLevel ?? 0);
+      if (actorLevel > 0) {
+        clauses.push('r.level < ?');
+        params.push(actorLevel);
+      } else {
+        clauses.push('1 = 0');
       }
       clauses.push("r.slug <> 'super_admin'");
-      const allowedLocs: number[] = actor.allowedLocations?.length
-        ? actor.allowedLocations.map((loc) => Number(loc.id))
-        : actor.locationId
-          ? [Number(actor.locationId)]
-          : [];
-      if (allowedLocs.length > 0) {
-        clauses.push(`e.location_id IN (${allowedLocs.map(() => '?').join(',')})`);
-        params.push(...allowedLocs);
+      const allowedLocs = await rawAllowedLocationIds(actor);
+      if (allowedLocs !== null) {
+        if (allowedLocs.length === 0) {
+          clauses.push('1 = 0');
+        } else {
+          clauses.push(`e.location_id IN (${allowedLocs.map(() => '?').join(',')})`);
+          params.push(...allowedLocs);
+        }
       }
-    }
-
-    if (!isFullAccessAdmin(actor)) {
       const structural = await structuralEmployeeIds(actor);
       if (structural !== null) {
         if (structural.length === 0) clauses.push('1 = 0');
@@ -472,8 +487,8 @@ export class UserAccessService {
       }
     })();
 
-    const page = Math.max(1, options?.page ?? 1);
-    const pageSize = Math.min(1000, Math.max(10, options?.pageSize ?? 50));
+    const page = boundedInt(options?.page, 1, 1, 1_000_000);
+    const pageSize = boundedInt(options?.pageSize, 50, 10, 1000);
     const where = clauses.join(' AND ');
 
     const [rows, totalRow, rolePermRows] = await Promise.all([
@@ -565,13 +580,24 @@ export class UserAccessService {
       [targetEmployeeId],
     );
     if (!emp) throw ApiError.notFound('Employee not found.');
-    if (!isFullAccessAdmin(actor)) {
-      if (String(emp.role_slug) === 'super_admin' || Number(emp.role_level ?? 0) > (actor.roleLevel ?? 0)) {
-        throw ApiError.forbidden('You cannot view or modify access for a higher-ranked role.');
+    const fullAdmin = isFullAccessAdmin(actor);
+    const unrestricted = isUnrestrictedAccessAdmin(actor);
+    if (!unrestricted) {
+      if (String(emp.role_slug) === 'super_admin' || Number(emp.role_level ?? 0) >= Number(actor.roleLevel ?? 0)) {
+        throw ApiError.forbidden('You cannot view or modify access for a role at or above your own.');
       }
-      const structural = await structuralEmployeeIds(actor);
+    }
+    const locationScope = fullAdmin ? null : await rawAllowedLocationIds(actor);
+    const structural = fullAdmin ? null : await structuralEmployeeIds(actor);
+    if (!fullAdmin) {
       if (structural !== null && !structural.includes(targetEmployeeId)) {
         throw ApiError.forbidden('This employee is outside your assigned floor or section.');
+      }
+      if (locationScope !== null) {
+        const targetLocationId = emp.location_id ? Number(emp.location_id) : null;
+        if (!targetLocationId || !locationScope.includes(targetLocationId)) {
+          throw ApiError.forbidden('This employee belongs to a location outside your access.');
+        }
       }
     }
 
@@ -671,7 +697,11 @@ export class UserAccessService {
     const [locations, floors, sections, empLocs, empFloors, empSections, auditLogs, directoryEmployees] = await Promise.all([
       query<Record<string, unknown>>('SELECT id, code, name FROM locations WHERE is_active = 1 ORDER BY name'),
       query<Record<string, unknown>>('SELECT id, location_id, code, name FROM mall_floors WHERE is_active = 1 ORDER BY sort_order, name'),
-      query<Record<string, unknown>>('SELECT id, floor_id, code, name FROM mall_sections WHERE is_active = 1 ORDER BY name'),
+      query<Record<string, unknown>>(
+        `SELECT s.id, s.floor_id, s.code, s.name, COALESCE(s.location_id, f.location_id) AS location_id
+         FROM mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id
+         WHERE s.is_active = 1 ORDER BY s.name`,
+      ),
       query<{ location_id: number }>('SELECT location_id FROM employee_locations WHERE employee_id = ?', [targetEmployeeId]),
       query<{ floor_id: number }>('SELECT floor_id FROM employee_floor_access WHERE employee_id = ?', [targetEmployeeId]),
       query<{ section_id: number }>('SELECT section_id FROM employee_section_access WHERE employee_id = ?', [targetEmployeeId]),
@@ -686,7 +716,7 @@ export class UserAccessService {
       ),
       query<Record<string, unknown>>(
         `SELECT e.id, e.employee_code, e.full_name, e.email, e.location_id, e.floor_id, e.section_id,
-                r.name AS role_name, l.code AS location_code
+                r.name AS role_name, r.level AS role_level, r.slug AS role_slug, l.code AS location_code
          FROM employees e JOIN roles r ON r.id = e.role_id LEFT JOIN locations l ON l.id = e.location_id
          WHERE e.status <> 'deleted' ORDER BY e.full_name LIMIT 2000`,
       ),
@@ -694,6 +724,26 @@ export class UserAccessService {
 
     const assignedLocationIds = new Set(empLocs.map((r) => Number(r.location_id)));
     if (emp.location_id && assignedLocationIds.size === 0) assignedLocationIds.add(Number(emp.location_id));
+
+    const scopedLocations = locationScope === null
+      ? locations
+      : locations.filter((l) => locationScope.includes(Number(l.id)));
+    const scopedFloors = locationScope === null
+      ? floors
+      : floors.filter((f) => f.location_id !== null && f.location_id !== undefined && locationScope.includes(Number(f.location_id)));
+    const scopedSections = locationScope === null
+      ? sections
+      : sections.filter((s) => s.location_id !== null && s.location_id !== undefined && locationScope.includes(Number(s.location_id)));
+    const actorLevel = Number(actor.roleLevel ?? 0);
+    const availableDirectory = fullAdmin
+      ? directoryEmployees
+      : directoryEmployees.filter((e) => {
+          if (String(e.role_slug) === 'super_admin') return false;
+          if (actorLevel > 0 && Number(e.role_level ?? 0) >= actorLevel) return false;
+          if (locationScope !== null && (e.location_id === null || !locationScope.includes(Number(e.location_id)))) return false;
+          if (structural !== null && !structural.includes(Number(e.id))) return false;
+          return true;
+        });
 
     return {
       employee: {
@@ -724,22 +774,20 @@ export class UserAccessService {
         locationIds: [...assignedLocationIds],
         floorIds: empFloors.map((r) => Number(r.floor_id)),
         sectionIds: empSections.map((r) => Number(r.section_id)),
-        availableLocations: locations.map((l) => ({ id: Number(l.id), code: String(l.code), name: String(l.name) })),
-        availableFloors: floors.map((f) => ({
+        availableLocations: scopedLocations.map((l) => ({ id: Number(l.id), code: String(l.code), name: String(l.name) })),
+        availableFloors: scopedFloors.map((f) => ({
           id: Number(f.id),
           locationId: f.location_id ? Number(f.location_id) : null,
           code: String(f.code),
           name: String(f.name),
         })),
-        availableSections: sections.map((s) => ({
+        availableSections: scopedSections.map((s) => ({
           id: Number(s.id),
           floorId: s.floor_id ? Number(s.floor_id) : null,
           code: String(s.code),
           name: String(s.name),
         })),
-        availableEmployees: directoryEmployees
-          .filter((e) => isFullAccessAdmin(actor) || !actor.allowedLocations?.length || actor.allowedLocations.some((l) => l.id === Number(e.location_id)))
-          .map((e) => ({
+        availableEmployees: availableDirectory.map((e) => ({
             id: Number(e.id),
             employeeCode: String(e.employee_code),
             fullName: String(e.full_name),
@@ -790,35 +838,167 @@ export class UserAccessService {
   ) {
     assertCanManageAccess(actor, targetEmployeeId);
 
-    const emp = await queryOne<{ id: number; full_name: string; role_id: number; role_slug: string; role_level: number }>(
-      `SELECT e.id, e.full_name, e.role_id, r.slug AS role_slug, r.level AS role_level
+    if (!VALID_ACCESS_MODES.includes(input.permissionMode)) {
+      throw ApiError.badRequest('Invalid permission mode.');
+    }
+    const requestedIdCardMode: IdCardMode = input.idCardMode ?? 'custom';
+    if (!VALID_ID_CARD_MODES.includes(requestedIdCardMode)) {
+      throw ApiError.badRequest('Invalid ID card permission mode.');
+    }
+
+    const emp = await queryOne<{ id: number; full_name: string; role_id: number; role_slug: string; role_level: number; location_id: number | null }>(
+      `SELECT e.id, e.full_name, e.role_id, e.location_id, r.slug AS role_slug, r.level AS role_level
        FROM employees e JOIN roles r ON r.id = e.role_id
        WHERE e.id = ?`,
       [targetEmployeeId],
     );
     if (!emp) throw ApiError.notFound('Employee not found.');
-    if (!isFullAccessAdmin(actor)) {
-      if (emp.role_slug === 'super_admin' || Number(emp.role_level ?? 0) > (actor.roleLevel ?? 0)) {
-        throw ApiError.forbidden('You cannot modify access for a higher-ranked role.');
-      }
+
+    const fullAdmin = isFullAccessAdmin(actor);
+    const unrestricted = isUnrestrictedAccessAdmin(actor);
+    if (!unrestricted && (emp.role_slug === 'super_admin' || Number(emp.role_level ?? 0) >= Number(actor.roleLevel ?? 0))) {
+      throw ApiError.forbidden('You cannot modify access for a role at or above your own.');
+    }
+    const locationScope = fullAdmin ? null : await rawAllowedLocationIds(actor);
+    if (!fullAdmin) {
       const structural = await structuralEmployeeIds(actor);
       if (structural !== null && !structural.includes(targetEmployeeId)) {
         throw ApiError.forbidden('This employee is outside your assigned floor or section.');
+      }
+      if (locationScope !== null) {
+        const targetLocationId = emp.location_id ? Number(emp.location_id) : null;
+        if (!targetLocationId || !locationScope.includes(targetLocationId)) {
+          throw ApiError.forbidden('This employee belongs to a location outside your access.');
+        }
       }
       if (input.permissionMode === 'full_access' || input.fullProjectAccess) {
         throw ApiError.forbidden('Only Super Admin or Full Access Administrators can grant Full Project Access.');
       }
     }
 
-    const fullAccess = input.permissionMode === 'full_access' || Boolean(input.fullProjectAccess);
-    const mode: PermissionMode = fullAccess ? 'full_access' : input.permissionMode;
-    const allLocs = fullAccess ? true : Boolean(input.allLocations);
-    const idCardMode: IdCardMode = fullAccess ? 'full' : (input.idCardMode ?? 'custom');
-
     const prevProfile = await queryOne<Record<string, unknown>>(
       'SELECT * FROM user_access_profiles WHERE employee_id = ?',
       [targetEmployeeId],
     );
+    if (input.allLocations && !fullAdmin && !Boolean(prevProfile?.all_locations)) {
+      throw ApiError.forbidden('Only Full Access Administrators can grant access to all locations.');
+    }
+
+    // Normalize and validate store/floor/section selections.
+    const uniqueIds = (values: number[] | undefined) => (values ? [...new Set(values)] : undefined);
+    const requestedLocationIds = uniqueIds(input.locationIds);
+    const requestedFloorIds = uniqueIds(input.floorIds);
+    const requestedSectionIds = uniqueIds(input.sectionIds);
+    if (requestedLocationIds !== undefined) {
+      const rows = requestedLocationIds.length
+        ? await query<{ id: number }>(
+            `SELECT id FROM locations WHERE is_active = 1 AND id IN (${requestedLocationIds.map(() => '?').join(',')})`,
+            requestedLocationIds,
+          )
+        : [];
+      if (rows.length !== requestedLocationIds.length) throw ApiError.badRequest('One or more selected locations are invalid or inactive.');
+      if (locationScope !== null) {
+        const outside = requestedLocationIds.filter((id) => !locationScope.includes(id));
+        if (outside.length > 0) throw ApiError.forbidden('You cannot grant access to locations outside your own scope.');
+      }
+    }
+    const scopeLocationSet = locationScope === null ? null : new Set(locationScope);
+    const selectedLocationSet = requestedLocationIds && requestedLocationIds.length > 0 ? new Set(requestedLocationIds) : null;
+    if (requestedFloorIds !== undefined && requestedFloorIds.length > 0) {
+      const rows = await query<{ id: number; location_id: number | null }>(
+        `SELECT id, location_id FROM mall_floors WHERE is_active = 1 AND id IN (${requestedFloorIds.map(() => '?').join(',')})`,
+        requestedFloorIds,
+      );
+      if (rows.length !== requestedFloorIds.length) throw ApiError.badRequest('One or more selected floors are invalid or inactive.');
+      if (!fullAdmin) {
+        for (const floor of rows) {
+          const locId = floor.location_id ? Number(floor.location_id) : null;
+          if (scopeLocationSet && (!locId || !scopeLocationSet.has(locId))) {
+            throw ApiError.forbidden('You cannot grant access to floors outside your own location scope.');
+          }
+          if (selectedLocationSet && (!locId || !selectedLocationSet.has(locId))) {
+            throw ApiError.badRequest('Selected floors must belong to one of the selected locations.');
+          }
+        }
+      }
+    }
+    if (requestedSectionIds !== undefined && requestedSectionIds.length > 0) {
+      const rows = await query<{ id: number; location_id: number | null }>(
+        `SELECT s.id, COALESCE(s.location_id, f.location_id) AS location_id
+         FROM mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id
+         WHERE s.is_active = 1 AND s.id IN (${requestedSectionIds.map(() => '?').join(',')})`,
+        requestedSectionIds,
+      );
+      if (rows.length !== requestedSectionIds.length) throw ApiError.badRequest('One or more selected sections are invalid or inactive.');
+      if (!fullAdmin) {
+        for (const section of rows) {
+          const locId = section.location_id ? Number(section.location_id) : null;
+          if (scopeLocationSet && (!locId || !scopeLocationSet.has(locId))) {
+            throw ApiError.forbidden('You cannot grant access to sections outside your own location scope.');
+          }
+          if (selectedLocationSet && (!locId || !selectedLocationSet.has(locId))) {
+            throw ApiError.badRequest('Selected sections must belong to one of the selected locations.');
+          }
+        }
+      }
+    }
+
+    const fullAccess = input.permissionMode === 'full_access' || Boolean(input.fullProjectAccess);
+    const mode: PermissionMode = fullAccess ? 'full_access' : input.permissionMode;
+    const allLocs = fullAccess ? true : Boolean(input.allLocations);
+    const idCardMode: IdCardMode = fullAccess ? 'full' : requestedIdCardMode;
+
+    // Keep only known catalog modules (ignoring duplicates and unknown keys).
+    const catalogByKey = new Map(MODULE_CATALOG.map((m) => [m.key, m]));
+    const requestedModules = new Map<string, (typeof input.modules)[number]>();
+    for (const m of input.modules ?? []) {
+      if (catalogByKey.has(m.moduleKey)) requestedModules.set(m.moduleKey, m);
+    }
+    const normalizedModules = [...requestedModules.values()].map((m) => {
+      const canView = fullAccess ? true : Boolean(m.view);
+      return {
+        moduleKey: m.moduleKey,
+        canView,
+        canCreate: fullAccess ? true : (canView && Boolean(m.create)),
+        canEdit: fullAccess ? true : (canView && Boolean(m.edit)),
+        canDelete: fullAccess ? true : (canView && Boolean(m.delete)),
+        canExport: fullAccess ? true : (canView && Boolean(m.export)),
+        canApprove: fullAccess ? true : (canView && Boolean(m.approve)),
+        canManage: fullAccess ? true : (canView && Boolean(m.manage)),
+      };
+    });
+
+    const grantedCodes = new Set<string>();
+    for (const m of normalizedModules) {
+      const def = catalogByKey.get(m.moduleKey)!;
+      if (m.canView) def.actions.view?.forEach((c) => grantedCodes.add(c));
+      if (m.canCreate) def.actions.create?.forEach((c) => grantedCodes.add(c));
+      if (m.canEdit) def.actions.edit?.forEach((c) => grantedCodes.add(c));
+      if (m.canDelete) def.actions.delete?.forEach((c) => grantedCodes.add(c));
+      if (m.canExport) def.actions.export?.forEach((c) => grantedCodes.add(c));
+      if (m.canApprove) def.actions.approve?.forEach((c) => grantedCodes.add(c));
+      if (m.canManage) (def.actions.manage ?? def.actions.edit ?? def.actions.approve)?.forEach((c) => grantedCodes.add(c));
+    }
+    const idCardCatalogCodes = new Set<string>(ID_CARD_PERMISSIONS.map((p) => p.code));
+    if (input.idCardPermissions) {
+      for (const [code, allowed] of Object.entries(input.idCardPermissions)) {
+        if (allowed && idCardCatalogCodes.has(code)) grantedCodes.add(code);
+      }
+    }
+    if (idCardMode === 'full' || fullAccess) {
+      ID_CARD_PERMISSIONS.forEach((p) => grantedCodes.add(p.code));
+    } else if (idCardMode === 'view_only') {
+      grantedCodes.add('id_card.view');
+    }
+    if (mode === 'custom' && !fullAdmin) {
+      const held = new Set(actor.permissions);
+      const missing = [...grantedCodes].filter((code) => !held.has(code) && !actor.permissions.includes('*'));
+      if (missing.length > 0) {
+        throw ApiError.forbidden(
+          `You cannot grant permissions you do not hold: ${missing.slice(0, 4).join(', ')}${missing.length > 4 ? '…' : ''}.`,
+        );
+      }
+    }
 
     const allPermRows = await query<{ id: number; code: string }>('SELECT id, code FROM permissions');
     const permIdByCode = new Map(allPermRows.map((p) => [p.code, Number(p.id)]));
@@ -840,21 +1020,7 @@ export class UserAccessService {
 
       // Save module matrix
       await conn.query('DELETE FROM user_module_permissions WHERE employee_id = ?', [targetEmployeeId]);
-      const grantedCodes = new Set<string>();
-
-      for (const m of input.modules) {
-        const anyAction = m.create || m.edit || m.delete || m.export || m.approve || Boolean(m.manage);
-        // Removing View must remove every dependent permission, even if the
-        // caller still sent create/edit/delete/export/approve/manage as true.
-        void anyAction;
-        const canView = fullAccess ? true : Boolean(m.view);
-        const canCreate = fullAccess ? true : (canView && m.create);
-        const canEdit = fullAccess ? true : (canView && m.edit);
-        const canDelete = fullAccess ? true : (canView && m.delete);
-        const canExport = fullAccess ? true : (canView && m.export);
-        const canApprove = fullAccess ? true : (canView && m.approve);
-        const canManage = fullAccess ? true : (canView && Boolean(m.manage));
-
+      for (const m of normalizedModules) {
         await conn.query(
           `INSERT INTO user_module_permissions
              (employee_id, module_key, can_view, can_create, can_edit, can_delete, can_export, can_approve, can_manage, updated_by)
@@ -862,39 +1028,16 @@ export class UserAccessService {
           [
             targetEmployeeId,
             m.moduleKey,
-            canView ? 1 : 0,
-            canCreate ? 1 : 0,
-            canEdit ? 1 : 0,
-            canDelete ? 1 : 0,
-            canExport ? 1 : 0,
-            canApprove ? 1 : 0,
-            canManage ? 1 : 0,
+            m.canView ? 1 : 0,
+            m.canCreate ? 1 : 0,
+            m.canEdit ? 1 : 0,
+            m.canDelete ? 1 : 0,
+            m.canExport ? 1 : 0,
+            m.canApprove ? 1 : 0,
+            m.canManage ? 1 : 0,
             actor.id,
           ],
         );
-
-        const def = MODULE_CATALOG.find((c) => c.key === m.moduleKey);
-        if (def) {
-          if (canView) def.actions.view?.forEach((c) => grantedCodes.add(c));
-          if (canCreate) def.actions.create?.forEach((c) => grantedCodes.add(c));
-          if (canEdit) def.actions.edit?.forEach((c) => grantedCodes.add(c));
-          if (canDelete) def.actions.delete?.forEach((c) => grantedCodes.add(c));
-          if (canExport) def.actions.export?.forEach((c) => grantedCodes.add(c));
-          if (canApprove) def.actions.approve?.forEach((c) => grantedCodes.add(c));
-          if (canManage) (def.actions.manage ?? def.actions.edit ?? def.actions.approve)?.forEach((c) => grantedCodes.add(c));
-        }
-      }
-
-      // Add granular ID Card permissions
-      if (input.idCardPermissions) {
-        for (const [code, allowed] of Object.entries(input.idCardPermissions)) {
-          if (allowed) grantedCodes.add(code);
-        }
-      }
-      if (idCardMode === 'full' || fullAccess) {
-        ID_CARD_PERMISSIONS.forEach((p) => grantedCodes.add(p.code));
-      } else if (idCardMode === 'view_only') {
-        grantedCodes.add('id_card.view');
       }
 
       // Sync user_permissions
@@ -919,27 +1062,27 @@ export class UserAccessService {
       }
 
       // Store, Floor & Section access
-      if (input.locationIds !== undefined) {
+      if (requestedLocationIds !== undefined) {
         await conn.query('DELETE FROM employee_locations WHERE employee_id = ?', [targetEmployeeId]);
-        for (const locId of input.locationIds) {
+        for (const locId of requestedLocationIds) {
           await conn.query(
             'INSERT IGNORE INTO employee_locations (employee_id, location_id, granted_by) VALUES (?, ?, ?)',
             [targetEmployeeId, locId, actor.id],
           );
         }
       }
-      if (input.floorIds !== undefined) {
+      if (requestedFloorIds !== undefined) {
         await conn.query('DELETE FROM employee_floor_access WHERE employee_id = ?', [targetEmployeeId]);
-        for (const fId of input.floorIds) {
+        for (const fId of requestedFloorIds) {
           await conn.query(
             'INSERT IGNORE INTO employee_floor_access (employee_id, floor_id, granted_by) VALUES (?, ?, ?)',
             [targetEmployeeId, fId, actor.id],
           );
         }
       }
-      if (input.sectionIds !== undefined) {
+      if (requestedSectionIds !== undefined) {
         await conn.query('DELETE FROM employee_section_access WHERE employee_id = ?', [targetEmployeeId]);
-        for (const sId of input.sectionIds) {
+        for (const sId of requestedSectionIds) {
           await conn.query(
             'INSERT IGNORE INTO employee_section_access (employee_id, section_id, granted_by) VALUES (?, ?, ?)',
             [targetEmployeeId, sId, actor.id],
@@ -947,7 +1090,7 @@ export class UserAccessService {
         }
       }
 
-      const locScopeSummary = allLocs ? 'ALL_LOCATIONS' : (input.locationIds ?? []).join(',');
+      const locScopeSummary = allLocs ? 'ALL_LOCATIONS' : (requestedLocationIds ?? []).join(',');
       await conn.query(
         `INSERT INTO permission_change_logs
            (admin_employee_id, target_employee_id, module_key, action_performed, previous_value, new_value, location_scope)
@@ -958,7 +1101,7 @@ export class UserAccessService {
           fullAccess ? 'ALL_MODULES' : 'USER_ACCESS_MATRIX',
           fullAccess ? 'GRANT_FULL_PROJECT_ACCESS' : mode === 'role_default' ? 'RESET_TO_ROLE_DEFAULTS' : 'SAVE_CUSTOM_PERMISSIONS',
           prevProfile ? JSON.stringify({ mode: prevProfile.permission_mode, full: prevProfile.full_project_access, idCardMode: prevProfile.id_card_mode }) : 'role_default',
-          JSON.stringify({ mode, fullAccess, idCardMode, grantedModules: input.modules.filter((m) => m.view).length }),
+          JSON.stringify({ mode, fullAccess, idCardMode, grantedModules: normalizedModules.filter((m) => m.canView).length }),
           locScopeSummary,
         ],
       );
@@ -978,7 +1121,7 @@ export class UserAccessService {
 
     // Backend trigger rules react to the persisted change (for example, revoke
     // protected data access immediately when a location was removed).
-    const nextLocationIds = input.locationIds ?? [...prevLocationIds];
+    const nextLocationIds = requestedLocationIds ?? [...prevLocationIds];
     const removedLocationIds = [...prevLocationIds].filter((id) => !nextLocationIds.includes(id));
     const triggerPayload = {
       employeeId: targetEmployeeId,
@@ -987,16 +1130,16 @@ export class UserAccessService {
       locationId: nextLocationIds[0] ?? null,
       locationIds: nextLocationIds,
       removedLocationIds,
-      floorIds: input.floorIds ?? [],
-      sectionIds: input.sectionIds ?? [],
-      floorId: input.floorIds?.[0] ?? null,
-      sectionId: input.sectionIds?.[0] ?? null,
+      floorIds: requestedFloorIds ?? [],
+      sectionIds: requestedSectionIds ?? [],
+      floorId: requestedFloorIds?.[0] ?? null,
+      sectionId: requestedSectionIds?.[0] ?? null,
       mode,
     };
     await TriggerRuleService.run('permission.saved', triggerPayload, actor.id).catch(() => 0);
     if (removedLocationIds.length > 0) await TriggerRuleService.run('location.access_removed', triggerPayload, actor.id).catch(() => 0);
-    if ((input.sectionIds ?? []).length > 0) await TriggerRuleService.run('section.assigned', triggerPayload, actor.id).catch(() => 0);
-    if ((input.floorIds ?? []).length > 0) await TriggerRuleService.run('location.assigned', triggerPayload, actor.id).catch(() => 0);
+    if ((requestedSectionIds ?? []).length > 0) await TriggerRuleService.run('section.assigned', triggerPayload, actor.id).catch(() => 0);
+    if ((requestedFloorIds ?? []).length > 0) await TriggerRuleService.run('location.assigned', triggerPayload, actor.id).catch(() => 0);
 
     return { ok: true, mode, fullAccess, idCardMode, removedLocationIds, triggersExecuted: true };
   }

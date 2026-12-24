@@ -1,7 +1,8 @@
-import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { cx, initials, priorityTone, statusTone, titleize } from '../lib/format';
 import { mediaUrl } from '../lib/native';
+import { Icon } from './icons';
 
 export function Avatar({
   name,
@@ -103,6 +104,150 @@ export function SectionHeader({
   );
 }
 
+// ------------------------------ Dialog stack ------------------------------
+const dialogStack: symbol[] = [];
+let previousBodyOverflow: string | null = null;
+
+/** True while any shared or custom dialog (via useDialogBehavior) is open. */
+export function hasOpenDialog(): boolean {
+  return dialogStack.length > 0;
+}
+
+function syncDialogFlag(): void {
+  if (typeof document !== 'undefined') {
+    if (dialogStack.length > 0) document.body.setAttribute('data-dialog-open', 'true');
+    else document.body.removeAttribute('data-dialog-open');
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('app:dialog-change', { detail: { open: dialogStack.length > 0 } }));
+  }
+}
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+  '[contenteditable="true"]',
+].join(', ');
+
+function getFocusable(dialog: HTMLElement): HTMLElement[] {
+  return Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true' && el.tabIndex >= 0 && el.getClientRects().length > 0,
+  );
+}
+
+/**
+ * Shared dialog behaviour for shared `Modal` and custom portals:
+ * focus trap, initial focus, focus restore, Escape (top-most dialog only),
+ * scroll lock, and a stack flag that other overlays (e.g. PWA prompt) can observe.
+ */
+export function useDialogBehavior<T extends HTMLElement = HTMLDivElement>({
+  open,
+  onClose,
+  initialFocusRef,
+}: {
+  open: boolean;
+  onClose: () => void;
+  initialFocusRef?: RefObject<HTMLElement | null>;
+}) {
+  const dialogRef = useRef<T | null>(null);
+  const onCloseRef = useRef(onClose);
+  const initialFocusRefHolder = useRef(initialFocusRef);
+  onCloseRef.current = onClose;
+  initialFocusRefHolder.current = initialFocusRef;
+
+  useEffect(() => {
+    if (!open) return;
+    const token = Symbol('dialog');
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogStack.push(token);
+    if (dialogStack.length === 1) {
+      previousBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
+    syncDialogFlag();
+
+    let frame = 0;
+    const focusInitial = () => {
+      const current = dialogRef.current;
+      if (!current) return;
+      const explicit = initialFocusRefHolder.current?.current;
+      if (explicit && current.contains(explicit)) {
+        explicit.focus();
+        return;
+      }
+      const marked = current.querySelector<HTMLElement>('[data-dialog-initial-focus]');
+      if (marked) {
+        marked.focus();
+        return;
+      }
+      current.focus();
+    };
+    frame = requestAnimationFrame(focusInitial);
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (dialogStack[dialogStack.length - 1] !== token) return;
+      const current = dialogRef.current;
+      if (event.key === 'Escape') {
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab' || !current) return;
+      const focusable = getFocusable(current);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        current.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (!active || !current.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener('keydown', onKeyDown, true);
+      const index = dialogStack.indexOf(token);
+      if (index >= 0) dialogStack.splice(index, 1);
+      if (dialogStack.length === 0) {
+        document.body.style.overflow = previousBodyOverflow ?? '';
+        previousBodyOverflow = null;
+      }
+      syncDialogFlag();
+      if (previouslyFocused && document.contains(previouslyFocused)) {
+        const active = document.activeElement;
+        const focusStaysInDialog = active instanceof HTMLElement && active.closest('[data-dialog-root]') !== null;
+        if (!focusStaysInDialog) {
+          requestAnimationFrame(() => {
+            const activeNow = document.activeElement;
+            const stillInDialog = activeNow instanceof HTMLElement && activeNow.closest('[data-dialog-root]') !== null;
+            if (!stillInDialog && document.contains(previouslyFocused)) previouslyFocused.focus();
+          });
+        }
+      }
+    };
+  }, [open]);
+
+  return dialogRef;
+}
+
 export function Modal({
   open,
   onClose,
@@ -120,33 +265,35 @@ export function Modal({
   footer?: ReactNode;
   size?: 'sm' | 'md' | 'lg' | 'xl';
 }) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      document.body.style.overflow = previous;
-    };
-  }, [open, onClose]);
+  const titleId = useId();
+  const descriptionId = useId();
+  const dialogRef = useDialogBehavior<HTMLDivElement>({ open, onClose });
 
   if (!open) return null;
   const widths = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl' };
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink-900/50 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink-900/50 p-0 sm:items-center sm:p-4">
       <div className="absolute inset-0" onClick={onClose} aria-hidden />
-      <div className={cx('modal-enter relative z-10 flex max-h-[92vh] w-full flex-col rounded-t-xl border border-ink-200 bg-surface shadow-xl sm:rounded-xl', widths[size])}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={description ? descriptionId : undefined}
+        data-dialog-root
+        className={cx(
+          'modal-enter relative z-10 flex max-h-[92vh] w-full flex-col rounded-t-xl border border-ink-200 bg-surface shadow-xl outline-none sm:rounded-xl',
+          widths[size],
+        )}
+      >
         <div className="flex items-start justify-between gap-4 border-b border-ink-200 px-5 py-4">
-          <div>
-            <h3 className="text-base font-semibold text-ink-900">{title}</h3>
-            {description && <p className="mt-0.5 text-sm text-ink-500">{description}</p>}
+          <div className="min-w-0">
+            <h3 id={titleId} className="text-base font-semibold text-ink-900">{title}</h3>
+            {description && <p id={descriptionId} className="mt-0.5 text-sm text-ink-500">{description}</p>}
           </div>
-          <button type="button" className="btn-ghost btn-sm -mr-2" onClick={onClose} aria-label="Close dialog">
-            ✕
+          <button type="button" className="btn-ghost btn-sm -mr-2 shrink-0" onClick={onClose} aria-label="Close dialog">
+            <Icon name="x" size={18} />
           </button>
         </div>
         <div className="scroll-area flex-1 px-5 py-4">{children}</div>
@@ -154,6 +301,60 @@ export function Modal({
       </div>
     </div>,
     document.body,
+  );
+}
+
+export function ConfirmDialog({
+  open,
+  title,
+  description,
+  children,
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  tone = 'danger',
+  busy = false,
+  onConfirm,
+  onClose,
+}: {
+  open: boolean;
+  title: string;
+  description?: string;
+  children?: ReactNode;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: 'danger' | 'brand';
+  busy?: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      title={title}
+      description={description}
+      size="sm"
+      footer={
+        <>
+          <button type="button" className="btn-secondary" onClick={onClose} disabled={busy} data-dialog-initial-focus>
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            className={tone === 'danger' ? 'btn-danger' : 'btn-primary'}
+            onClick={onConfirm}
+            disabled={busy}
+            aria-busy={busy || undefined}
+          >
+            {busy ? 'Working…' : confirmLabel}
+          </button>
+        </>
+      }
+    >
+      {children}
+    </Modal>
   );
 }
 
@@ -165,7 +366,7 @@ export function Field({ label, hint, error, required, children }: { label: strin
       </span>
       {children}
       {error ? (
-        <span className="mt-1 block text-xs font-medium text-red-600">{error}</span>
+        <span role="alert" className="mt-1 block text-xs font-medium text-red-600">{error}</span>
       ) : hint ? (
         <span className="mt-1 block text-xs text-ink-400">{hint}</span>
       ) : null}
@@ -208,34 +409,76 @@ export function Tabs({
   value,
   onChange,
   className,
+  ariaLabel = 'Sections',
 }: {
   tabs: { value: string; label: string; count?: number }[];
   value: string;
   onChange: (value: string) => void;
   className?: string;
+  ariaLabel?: string;
 }) {
+  const baseId = useId();
+  const tabRefs = useRef(new Map<string, HTMLButtonElement>());
+
+  const moveAndSelect = (currentIndex: number, delta: number) => {
+    if (tabs.length === 0) return;
+    const nextIndex = (currentIndex + delta + tabs.length) % tabs.length;
+    const next = tabs[nextIndex];
+    onChange(next.value);
+    const node = tabRefs.current.get(next.value);
+    node?.focus();
+  };
+
   return (
-    <div className={cx('flex gap-1 overflow-x-auto border-b border-ink-200', className)} role="tablist">
-      {tabs.map((tab) => (
-        <button
-          key={tab.value}
-          type="button"
-          role="tab"
-          aria-selected={value === tab.value}
-          onClick={() => onChange(tab.value)}
-          className={cx(
-            'whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium transition',
-            value === tab.value
-              ? 'border-brand-700 text-brand-700'
-              : 'border-transparent text-ink-500 hover:border-ink-300 hover:text-ink-700',
-          )}
-        >
-          {tab.label}
-          {tab.count !== undefined && (
-            <span className="ml-1.5 rounded bg-ink-100 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-ink-600">{tab.count}</span>
-          )}
-        </button>
-      ))}
+    <div className={cx('flex gap-1 overflow-x-auto border-b border-ink-200', className)} role="tablist" aria-label={ariaLabel} aria-orientation="horizontal">
+      {tabs.map((tab, index) => {
+        const selected = value === tab.value;
+        return (
+          <button
+            key={tab.value}
+            ref={(node) => {
+              if (node) tabRefs.current.set(tab.value, node);
+              else tabRefs.current.delete(tab.value);
+            }}
+            id={`${baseId}-tab-${tab.value}`}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            tabIndex={selected ? 0 : -1}
+            onClick={() => onChange(tab.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowRight') {
+                event.preventDefault();
+                moveAndSelect(index, 1);
+              } else if (event.key === 'ArrowLeft') {
+                event.preventDefault();
+                moveAndSelect(index, -1);
+              } else if (event.key === 'Home') {
+                event.preventDefault();
+                const first = tabs[0];
+                onChange(first.value);
+                tabRefs.current.get(first.value)?.focus();
+              } else if (event.key === 'End') {
+                event.preventDefault();
+                const last = tabs[tabs.length - 1];
+                onChange(last.value);
+                tabRefs.current.get(last.value)?.focus();
+              }
+            }}
+            className={cx(
+              'whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium transition',
+              selected
+                ? 'border-brand-700 text-brand-700'
+                : 'border-transparent text-ink-500 hover:border-ink-300 hover:text-ink-700',
+            )}
+          >
+            {tab.label}
+            {tab.count !== undefined && (
+              <span className="ml-1.5 rounded bg-ink-100 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-ink-600">{tab.count}</span>
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -337,26 +580,48 @@ export function ConfirmButton({
   children,
   onConfirm,
   confirmText = 'Confirm',
+  confirmLabel,
+  description,
   className = 'btn-danger btn-sm',
   disabled,
+  title,
 }: {
   children: ReactNode;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
   confirmText?: string;
+  confirmLabel?: string;
+  description?: string;
   className?: string;
   disabled?: boolean;
+  title?: string;
 }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
   return (
-    <button
-      type="button"
-      className={className}
-      disabled={disabled}
-      onClick={() => {
-        if (window.confirm(confirmText)) onConfirm();
-      }}
-    >
-      {children}
-    </button>
+    <>
+      <button type="button" className={className} disabled={disabled} title={title} onClick={() => setOpen(true)}>
+        {children}
+      </button>
+      <ConfirmDialog
+        open={open}
+        title={confirmText}
+        description={description}
+        confirmLabel={confirmLabel ?? 'Confirm'}
+        busy={busy}
+        onClose={() => {
+          if (!busy) setOpen(false);
+        }}
+        onConfirm={async () => {
+          setBusy(true);
+          try {
+            await onConfirm();
+            setOpen(false);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    </>
   );
 }
 
@@ -416,14 +681,14 @@ export function Switch({
     <label className={cx('inline-flex items-center cursor-pointer', className)}>
       <input
         type="checkbox"
-        className="sr-only"
+        className="peer sr-only"
         checked={checked}
         onChange={(e) => !disabled && onChange(e.target.checked)}
         disabled={disabled}
       />
       <span
         className={cx(
-          'relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full border-2 transition-colors',
+          'relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full border-2 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500 peer-focus-visible:ring-offset-2',
           checked ? 'bg-brand-600 border-brand-600' : 'bg-ink-200 border-ink-300',
           disabled && 'opacity-50 cursor-not-allowed',
         )}
@@ -432,7 +697,7 @@ export function Switch({
       >
         <span
           className={cx(
-            'inline-block h-4 w-4 transform rounded-full bg-[#ffffff] shadow transition-transform',
+            'inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform',
             checked ? 'translate-x-5' : 'translate-x-1',
           )}
         />
