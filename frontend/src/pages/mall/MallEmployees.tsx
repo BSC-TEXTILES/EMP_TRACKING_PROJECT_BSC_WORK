@@ -10,6 +10,7 @@ import { Icon } from '../../components/icons';
 import ManageAccessModal from '../../components/ManageAccessModal';
 import BulkOrgAssignmentModal, { type SingleEmployeePreset } from '../../components/BulkOrgAssignmentModal';
 import EditEmployeeModal from '../../components/EditEmployeeModal';
+import AddEmployeeModal from '../../components/AddEmployeeModal';
 
 interface EmployeeRow {
   id: number;
@@ -61,8 +62,8 @@ interface FullEmployeeDetail {
 }
 
 interface StructureData {
-  floors: { id: number; name: string; code: string }[];
-  sections: { id: number; name: string; code: string; floorId: number | null }[];
+  floors: { id: number; name: string; code: string; locationId: number | null; locationCode: string | null; sortOrder: number }[];
+  sections: { id: number; name: string; code: string; floorId: number | null; locationId: number | null }[];
   designations: { id: number; title: string }[];
   locations: { id: number; code: string; name: string }[];
 }
@@ -103,6 +104,7 @@ export default function MallEmployees() {
   const [selectedDetail, setSelectedDetail] = useState<FullEmployeeDetail | null>(null);
   const [manageAccessId, setManageAccessId] = useState<number | null>(null);
   const [editEmployeeId, setEditEmployeeId] = useState<number | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<EmployeeRow | 'bulk' | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -112,42 +114,65 @@ export default function MallEmployees() {
   const [viewMode, setViewMode] = useState<'table' | 'floor_wise'>('table');
   const [sortBy, setSortBy] = useState<'name_asc' | 'name_desc' | 'code_asc' | 'code_desc' | 'floor_asc' | 'status'>('name_asc');
 
-  const sortedItems = useMemo(() => {
-    const list = [...items];
-    switch (sortBy) {
-      case 'name_desc':
-        return list.sort((a, b) => b.fullName.localeCompare(a.fullName));
-      case 'code_asc':
-        return list.sort((a, b) => a.employeeCode.localeCompare(b.employeeCode, undefined, { numeric: true, sensitivity: 'base' }));
-      case 'code_desc':
-        return list.sort((a, b) => b.employeeCode.localeCompare(a.employeeCode, undefined, { numeric: true, sensitivity: 'base' }));
-      case 'floor_asc':
-        return list.sort((a, b) => (a.floorName ?? 'ZZZ').localeCompare(b.floorName ?? 'ZZZ'));
-      case 'status':
-        return list.sort((a, b) => a.status.localeCompare(b.status));
-      case 'name_asc':
-      default:
-        return list.sort((a, b) => a.fullName.localeCompare(b.fullName));
-    }
-  }, [items, sortBy]);
+  // The API returns rows already sorted by `sortBy`.
+  const sortedItems = items;
 
+  // Floors are grouped per store: "Ground Floor" in BEL and DAV are different floors.
   const floorGroups = useMemo(() => {
-    const map = new Map<string, EmployeeRow[]>();
+    const map = new Map<string, { label: string; order: string; emps: EmployeeRow[] }>();
     for (const emp of sortedItems) {
-      const key = emp.floorName ?? 'Unassigned Floor';
-      const list = map.get(key) ?? [];
-      list.push(emp);
-      map.set(key, list);
+      const key = emp.floorId ? `f${emp.floorId}` : `none-${emp.locationId ?? 0}`;
+      const store = emp.locationCode ?? emp.locationName ?? '';
+      const label = emp.floorName ? (store ? `${store} · ${emp.floorName}` : emp.floorName) : store ? `${store} · No floor assigned` : 'No floor assigned';
+      const group = map.get(key) ?? { label, order: `${store}|${emp.floorName ? '0' : '1'}|${emp.floorName ?? ''}`, emps: [] };
+      group.emps.push(emp);
+      map.set(key, group);
     }
-    return Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b));
+    return Array.from(map.values()).sort((a, b) => a.order.localeCompare(b.order));
   }, [sortedItems]);
 
-  useEffect(() => {
+  const loadStructure = useCallback(() => {
     api.get<StructureData>('/mall/structure').then(setStructure).catch(() => {});
     api.get<{ departments: { id: number; name: string; code: string; locationId: number | null }[] }>('/store-org/departments')
       .then((res) => setDepartments(res.departments))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    loadStructure();
+  }, [loadStructure]);
+
+  // New or edited floors/sections appear in the filters without a page reload.
+  useSocketEvent('org:structure-updated', loadStructure);
+  useEffect(() => {
+    window.addEventListener('org:synced', loadStructure);
+    window.addEventListener('focus', loadStructure);
+    return () => {
+      window.removeEventListener('org:synced', loadStructure);
+      window.removeEventListener('focus', loadStructure);
+    };
+  }, [loadStructure]);
+
+  const multiLocation = (structure?.locations.length ?? 0) > 1;
+  const floorOptions = useMemo(
+    () => (structure?.floors ?? []).filter((f) => !locationId || String(f.locationId) === locationId),
+    [structure, locationId],
+  );
+  const sectionOptions = useMemo(
+    () =>
+      (structure?.sections ?? []).filter(
+        (s) => (!locationId || String(s.locationId) === locationId) && (!floorId || String(s.floorId) === floorId),
+      ),
+    [structure, locationId, floorId],
+  );
+  const floorById = useMemo(() => new Map((structure?.floors ?? []).map((f) => [f.id, f])), [structure]);
+
+  // A filter can point at a floor/section that was just deactivated or no longer fits the location.
+  useEffect(() => {
+    if (!structure) return;
+    if (floorId && !floorOptions.some((f) => String(f.id) === floorId)) setFloorId('');
+    if (sectionId && !sectionOptions.some((s) => String(s.id) === sectionId)) setSectionId('');
+  }, [structure, floorOptions, sectionOptions, floorId, sectionId]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -228,16 +253,28 @@ export default function MallEmployees() {
           </div>
           <div>
             <label className="label">Floor</label>
-            <select className="input" value={floorId} onChange={(e) => { setFloorId(e.target.value); setPage(1); }}>
+            <select className="input" value={floorId} onChange={(e) => { setFloorId(e.target.value); setSectionId(''); setPage(1); }}>
               <option value="">All Floors</option>
-              {structure?.floors.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+              {floorOptions.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {multiLocation && !locationId && f.locationCode ? `${f.locationCode} · ${f.name}` : f.name}
+                </option>
+              ))}
             </select>
           </div>
           <div>
             <label className="label">Section</label>
             <select className="input" value={sectionId} onChange={(e) => { setSectionId(e.target.value); setPage(1); }}>
               <option value="">All Sections</option>
-              {structure?.sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              {sectionOptions.map((s) => {
+                const floor = s.floorId ? floorById.get(s.floorId) : undefined;
+                const prefix = floorId ? '' : [multiLocation && !locationId ? floor?.locationCode : null, floor?.name].filter(Boolean).join(' · ');
+                return (
+                  <option key={s.id} value={s.id}>
+                    {prefix ? `${prefix} · ${s.name}` : s.name}
+                  </option>
+                );
+              })}
             </select>
           </div>
           <div>
@@ -262,7 +299,7 @@ export default function MallEmployees() {
             {structure && structure.locations.length > 1 && (
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-ink-600">Location:</span>
-                <select className="input h-8 w-auto py-0 text-xs" value={locationId} onChange={(e) => { setLocationId(e.target.value); setDepartmentId(''); setPage(1); }}>
+                <select aria-label="Filter by location" className="input h-8 w-auto py-0 text-xs" value={locationId} onChange={(e) => { setLocationId(e.target.value); setDepartmentId(''); setFloorId(''); setSectionId(''); setPage(1); }}>
                   <option value="">All Permitted Locations</option>
                   {structure.locations.map((l) => <option key={l.id} value={l.id}>{l.code} · {l.name}</option>)}
                 </select>
@@ -286,6 +323,16 @@ export default function MallEmployees() {
             <span className="text-xs text-ink-500">{total} employee(s) found</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {canAssign && (
+              <button
+                type="button"
+                className="btn-primary btn-sm inline-flex items-center gap-1.5"
+                onClick={() => setAddOpen(true)}
+              >
+                <Icon name="plus" size={14} />
+                <span>Add Employee</span>
+              </button>
+            )}
             {canAssign && (
               <button
                 type="button"
@@ -354,6 +401,8 @@ export default function MallEmployees() {
               <option value={100}>Show: 100</option>
               <option value={200}>Show: 200</option>
               <option value={500}>Show: 500</option>
+              <option value={1000}>Show: 1000</option>
+              <option value={2000}>Show: All (up to 2000)</option>
             </select>
             <button type="button" className="btn-secondary btn-sm" onClick={() => { setDepartmentId(''); clearFilters(); }}>
               Clear Filters
@@ -398,14 +447,21 @@ export default function MallEmployees() {
       {/* Master Table */}
       <Card>
         {error ? (
-          <p role="alert" className="p-5 text-sm text-red-600">{error}</p>
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 p-5">
+            <p className="text-sm text-red-700">{error}</p>
+            <button type="button" className="btn-secondary btn-sm" onClick={() => void load()}>Try again</button>
+          </div>
         ) : loading ? (
           <div className="p-5"><Skeleton lines={6} /></div>
         ) : items.length === 0 ? (
-          <EmptyState title="No matching employees" description="Try adjusting your search or filter criteria." />
+          <EmptyState
+            title="No matching employees"
+            description="Try adjusting your search or filter criteria."
+            action={<button type="button" className="btn-secondary btn-sm" onClick={() => { setDepartmentId(''); clearFilters(); }}>Clear filters</button>}
+          />
         ) : viewMode === 'floor_wise' ? (
           <div className="space-y-4 p-4">
-            {floorGroups.map(([floorLabel, groupEmps]) => (
+            {floorGroups.map(({ label: floorLabel, emps: groupEmps }) => (
               <div key={floorLabel} className="rounded-lg border border-ink-200 bg-ink-50/40 p-3.5">
                 <div className="mb-2.5 flex items-center justify-between border-b border-ink-200 pb-2">
                   <h3 className="text-sm font-semibold text-brand-900">{floorLabel}</h3>
@@ -426,7 +482,7 @@ export default function MallEmployees() {
                         <div className="min-w-0">
                           <p className="truncate text-sm font-semibold text-ink-900">{emp.fullName}</p>
                           <p className="truncate text-xs text-ink-500">
-                            {emp.employeeCode} · {emp.sectionName ?? emp.departmentName ?? 'General'}
+                            {emp.employeeCode} · {emp.sectionName ?? 'No section'}
                           </p>
                         </div>
                       </button>
@@ -511,8 +567,8 @@ export default function MallEmployees() {
                     <td>{emp.mobile || '—'}</td>
                     <td>{emp.departmentName ?? 'Unassigned'}</td>
                     <td>{emp.floorName ?? 'Unassigned'}</td>
-                    <td>{emp.sectionName ?? 'General'}</td>
-                    <td>{emp.designationTitle ?? 'Staff'}</td>
+                    <td>{emp.sectionName ?? 'Unassigned'}</td>
+                    <td>{emp.designationTitle ?? '—'}</td>
                     <td>
                       <Badge tone={emp.status === 'active' ? 'success' : 'neutral'}>
                         {emp.status === 'active' ? 'Active' : emp.status}
@@ -583,13 +639,35 @@ export default function MallEmployees() {
           </div>
         )}
 
-        {total > pageSize && (
-          <div className="flex items-center justify-between border-t border-ink-100 px-4 py-3 text-xs text-ink-600">
-            <span>Page {page} of {Math.ceil(total / pageSize)} ({total} total)</span>
-            <div className="flex gap-2">
-              <button type="button" className="btn-secondary btn-sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</button>
-              <button type="button" className="btn-secondary btn-sm" disabled={page * pageSize >= total} onClick={() => setPage((p) => p + 1)}>Next</button>
-            </div>
+        {total > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 px-4 py-3 text-xs text-ink-600">
+            <span>
+              Showing {((page - 1) * pageSize) + 1}–{Math.min(page * pageSize, total)} of {total} employees (Page {page} of {Math.max(1, Math.ceil(total / pageSize))})
+            </span>
+            {total > pageSize && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button type="button" className="btn-secondary btn-sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</button>
+                {Array.from({ length: Math.min(7, Math.ceil(total / pageSize)) }, (_, idx) => {
+                  const totalPages = Math.ceil(total / pageSize);
+                  let pageNum = idx + 1;
+                  if (totalPages > 7) {
+                    const start = Math.max(1, Math.min(page - 3, totalPages - 6));
+                    pageNum = start + idx;
+                  }
+                  return (
+                    <button
+                      key={pageNum}
+                      type="button"
+                      className={pageNum === page ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'}
+                      onClick={() => setPage(pageNum)}
+                    >
+                      {pageNum}
+                    </button>
+                  );
+                })}
+                <button type="button" className="btn-secondary btn-sm" disabled={page * pageSize >= total} onClick={() => setPage((p) => p + 1)}>Next</button>
+              </div>
+            )}
           </div>
         )}
       </Card>
@@ -606,7 +684,7 @@ export default function MallEmployees() {
               <Avatar name={selected.fullName} src={selected.photoUrl} size={56} />
               <div>
                 <h3 className="text-lg font-bold text-brand-900">{selected.fullName}</h3>
-                <p className="text-sm text-ink-600">{selected.designationTitle ?? 'Staff'} · {selected.roleName}</p>
+                <p className="text-sm text-ink-600">{selected.designationTitle ? `${selected.designationTitle} · ` : ''}{selected.roleName}</p>
                 <Badge tone={selected.status === 'active' ? 'success' : 'neutral'} className="mt-1">
                   {selected.status}
                 </Badge>
@@ -617,8 +695,8 @@ export default function MallEmployees() {
               <div><dt className="text-xs text-ink-500">Store Location</dt><dd className="font-semibold text-brand-800">{selected.locationName ? `${selected.locationCode ?? ''} – ${selected.locationName}` : '—'}</dd></div>
               <div><dt className="text-xs text-ink-500">Department</dt><dd className="font-medium">{selectedDetail?.departmentName ?? selected.departmentName ?? 'Unassigned'}</dd></div>
               <div><dt className="text-xs text-ink-500">Floor</dt><dd className="font-medium">{selected.floorName ?? 'Unassigned'}</dd></div>
-              <div><dt className="text-xs text-ink-500">Section</dt><dd className="font-medium">{selected.sectionName ?? 'General'}</dd></div>
-              <div><dt className="text-xs text-ink-500">Designation</dt><dd className="font-medium">{selectedDetail?.designationTitle ?? selected.designationTitle ?? 'Staff'}</dd></div>
+              <div><dt className="text-xs text-ink-500">Section</dt><dd className="font-medium">{selected.sectionName ?? 'Unassigned'}</dd></div>
+              <div><dt className="text-xs text-ink-500">Designation</dt><dd className="font-medium">{selectedDetail?.designationTitle ?? selected.designationTitle ?? '—'}</dd></div>
               <div><dt className="text-xs text-ink-500">Reporting Manager</dt><dd className="font-medium">{selectedDetail?.managerName ?? '—'}</dd></div>
               <div><dt className="text-xs text-ink-500">Phone</dt><dd className="font-medium">{selectedDetail?.mobile || selected.mobile || '—'}</dd></div>
               <div><dt className="text-xs text-ink-500">Email</dt><dd className="font-medium truncate">{selectedDetail?.email || selected.email || '—'}</dd></div>
@@ -652,6 +730,12 @@ export default function MallEmployees() {
         employeeId={editEmployeeId}
         onClose={() => setEditEmployeeId(null)}
         onSaved={() => void load()}
+      />
+
+      <AddEmployeeModal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        onCreated={() => void load()}
       />
 
       <Modal

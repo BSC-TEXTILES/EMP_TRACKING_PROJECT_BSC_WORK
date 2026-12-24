@@ -297,6 +297,12 @@ export function AppShell() {
           items: [
             { to: '/mall/overview', label: 'Overview', icon: 'dashboard', show: true },
             { to: '/mall/employees', label: 'Employees', icon: 'users', show: canAny('employees.view.team', 'employees.view.all', 'employees.manage') },
+            {
+              to: '/mall/floor-sections',
+              label: 'Floors & Sections',
+              icon: 'building',
+              show: canAny('org.manage', 'locations.manage', 'hierarchy.manage', 'employees.manage', 'employees.view.team', 'employees.view.all'),
+            },
             { to: '/mall/attendance', label: 'Attendance', icon: 'clock', show: true },
             { to: '/department-attendance', label: 'Dept. Attendance', icon: 'clock', show: canAny('attendance.view.team', 'attendance.view.all', 'attendance.manage') },
             { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: true },
@@ -566,7 +572,7 @@ export function AppShell() {
                       className={({ isActive }) => cx('nav-link', isActive && 'nav-link-active', collapsedMode && 'justify-center px-2')}
                     >
                       <Icon name={item.icon} size={16} />
-                      {!collapsedMode && <span className="flex-1 truncate">{item.label}</span>}
+                      {!collapsedMode && <span className="flex-1 truncate" title={item.label}>{item.label}</span>}
                       {!collapsedMode && item.to === '/chat' && user && (
                         <span className="text-[11px] tabular-nums text-white/75">{onlineIds.length}</span>
                       )}

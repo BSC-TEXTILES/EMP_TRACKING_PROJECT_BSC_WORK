@@ -247,7 +247,11 @@ export class HierarchyService {
    * Idempotent; safe to run on every start and after organisational changes.
    */
   static async ensureStructure(actorId: number | null = null): Promise<{ rootId: number | null; reassigned: number; locationsAssigned: number }> {
-    return transaction(async (conn) => {
+    // Audit rows are written after COMMIT: audit_logs.actor_id references employees, and
+    // inserting it from another connection while this transaction holds the actor's
+    // (root's) row lock blocked until the lock wait timeout (~50 s per call).
+    const audits: Parameters<typeof recordAudit>[0][] = [];
+    const result = await transaction(async (conn) => {
       const rootId = await HierarchyService.rootId(conn);
       if (!rootId) return { rootId: null, reassigned: 0, locationsAssigned: 0 };
 
@@ -283,7 +287,7 @@ export class HierarchyService {
           const ids = missing.map((m) => Number(m.id));
           await txExecute(conn, `UPDATE employees SET location_id = ? WHERE id IN (${inClause(ids)})`, [hq.id, ...ids]);
           locationsAssigned = ids.length;
-          await recordAudit({ actorId, action: 'hierarchy.location_defaulted', entityType: 'employee', after: { employeeIds: ids, locationCode: DEFAULT_LOCATION_CODE } });
+          audits.push({ actorId, action: 'hierarchy.location_defaulted', entityType: 'employee', after: { employeeIds: ids, locationCode: DEFAULT_LOCATION_CODE } });
         }
       }
 
@@ -330,10 +334,12 @@ export class HierarchyService {
         reassigned += 1;
       }
       if (reassigned) {
-        await recordAudit({ actorId, action: 'hierarchy.attached_to_root', entityType: 'employee', entityId: rootId, after: { reassigned } });
+        audits.push({ actorId, action: 'hierarchy.attached_to_root', entityType: 'employee', entityId: rootId, after: { reassigned } });
       }
       return { rootId, reassigned, locationsAssigned };
     });
+    for (const entry of audits) await recordAudit(entry);
+    return result;
   }
 
   // --------------------------------------------------------------- nodes
@@ -730,6 +736,7 @@ export class HierarchyService {
     const reason = (input.reason ?? '').trim() || 'Changed in the reporting hierarchy';
     if (input.managerId === undefined && input.locationId === undefined) throw ApiError.badRequest('Nothing to update.');
 
+    let pendingAudit: Parameters<typeof recordAudit>[0] | null = null;
     const result = await transaction(async (conn) => {
       const target = await txQueryOne<{ id: number; full_name: string; manager_id: number | null; location_id: number | null; department_id: number | null; status: string }>(
         conn, 'SELECT id, full_name, manager_id, location_id, department_id, status FROM employees WHERE id = ? FOR UPDATE', [employeeId],
@@ -818,7 +825,9 @@ export class HierarchyService {
           actorId: actor.id,
         });
       }
-      await recordAudit({ actorId: actor.id, action: 'hierarchy.assignment_changed', entityType: 'employee', entityId: employeeId, before, after: { ...after, reason }, ip });
+      // Recorded after COMMIT (see ensureStructure): auditing from another connection
+      // while this transaction locks the actor's own row would wait for the lock timeout.
+      pendingAudit = { actorId: actor.id, action: 'hierarchy.assignment_changed', entityType: 'employee', entityId: employeeId, before, after: { ...after, reason }, ip };
       return {
         changed: true,
         employeeId,
@@ -830,6 +839,7 @@ export class HierarchyService {
         locationId: after.locationId,
       };
     });
+    if (pendingAudit) await recordAudit(pendingAudit);
 
     if (result.changed) {
       broadcastEvent('hierarchy:updated', {

@@ -29,7 +29,7 @@ employeesRouter.get('/hierarchy', asyncHandler(async (req, res) => {
 employeesRouter.get('/structure', asyncHandler(async (_req, res) => {
     res.json(await EmployeeService.structure());
 }));
-employeesRouter.get('/roles', asyncHandler(async (_req, res) => {
+employeesRouter.get('/roles', requireAny('roles.manage', 'roles.view', 'org.manage', 'admin.dashboard'), asyncHandler(async (_req, res) => {
     res.json(await EmployeeService.rolePermissions());
 }));
 employeesRouter.get('/allowed-locations', asyncHandler(async (req, res) => {
@@ -98,10 +98,17 @@ employeesRouter.post('/', requireAny('employees.manage'), asyncHandler(async (re
         designationId: z.number().int().positive().nullable().optional(),
         managerId: z.number().int().positive().nullable().optional(),
         locationId: z.number().int().positive().nullable().optional(),
+        floorId: z.number().int().positive().nullable().optional(),
+        sectionId: z.number().int().positive().nullable().optional(),
         groupId: z.number().int().positive().nullable().optional(),
         teamLeaderId: z.number().int().positive().nullable().optional(),
         hrRepresentativeId: z.number().int().positive().nullable().optional(),
         joiningDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+        gender: z.enum(['male', 'female', 'other']).nullable().optional(),
+        shiftCode: z.string().trim().max(24).nullable().optional(),
+        emergencyContact: z.string().trim().max(64).nullable().optional(),
+        address: z.string().trim().max(255).nullable().optional(),
         employmentType: z.string().max(32).optional(),
         password: z.string().min(10).max(200),
     }), req.body);
@@ -140,10 +147,7 @@ employeesRouter.patch('/:id', asyncHandler(async (req, res) => {
     await EmployeeService.update(id, user, body);
     res.json({ ok: true });
 }));
-employeesRouter.delete('/:id', requireAny('employees.manage'), asyncHandler(async (req, res) => {
-    res.json(await EmployeeService.deleteEmployee(intParam(req.params.id), currentUser(req), clientIp(req)));
-}));
-employeesRouter.post('/bulk-delete', requireAny('employees.manage'), asyncHandler(async (req, res) => {
+employeesRouter.post('/bulk-delete', requireAny('employees.delete', 'employees.manage'), asyncHandler(async (req, res) => {
     const body = parseBody(z.object({ employeeIds: z.array(z.coerce.number().int().positive()).min(1).max(200) }), req.body);
     res.json(await EmployeeService.bulkDeleteEmployees(body.employeeIds, currentUser(req), clientIp(req)));
 }));
@@ -259,7 +263,7 @@ employeesRouter.get('/roles/audit-logs', requireAny('roles.manage', 'roles.view'
 }));
 employeesRouter.get('/roles/:id/employees', requireAny('roles.manage', 'roles.view', 'org.manage', 'employees.manage', 'employees.view.all'), asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
-    res.json({ employees: await EmployeeService.getRoleEmployees(id) });
+    res.json({ employees: await EmployeeService.getRoleEmployees(currentUser(req), id) });
 }));
 employeesRouter.post('/roles/:id/employees', requireAny('roles.manage', 'roles.edit', 'org.manage', 'employees.manage'), asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);

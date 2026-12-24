@@ -15,7 +15,41 @@ const optInt = (v: unknown) => (v === undefined || v === '' || v === 'all' ? und
 storeOrgRouter.get(
   '/locations',
   asyncHandler(async (req: AuthedRequest, res) => {
-    res.json({ locations: await StoreOrgService.listLocations(currentUser(req)) });
+    res.json({
+      locations: await StoreOrgService.listLocations(currentUser(req), { includeInactive: req.query.includeInactive === 'true' }),
+    });
+  }),
+);
+
+// Floor & Section Management overview: totals plus the Location → Floor → Section tree.
+storeOrgRouter.get(
+  '/summary',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json(await StoreOrgService.getManagementSummary(currentUser(req), { locationId: optInt(req.query.locationId) }));
+  }),
+);
+
+storeOrgRouter.get(
+  '/change-log',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json(
+      await StoreOrgService.listChangeLog(currentUser(req), {
+        entityType: typeof req.query.entityType === 'string' ? req.query.entityType : undefined,
+        search: typeof req.query.search === 'string' ? req.query.search.slice(0, 120) : undefined,
+        page: optInt(req.query.page),
+        pageSize: optInt(req.query.pageSize),
+      }),
+    );
+  }),
+);
+
+// Designations (create/update stay on /employees/designations, which own the validation).
+storeOrgRouter.get(
+  '/designations',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json({
+      designations: await StoreOrgService.listDesignations(currentUser(req), { includeInactive: req.query.includeInactive === 'true' }),
+    });
   }),
 );
 

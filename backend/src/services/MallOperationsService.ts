@@ -6,7 +6,7 @@ import { recordAudit } from '../lib/audit.js';
 import { hashPassword } from '../lib/crypto.js';
 import { addDays, daysBetween, formatDateDDMMYYYY, formatTime24, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
-import { allowedLocationIds, idsFilterSql, rawAllowedLocationIds, visibleEmployeeIds } from '../lib/scope.js';
+import { allowedLocationIds, assertLocationAccess, idsFilterSql, rawAllowedLocationIds, visibleEmployeeIds } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
 import type { AuthUser } from './AuthService.js';
 
@@ -292,19 +292,28 @@ export class MallOperationsService {
               f.name, f.code, f.sort_order, f.is_active
        FROM mall_floors f
        LEFT JOIN locations l ON l.id = f.location_id
-       WHERE f.is_active = 1 ${locFilter}
-       ORDER BY f.sort_order ASC, f.name ASC`,
+       WHERE f.is_active = 1 AND (l.id IS NULL OR l.is_active = 1) ${locFilter}
+       ORDER BY l.name ASC, f.sort_order ASC, f.name ASC`,
       allowedLocs ?? [],
     );
 
+    // Sections follow the same location scope as floors; without this every
+    // store's sections leaked into a location-restricted user's dropdowns.
+    const sectionLocFilter = allowedLocs === null
+      ? ''
+      : allowedLocs.length > 0
+        ? `AND (COALESCE(s.location_id, f.location_id) IS NULL OR COALESCE(s.location_id, f.location_id) IN (${allowedLocs.map(() => '?').join(',')}))`
+        : 'AND COALESCE(s.location_id, f.location_id) IS NULL';
     const sections = await query<Record<string, unknown>>(
-      `SELECT s.id, s.floor_id, f.name AS floor_name, s.department_id, d.name AS department_name,
-              s.name, s.code, s.is_active
+      `SELECT s.id, COALESCE(s.location_id, f.location_id) AS location_id, s.floor_id, f.name AS floor_name,
+              s.department_id, d.name AS department_name, s.name, s.code, s.is_active
        FROM mall_sections s
        LEFT JOIN mall_floors f ON f.id = s.floor_id
        LEFT JOIN departments d ON d.id = s.department_id
-       WHERE s.is_active = 1
-       ORDER BY s.name ASC`,
+       LEFT JOIN locations sl ON sl.id = COALESCE(s.location_id, f.location_id)
+       WHERE s.is_active = 1 AND (f.id IS NULL OR f.is_active = 1) AND (sl.id IS NULL OR sl.is_active = 1) ${sectionLocFilter}
+       ORDER BY f.sort_order ASC, s.name ASC`,
+      allowedLocs ?? [],
     );
 
     const designations = await query<Record<string, unknown>>(
@@ -331,6 +340,7 @@ export class MallOperationsService {
       })),
       sections: sections.map((r) => ({
         id: Number(r.id),
+        locationId: r.location_id ? Number(r.location_id) : null,
         floorId: r.floor_id ? Number(r.floor_id) : null,
         floorName: r.floor_name ? String(r.floor_name) : null,
         departmentId: r.department_id ? Number(r.department_id) : null,
@@ -361,9 +371,18 @@ export class MallOperationsService {
     if (!user.permissions.includes('org.manage') && !user.permissions.includes('settings.manage') && user.roleSlug !== 'super_admin') {
       throw ApiError.forbidden('Only authorized administrators can manage floors.');
     }
+    const code = input.code.trim().toUpperCase();
+    if (input.locationId) {
+      await assertLocationAccess(user, input.locationId);
+      const loc = await queryOne<{ is_active: number }>('SELECT is_active FROM locations WHERE id = ?', [input.locationId]);
+      if (!loc || !Number(loc.is_active)) throw ApiError.badRequest('Selected location is invalid or inactive.');
+    }
+    if (await queryOne('SELECT id FROM mall_floors WHERE COALESCE(location_id, 0) = COALESCE(?, 0) AND code = ?', [input.locationId ?? null, code])) {
+      throw ApiError.conflict(`Floor code "${code}" already exists in this store.`);
+    }
     const res = await execute(
       'INSERT INTO mall_floors (location_id, name, code, sort_order) VALUES (?, ?, ?, ?)',
-      [input.locationId ?? null, input.name.trim(), input.code.trim().toUpperCase(), input.sortOrder ?? 1],
+      [input.locationId ?? null, input.name.trim(), code, input.sortOrder ?? 1],
     );
     await recordAudit({
       actorId: user.id,
@@ -384,9 +403,20 @@ export class MallOperationsService {
     if (!user.permissions.includes('org.manage') && !user.permissions.includes('settings.manage') && user.roleSlug !== 'super_admin') {
       throw ApiError.forbidden('Only authorized administrators can manage sections.');
     }
+    const code = input.code.trim().toUpperCase();
+    let locationId: number | null = null;
+    if (input.floorId) {
+      const floor = await queryOne<{ location_id: number | null; is_active: number }>('SELECT location_id, is_active FROM mall_floors WHERE id = ?', [input.floorId]);
+      if (!floor || !Number(floor.is_active)) throw ApiError.badRequest('Selected floor is invalid or inactive.');
+      locationId = floor.location_id ? Number(floor.location_id) : null;
+      if (locationId) await assertLocationAccess(user, locationId);
+    }
+    if (await queryOne('SELECT id FROM mall_sections WHERE code = ?', [code])) {
+      throw ApiError.conflict(`Section code "${code}" already exists.`);
+    }
     const res = await execute(
-      'INSERT INTO mall_sections (floor_id, department_id, name, code) VALUES (?, ?, ?, ?)',
-      [input.floorId ?? null, input.departmentId ?? null, input.name.trim(), input.code.trim().toUpperCase()],
+      'INSERT INTO mall_sections (location_id, floor_id, department_id, name, code) VALUES (?, ?, ?, ?, ?)',
+      [locationId, input.floorId ?? null, input.departmentId ?? null, input.name.trim(), code],
     );
     await recordAudit({
       actorId: user.id,

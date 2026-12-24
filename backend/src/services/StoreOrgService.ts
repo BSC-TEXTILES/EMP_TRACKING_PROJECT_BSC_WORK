@@ -10,6 +10,7 @@ import {
   rawAllowedLocationIds,
   structuralScope,
 } from '../lib/scope.js';
+import { broadcastEvent } from '../realtime/io.js';
 import type { AuthUser } from './AuthService.js';
 
 export type SupervisorScopeType = 'store' | 'floor' | 'department' | 'section';
@@ -42,17 +43,24 @@ function assertMappingAdmin(user: AuthUser): void {
   throw ApiError.forbidden('You do not have permission to map employees or supervisors.');
 }
 
+/** Tells open clients (Employee Master dropdowns, structure pages) to reload master data. */
+function structureChanged(kind: string, id: number | null): void {
+  broadcastEvent('org:structure-updated', { kind, id });
+}
+
 export class StoreOrgService {
   // ------------------------------------------------------------------ Locations
-  static async listLocations(user: AuthUser) {
+  static async listLocations(user: AuthUser, options: { includeInactive?: boolean } = {}) {
     const allowed = await rawAllowedLocationIds(user);
-    const where = allowed === null
-      ? 'WHERE l.is_active = 1'
-      : allowed.length > 0
-        ? `WHERE l.is_active = 1 AND l.id IN (${allowed.map(() => '?').join(',')})`
-        : 'WHERE 1 = 0';
+    const clauses: string[] = [];
+    // Archived (deleted) locations keep a "~id" suffix on their code and stay hidden.
+    clauses.push(options.includeInactive ? "l.code NOT LIKE '%~%'" : 'l.is_active = 1');
+    if (allowed !== null) {
+      clauses.push(allowed.length > 0 ? `l.id IN (${allowed.map(() => '?').join(',')})` : '1 = 0');
+    }
+    const where = `WHERE ${clauses.join(' AND ')}`;
     const rows = await query<Record<string, unknown>>(
-      `SELECT l.id, l.name, l.code, l.city, l.state, l.is_active,
+      `SELECT l.id, l.name, l.code, l.city, l.state, l.address, l.is_active, l.updated_at,
               (SELECT COUNT(*) FROM mall_floors f WHERE f.location_id = l.id AND f.is_active = 1) AS floor_count,
               (SELECT COUNT(*) FROM departments d WHERE d.location_id = l.id AND d.is_active = 1) AS department_count,
               (SELECT COUNT(*) FROM mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id WHERE COALESCE(s.location_id, f.location_id) = l.id AND s.is_active = 1) AS section_count,
@@ -68,7 +76,9 @@ export class StoreOrgService {
       code: String(r.code),
       city: r.city ? String(r.city) : null,
       state: r.state ? String(r.state) : null,
+      address: r.address ? String(r.address) : null,
       isActive: Boolean(r.is_active),
+      updatedAt: r.updated_at ? new Date(String(r.updated_at)).toISOString() : null,
       floorCount: Number(r.floor_count ?? 0),
       departmentCount: Number(r.department_count ?? 0),
       sectionCount: Number(r.section_count ?? 0),
@@ -132,12 +142,16 @@ export class StoreOrgService {
   ) {
     assertOrgAdmin(user);
     await assertLocationAccess(user, input.locationId);
+    const location = await queryOne<{ is_active: number }>('SELECT is_active FROM locations WHERE id = ?', [input.locationId]);
+    if (!location) throw ApiError.notFound('Location not found.');
+    if (!Number(location.is_active)) throw ApiError.badRequest('Activate this location before adding floors to it.');
     const code = input.code.trim().toUpperCase();
     const dup = await queryOne<{ id: number }>(
       'SELECT id FROM mall_floors WHERE location_id = ? AND code = ?',
       [input.locationId, code],
     );
     if (dup) throw ApiError.conflict(`Floor code "${code}" already exists in this store.`);
+    await this.assertUniqueFloorName(input.locationId, input.name, null);
 
     if (input.supervisorEmployeeId) {
       await this.assertValidActiveEmployee(input.supervisorEmployeeId, input.locationId);
@@ -148,6 +162,7 @@ export class StoreOrgService {
       [input.locationId, input.name.trim(), code, input.sortOrder ?? 1, input.supervisorEmployeeId ?? null],
     );
     await recordAudit({ actorId: user.id, action: 'store_org.floor.created', entityType: 'mall_floor', entityId: res.insertId, after: input, ip });
+    structureChanged('floor', res.insertId);
     return { id: res.insertId };
   }
 
@@ -159,11 +174,18 @@ export class StoreOrgService {
   ) {
     assertOrgAdmin(user);
     await assertFloorAccess(user, floorId);
-    const existing = await queryOne<{ id: number; location_id: number | null; code: string }>(
-      'SELECT id, location_id, code FROM mall_floors WHERE id = ?',
+    const existing = await queryOne<{ id: number; location_id: number | null; code: string; is_active: number }>(
+      'SELECT id, location_id, code, is_active FROM mall_floors WHERE id = ?',
       [floorId],
     );
     if (!existing) throw ApiError.notFound('Floor not found.');
+    if (input.name !== undefined) await this.assertUniqueFloorName(existing.location_id, input.name, floorId);
+    // Deactivating through PATCH must obey the same rules as DELETE.
+    if (input.isActive === false && Number(existing.is_active)) await this.assertFloorCanDeactivate(floorId);
+    if (input.isActive === true && !Number(existing.is_active) && existing.location_id) {
+      const loc = await queryOne<{ is_active: number }>('SELECT is_active FROM locations WHERE id = ?', [existing.location_id]);
+      if (!loc || !Number(loc.is_active)) throw ApiError.badRequest('Activate the floor\'s location first.');
+    }
 
     if (input.code && existing.location_id) {
       const code = input.code.trim().toUpperCase();
@@ -188,23 +210,47 @@ export class StoreOrgService {
 
     params.push(floorId);
     await execute(`UPDATE mall_floors SET ${sets.join(', ')} WHERE id = ?`, params);
-    await recordAudit({ actorId: user.id, action: 'store_org.floor.updated', entityType: 'mall_floor', entityId: floorId, after: input, ip });
+    const action = input.isActive === false
+      ? 'store_org.floor.deactivated'
+      : input.isActive === true && !Number(existing.is_active) ? 'store_org.floor.activated' : 'store_org.floor.updated';
+    await recordAudit({ actorId: user.id, action, entityType: 'mall_floor', entityId: floorId, before: existing, after: input, ip });
+    structureChanged('floor', floorId);
     return { ok: true };
   }
 
   static async deleteFloor(user: AuthUser, floorId: number, ip?: string) {
     assertOrgAdmin(user);
     await assertFloorAccess(user, floorId);
+    await this.assertFloorCanDeactivate(floorId);
+    await execute('UPDATE mall_floors SET is_active = 0 WHERE id = ?', [floorId]);
+    await recordAudit({ actorId: user.id, action: 'store_org.floor.deactivated', entityType: 'mall_floor', entityId: floorId, ip });
+    structureChanged('floor', floorId);
+    return { ok: true };
+  }
+
+  private static async assertFloorCanDeactivate(floorId: number) {
     const activeEmp = await queryOne<{ cnt: number }>(
       "SELECT COUNT(*) AS cnt FROM employees WHERE floor_id = ? AND status = 'active'",
       [floorId],
     );
     if (Number(activeEmp?.cnt ?? 0) > 0) {
-      throw ApiError.conflict('Cannot deactivate a floor that still has active employees assigned.');
+      throw ApiError.conflict(`${activeEmp?.cnt} active employee(s) are assigned to this floor. Move them before deactivating it.`);
     }
-    await execute('UPDATE mall_floors SET is_active = 0 WHERE id = ?', [floorId]);
-    await recordAudit({ actorId: user.id, action: 'store_org.floor.deactivated', entityType: 'mall_floor', entityId: floorId, ip });
-    return { ok: true };
+    const activeSections = await queryOne<{ cnt: number }>(
+      'SELECT COUNT(*) AS cnt FROM mall_sections WHERE floor_id = ? AND is_active = 1',
+      [floorId],
+    );
+    if (Number(activeSections?.cnt ?? 0) > 0) {
+      throw ApiError.conflict(`This floor still has ${activeSections?.cnt} active section(s). Deactivate or move them first.`);
+    }
+  }
+
+  private static async assertUniqueFloorName(locationId: number | null, name: string, excludeId: number | null) {
+    const dup = await queryOne<{ id: number }>(
+      'SELECT id FROM mall_floors WHERE COALESCE(location_id, 0) = COALESCE(?, 0) AND LOWER(name) = LOWER(?) AND id <> ?',
+      [locationId, name.trim(), excludeId ?? 0],
+    );
+    if (dup) throw ApiError.conflict(`A floor named "${name.trim()}" already exists in this store.`);
   }
 
   // ------------------------------------------------------------------ Departments
@@ -327,6 +373,7 @@ export class StoreOrgService {
       [input.name.trim(), code, input.locationId ?? null, input.floorId ?? null, input.headEmployeeId ?? null, input.description ?? null],
     );
     await recordAudit({ actorId: user.id, action: 'store_org.department.created', entityType: 'department', entityId: res.insertId, after: input, ip });
+    structureChanged('department', res.insertId);
     return { id: res.insertId };
   }
 
@@ -346,11 +393,12 @@ export class StoreOrgService {
   ) {
     assertOrgAdmin(user);
     await assertDepartmentAccess(user, departmentId);
-    const existing = await queryOne<{ id: number; location_id: number | null }>(
-      'SELECT id, location_id FROM departments WHERE id = ?',
+    const existing = await queryOne<{ id: number; location_id: number | null; is_active: number }>(
+      'SELECT id, location_id, is_active FROM departments WHERE id = ?',
       [departmentId],
     );
     if (!existing) throw ApiError.notFound('Department not found.');
+    if (input.isActive === false && Number(existing.is_active)) await this.assertDepartmentCanDeactivate(departmentId);
 
     const targetLoc = input.locationId !== undefined ? input.locationId : existing.location_id;
     if (targetLoc) await assertLocationAccess(user, targetLoc);
@@ -382,13 +430,25 @@ export class StoreOrgService {
 
     params.push(departmentId);
     await execute(`UPDATE departments SET ${sets.join(', ')} WHERE id = ?`, params);
-    await recordAudit({ actorId: user.id, action: 'store_org.department.updated', entityType: 'department', entityId: departmentId, after: input, ip });
+    const action = input.isActive === false
+      ? 'store_org.department.deactivated'
+      : input.isActive === true && !Number(existing.is_active) ? 'store_org.department.activated' : 'store_org.department.updated';
+    await recordAudit({ actorId: user.id, action, entityType: 'department', entityId: departmentId, before: existing, after: input, ip });
+    structureChanged('department', departmentId);
     return { ok: true };
   }
 
   static async deleteDepartment(user: AuthUser, departmentId: number, ip?: string) {
     assertOrgAdmin(user);
     await assertDepartmentAccess(user, departmentId);
+    await this.assertDepartmentCanDeactivate(departmentId);
+    await execute('UPDATE departments SET is_active = 0 WHERE id = ?', [departmentId]);
+    await recordAudit({ actorId: user.id, action: 'store_org.department.deactivated', entityType: 'department', entityId: departmentId, ip });
+    structureChanged('department', departmentId);
+    return { ok: true };
+  }
+
+  private static async assertDepartmentCanDeactivate(departmentId: number) {
     const activeEmp = await queryOne<{ cnt: number }>(
       "SELECT COUNT(*) AS cnt FROM employees WHERE department_id = ? AND status = 'active'",
       [departmentId],
@@ -396,9 +456,6 @@ export class StoreOrgService {
     if (Number(activeEmp?.cnt ?? 0) > 0) {
       throw ApiError.conflict('Cannot deactivate a department that still has active employees assigned.');
     }
-    await execute('UPDATE departments SET is_active = 0 WHERE id = ?', [departmentId]);
-    await recordAudit({ actorId: user.id, action: 'store_org.department.deactivated', entityType: 'department', entityId: departmentId, ip });
-    return { ok: true };
   }
 
   // ------------------------------------------------------------------ Sections
@@ -493,11 +550,12 @@ export class StoreOrgService {
     ip?: string,
   ) {
     assertOrgAdmin(user);
-    const floor = await queryOne<{ id: number; location_id: number | null }>(
-      'SELECT id, location_id FROM mall_floors WHERE id = ?',
+    const floor = await queryOne<{ id: number; location_id: number | null; is_active: number }>(
+      'SELECT id, location_id, is_active FROM mall_floors WHERE id = ?',
       [input.floorId],
     );
     if (!floor) throw ApiError.notFound('Floor not found.');
+    if (!Number(floor.is_active)) throw ApiError.badRequest('Sections can only be added to an active floor.');
     const resolvedLocationId = input.locationId ?? (floor.location_id ? Number(floor.location_id) : null);
     if (resolvedLocationId) {
       await assertLocationAccess(user, resolvedLocationId);
@@ -513,13 +571,15 @@ export class StoreOrgService {
     }
     const code = input.code.trim().toUpperCase();
     const dup = await queryOne<{ id: number }>('SELECT id FROM mall_sections WHERE code = ?', [code]);
-    if (dup) throw ApiError.conflict(`Section code "${code}" already exists.`);
+    if (dup) throw ApiError.conflict(`Section code "${code}" is already used. Section codes are unique across all stores; prefix it with the store code, e.g. BEL-${code}.`);
+    await this.assertUniqueSectionName(input.floorId, input.name, null);
 
     const res = await execute(
       'INSERT INTO mall_sections (location_id, floor_id, department_id, name, code, supervisor_employee_id, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)',
       [resolvedLocationId, input.floorId, input.departmentId ?? null, input.name.trim(), code, input.supervisorEmployeeId ?? null],
     );
     await recordAudit({ actorId: user.id, action: 'store_org.section.created', entityType: 'mall_section', entityId: res.insertId, after: input, ip });
+    structureChanged('section', res.insertId);
     return { id: res.insertId };
   }
 
@@ -538,12 +598,21 @@ export class StoreOrgService {
   ) {
     assertOrgAdmin(user);
     await assertSectionAccess(user, sectionId);
-    const existing = await queryOne<{ id: number; location_id: number | null; floor_id: number | null }>(
-      `SELECT s.id, COALESCE(s.location_id, f.location_id) AS location_id, s.floor_id
+    const existing = await queryOne<{ id: number; location_id: number | null; floor_id: number | null; is_active: number; name: string }>(
+      `SELECT s.id, COALESCE(s.location_id, f.location_id) AS location_id, s.floor_id, s.is_active, s.name
        FROM mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id WHERE s.id = ?`,
       [sectionId],
     );
     if (!existing) throw ApiError.notFound('Section not found.');
+    const targetFloorId = input.floorId ?? (existing.floor_id ? Number(existing.floor_id) : null);
+    if (input.isActive === false && Number(existing.is_active)) await this.assertSectionCanDeactivate(sectionId);
+    if (input.isActive === true && !Number(existing.is_active) && targetFloorId) {
+      const floor = await queryOne<{ is_active: number }>('SELECT is_active FROM mall_floors WHERE id = ?', [targetFloorId]);
+      if (!floor || !Number(floor.is_active)) throw ApiError.badRequest('Activate the section\'s floor first.');
+    }
+    if ((input.name !== undefined || input.floorId !== undefined) && targetFloorId) {
+      await this.assertUniqueSectionName(targetFloorId, input.name ?? existing.name, sectionId);
+    }
 
     if (input.floorId) await this.assertFloorInLocation(input.floorId, existing.location_id);
     if (input.departmentId) await this.assertDepartmentInLocation(input.departmentId, existing.location_id);
@@ -551,7 +620,7 @@ export class StoreOrgService {
     if (input.code) {
       const code = input.code.trim().toUpperCase();
       const dup = await queryOne<{ id: number }>('SELECT id FROM mall_sections WHERE code = ? AND id <> ?', [code, sectionId]);
-      if (dup) throw ApiError.conflict(`Section code "${code}" already exists.`);
+      if (dup) throw ApiError.conflict(`Section code "${code}" is already used. Section codes are unique across all stores.`);
     }
 
     const sets: string[] = [];
@@ -565,14 +634,44 @@ export class StoreOrgService {
     if (sets.length === 0) return { ok: true };
 
     params.push(sectionId);
-    await execute(`UPDATE mall_sections SET ${sets.join(', ')} WHERE id = ?`, params);
-    await recordAudit({ actorId: user.id, action: 'store_org.section.updated', entityType: 'mall_section', entityId: sectionId, after: input, ip });
-    return { ok: true };
+    const floorMoved = input.floorId !== undefined && Number(input.floorId) !== Number(existing.floor_id ?? 0);
+    const movedEmployeeIds = await transaction(async (conn) => {
+      await conn.execute(`UPDATE mall_sections SET ${sets.join(', ')} WHERE id = ?`, params as (string | number | null)[]);
+      if (!floorMoved) return [] as number[];
+      // Employees follow their section to its new floor so floor and section never disagree.
+      const [rows] = await conn.query('SELECT id FROM employees WHERE section_id = ?', [sectionId]);
+      const ids = (rows as { id: number }[]).map((r) => Number(r.id));
+      if (ids.length) await conn.execute('UPDATE employees SET floor_id = ? WHERE section_id = ?', [input.floorId!, sectionId]);
+      return ids;
+    });
+    const action = input.isActive === false
+      ? 'store_org.section.deactivated'
+      : input.isActive === true && !Number(existing.is_active) ? 'store_org.section.activated' : 'store_org.section.updated';
+    await recordAudit({
+      actorId: user.id,
+      action,
+      entityType: 'mall_section',
+      entityId: sectionId,
+      before: existing,
+      after: floorMoved ? { ...input, employeesMovedToFloor: movedEmployeeIds } : input,
+      ip,
+    });
+    structureChanged('section', sectionId);
+    if (movedEmployeeIds.length) broadcastEvent('employees:updated', { sectionId, movedCount: movedEmployeeIds.length });
+    return { ok: true, employeesMoved: movedEmployeeIds.length };
   }
 
   static async deleteSection(user: AuthUser, sectionId: number, ip?: string) {
     assertOrgAdmin(user);
     await assertSectionAccess(user, sectionId);
+    await this.assertSectionCanDeactivate(sectionId);
+    await execute('UPDATE mall_sections SET is_active = 0 WHERE id = ?', [sectionId]);
+    await recordAudit({ actorId: user.id, action: 'store_org.section.deactivated', entityType: 'mall_section', entityId: sectionId, ip });
+    structureChanged('section', sectionId);
+    return { ok: true };
+  }
+
+  private static async assertSectionCanDeactivate(sectionId: number) {
     const activeEmp = await queryOne<{ cnt: number }>(
       "SELECT COUNT(*) AS cnt FROM employees WHERE section_id = ? AND status = 'active'",
       [sectionId],
@@ -580,9 +679,14 @@ export class StoreOrgService {
     if (Number(activeEmp?.cnt ?? 0) > 0) {
       throw ApiError.conflict('Cannot deactivate a section that still has active employees assigned.');
     }
-    await execute('UPDATE mall_sections SET is_active = 0 WHERE id = ?', [sectionId]);
-    await recordAudit({ actorId: user.id, action: 'store_org.section.deactivated', entityType: 'mall_section', entityId: sectionId, ip });
-    return { ok: true };
+  }
+
+  private static async assertUniqueSectionName(floorId: number, name: string, excludeId: number | null) {
+    const dup = await queryOne<{ id: number }>(
+      'SELECT id FROM mall_sections WHERE floor_id = ? AND LOWER(name) = LOWER(?) AND id <> ?',
+      [floorId, name.trim(), excludeId ?? 0],
+    );
+    if (dup) throw ApiError.conflict(`A section named "${name.trim()}" already exists on this floor.`);
   }
 
   // ------------------------------------------------------------------ Roles
@@ -1098,7 +1202,226 @@ export class StoreOrgService {
                     employees: employees.filter((e) => e.sectionId === sec.id),
                   })),
               })),
+            // Sections not tied to a department used to vanish from this view.
+            unassignedSections: sections
+              .filter((sec) => sec.floorId === floor.id && sec.departmentId === null)
+              .map((sec) => ({
+                ...sec,
+                supervisors: supervisors.filter((s) => s.sectionId === sec.id && s.scopeType === 'section'),
+                employees: employees.filter((e) => e.sectionId === sec.id),
+              })),
           })),
+      })),
+    };
+  }
+
+  // ------------------------------------------------------------------ Designations
+  /** Designations usable in the user's permitted locations (unlinked ones apply everywhere). */
+  static async listDesignations(user: AuthUser, options: { includeInactive?: boolean } = {}) {
+    const allowed = await allowedLocationIds(user);
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    if (!options.includeInactive) clauses.push('g.is_active = 1');
+    if (allowed !== null) {
+      const marks = allowed.length ? allowed.map(() => '?').join(',') : 'NULL';
+      clauses.push(`(NOT EXISTS (SELECT 1 FROM designation_locations dl WHERE dl.designation_id = g.id)
+                     OR EXISTS (SELECT 1 FROM designation_locations dl WHERE dl.designation_id = g.id AND dl.location_id IN (${marks})))`);
+      params.push(...allowed);
+    }
+    const empScope = allowed === null ? '' : allowed.length ? `AND e.location_id IN (${allowed.map(() => '?').join(',')})` : 'AND 1 = 0';
+    const rows = await query<Record<string, unknown>>(
+      `SELECT g.id, g.title, g.code, g.level, g.employment_category, g.description, g.is_active, g.updated_at,
+              g.department_id, d.name AS department_name,
+              (SELECT GROUP_CONCAT(dl.location_id) FROM designation_locations dl WHERE dl.designation_id = g.id) AS location_ids,
+              (SELECT COUNT(*) FROM employees e WHERE e.designation_id = g.id AND e.status = 'active' ${empScope}) AS employee_count
+       FROM designations g
+       LEFT JOIN departments d ON d.id = g.department_id
+       ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
+       ORDER BY g.is_active DESC, g.level DESC, g.title ASC`,
+      [...(allowed ?? []), ...params],
+    );
+    return rows.map((r) => ({
+      id: Number(r.id),
+      title: String(r.title),
+      code: r.code ? String(r.code) : null,
+      level: Number(r.level ?? 1),
+      employmentCategory: r.employment_category ? String(r.employment_category) : null,
+      description: r.description ? String(r.description) : null,
+      isActive: Boolean(r.is_active),
+      departmentId: r.department_id ? Number(r.department_id) : null,
+      departmentName: r.department_name ? String(r.department_name) : null,
+      locationIds: r.location_ids ? String(r.location_ids).split(',').map(Number) : [],
+      employeeCount: Number(r.employee_count ?? 0),
+      updatedAt: r.updated_at ? new Date(String(r.updated_at)).toISOString() : null,
+    }));
+  }
+
+  // ------------------------------------------------------------------ Management dashboard
+  /**
+   * Counts and the Location → Floor → Section tree for the Floor & Section
+   * Management overview, limited to the user's permitted locations.
+   */
+  static async getManagementSummary(user: AuthUser, filters: { locationId?: number } = {}) {
+    if (filters.locationId) await assertLocationAccess(user, filters.locationId);
+    const [allLocations, floors, sections, departments, designations] = await Promise.all([
+      this.listLocations(user, { includeInactive: true }),
+      this.listFloors(user, { locationId: filters.locationId, includeInactive: true }),
+      this.listSections(user, { locationId: filters.locationId, includeInactive: true }),
+      this.listDepartments(user, { locationId: filters.locationId }),
+      this.listDesignations(user),
+    ]);
+    const locations = filters.locationId ? allLocations.filter((l) => l.id === filters.locationId) : allLocations;
+    const locationIds = locations.map((l) => l.id);
+
+    const allowed = await allowedLocationIds(user);
+    const empClauses = ["e.status = 'active'"];
+    const empParams: unknown[] = [];
+    if (filters.locationId) {
+      empClauses.push('e.location_id = ?');
+      empParams.push(filters.locationId);
+    } else if (allowed !== null) {
+      empClauses.push(locationIds.length ? `e.location_id IN (${locationIds.map(() => '?').join(',')})` : '1 = 0');
+      empParams.push(...locationIds);
+    }
+    const where = empClauses.join(' AND ');
+    const [byLocation, byFloor] = await Promise.all([
+      query<{ location_id: number | null; total: number; no_floor: number; no_section: number }>(
+        `SELECT e.location_id, COUNT(*) AS total,
+                SUM(CASE WHEN e.floor_id IS NULL THEN 1 ELSE 0 END) AS no_floor,
+                SUM(CASE WHEN e.section_id IS NULL THEN 1 ELSE 0 END) AS no_section
+         FROM employees e WHERE ${where} GROUP BY e.location_id`,
+        empParams,
+      ),
+      query<{ floor_id: number; no_section: number }>(
+        `SELECT e.floor_id, COUNT(*) AS no_section
+         FROM employees e WHERE ${where} AND e.floor_id IS NOT NULL AND e.section_id IS NULL GROUP BY e.floor_id`,
+        empParams,
+      ),
+    ]);
+    const locStats = new Map(byLocation.map((r) => [r.location_id === null ? 0 : Number(r.location_id), r]));
+    const floorNoSection = new Map(byFloor.map((r) => [Number(r.floor_id), Number(r.no_section)]));
+    const sum = (key: 'total' | 'no_floor' | 'no_section') => byLocation.reduce((acc, r) => acc + Number(r[key] ?? 0), 0);
+
+    return {
+      totals: {
+        locations: locations.filter((l) => l.isActive).length,
+        inactiveLocations: locations.filter((l) => !l.isActive).length,
+        floors: floors.filter((f) => f.isActive).length,
+        sections: sections.filter((s) => s.isActive).length,
+        departments: departments.length,
+        designations: designations.length,
+        activeEmployees: sum('total'),
+        withoutFloor: sum('no_floor'),
+        withoutSection: sum('no_section'),
+        withoutLocation: Number(locStats.get(0)?.total ?? 0),
+      },
+      locations: locations.map((loc) => {
+        const stats = locStats.get(loc.id);
+        return {
+          id: loc.id,
+          code: loc.code,
+          name: loc.name,
+          city: loc.city,
+          isActive: loc.isActive,
+          activeEmployees: Number(stats?.total ?? 0),
+          withoutFloor: Number(stats?.no_floor ?? 0),
+          withoutSection: Number(stats?.no_section ?? 0),
+          floors: floors
+            .filter((f) => f.locationId === loc.id)
+            .map((floor) => ({
+              id: floor.id,
+              code: floor.code,
+              name: floor.name,
+              sortOrder: floor.sortOrder,
+              isActive: floor.isActive,
+              employeeCount: floor.employeeCount,
+              withoutSection: floorNoSection.get(floor.id) ?? 0,
+              sections: sections
+                .filter((s) => s.floorId === floor.id)
+                .map((s) => ({
+                  id: s.id,
+                  code: s.code,
+                  name: s.name,
+                  isActive: s.isActive,
+                  departmentName: s.departmentName,
+                  employeeCount: s.employeeCount,
+                })),
+            })),
+        };
+      }),
+    };
+  }
+
+  // ------------------------------------------------------------------ Master data change log
+  /** Who created, edited, activated or deactivated structure records, limited to permitted locations. */
+  static async listChangeLog(
+    user: AuthUser,
+    filters: { entityType?: string; search?: string; page?: number; pageSize?: number } = {},
+  ) {
+    const perms = user.permissions ?? [];
+    const canView = user.roleSlug === 'super_admin' || ['*', 'org.manage', 'locations.manage', 'hierarchy.manage', 'employees.manage', 'audit.view']
+      .some((p) => perms.includes(p));
+    if (!canView) throw ApiError.forbidden('You do not have permission to view the master data change log.');
+
+    const types = ['location', 'mall_floor', 'mall_section', 'department', 'designation'];
+    const entityTypes = filters.entityType && types.includes(filters.entityType) ? [filters.entityType] : types;
+    const clauses = [`a.entity_type IN (${entityTypes.map(() => '?').join(',')})`];
+    const params: unknown[] = [...entityTypes];
+
+    const allowed = await rawAllowedLocationIds(user);
+    if (allowed !== null) {
+      const marks = allowed.length ? allowed.map(() => '?').join(',') : 'NULL';
+      clauses.push(`(
+        (a.entity_type = 'location' AND a.entity_id IN (${marks}))
+        OR (a.entity_type = 'mall_floor' AND a.entity_id IN (SELECT id FROM mall_floors WHERE location_id IN (${marks})))
+        OR (a.entity_type = 'mall_section' AND a.entity_id IN (
+              SELECT s.id FROM mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id
+              WHERE COALESCE(s.location_id, f.location_id) IN (${marks})))
+        OR (a.entity_type = 'department' AND a.entity_id IN (SELECT id FROM departments WHERE location_id IS NULL OR location_id IN (${marks})))
+        OR a.entity_type = 'designation'
+      )`);
+      for (let i = 0; i < 4; i += 1) params.push(...allowed);
+    }
+    if (filters.search?.trim()) {
+      clauses.push('(a.action LIKE ? OR e.full_name LIKE ? OR CAST(a.after_data AS CHAR) LIKE ?)');
+      const q = `%${filters.search.trim()}%`;
+      params.push(q, q, q);
+    }
+    const pageSize = Math.min(100, Math.max(10, filters.pageSize ?? 25));
+    const page = Math.max(1, filters.page ?? 1);
+    const where = clauses.join(' AND ');
+    const [countRow, rows] = await Promise.all([
+      queryOne<{ total: number }>(`SELECT COUNT(*) AS total FROM audit_logs a LEFT JOIN employees e ON e.id = a.actor_id WHERE ${where}`, params),
+      query<Record<string, unknown>>(
+        `SELECT a.id, a.action, a.entity_type, a.entity_id, a.before_data, a.after_data, a.created_at,
+                a.actor_id, e.full_name AS actor_name, e.employee_code AS actor_code
+         FROM audit_logs a LEFT JOIN employees e ON e.id = a.actor_id
+         WHERE ${where}
+         ORDER BY a.created_at DESC, a.id DESC
+         LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+        params,
+      ),
+    ]);
+    const parse = (raw: unknown) => {
+      if (raw === null || raw === undefined) return null;
+      if (typeof raw === 'object') return raw as Record<string, unknown>;
+      try { return JSON.parse(String(raw)) as Record<string, unknown>; } catch { return null; }
+    };
+    return {
+      total: Number(countRow?.total ?? 0),
+      page,
+      pageSize,
+      items: rows.map((r) => ({
+        id: Number(r.id),
+        action: String(r.action),
+        entityType: String(r.entity_type),
+        entityId: r.entity_id ? Number(r.entity_id) : null,
+        before: parse(r.before_data),
+        after: parse(r.after_data),
+        actorId: r.actor_id ? Number(r.actor_id) : null,
+        actorName: r.actor_name ? String(r.actor_name) : null,
+        actorCode: r.actor_code ? String(r.actor_code) : null,
+        createdAt: new Date(String(r.created_at)).toISOString(),
       })),
     };
   }

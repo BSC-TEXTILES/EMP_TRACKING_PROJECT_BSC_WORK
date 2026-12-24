@@ -7,6 +7,7 @@ import { recordAudit } from '../lib/audit.js';
 import { rateLimit } from '../middleware/security.js';
 import { query } from '../db/index.js';
 import { rawAllowedLocationIds } from '../lib/scope.js';
+import { broadcastEvent } from '../realtime/io.js';
 import type { AuthedRequest } from '../middleware/auth.js';
 
 export const employeesRouter = Router();
@@ -132,6 +133,7 @@ employeesRouter.get(
         managerId: req.query.managerId ? intParam(String(req.query.managerId), 'managerId') : undefined,
         status: req.query.status ? String(req.query.status) : undefined,
         roleId: req.query.roleId ? intParam(String(req.query.roleId), 'roleId') : undefined,
+        unassigned: req.query.unassigned === 'floor' || req.query.unassigned === 'section' ? req.query.unassigned : undefined,
         sortBy: req.query.sortBy ? (String(req.query.sortBy) as any) : undefined,
         page: req.query.page ? Number(req.query.page) : 1,
         pageSize: req.query.pageSize ? Number(req.query.pageSize) : 25,
@@ -156,10 +158,17 @@ employeesRouter.post(
         designationId: z.number().int().positive().nullable().optional(),
         managerId: z.number().int().positive().nullable().optional(),
         locationId: z.number().int().positive().nullable().optional(),
+        floorId: z.number().int().positive().nullable().optional(),
+        sectionId: z.number().int().positive().nullable().optional(),
         groupId: z.number().int().positive().nullable().optional(),
         teamLeaderId: z.number().int().positive().nullable().optional(),
         hrRepresentativeId: z.number().int().positive().nullable().optional(),
         joiningDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+        gender: z.enum(['male', 'female', 'other']).nullable().optional(),
+        shiftCode: z.string().trim().max(24).nullable().optional(),
+        emergencyContact: z.string().trim().max(64).nullable().optional(),
+        address: z.string().trim().max(255).nullable().optional(),
         employmentType: z.string().max(32).optional(),
         password: z.string().min(10).max(200),
       }),
@@ -511,7 +520,9 @@ employeesRouter.post(
   asyncHandler(async (req: AuthedRequest, res) => {
     const user = currentUser(req);
     const body = parseBody(designationSchema.extend({ title: z.string().trim().min(2).max(120) }), req.body);
-    res.status(201).json({ id: await EmployeeService.createDesignation(user, body) });
+    const id = await EmployeeService.createDesignation(user, body);
+    broadcastEvent('org:structure-updated', { kind: 'designation', id });
+    res.status(201).json({ id });
   }),
 );
 
@@ -521,6 +532,7 @@ employeesRouter.patch(
   asyncHandler(async (req: AuthedRequest, res) => {
     const body = parseBody(designationSchema.extend({ isActive: z.boolean().optional() }), req.body);
     await EmployeeService.updateDesignation(currentUser(req), intParam(req.params.id), body);
+    broadcastEvent('org:structure-updated', { kind: 'designation', id: intParam(req.params.id) });
     res.json({ ok: true });
   }),
 );
@@ -553,6 +565,7 @@ employeesRouter.patch(
       req.body,
     );
     await EmployeeService.updateLocation(currentUser(req), intParam(req.params.id), body);
+    broadcastEvent('org:structure-updated', { kind: 'location', id: intParam(req.params.id) });
     res.json({ ok: true });
   }),
 );
@@ -581,7 +594,9 @@ employeesRouter.delete(
     const raw = req.query.moveTo ?? (req.body as { moveToLocationId?: unknown } | undefined)?.moveToLocationId;
     const moveTo = raw === undefined || raw === '' ? undefined : Number(raw);
     if (moveTo !== undefined && (!Number.isInteger(moveTo) || moveTo <= 0)) throw ApiError.badRequest('Invalid target location.');
-    res.json(await EmployeeService.deleteLocation(currentUser(req), intParam(req.params.id), moveTo, clientIp(req)));
+    const result = await EmployeeService.deleteLocation(currentUser(req), intParam(req.params.id), moveTo, clientIp(req));
+    broadcastEvent('org:structure-updated', { kind: 'location', id: intParam(req.params.id) });
+    res.json(result);
   }),
 );
 
@@ -604,6 +619,12 @@ employeesRouter.post(
       }),
       req.body,
     );
-    res.status(201).json({ id: await EmployeeService.createLocation(user, body) });
+    const id = await EmployeeService.createLocation(user, body);
+    // A location-restricted administrator keeps access to the store they just created.
+    if ((await rawAllowedLocationIds(user)) !== null) {
+      await query('INSERT IGNORE INTO employee_locations (employee_id, location_id) VALUES (?, ?)', [user.id, id]);
+    }
+    broadcastEvent('org:structure-updated', { kind: 'location', id });
+    res.status(201).json({ id });
   }),
 );

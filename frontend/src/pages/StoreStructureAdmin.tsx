@@ -143,6 +143,12 @@ interface HierarchyResponse {
               >;
             }
           >;
+          unassignedSections?: Array<
+            SectionItem & {
+              supervisors: SupervisorAssignmentItem[];
+              employees: EmployeeMappingItem[];
+            }
+          >;
         }
       >;
     }
@@ -443,6 +449,24 @@ export default function StoreStructureAdmin() {
                                 )}
                               </div>
                             ))}
+                            {(floor.unassignedSections?.length ?? 0) > 0 && (
+                              <div className="rounded bg-ink-50 p-3 space-y-2">
+                                <span className="font-medium text-ink-900">Sections without a department</span>
+                                <div className="space-y-1.5">
+                                  {floor.unassignedSections!.map((sec) => (
+                                    <div key={sec.id} className="rounded border border-ink-200 bg-white p-2 text-xs">
+                                      <div className="flex items-center justify-between font-medium text-ink-800">
+                                        <span>{sec.name} ({sec.code})</span>
+                                        <Badge tone="neutral">{sec.employees.length} staff</Badge>
+                                      </div>
+                                      <div className="text-ink-500 mt-0.5">
+                                        Supervisor: {sec.supervisorName ?? sec.supervisors[0]?.employeeName ?? 'Unassigned'}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         </div>
                       ))}

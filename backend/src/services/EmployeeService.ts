@@ -4,7 +4,7 @@ import { recordAudit } from '../lib/audit.js';
 import { hashPassword, passwordIssues } from '../lib/crypto.js';
 import { toIso } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
-import { allowedLocationIds, assertEmployeeAccess, locationEmployeeClause, locationEmployeeIds, rawAllowedLocationIds, requestedLocation, restrictEmployeeIds, subtreeIds } from '../lib/scope.js';
+import { allowedLocationIds, assertEmployeeAccess, assertLocationAccess, locationEmployeeClause, locationEmployeeIds, rawAllowedLocationIds, requestedLocation, restrictEmployeeIds, subtreeIds } from '../lib/scope.js';
 import { NotificationService } from './NotificationService.js';
 import { ChatService } from './ChatService.js';
 import { GroupService } from './GroupService.js';
@@ -23,6 +23,8 @@ export interface EmployeeListFilters {
   managerId?: number;
   status?: string;
   roleId?: number;
+  /** Only employees still missing a floor or a section. */
+  unassigned?: 'floor' | 'section';
   sortBy?: 'name_asc' | 'name_desc' | 'code_asc' | 'code_desc' | 'floor_asc' | 'status';
   page?: number;
   pageSize?: number;
@@ -213,9 +215,11 @@ export class EmployeeService {
       clauses.push('e.role_id = ?');
       params.push(filters.roleId);
     }
+    if (filters.unassigned === 'floor') clauses.push('e.floor_id IS NULL');
+    if (filters.unassigned === 'section') clauses.push('e.section_id IS NULL');
 
     const page = Math.max(1, filters.page ?? 1);
-    const pageSize = Math.min(500, Math.max(5, filters.pageSize ?? 25));
+    const pageSize = Math.min(2000, Math.max(5, filters.pageSize ?? 25));
     const where = clauses.join(' AND ');
 
     const orderBy = (() => {
@@ -815,10 +819,17 @@ export class EmployeeService {
       designationId?: number | null;
       managerId?: number | null;
       locationId?: number | null;
+      floorId?: number | null;
+      sectionId?: number | null;
       groupId?: number | null;
       teamLeaderId?: number | null;
       hrRepresentativeId?: number | null;
       joiningDate?: string | null;
+      dateOfBirth?: string | null;
+      gender?: 'male' | 'female' | 'other' | null;
+      shiftCode?: string | null;
+      emergencyContact?: string | null;
+      address?: string | null;
       employmentType?: string;
       password: string;
     },
@@ -848,11 +859,11 @@ export class EmployeeService {
 
     let code = input.employeeCode?.trim().toUpperCase();
     if (code) {
-      if (!/^EMP(-[A-Z0-9]{2,5})?-\d{1,6}$/i.test(code)) {
-        throw ApiError.badRequest('Employee number must follow the format EMP-DVG-1604 (e.g. EMP-DVG-1604, EMP-BLG-1601, EMP-SMG-1601).');
+      if (!/^[A-Z0-9]{1,8}(-[A-Z0-9]{1,8}){0,3}$/i.test(code)) {
+        throw ApiError.badRequest('Employee ID must be alphanumeric (e.g. S1-0253 or EMP-DVG-1604).');
       }
-      const duplicate = await queryOne<{ id: number }>('SELECT id FROM employees WHERE employee_code = ?', [code]);
-      if (duplicate) throw ApiError.conflict('That employee number is already assigned to another employee.');
+      const duplicateCode = await queryOne<{ id: number }>('SELECT id FROM employees WHERE employee_code = ?', [code]);
+      if (duplicateCode) throw ApiError.conflict('That employee number is already assigned to another employee.');
     } else {
       let locCode = 'DVG';
       if (input.locationId) {
@@ -884,8 +895,9 @@ export class EmployeeService {
 
     const result = await execute(
       `INSERT INTO employees (employee_code, full_name, email, mobile, password_hash, role_id, department_id, designation_id, manager_id,
-        hr_representative_id, location_id, group_id, team_leader_id, employment_type, status, joining_date, email_verified_at, mobile_verified_at, must_change_password)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', COALESCE(?, CURDATE()), NOW(3), NOW(3), 1)`,
+        hr_representative_id, location_id, floor_id, section_id, group_id, team_leader_id, employment_type, status, joining_date,
+        date_of_birth, gender, shift_code, emergency_contact, address, email_verified_at, mobile_verified_at, must_change_password)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', COALESCE(?, CURDATE()), ?, ?, ?, ?, ?, NOW(3), NOW(3), 1)`,
       [
         code,
         input.fullName.trim(),
@@ -898,10 +910,17 @@ export class EmployeeService {
         input.managerId ?? null,
         input.hrRepresentativeId ?? null,
         input.locationId ?? null,
+        input.floorId ?? null,
+        input.sectionId ?? null,
         input.groupId ?? null,
         input.teamLeaderId ?? null,
         input.employmentType ?? 'full_time',
         input.joiningDate ?? null,
+        input.dateOfBirth ?? null,
+        input.gender ?? null,
+        input.shiftCode?.trim() || null,
+        input.emergencyContact?.trim() || null,
+        input.address?.trim() || null,
       ],
     );
 
@@ -934,6 +953,8 @@ export class EmployeeService {
       after: { employeeCode: code, email: input.email, roleId: input.roleId, locationId: input.locationId, groupId: input.groupId },
     });
     await HierarchyService.ensureStructure(actor.id).catch((error) => console.warn('[hierarchy] ensure failed', error));
+    broadcastEvent('employees:updated', { employeeId: result.insertId });
+    broadcastEvent('departments:updated', { departmentId: input.departmentId });
     return { id: result.insertId, employeeCode: code };
   }
 
@@ -1650,6 +1671,7 @@ export class EmployeeService {
   ) {
     const canManage = actor.permissions.includes('locations.manage') || actor.permissions.includes('org.manage') || actor.roleSlug === 'super_admin' || (actor.roleLevel ?? 0) >= 90;
     if (!canManage) throw ApiError.forbidden('Only an administrator can change locations.');
+    await assertLocationAccess(actor, id);
     const current = await queryOne<Record<string, unknown>>('SELECT * FROM locations WHERE id = ?', [id]);
     if (!current) throw ApiError.notFound('Location not found');
     const code = input.code === undefined ? String(current.code) : input.code.trim().toUpperCase();
@@ -1687,6 +1709,8 @@ export class EmployeeService {
   static async deleteLocation(actor: AuthUser, id: number, moveToLocationId?: number, ip?: string) {
     const canManage = actor.permissions.includes('locations.manage') || actor.permissions.includes('org.manage') || actor.roleSlug === 'super_admin' || (actor.roleLevel ?? 0) >= 90;
     if (!canManage) throw ApiError.forbidden('Only an administrator can delete locations.');
+    await assertLocationAccess(actor, id);
+    if (moveToLocationId) await assertLocationAccess(actor, moveToLocationId);
     const location = await queryOne<{ id: number; code: string; name: string; is_active: number }>('SELECT id, code, name, is_active FROM locations WHERE id = ?', [id]);
     if (!location || !Number(location.is_active)) throw ApiError.notFound('Location not found');
     const remaining = await queryOne<{ total: number }>('SELECT COUNT(*) AS total FROM locations WHERE is_active = 1 AND id <> ?', [id]);
@@ -1704,8 +1728,27 @@ export class EmployeeService {
     const outcome = await transaction(async (conn) => {
       if (target && staff.length) {
         const ids = staff.map((s) => Number(s.id));
-        await conn.query(`UPDATE employees SET location_id = ?, group_id = NULL WHERE id IN (${ids.map(() => '?').join(',')})`, [target.id, ...ids]);
+        const marks = ids.map(() => '?').join(',');
+        // Floors, sections and store-specific departments belong to the old store, so the
+        // moved employees become unassigned there rather than pointing at another store's floor.
+        await conn.query(
+          `UPDATE employees e
+           LEFT JOIN departments d ON d.id = e.department_id
+           SET e.location_id = ?, e.group_id = NULL, e.floor_id = NULL, e.section_id = NULL,
+               e.department_id = CASE WHEN d.location_id = ? THEN NULL ELSE e.department_id END
+           WHERE e.id IN (${marks})`,
+          [target.id, id, ...ids],
+        );
       }
+      // Without this, deleting the row nulls their location_id (FK SET NULL) and the
+      // floors/sections would show up as shared structure in every store's dropdowns.
+      await conn.query(
+        `UPDATE mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id
+         SET s.is_active = 0 WHERE COALESCE(s.location_id, f.location_id) = ?`,
+        [id],
+      );
+      await conn.query('UPDATE mall_floors SET is_active = 0 WHERE location_id = ?', [id]);
+      await conn.query('UPDATE departments SET is_active = 0 WHERE location_id = ?', [id]);
       await conn.query('UPDATE workforce_groups SET is_active = 0 WHERE location_id = ?', [id]).catch(() => undefined);
       await conn.query('DELETE FROM employee_locations WHERE location_id = ?', [id]);
       await conn.query('DELETE FROM location_hr_assignments WHERE location_id = ?', [id]).catch(() => undefined);

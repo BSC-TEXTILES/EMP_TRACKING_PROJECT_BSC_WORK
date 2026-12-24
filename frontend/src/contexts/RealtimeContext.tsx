@@ -28,52 +28,6 @@ interface RealtimeContextValue {
 
 const RealtimeContext = createContext<RealtimeContextValue | null>(null);
 
-const CONNECTION_EVENTS = [
-  'notification:new',
-  'message:new',
-  'message:read',
-  'message:edited',
-  'message:deleted',
-  'message:hidden',
-  'message:reaction',
-  'chat:typing',
-  'presence:update',
-  'presence:list',
-  'attendance:update',
-  'leave:updated',
-  'leave:policy',
-  'task:created',
-  'task:updated',
-  'report:updated',
-  'ticket:created',
-  'ticket:updated',
-  'meeting:created',
-  'meeting:response',
-  'meeting:participants',
-  'meeting:signal',
-  'meeting:message',
-  'meeting:attendance',
-  'conversation:updated',
-  'conversation:deleted',
-  'conversation:hidden',
-  'conversation:members_changed',
-  'call:incoming',
-  'call:accepted',
-  'call:rejected',
-  'call:ringing',
-  'call:ended',
-  'call:missed',
-  'call:peer_joined',
-  'call:peer_left',
-  'call:signal',
-  'nudge:received',
-  'activity:update',
-  'activity:heartbeat',
-  'activity:session',
-  'activity:team',
-  'activity:device',
-];
-
 /** Maximum automatic reconnect attempts before the indicator asks for a retry. */
 const MAX_RECONNECT_ATTEMPTS = 20;
 const HEARTBEAT_INTERVAL_MS = 25_000;
@@ -243,19 +197,20 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       }
     });
 
-    for (const event of CONNECTION_EVENTS) {
-      socket.on(event, (payload: unknown) => {
-        const set = handlers.current.get(event);
-        if (!set) return;
-        for (const handler of set) {
-          try {
-            handler(payload);
-          } catch (error) {
-            console.error(`[realtime] handler for ${event} failed`, error);
-          }
+    // Every server event reaches the components that subscribed to it. A fixed
+    // allow-list here silently dropped events such as employees:updated,
+    // permissions:updated and mall:updated, so those pages never live-refreshed.
+    socket.onAny((event: string, payload: unknown) => {
+      const set = handlers.current.get(event);
+      if (!set) return;
+      for (const handler of set) {
+        try {
+          handler(payload);
+        } catch (error) {
+          console.error(`[realtime] handler for ${event} failed`, error);
         }
-      });
-    }
+      }
+    });
 
     // Application heartbeat: detects a half-open socket earlier than the
     // browser's own timeout and confirms the session is still valid. Two
