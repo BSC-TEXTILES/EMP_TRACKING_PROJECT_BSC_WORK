@@ -21,12 +21,18 @@ export function DataTable<T extends { id: number }>({
   empty,
   initialSort,
   caption,
+  selectedIds,
+  onSelectionChange,
+  bulkActions,
 }: {
   rows: T[];
   columns: Column<T>[];
   empty: ReactNode;
   initialSort?: { key: string; dir: 'asc' | 'desc' };
   caption: string;
+  selectedIds?: number[];
+  onSelectionChange?: (ids: number[]) => void;
+  bulkActions?: ReactNode;
 }) {
   const [sort, setSort] = useState(initialSort ?? null);
   const [page, setPage] = useState(1);
@@ -53,13 +59,44 @@ export function DataTable<T extends { id: number }>({
   if (rows.length === 0) return <>{empty}</>;
 
   const visible = sorted.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const selectable = Boolean(onSelectionChange);
+  const selectedSet = new Set(selectedIds ?? []);
+  const allVisibleSelected = selectable && visible.length > 0 && visible.every((r) => selectedSet.has(r.id));
+
   return (
     <>
+      {selectable && selectedSet.size > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-200 bg-brand-50 px-4 py-2 text-xs">
+          <span className="font-semibold text-brand-900">{selectedSet.size} selected</span>
+          <div className="flex items-center gap-2">
+            <button type="button" className="btn-secondary btn-sm" onClick={() => onSelectionChange?.([])}>
+              Clear Selection
+            </button>
+            {bulkActions}
+          </div>
+        </div>
+      )}
       <div className="max-h-[65vh] overflow-auto">
         <table className="table-base">
           <caption className="sr-only">{caption}</caption>
           <thead className="sticky top-0 z-[1]">
             <tr>
+              {selectable && (
+                <th scope="col" className="w-8">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select all ${caption.toLowerCase()} on page`}
+                    checked={allVisibleSelected}
+                    onChange={() => {
+                      const visIds = new Set(visible.map((r) => r.id));
+                      const next = allVisibleSelected
+                        ? (selectedIds ?? []).filter((id) => !visIds.has(id))
+                        : [...new Set([...(selectedIds ?? []), ...visible.map((r) => r.id)])];
+                      onSelectionChange?.(next);
+                    }}
+                  />
+                </th>
+              )}
               {columns.map((col) => {
                 const active = sort?.key === col.key;
                 return (
@@ -96,6 +133,21 @@ export function DataTable<T extends { id: number }>({
           <tbody>
             {visible.map((row) => (
               <tr key={row.id}>
+                {selectable && (
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={`Select row ${row.id}`}
+                      checked={selectedSet.has(row.id)}
+                      onChange={() => {
+                        const next = selectedSet.has(row.id)
+                          ? (selectedIds ?? []).filter((id) => id !== row.id)
+                          : [...(selectedIds ?? []), row.id];
+                        onSelectionChange?.(next);
+                      }}
+                    />
+                  </td>
+                )}
                 {columns.map((col) => (
                   <td key={col.key} className={[col.className, col.align === 'right' ? 'text-right' : ''].filter(Boolean).join(' ')}>
                     {col.render(row)}

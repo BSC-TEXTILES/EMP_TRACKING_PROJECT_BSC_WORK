@@ -3,6 +3,7 @@ import { Icon } from '../../components/icons';
 import { Card, EmptyState } from '../../components/ui';
 import { DataTable, ListToolbar, StatusPill, matchesSearch, matchesStatus, type Column } from './DataTable';
 import type { DeleteRequest, DepartmentRow, DesignationRow, EditorRequest, FloorRow, LocationRow, MasterData, Permissions, SectionRow, StatusRequest } from './types';
+import type { BulkDeleteRequest } from './BulkDeleteDialog';
 
 interface TabProps {
   data: MasterData;
@@ -10,6 +11,7 @@ interface TabProps {
   onEdit: (request: EditorRequest) => void;
   onStatus: (request: StatusRequest) => void;
   onDelete: (request: DeleteRequest) => void;
+  onBulkDelete?: (request: BulkDeleteRequest) => void;
 }
 
 function RowActions({ canEdit, active, onEdit, onToggle, onDelete, extra }: { canEdit: boolean; active: boolean; onEdit: () => void; onToggle: () => void; onDelete: () => void; extra?: ReactNode }) {
@@ -59,9 +61,10 @@ function LocationFilter({ data, value, onChange }: { data: MasterData; value: st
 const count = (v: number) => <span className="tabular-nums">{v.toLocaleString('en-IN')}</span>;
 
 // ---------------------------------------------------------------- Locations
-export function LocationsTab({ data, perms, onEdit, onStatus, onDelete }: TabProps) {
+export function LocationsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelete }: TabProps) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const rows = useMemo(
     () => data.locations.filter((l) => matchesStatus(l.isActive, status) && matchesSearch(search, l.name, l.code, l.city, l.state)),
     [data.locations, search, status],
@@ -111,6 +114,15 @@ export function LocationsTab({ data, perms, onEdit, onStatus, onDelete }: TabPro
         rows={rows}
         columns={columns}
         initialSort={{ key: 'name', dir: 'asc' }}
+        selectedIds={perms.locations ? selectedIds : undefined}
+        onSelectionChange={perms.locations ? setSelectedIds : undefined}
+        bulkActions={
+          perms.locations && onBulkDelete ? (
+            <button type="button" className="btn-danger btn-sm" onClick={() => { onBulkDelete({ kind: 'location', ids: selectedIds }); setSelectedIds([]); }}>
+              Bulk Delete ({selectedIds.length})
+            </button>
+          ) : undefined
+        }
         empty={
           <EmptyState
             title={data.locations.length ? 'No locations match these filters' : 'No locations yet'}
@@ -124,10 +136,11 @@ export function LocationsTab({ data, perms, onEdit, onStatus, onDelete }: TabPro
 }
 
 // ---------------------------------------------------------------- Floors
-export function FloorsTab({ data, perms, onEdit, onStatus, onDelete }: TabProps) {
+export function FloorsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelete }: TabProps) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [locationId, setLocationId] = useState('');
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const sectionCounts = useMemo(() => {
     const map = new Map<number, number>();
     for (const s of data.sections) if (s.isActive && s.floorId) map.set(s.floorId, (map.get(s.floorId) ?? 0) + 1);
@@ -192,6 +205,15 @@ export function FloorsTab({ data, perms, onEdit, onStatus, onDelete }: TabProps)
         rows={rows}
         columns={columns}
         initialSort={{ key: 'location', dir: 'asc' }}
+        selectedIds={perms.structure ? selectedIds : undefined}
+        onSelectionChange={perms.structure ? setSelectedIds : undefined}
+        bulkActions={
+          perms.structure && onBulkDelete ? (
+            <button type="button" className="btn-danger btn-sm" onClick={() => { onBulkDelete({ kind: 'floor', ids: selectedIds }); setSelectedIds([]); }}>
+              Bulk Delete ({selectedIds.length})
+            </button>
+          ) : undefined
+        }
         empty={
           <EmptyState
             title={data.floors.length ? 'No floors match these filters' : 'No floors yet'}
@@ -205,11 +227,12 @@ export function FloorsTab({ data, perms, onEdit, onStatus, onDelete }: TabProps)
 }
 
 // ---------------------------------------------------------------- Sections
-export function SectionsTab({ data, perms, onEdit, onStatus, onDelete }: TabProps) {
+export function SectionsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelete }: TabProps) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [locationId, setLocationId] = useState('');
   const [floorId, setFloorId] = useState('');
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const floorOptions = data.floors.filter((f) => !locationId || String(f.locationId) === locationId);
   const rows = useMemo(
     () =>
@@ -292,6 +315,15 @@ export function SectionsTab({ data, perms, onEdit, onStatus, onDelete }: TabProp
         rows={rows}
         columns={columns}
         initialSort={{ key: 'location', dir: 'asc' }}
+        selectedIds={perms.structure ? selectedIds : undefined}
+        onSelectionChange={perms.structure ? setSelectedIds : undefined}
+        bulkActions={
+          perms.structure && onBulkDelete ? (
+            <button type="button" className="btn-danger btn-sm" onClick={() => { onBulkDelete({ kind: 'section', ids: selectedIds }); setSelectedIds([]); }}>
+              Bulk Delete ({selectedIds.length})
+            </button>
+          ) : undefined
+        }
         empty={
           <EmptyState
             title={data.sections.length ? 'No sections match these filters' : 'No sections yet'}
@@ -305,10 +337,11 @@ export function SectionsTab({ data, perms, onEdit, onStatus, onDelete }: TabProp
 }
 
 // ---------------------------------------------------------------- Departments
-export function DepartmentsTab({ data, perms, onEdit, onStatus, onDelete }: TabProps) {
+export function DepartmentsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelete }: TabProps) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [locationId, setLocationId] = useState('');
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const rows = useMemo(
     () =>
       data.departments.filter(
@@ -358,6 +391,15 @@ export function DepartmentsTab({ data, perms, onEdit, onStatus, onDelete }: TabP
         rows={rows}
         columns={columns}
         initialSort={{ key: 'name', dir: 'asc' }}
+        selectedIds={perms.structure ? selectedIds : undefined}
+        onSelectionChange={perms.structure ? setSelectedIds : undefined}
+        bulkActions={
+          perms.structure && onBulkDelete ? (
+            <button type="button" className="btn-danger btn-sm" onClick={() => { onBulkDelete({ kind: 'department', ids: selectedIds }); setSelectedIds([]); }}>
+              Bulk Delete ({selectedIds.length})
+            </button>
+          ) : undefined
+        }
         empty={
           <EmptyState
             title={data.departments.length ? 'No departments match these filters' : 'No departments yet'}
@@ -371,9 +413,10 @@ export function DepartmentsTab({ data, perms, onEdit, onStatus, onDelete }: TabP
 }
 
 // ---------------------------------------------------------------- Designations
-export function DesignationsTab({ data, perms, onEdit, onStatus, onDelete }: TabProps) {
+export function DesignationsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelete }: TabProps) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const locationCodes = useMemo(() => new Map(data.locations.map((l) => [l.id, l.code])), [data.locations]);
   const rows = useMemo(
     () => data.designations.filter((d) => matchesStatus(d.isActive, status) && matchesSearch(search, d.title, d.code, d.departmentName)),
@@ -416,6 +459,15 @@ export function DesignationsTab({ data, perms, onEdit, onStatus, onDelete }: Tab
         rows={rows}
         columns={columns}
         initialSort={{ key: 'level', dir: 'desc' }}
+        selectedIds={perms.designations ? selectedIds : undefined}
+        onSelectionChange={perms.designations ? setSelectedIds : undefined}
+        bulkActions={
+          perms.designations && onBulkDelete ? (
+            <button type="button" className="btn-danger btn-sm" onClick={() => { onBulkDelete({ kind: 'designation', ids: selectedIds }); setSelectedIds([]); }}>
+              Bulk Delete ({selectedIds.length})
+            </button>
+          ) : undefined
+        }
         empty={
           <EmptyState
             title={data.designations.length ? 'No designations match these filters' : 'No designations yet'}

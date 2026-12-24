@@ -11,6 +11,7 @@ import { SettingsTab } from './floor-section/SettingsTab';
 import { RecordEditor } from './floor-section/RecordEditor';
 import { StatusDialog } from './floor-section/StatusDialog';
 import { DeleteDialog } from './floor-section/DeleteDialog';
+import { BulkDeleteDialog, type BulkDeleteRequest } from './floor-section/BulkDeleteDialog';
 import type { DeleteRequest, EditorRequest, Permissions, StatusRequest } from './floor-section/types';
 
 const TAB_KEYS: TabKey[] = ['overview', 'locations', 'floors', 'sections', 'departments', 'designations', 'assignment', 'history', 'settings'];
@@ -27,6 +28,7 @@ export default function FloorSectionManagement() {
   const [editor, setEditor] = useState<EditorRequest | null>(null);
   const [statusRequest, setStatusRequest] = useState<StatusRequest | null>(null);
   const [deleteRequest, setDeleteRequest] = useState<DeleteRequest | null>(null);
+  const [bulkDeleteRequest, setBulkDeleteRequest] = useState<BulkDeleteRequest | null>(null);
 
   // Mirrors the server checks in StoreOrgService / EmployeeService / OrgAssignmentService.
   const perms: Permissions = useMemo(() => {
@@ -118,11 +120,11 @@ export default function FloorSectionManagement() {
               onUnassigned={(kind) => goTo('assignment', { unassigned: kind })}
             />
           )}
-          {tab === 'locations' && <LocationsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} />}
-          {tab === 'floors' && <FloorsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} />}
-          {tab === 'sections' && <SectionsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} />}
-          {tab === 'departments' && <DepartmentsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} />}
-          {tab === 'designations' && <DesignationsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} />}
+          {tab === 'locations' && <LocationsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} onBulkDelete={setBulkDeleteRequest} />}
+          {tab === 'floors' && <FloorsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} onBulkDelete={setBulkDeleteRequest} />}
+          {tab === 'sections' && <SectionsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} onBulkDelete={setBulkDeleteRequest} />}
+          {tab === 'departments' && <DepartmentsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} onBulkDelete={setBulkDeleteRequest} />}
+          {tab === 'designations' && <DesignationsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} onBulkDelete={setBulkDeleteRequest} />}
           {tab === 'assignment' && <AssignmentTab data={data} perms={perms} initialUnassigned={unassigned} />}
           {tab === 'history' && <OrgAssignmentAuditSection />}
           {tab === 'settings' && <SettingsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} />}
@@ -158,6 +160,17 @@ export default function FloorSectionManagement() {
           onClose={() => setDeleteRequest(null)}
           onDone={() => {
             setDeleteRequest(null);
+            void reload();
+          }}
+        />
+      )}
+      {bulkDeleteRequest && data && (
+        <BulkDeleteDialog
+          request={bulkDeleteRequest}
+          data={data}
+          onClose={() => setBulkDeleteRequest(null)}
+          onDone={() => {
+            setBulkDeleteRequest(null);
             void reload();
           }}
         />

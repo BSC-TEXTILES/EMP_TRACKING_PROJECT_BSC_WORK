@@ -78,6 +78,9 @@ export default function Employees() {
   });
   const [editForm, setEditForm] = useState({ fullName: '', mobile: '', address: '', emergencyContact: '', dateOfBirth: '', employeeCode: '' });
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; name: string; code: string } | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [resetTarget, setResetTarget] = useState<{ id: number; name: string } | null>(null);
   const [resetPassword, setResetPassword] = useState<string | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
@@ -381,6 +384,20 @@ export default function Employees() {
           </select>
         </div>
 
+        {(has('employees.manage') || has('employees.delete')) && selectedIds.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-200 bg-brand-50 px-4 py-2 text-xs">
+            <span className="font-semibold text-brand-900">{selectedIds.length} employee(s) selected</span>
+            <div className="flex items-center gap-2">
+              <button type="button" className="btn-secondary btn-sm" onClick={() => setSelectedIds([])}>
+                Clear Selection
+              </button>
+              <button type="button" className="btn-danger btn-sm" onClick={() => setBulkDeleteOpen(true)}>
+                Bulk Delete ({selectedIds.length})
+              </button>
+            </div>
+          </div>
+        )}
+
         {!data ? (
           <div className="p-4"><Skeleton lines={8} /></div>
         ) : employeesList.length === 0 ? (
@@ -391,6 +408,24 @@ export default function Employees() {
               <table className="table-base">
                 <thead>
                   <tr>
+                    {(has('employees.manage') || has('employees.delete')) && (
+                      <th className="w-8">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all on page"
+                          checked={employeesList.length > 0 && employeesList.every((e) => selectedIds.includes(e.id))}
+                          onChange={() => {
+                            const allSelected = employeesList.every((e) => selectedIds.includes(e.id));
+                            const pageIds = new Set(employeesList.map((e) => e.id));
+                            setSelectedIds((prev) =>
+                              allSelected
+                                ? prev.filter((id) => !pageIds.has(id))
+                                : [...new Set([...prev, ...employeesList.map((e) => e.id)])],
+                            );
+                          }}
+                        />
+                      </th>
+                    )}
                     <th>Employee</th>
                     <th>Location & Group</th>
                     <th>Role</th>
@@ -406,6 +441,20 @@ export default function Employees() {
                 <tbody>
                   {employeesList.map((employee) => (
                     <tr key={employee.id} className="cursor-pointer hover:bg-ink-50/60 transition-colors" onClick={() => void openDetail(employee.id, 'overview')}>
+                      {(has('employees.manage') || has('employees.delete')) && (
+                        <td onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${employee.fullName}`}
+                            checked={selectedIds.includes(employee.id)}
+                            onChange={() =>
+                              setSelectedIds((prev) =>
+                                prev.includes(employee.id) ? prev.filter((x) => x !== employee.id) : [...prev, employee.id],
+                              )
+                            }
+                          />
+                        </td>
+                      )}
                       <td>
                         <div className="flex items-center gap-2">
                           <Avatar name={employee.fullName} src={employee.photoUrl} size={30} />
@@ -1075,6 +1124,45 @@ export default function Employees() {
       </Modal>
 
       {/* Delete Employee Confirmation Modal */}
+      <Modal
+        open={bulkDeleteOpen}
+        onClose={() => { if (!bulkDeleting) setBulkDeleteOpen(false); }}
+        title={`Bulk Delete ${selectedIds.length} Employee(s)`}
+        size="md"
+        footer={
+          <div className="flex w-full items-center justify-between gap-2">
+            <button type="button" className="btn-secondary btn-sm" disabled={bulkDeleting} onClick={() => setBulkDeleteOpen(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn-danger btn-sm"
+              disabled={bulkDeleting}
+              onClick={async () => {
+                setBulkDeleting(true);
+                try {
+                  const res = await api.post<{ deletedCount: number }>('/employees/bulk-delete', { employeeIds: selectedIds });
+                  toast.success(`Deleted ${res.deletedCount} employee(s).`);
+                  setSelectedIds([]);
+                  setBulkDeleteOpen(false);
+                  await load();
+                } catch (err) {
+                  toast.error(errorMessage(err));
+                } finally {
+                  setBulkDeleting(false);
+                }
+              }}
+            >
+              {bulkDeleting ? 'Deleting…' : `Confirm Bulk Delete (${selectedIds.length})`}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-sm text-ink-700">
+          Are you sure you want to delete <strong>{selectedIds.length}</strong> selected employee(s)? Historical attendance, payroll, and audit records will be preserved.
+        </p>
+      </Modal>
+
       <Modal
         open={Boolean(deleteTarget)}
         onClose={() => { if (!deleting) setDeleteTarget(null); }}
