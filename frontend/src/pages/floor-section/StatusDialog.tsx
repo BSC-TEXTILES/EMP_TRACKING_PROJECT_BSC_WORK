@@ -59,9 +59,11 @@ function describe(request: StatusRequest): { name: string; path: string; activat
 export function StatusDialog({ request, onClose, onDone }: { request: StatusRequest; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const [force, setForce] = useState(false);
   const [error, setError] = useState('');
   const info = describe(request);
   const verb = info.activating ? 'Activate' : 'Deactivate';
+  const isFloorDeactivate = request.kind === 'floor' && !info.activating;
 
   return (
     <ConfirmDialog
@@ -75,7 +77,7 @@ export function StatusDialog({ request, onClose, onDone }: { request: StatusRequ
         setBusy(true);
         setError('');
         try {
-          await api.patch(info.path, { isActive: info.activating });
+          await api.patch(info.path, { isActive: info.activating, ...(isFloorDeactivate && force ? { force: true } : {}) });
           toast.success(`${info.name} ${info.activating ? 'activated' : 'deactivated'}.`);
           announceStructureChange();
           onDone();
@@ -90,6 +92,19 @@ export function StatusDialog({ request, onClose, onDone }: { request: StatusRequ
         <span className="font-semibold text-ink-900">{info.name}</span>
       </p>
       <p className="mt-2 text-sm text-ink-600">{info.consequence}</p>
+      {isFloorDeactivate && (
+        <label className="mt-3 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={force}
+            onChange={(e) => setForce(e.target.checked)}
+          />
+          <span>
+            Force deactivate: unassign any active employees and deactivate child sections on this floor.
+          </span>
+        </label>
+      )}
       {error && (
         <p role="alert" className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {error}

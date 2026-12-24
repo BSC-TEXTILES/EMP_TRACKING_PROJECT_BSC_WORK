@@ -58,6 +58,7 @@ storeOrgRouter.patch('/floors/:id', requireAny('org.manage', 'locations.manage',
         sortOrder: z.coerce.number().int().min(0).max(999).optional(),
         isActive: z.boolean().optional(),
         supervisorEmployeeId: z.coerce.number().int().positive().nullable().optional(),
+        force: z.boolean().optional(),
     }), req.body);
     res.json(await StoreOrgService.updateFloor(currentUser(req), intParam(req.params.id), body, clientIp(req)));
 }));

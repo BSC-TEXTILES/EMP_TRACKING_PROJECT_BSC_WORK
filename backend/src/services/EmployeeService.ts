@@ -1750,9 +1750,11 @@ export class EmployeeService {
     await assertLocationAccess(actor, id);
     if (moveToLocationId) await assertLocationAccess(actor, moveToLocationId);
     const location = await queryOne<{ id: number; code: string; name: string; is_active: number }>('SELECT id, code, name, is_active FROM locations WHERE id = ?', [id]);
-    if (!location || !Number(location.is_active)) throw ApiError.notFound('Location not found');
-    const remaining = await queryOne<{ total: number }>('SELECT COUNT(*) AS total FROM locations WHERE is_active = 1 AND id <> ?', [id]);
-    if (Number(remaining?.total ?? 0) === 0) throw ApiError.conflict('The last location cannot be deleted.');
+    if (!location) throw ApiError.notFound('Location not found');
+    if (Number(location.is_active)) {
+      const remaining = await queryOne<{ total: number }>('SELECT COUNT(*) AS total FROM locations WHERE is_active = 1 AND id <> ?', [id]);
+      if (Number(remaining?.total ?? 0) === 0) throw ApiError.conflict('The last location cannot be deleted.');
+    }
     const staff = await query<{ id: number }>("SELECT id FROM employees WHERE location_id = ? AND status NOT IN ('deleted','rejected')", [id]);
     let target: { id: number; code: string } | null = null;
     if (staff.length) {

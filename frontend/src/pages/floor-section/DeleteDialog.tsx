@@ -63,6 +63,15 @@ export function DeleteDialog({
       ? data.locations.filter((l) => l.isActive && l.id !== request.record.id)
       : [];
 
+  const activeSectionsOnFloor =
+    request.kind === 'floor'
+      ? data.sections.filter((s) => s.isActive && s.floorId === request.record.id).length
+      : 0;
+  const childSectionsOnDept =
+    request.kind === 'department' ? request.record.sectionCount : 0;
+  const needsForceOption =
+    request.kind !== 'location' && (info.count > 0 || activeSectionsOnFloor > 0);
+
   return (
     <ConfirmDialog
       open
@@ -100,7 +109,7 @@ export function DeleteDialog({
         Are you sure you want to delete <span className="font-semibold text-ink-900">{info.name}</span>?
       </p>
 
-      {info.count > 0 && request.kind !== 'location' && (
+      {needsForceOption && (
         <label className="mt-3 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
           <input
             type="checkbox"
@@ -109,7 +118,22 @@ export function DeleteDialog({
             onChange={(e) => setForce(e.target.checked)}
           />
           <span>
-            <strong>{info.count}</strong> active employee(s) currently assigned. Check this box to unassign them and proceed with deletion.
+            {info.count > 0 && (
+              <>
+                <strong>{info.count}</strong> active employee(s) are assigned.{' '}
+              </>
+            )}
+            {activeSectionsOnFloor > 0 && (
+              <>
+                <strong>{activeSectionsOnFloor}</strong> active section(s) are on this floor.{' '}
+              </>
+            )}
+            {childSectionsOnDept > 0 && info.count === 0 && (
+              <>
+                <strong>{childSectionsOnDept}</strong> section(s) are linked.{' '}
+              </>
+            )}
+            Check this box to unassign employees / deactivate child sections and proceed with deletion.
           </span>
         </label>
       )}

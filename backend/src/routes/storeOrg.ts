@@ -95,6 +95,7 @@ storeOrgRouter.patch(
         sortOrder: z.coerce.number().int().min(0).max(999).optional(),
         isActive: z.boolean().optional(),
         supervisorEmployeeId: z.coerce.number().int().positive().nullable().optional(),
+        force: z.boolean().optional(),
       }),
       req.body,
     );

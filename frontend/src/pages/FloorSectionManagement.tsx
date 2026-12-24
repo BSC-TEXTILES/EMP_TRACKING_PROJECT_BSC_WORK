@@ -125,7 +125,7 @@ export default function FloorSectionManagement() {
           {tab === 'designations' && <DesignationsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} />}
           {tab === 'assignment' && <AssignmentTab data={data} perms={perms} initialUnassigned={unassigned} />}
           {tab === 'history' && <OrgAssignmentAuditSection />}
-          {tab === 'settings' && <SettingsTab data={data} perms={perms} onStatus={setStatusRequest} />}
+          {tab === 'settings' && <SettingsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} />}
         </div>
       )}
 

@@ -3,7 +3,7 @@ import { api, errorMessage } from '../../lib/api';
 import { formatDateTime, relativeTime } from '../../lib/format';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Card, EmptyState, Pagination, Skeleton } from '../../components/ui';
-import type { MasterData, Permissions, StatusRequest } from './types';
+import type { DeleteRequest, EditorRequest, MasterData, Permissions, StatusRequest } from './types';
 
 interface ChangeLogItem {
   id: number;
@@ -54,7 +54,19 @@ function recordName(item: ChangeLogItem, data: MasterData): string {
   return found?.name ?? found?.title ?? `#${id ?? '—'}`;
 }
 
-function InactiveRecords({ data, perms, onStatus }: { data: MasterData; perms: Permissions; onStatus: (r: StatusRequest) => void }) {
+function InactiveRecords({
+  data,
+  perms,
+  onEdit,
+  onStatus,
+  onDelete,
+}: {
+  data: MasterData;
+  perms: Permissions;
+  onEdit: (r: EditorRequest) => void;
+  onStatus: (r: StatusRequest) => void;
+  onDelete: (r: DeleteRequest) => void;
+}) {
   const groups: { label: string; items: { key: string; name: string; meta: string; request: StatusRequest; canEdit: boolean }[] }[] = [
     {
       label: 'Locations',
@@ -101,9 +113,17 @@ function InactiveRecords({ data, perms, onStatus }: { data: MasterData; perms: P
                       {item.meta && <span className="ml-2 text-xs text-ink-500">{item.meta}</span>}
                     </span>
                     {item.canEdit && (
-                      <button type="button" className="btn-ghost btn-sm text-brand-700" onClick={() => onStatus(item.request)}>
-                        Reactivate
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button type="button" className="btn-secondary btn-sm" onClick={() => onEdit(item.request)}>
+                          Edit
+                        </button>
+                        <button type="button" className="btn-ghost btn-sm text-brand-700" onClick={() => onStatus(item.request)}>
+                          Reactivate
+                        </button>
+                        <button type="button" className="btn-danger btn-sm" onClick={() => onDelete(item.request)}>
+                          Delete
+                        </button>
+                      </div>
                     )}
                   </li>
                 ))}
@@ -230,10 +250,22 @@ function ChangeLog({ data }: { data: MasterData }) {
   );
 }
 
-export function SettingsTab({ data, perms, onStatus }: { data: MasterData; perms: Permissions; onStatus: (r: StatusRequest) => void }) {
+export function SettingsTab({
+  data,
+  perms,
+  onEdit,
+  onStatus,
+  onDelete,
+}: {
+  data: MasterData;
+  perms: Permissions;
+  onEdit: (r: EditorRequest) => void;
+  onStatus: (r: StatusRequest) => void;
+  onDelete: (r: DeleteRequest) => void;
+}) {
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-      <InactiveRecords data={data} perms={perms} onStatus={onStatus} />
+      <InactiveRecords data={data} perms={perms} onEdit={onEdit} onStatus={onStatus} onDelete={onDelete} />
       <ChangeLog data={data} />
     </div>
   );
