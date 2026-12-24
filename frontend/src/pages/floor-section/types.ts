@@ -153,6 +153,8 @@ export type StatusRequest =
   | { kind: 'department'; record: DepartmentRow }
   | { kind: 'designation'; record: DesignationRow };
 
+export type DeleteRequest = StatusRequest;
+
 export const ENTITY_LABEL: Record<EntityKind, string> = {
   location: 'location',
   floor: 'floor',

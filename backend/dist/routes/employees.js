@@ -7,6 +7,7 @@ import { recordAudit } from '../lib/audit.js';
 import { rateLimit } from '../middleware/security.js';
 import { query } from '../db/index.js';
 import { rawAllowedLocationIds } from '../lib/scope.js';
+import { broadcastEvent } from '../realtime/io.js';
 export const employeesRouter = Router();
 employeesRouter.use(authenticate);
 const designationSchema = z.object({
@@ -81,6 +82,7 @@ employeesRouter.get('/', requireAny('employees.view.own', 'employees.view.team',
         managerId: req.query.managerId ? intParam(String(req.query.managerId), 'managerId') : undefined,
         status: req.query.status ? String(req.query.status) : undefined,
         roleId: req.query.roleId ? intParam(String(req.query.roleId), 'roleId') : undefined,
+        unassigned: req.query.unassigned === 'floor' || req.query.unassigned === 'section' ? req.query.unassigned : undefined,
         sortBy: req.query.sortBy ? String(req.query.sortBy) : undefined,
         page: req.query.page ? Number(req.query.page) : 1,
         pageSize: req.query.pageSize ? Number(req.query.pageSize) : 25,
@@ -305,15 +307,25 @@ employeesRouter.post('/departments', requireAny('org.manage'), asyncHandler(asyn
 employeesRouter.post('/designations', requireAny('org.manage'), asyncHandler(async (req, res) => {
     const user = currentUser(req);
     const body = parseBody(designationSchema.extend({ title: z.string().trim().min(2).max(120) }), req.body);
-    res.status(201).json({ id: await EmployeeService.createDesignation(user, body) });
+    const id = await EmployeeService.createDesignation(user, body);
+    broadcastEvent('org:structure-updated', { kind: 'designation', id });
+    res.status(201).json({ id });
 }));
 employeesRouter.patch('/designations/:id', requireAny('org.manage'), asyncHandler(async (req, res) => {
     const body = parseBody(designationSchema.extend({ isActive: z.boolean().optional() }), req.body);
     await EmployeeService.updateDesignation(currentUser(req), intParam(req.params.id), body);
+    broadcastEvent('org:structure-updated', { kind: 'designation', id: intParam(req.params.id) });
     res.json({ ok: true });
 }));
 employeesRouter.get('/designations/:id/history', requireAny('org.manage'), asyncHandler(async (req, res) => {
     res.json({ history: await EmployeeService.designationHistory(intParam(req.params.id)) });
+}));
+employeesRouter.delete('/designations/:id', requireAny('org.manage'), asyncHandler(async (req, res) => {
+    const id = intParam(req.params.id);
+    const force = req.query.force === 'true';
+    const result = await EmployeeService.deleteDesignation(currentUser(req), id, force, clientIp(req));
+    broadcastEvent('org:structure-updated', { kind: 'designation', id });
+    res.json(result);
 }));
 employeesRouter.patch('/locations/:id', requireAny('locations.manage', 'org.manage'), asyncHandler(async (req, res) => {
     const body = parseBody(z.object({
@@ -329,6 +341,7 @@ employeesRouter.patch('/locations/:id', requireAny('locations.manage', 'org.mana
         isActive: z.boolean().optional(),
     }), req.body);
     await EmployeeService.updateLocation(currentUser(req), intParam(req.params.id), body);
+    broadcastEvent('org:structure-updated', { kind: 'location', id: intParam(req.params.id) });
     res.json({ ok: true });
 }));
 employeesRouter.get('/:id/locations', requireAny('org.manage', 'employees.manage'), asyncHandler(async (req, res) => {
@@ -343,7 +356,9 @@ employeesRouter.delete('/locations/:id', requireAny('locations.manage', 'org.man
     const moveTo = raw === undefined || raw === '' ? undefined : Number(raw);
     if (moveTo !== undefined && (!Number.isInteger(moveTo) || moveTo <= 0))
         throw ApiError.badRequest('Invalid target location.');
-    res.json(await EmployeeService.deleteLocation(currentUser(req), intParam(req.params.id), moveTo, clientIp(req)));
+    const result = await EmployeeService.deleteLocation(currentUser(req), intParam(req.params.id), moveTo, clientIp(req));
+    broadcastEvent('org:structure-updated', { kind: 'location', id: intParam(req.params.id) });
+    res.json(result);
 }));
 employeesRouter.post('/locations', requireAny('locations.manage', 'org.manage'), asyncHandler(async (req, res) => {
     const user = currentUser(req);
@@ -358,6 +373,12 @@ employeesRouter.post('/locations', requireAny('locations.manage', 'org.manage'),
         longitude: z.number().min(-180).max(180).optional(),
         geofenceRadiusM: z.number().int().min(50).max(5000).optional(),
     }), req.body);
-    res.status(201).json({ id: await EmployeeService.createLocation(user, body) });
+    const id = await EmployeeService.createLocation(user, body);
+    // A location-restricted administrator keeps access to the store they just created.
+    if ((await rawAllowedLocationIds(user)) !== null) {
+        await query('INSERT IGNORE INTO employee_locations (employee_id, location_id) VALUES (?, ?)', [user.id, id]);
+    }
+    broadcastEvent('org:structure-updated', { kind: 'location', id });
+    res.status(201).json({ id });
 }));
 //# sourceMappingURL=employees.js.map

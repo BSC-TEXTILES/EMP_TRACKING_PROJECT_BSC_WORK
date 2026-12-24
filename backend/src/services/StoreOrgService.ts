@@ -218,12 +218,21 @@ export class StoreOrgService {
     return { ok: true };
   }
 
-  static async deleteFloor(user: AuthUser, floorId: number, ip?: string) {
+  static async deleteFloor(user: AuthUser, floorId: number, ip?: string, force = false) {
     assertOrgAdmin(user);
     await assertFloorAccess(user, floorId);
-    await this.assertFloorCanDeactivate(floorId);
-    await execute('UPDATE mall_floors SET is_active = 0 WHERE id = ?', [floorId]);
-    await recordAudit({ actorId: user.id, action: 'store_org.floor.deactivated', entityType: 'mall_floor', entityId: floorId, ip });
+    if (!force) {
+      await this.assertFloorCanDeactivate(floorId);
+      await execute('UPDATE mall_floors SET is_active = 0 WHERE id = ?', [floorId]);
+    } else {
+      await transaction(async (conn) => {
+        await conn.execute('UPDATE employees SET floor_id = NULL, section_id = NULL WHERE floor_id = ?', [floorId]);
+        await conn.execute('UPDATE mall_sections SET is_active = 0 WHERE floor_id = ?', [floorId]);
+        await conn.execute('UPDATE mall_floors SET is_active = 0 WHERE id = ?', [floorId]);
+      });
+      broadcastEvent('employees:updated', { floorId });
+    }
+    await recordAudit({ actorId: user.id, action: 'store_org.floor.deactivated', entityType: 'mall_floor', entityId: floorId, after: { force }, ip });
     structureChanged('floor', floorId);
     return { ok: true };
   }
@@ -438,12 +447,22 @@ export class StoreOrgService {
     return { ok: true };
   }
 
-  static async deleteDepartment(user: AuthUser, departmentId: number, ip?: string) {
+  static async deleteDepartment(user: AuthUser, departmentId: number, ip?: string, force = false) {
     assertOrgAdmin(user);
     await assertDepartmentAccess(user, departmentId);
-    await this.assertDepartmentCanDeactivate(departmentId);
-    await execute('UPDATE departments SET is_active = 0 WHERE id = ?', [departmentId]);
-    await recordAudit({ actorId: user.id, action: 'store_org.department.deactivated', entityType: 'department', entityId: departmentId, ip });
+    if (!force) {
+      await this.assertDepartmentCanDeactivate(departmentId);
+      await execute('UPDATE departments SET is_active = 0 WHERE id = ?', [departmentId]);
+    } else {
+      await transaction(async (conn) => {
+        await conn.execute('UPDATE employees SET department_id = NULL WHERE department_id = ?', [departmentId]);
+        await conn.execute('UPDATE mall_sections SET department_id = NULL WHERE department_id = ?', [departmentId]);
+        await conn.execute('UPDATE departments SET is_active = 0 WHERE id = ?', [departmentId]);
+      });
+      broadcastEvent('employees:updated', { departmentId });
+      broadcastEvent('departments:updated', { departmentId });
+    }
+    await recordAudit({ actorId: user.id, action: 'store_org.department.deactivated', entityType: 'department', entityId: departmentId, after: { force }, ip });
     structureChanged('department', departmentId);
     return { ok: true };
   }
@@ -661,12 +680,20 @@ export class StoreOrgService {
     return { ok: true, employeesMoved: movedEmployeeIds.length };
   }
 
-  static async deleteSection(user: AuthUser, sectionId: number, ip?: string) {
+  static async deleteSection(user: AuthUser, sectionId: number, ip?: string, force = false) {
     assertOrgAdmin(user);
     await assertSectionAccess(user, sectionId);
-    await this.assertSectionCanDeactivate(sectionId);
-    await execute('UPDATE mall_sections SET is_active = 0 WHERE id = ?', [sectionId]);
-    await recordAudit({ actorId: user.id, action: 'store_org.section.deactivated', entityType: 'mall_section', entityId: sectionId, ip });
+    if (!force) {
+      await this.assertSectionCanDeactivate(sectionId);
+      await execute('UPDATE mall_sections SET is_active = 0 WHERE id = ?', [sectionId]);
+    } else {
+      await transaction(async (conn) => {
+        await conn.execute('UPDATE employees SET section_id = NULL WHERE section_id = ?', [sectionId]);
+        await conn.execute('UPDATE mall_sections SET is_active = 0 WHERE id = ?', [sectionId]);
+      });
+      broadcastEvent('employees:updated', { sectionId });
+    }
+    await recordAudit({ actorId: user.id, action: 'store_org.section.deactivated', entityType: 'mall_section', entityId: sectionId, after: { force }, ip });
     structureChanged('section', sectionId);
     return { ok: true };
   }

@@ -10,7 +10,27 @@ storeOrgRouter.use(authenticate);
 const optInt = (v) => (v === undefined || v === '' || v === 'all' ? undefined : Number(v));
 // Locations
 storeOrgRouter.get('/locations', asyncHandler(async (req, res) => {
-    res.json({ locations: await StoreOrgService.listLocations(currentUser(req)) });
+    res.json({
+        locations: await StoreOrgService.listLocations(currentUser(req), { includeInactive: req.query.includeInactive === 'true' }),
+    });
+}));
+// Floor & Section Management overview: totals plus the Location → Floor → Section tree.
+storeOrgRouter.get('/summary', asyncHandler(async (req, res) => {
+    res.json(await StoreOrgService.getManagementSummary(currentUser(req), { locationId: optInt(req.query.locationId) }));
+}));
+storeOrgRouter.get('/change-log', asyncHandler(async (req, res) => {
+    res.json(await StoreOrgService.listChangeLog(currentUser(req), {
+        entityType: typeof req.query.entityType === 'string' ? req.query.entityType : undefined,
+        search: typeof req.query.search === 'string' ? req.query.search.slice(0, 120) : undefined,
+        page: optInt(req.query.page),
+        pageSize: optInt(req.query.pageSize),
+    }));
+}));
+// Designations (create/update stay on /employees/designations, which own the validation).
+storeOrgRouter.get('/designations', asyncHandler(async (req, res) => {
+    res.json({
+        designations: await StoreOrgService.listDesignations(currentUser(req), { includeInactive: req.query.includeInactive === 'true' }),
+    });
 }));
 // Floors
 storeOrgRouter.get('/floors', asyncHandler(async (req, res) => {
@@ -42,7 +62,8 @@ storeOrgRouter.patch('/floors/:id', requireAny('org.manage', 'locations.manage',
     res.json(await StoreOrgService.updateFloor(currentUser(req), intParam(req.params.id), body, clientIp(req)));
 }));
 storeOrgRouter.delete('/floors/:id', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
-    res.json(await StoreOrgService.deleteFloor(currentUser(req), intParam(req.params.id), clientIp(req)));
+    const force = req.query.force === 'true';
+    res.json(await StoreOrgService.deleteFloor(currentUser(req), intParam(req.params.id), clientIp(req), force));
 }));
 // Departments
 storeOrgRouter.get('/departments', asyncHandler(async (req, res) => {
@@ -78,7 +99,8 @@ storeOrgRouter.patch('/departments/:id', requireAny('org.manage', 'locations.man
     res.json(await StoreOrgService.updateDepartment(currentUser(req), intParam(req.params.id), body, clientIp(req)));
 }));
 storeOrgRouter.delete('/departments/:id', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
-    res.json(await StoreOrgService.deleteDepartment(currentUser(req), intParam(req.params.id), clientIp(req)));
+    const force = req.query.force === 'true';
+    res.json(await StoreOrgService.deleteDepartment(currentUser(req), intParam(req.params.id), clientIp(req), force));
 }));
 // Sections
 storeOrgRouter.get('/sections', asyncHandler(async (req, res) => {
@@ -114,7 +136,8 @@ storeOrgRouter.patch('/sections/:id', requireAny('org.manage', 'locations.manage
     res.json(await StoreOrgService.updateSection(currentUser(req), intParam(req.params.id), body, clientIp(req)));
 }));
 storeOrgRouter.delete('/sections/:id', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
-    res.json(await StoreOrgService.deleteSection(currentUser(req), intParam(req.params.id), clientIp(req)));
+    const force = req.query.force === 'true';
+    res.json(await StoreOrgService.deleteSection(currentUser(req), intParam(req.params.id), clientIp(req), force));
 }));
 // Roles
 storeOrgRouter.get('/roles', asyncHandler(async (_req, res) => {

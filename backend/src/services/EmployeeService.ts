@@ -1629,6 +1629,44 @@ export class EmployeeService {
     );
   }
 
+  static async deleteDesignation(actor: AuthUser, id: number, force = false, ip?: string) {
+    if (!actor.permissions.includes('org.manage') && actor.roleSlug !== 'super_admin' && (actor.roleLevel ?? 0) < 90) {
+      throw ApiError.forbidden('You do not have permission to delete designations.');
+    }
+    const existing = await queryOne<{ id: number; title: string; is_active: number }>(
+      'SELECT id, title, is_active FROM designations WHERE id = ?',
+      [id],
+    );
+    if (!existing) throw ApiError.notFound('Designation not found.');
+    const active = await queryOne<{ cnt: number }>(
+      "SELECT COUNT(*) AS cnt FROM employees WHERE designation_id = ? AND status = 'active'",
+      [id],
+    );
+    const count = Number(active?.cnt ?? 0);
+    if (count > 0 && !force) {
+      throw ApiError.conflict(`Cannot delete "${existing.title}": ${count} active employee(s) still hold this designation.`);
+    }
+    if (force && count > 0) {
+      await transaction(async (conn) => {
+        await conn.execute('UPDATE employees SET designation_id = NULL WHERE designation_id = ?', [id]);
+        await conn.execute('UPDATE designations SET is_active = 0 WHERE id = ?', [id]);
+      });
+      broadcastEvent('employees:updated', { designationId: id });
+    } else {
+      await execute('UPDATE designations SET is_active = 0 WHERE id = ?', [id]);
+    }
+    await recordAudit({
+      actorId: actor.id,
+      action: 'designation.deleted',
+      entityType: 'designation',
+      entityId: id,
+      before: existing,
+      after: { force },
+      ip,
+    });
+    return { ok: true };
+  }
+
   // ----------------------------- Locations -----------------------------------
 
   static async createLocation(

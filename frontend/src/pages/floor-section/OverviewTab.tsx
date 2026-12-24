@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Icon } from '../../components/icons';
 import { Card, EmptyState, StatCard } from '../../components/ui';
 import { StatusPill } from './DataTable';
-import type { EditorRequest, MasterData, Permissions, SummaryFloor, SummaryLocation } from './types';
+import type { DeleteRequest, EditorRequest, MasterData, Permissions, SummaryFloor, SummaryLocation } from './types';
 
 export type TabKey = 'overview' | 'locations' | 'floors' | 'sections' | 'departments' | 'designations' | 'assignment' | 'history' | 'settings';
 
@@ -10,9 +10,10 @@ function Chevron({ open }: { open: boolean }) {
   return <Icon name="chevronRight" size={16} className={`shrink-0 text-ink-500 transition-transform ${open ? 'rotate-90' : ''}`} />;
 }
 
-function FloorNode({ floor, perms, onEdit, locationId }: { floor: SummaryFloor; perms: Permissions; onEdit: (r: EditorRequest) => void; locationId: number }) {
+function FloorNode({ floor, data, perms, onEdit, onDelete, locationId }: { floor: SummaryFloor; data: MasterData; perms: Permissions; onEdit: (r: EditorRequest) => void; onDelete: (r: DeleteRequest) => void; locationId: number }) {
   const [open, setOpen] = useState(false);
   const panelId = `fs-floor-${floor.id}`;
+  const floorRow = data.floors.find((f) => f.id === floor.id);
   return (
     <li className="border-t border-ink-100 first:border-t-0">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2 pl-8 pr-3">
@@ -40,22 +41,47 @@ function FloorNode({ floor, perms, onEdit, locationId }: { floor: SummaryFloor; 
             Add section
           </button>
         )}
+        {perms.structure && floorRow && (
+          <>
+            <button type="button" className="btn-secondary btn-sm" onClick={() => onEdit({ kind: 'floor', record: floorRow })}>
+              Edit
+            </button>
+            <button type="button" className="btn-danger btn-sm" onClick={() => onDelete({ kind: 'floor', record: floorRow })}>
+              Delete
+            </button>
+          </>
+        )}
       </div>
       {open && (
         <ul id={panelId} className="mb-2 ml-14 mr-3 divide-y divide-ink-100 rounded-md border border-ink-200 bg-ink-50/60">
           {floor.sections.length === 0 ? (
             <li className="px-3 py-2.5 text-xs text-ink-500">No sections on this floor yet.</li>
           ) : (
-            floor.sections.map((section) => (
-              <li key={section.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
-                <span className="min-w-0">
-                  <span className={section.isActive ? 'text-ink-900' : 'text-ink-500 line-through'}>{section.name}</span>
-                  <span className="ml-2 text-xs text-ink-500">{section.code}</span>
-                  {section.departmentName && <span className="ml-2 text-xs text-ink-500">· {section.departmentName}</span>}
-                </span>
-                <span className="text-xs tabular-nums text-ink-600">{section.employeeCount} employees</span>
-              </li>
-            ))
+            floor.sections.map((section) => {
+              const secRow = data.sections.find((s) => s.id === section.id);
+              return (
+                <li key={section.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                  <span className="min-w-0">
+                    <span className={section.isActive ? 'text-ink-900' : 'text-ink-500 line-through'}>{section.name}</span>
+                    <span className="ml-2 text-xs text-ink-500">{section.code}</span>
+                    {section.departmentName && <span className="ml-2 text-xs text-ink-500">· {section.departmentName}</span>}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs tabular-nums text-ink-600">{section.employeeCount} employees</span>
+                    {perms.structure && secRow && (
+                      <>
+                        <button type="button" className="btn-secondary btn-sm" onClick={() => onEdit({ kind: 'section', record: secRow })}>
+                          Edit
+                        </button>
+                        <button type="button" className="btn-danger btn-sm" onClick={() => onDelete({ kind: 'section', record: secRow })}>
+                          Delete
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </li>
+              );
+            })
           )}
         </ul>
       )}
@@ -63,10 +89,11 @@ function FloorNode({ floor, perms, onEdit, locationId }: { floor: SummaryFloor; 
   );
 }
 
-function LocationNode({ location, perms, onEdit, defaultOpen }: { location: SummaryLocation; perms: Permissions; onEdit: (r: EditorRequest) => void; defaultOpen: boolean }) {
+function LocationNode({ location, data, perms, onEdit, onDelete, defaultOpen }: { location: SummaryLocation; data: MasterData; perms: Permissions; onEdit: (r: EditorRequest) => void; onDelete: (r: DeleteRequest) => void; defaultOpen: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   const panelId = `fs-location-${location.id}`;
   const activeFloors = location.floors.filter((f) => f.isActive).length;
+  const locRow = data.locations.find((l) => l.id === location.id);
   return (
     <li className="border-t border-ink-200 first:border-t-0">
       <div className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center">
@@ -94,6 +121,16 @@ function LocationNode({ location, perms, onEdit, defaultOpen }: { location: Summ
               Add floor
             </button>
           )}
+          {perms.locations && locRow && (
+            <>
+              <button type="button" className="btn-secondary btn-sm" onClick={() => onEdit({ kind: 'location', record: locRow })}>
+                Edit
+              </button>
+              <button type="button" className="btn-danger btn-sm" onClick={() => onDelete({ kind: 'location', record: locRow })}>
+                Delete
+              </button>
+            </>
+          )}
         </div>
       </div>
       {open && (
@@ -101,7 +138,7 @@ function LocationNode({ location, perms, onEdit, defaultOpen }: { location: Summ
           {location.floors.length === 0 ? (
             <li className="py-2 pl-14 text-sm text-ink-500">No floors yet. Add the first floor to start assigning sections.</li>
           ) : (
-            location.floors.map((floor) => <FloorNode key={floor.id} floor={floor} perms={perms} onEdit={onEdit} locationId={location.id} />)
+            location.floors.map((floor) => <FloorNode key={floor.id} floor={floor} data={data} perms={perms} onEdit={onEdit} onDelete={onDelete} locationId={location.id} />)
           )}
         </ul>
       )}
@@ -113,12 +150,14 @@ export function OverviewTab({
   data,
   perms,
   onEdit,
+  onDelete,
   onTab,
   onUnassigned,
 }: {
   data: MasterData;
   perms: Permissions;
   onEdit: (r: EditorRequest) => void;
+  onDelete: (r: DeleteRequest) => void;
   onTab: (t: TabKey) => void;
   onUnassigned: (kind: 'floor' | 'section') => void;
 }) {
@@ -173,7 +212,7 @@ export function OverviewTab({
         ) : (
           <ul>
             {locations.map((location) => (
-              <LocationNode key={location.id} location={location} perms={perms} onEdit={onEdit} defaultOpen={locations.length === 1} />
+              <LocationNode key={location.id} location={location} data={data} perms={perms} onEdit={onEdit} onDelete={onDelete} defaultOpen={locations.length === 1} />
             ))}
           </ul>
         )}

@@ -4,7 +4,7 @@ import { recordAudit } from '../lib/audit.js';
 import { hashPassword, passwordIssues } from '../lib/crypto.js';
 import { toIso } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
-import { allowedLocationIds, assertEmployeeAccess, locationEmployeeClause, rawAllowedLocationIds, requestedLocation, restrictEmployeeIds, subtreeIds } from '../lib/scope.js';
+import { allowedLocationIds, assertEmployeeAccess, assertLocationAccess, locationEmployeeClause, rawAllowedLocationIds, requestedLocation, restrictEmployeeIds, subtreeIds } from '../lib/scope.js';
 import { NotificationService } from './NotificationService.js';
 import { ChatService } from './ChatService.js';
 import { GroupService } from './GroupService.js';
@@ -144,6 +144,10 @@ export class EmployeeService {
             clauses.push('e.role_id = ?');
             params.push(filters.roleId);
         }
+        if (filters.unassigned === 'floor')
+            clauses.push('e.floor_id IS NULL');
+        if (filters.unassigned === 'section')
+            clauses.push('e.section_id IS NULL');
         const page = Math.max(1, filters.page ?? 1);
         const pageSize = Math.min(2000, Math.max(5, filters.pageSize ?? 25));
         const where = clauses.join(' AND ');
@@ -1284,6 +1288,39 @@ export class EmployeeService {
        FROM audit_logs a LEFT JOIN employees e ON e.id = a.actor_id
        WHERE a.entity_type = 'designation' AND a.entity_id = ? ORDER BY a.created_at DESC LIMIT 50`, [id]);
     }
+    static async deleteDesignation(actor, id, force = false, ip) {
+        if (!actor.permissions.includes('org.manage') && actor.roleSlug !== 'super_admin' && (actor.roleLevel ?? 0) < 90) {
+            throw ApiError.forbidden('You do not have permission to delete designations.');
+        }
+        const existing = await queryOne('SELECT id, title, is_active FROM designations WHERE id = ?', [id]);
+        if (!existing)
+            throw ApiError.notFound('Designation not found.');
+        const active = await queryOne("SELECT COUNT(*) AS cnt FROM employees WHERE designation_id = ? AND status = 'active'", [id]);
+        const count = Number(active?.cnt ?? 0);
+        if (count > 0 && !force) {
+            throw ApiError.conflict(`Cannot delete "${existing.title}": ${count} active employee(s) still hold this designation.`);
+        }
+        if (force && count > 0) {
+            await transaction(async (conn) => {
+                await conn.execute('UPDATE employees SET designation_id = NULL WHERE designation_id = ?', [id]);
+                await conn.execute('UPDATE designations SET is_active = 0 WHERE id = ?', [id]);
+            });
+            broadcastEvent('employees:updated', { designationId: id });
+        }
+        else {
+            await execute('UPDATE designations SET is_active = 0 WHERE id = ?', [id]);
+        }
+        await recordAudit({
+            actorId: actor.id,
+            action: 'designation.deleted',
+            entityType: 'designation',
+            entityId: id,
+            before: existing,
+            after: { force },
+            ip,
+        });
+        return { ok: true };
+    }
     // ----------------------------- Locations -----------------------------------
     static async createLocation(actor, input) {
         const canManage = actor.permissions.includes('locations.manage') || actor.permissions.includes('org.manage') || actor.roleSlug === 'super_admin' || (actor.roleLevel ?? 0) >= 90;
@@ -1318,6 +1355,7 @@ export class EmployeeService {
         const canManage = actor.permissions.includes('locations.manage') || actor.permissions.includes('org.manage') || actor.roleSlug === 'super_admin' || (actor.roleLevel ?? 0) >= 90;
         if (!canManage)
             throw ApiError.forbidden('Only an administrator can change locations.');
+        await assertLocationAccess(actor, id);
         const current = await queryOne('SELECT * FROM locations WHERE id = ?', [id]);
         if (!current)
             throw ApiError.notFound('Location not found');
@@ -1357,6 +1395,9 @@ export class EmployeeService {
         const canManage = actor.permissions.includes('locations.manage') || actor.permissions.includes('org.manage') || actor.roleSlug === 'super_admin' || (actor.roleLevel ?? 0) >= 90;
         if (!canManage)
             throw ApiError.forbidden('Only an administrator can delete locations.');
+        await assertLocationAccess(actor, id);
+        if (moveToLocationId)
+            await assertLocationAccess(actor, moveToLocationId);
         const location = await queryOne('SELECT id, code, name, is_active FROM locations WHERE id = ?', [id]);
         if (!location || !Number(location.is_active))
             throw ApiError.notFound('Location not found');
@@ -1378,8 +1419,21 @@ export class EmployeeService {
         const outcome = await transaction(async (conn) => {
             if (target && staff.length) {
                 const ids = staff.map((s) => Number(s.id));
-                await conn.query(`UPDATE employees SET location_id = ?, group_id = NULL WHERE id IN (${ids.map(() => '?').join(',')})`, [target.id, ...ids]);
+                const marks = ids.map(() => '?').join(',');
+                // Floors, sections and store-specific departments belong to the old store, so the
+                // moved employees become unassigned there rather than pointing at another store's floor.
+                await conn.query(`UPDATE employees e
+           LEFT JOIN departments d ON d.id = e.department_id
+           SET e.location_id = ?, e.group_id = NULL, e.floor_id = NULL, e.section_id = NULL,
+               e.department_id = CASE WHEN d.location_id = ? THEN NULL ELSE e.department_id END
+           WHERE e.id IN (${marks})`, [target.id, id, ...ids]);
             }
+            // Without this, deleting the row nulls their location_id (FK SET NULL) and the
+            // floors/sections would show up as shared structure in every store's dropdowns.
+            await conn.query(`UPDATE mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id
+         SET s.is_active = 0 WHERE COALESCE(s.location_id, f.location_id) = ?`, [id]);
+            await conn.query('UPDATE mall_floors SET is_active = 0 WHERE location_id = ?', [id]);
+            await conn.query('UPDATE departments SET is_active = 0 WHERE location_id = ?', [id]);
             await conn.query('UPDATE workforce_groups SET is_active = 0 WHERE location_id = ?', [id]).catch(() => undefined);
             await conn.query('DELETE FROM employee_locations WHERE location_id = ?', [id]);
             await conn.query('DELETE FROM location_hr_assignments WHERE location_id = ?', [id]).catch(() => undefined);

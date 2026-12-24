@@ -106,7 +106,8 @@ storeOrgRouter.delete(
   '/floors/:id',
   requireAny('org.manage', 'locations.manage', 'hierarchy.manage'),
   asyncHandler(async (req: AuthedRequest, res) => {
-    res.json(await StoreOrgService.deleteFloor(currentUser(req), intParam(req.params.id), clientIp(req)));
+    const force = req.query.force === 'true';
+    res.json(await StoreOrgService.deleteFloor(currentUser(req), intParam(req.params.id), clientIp(req), force));
   }),
 );
 
@@ -167,7 +168,8 @@ storeOrgRouter.delete(
   '/departments/:id',
   requireAny('org.manage', 'locations.manage', 'hierarchy.manage'),
   asyncHandler(async (req: AuthedRequest, res) => {
-    res.json(await StoreOrgService.deleteDepartment(currentUser(req), intParam(req.params.id), clientIp(req)));
+    const force = req.query.force === 'true';
+    res.json(await StoreOrgService.deleteDepartment(currentUser(req), intParam(req.params.id), clientIp(req), force));
   }),
 );
 
@@ -228,7 +230,8 @@ storeOrgRouter.delete(
   '/sections/:id',
   requireAny('org.manage', 'locations.manage', 'hierarchy.manage'),
   asyncHandler(async (req: AuthedRequest, res) => {
-    res.json(await StoreOrgService.deleteSection(currentUser(req), intParam(req.params.id), clientIp(req)));
+    const force = req.query.force === 'true';
+    res.json(await StoreOrgService.deleteSection(currentUser(req), intParam(req.params.id), clientIp(req), force));
   }),
 );
 

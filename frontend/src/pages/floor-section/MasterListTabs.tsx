@@ -2,16 +2,17 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Icon } from '../../components/icons';
 import { Card, EmptyState } from '../../components/ui';
 import { DataTable, ListToolbar, StatusPill, matchesSearch, matchesStatus, type Column } from './DataTable';
-import type { DepartmentRow, DesignationRow, EditorRequest, FloorRow, LocationRow, MasterData, Permissions, SectionRow, StatusRequest } from './types';
+import type { DeleteRequest, DepartmentRow, DesignationRow, EditorRequest, FloorRow, LocationRow, MasterData, Permissions, SectionRow, StatusRequest } from './types';
 
 interface TabProps {
   data: MasterData;
   perms: Permissions;
   onEdit: (request: EditorRequest) => void;
   onStatus: (request: StatusRequest) => void;
+  onDelete: (request: DeleteRequest) => void;
 }
 
-function RowActions({ canEdit, active, onEdit, onToggle, extra }: { canEdit: boolean; active: boolean; onEdit: () => void; onToggle: () => void; extra?: ReactNode }) {
+function RowActions({ canEdit, active, onEdit, onToggle, onDelete, extra }: { canEdit: boolean; active: boolean; onEdit: () => void; onToggle: () => void; onDelete: () => void; extra?: ReactNode }) {
   if (!canEdit) return <span className="text-xs text-ink-400">View only</span>;
   return (
     <div className="inline-flex flex-wrap justify-end gap-1.5">
@@ -19,8 +20,11 @@ function RowActions({ canEdit, active, onEdit, onToggle, extra }: { canEdit: boo
       <button type="button" className="btn-secondary btn-sm" onClick={onEdit}>
         Edit
       </button>
-      <button type="button" className={active ? 'btn-ghost btn-sm text-red-700 hover:bg-red-50' : 'btn-ghost btn-sm text-brand-700'} onClick={onToggle}>
+      <button type="button" className={active ? 'btn-ghost btn-sm text-amber-700 hover:bg-amber-50' : 'btn-ghost btn-sm text-brand-700'} onClick={onToggle}>
         {active ? 'Deactivate' : 'Activate'}
+      </button>
+      <button type="button" className="btn-danger btn-sm" onClick={onDelete}>
+        Delete
       </button>
     </div>
   );
@@ -55,7 +59,7 @@ function LocationFilter({ data, value, onChange }: { data: MasterData; value: st
 const count = (v: number) => <span className="tabular-nums">{v.toLocaleString('en-IN')}</span>;
 
 // ---------------------------------------------------------------- Locations
-export function LocationsTab({ data, perms, onEdit, onStatus }: TabProps) {
+export function LocationsTab({ data, perms, onEdit, onStatus, onDelete }: TabProps) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const rows = useMemo(
@@ -80,6 +84,7 @@ export function LocationsTab({ data, perms, onEdit, onStatus }: TabProps) {
           active={r.isActive}
           onEdit={() => onEdit({ kind: 'location', record: r })}
           onToggle={() => onStatus({ kind: 'location', record: r })}
+          onDelete={() => onDelete({ kind: 'location', record: r })}
           extra={
             perms.structure && r.isActive ? (
               <button type="button" className="btn-ghost btn-sm" onClick={() => onEdit({ kind: 'floor', preset: { locationId: r.id } })}>
@@ -119,7 +124,7 @@ export function LocationsTab({ data, perms, onEdit, onStatus }: TabProps) {
 }
 
 // ---------------------------------------------------------------- Floors
-export function FloorsTab({ data, perms, onEdit, onStatus }: TabProps) {
+export function FloorsTab({ data, perms, onEdit, onStatus, onDelete }: TabProps) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [locationId, setLocationId] = useState('');
@@ -158,6 +163,7 @@ export function FloorsTab({ data, perms, onEdit, onStatus }: TabProps) {
           active={r.isActive}
           onEdit={() => onEdit({ kind: 'floor', record: r })}
           onToggle={() => onStatus({ kind: 'floor', record: r })}
+          onDelete={() => onDelete({ kind: 'floor', record: r })}
           extra={
             r.isActive ? (
               <button type="button" className="btn-ghost btn-sm" onClick={() => onEdit({ kind: 'section', preset: { locationId: r.locationId ?? undefined, floorId: r.id } })}>
@@ -199,7 +205,7 @@ export function FloorsTab({ data, perms, onEdit, onStatus }: TabProps) {
 }
 
 // ---------------------------------------------------------------- Sections
-export function SectionsTab({ data, perms, onEdit, onStatus }: TabProps) {
+export function SectionsTab({ data, perms, onEdit, onStatus, onDelete }: TabProps) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [locationId, setLocationId] = useState('');
@@ -239,7 +245,7 @@ export function SectionsTab({ data, perms, onEdit, onStatus }: TabProps) {
       header: 'Actions',
       align: 'right',
       render: (r) => (
-        <RowActions canEdit={perms.structure} active={r.isActive} onEdit={() => onEdit({ kind: 'section', record: r })} onToggle={() => onStatus({ kind: 'section', record: r })} />
+        <RowActions canEdit={perms.structure} active={r.isActive} onEdit={() => onEdit({ kind: 'section', record: r })} onToggle={() => onStatus({ kind: 'section', record: r })} onDelete={() => onDelete({ kind: 'section', record: r })} />
       ),
     },
   ];
@@ -299,7 +305,7 @@ export function SectionsTab({ data, perms, onEdit, onStatus }: TabProps) {
 }
 
 // ---------------------------------------------------------------- Departments
-export function DepartmentsTab({ data, perms, onEdit, onStatus }: TabProps) {
+export function DepartmentsTab({ data, perms, onEdit, onStatus, onDelete }: TabProps) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [locationId, setLocationId] = useState('');
@@ -331,7 +337,7 @@ export function DepartmentsTab({ data, perms, onEdit, onStatus }: TabProps) {
       header: 'Actions',
       align: 'right',
       render: (r) => (
-        <RowActions canEdit={perms.structure} active={r.isActive} onEdit={() => onEdit({ kind: 'department', record: r })} onToggle={() => onStatus({ kind: 'department', record: r })} />
+        <RowActions canEdit={perms.structure} active={r.isActive} onEdit={() => onEdit({ kind: 'department', record: r })} onToggle={() => onStatus({ kind: 'department', record: r })} onDelete={() => onDelete({ kind: 'department', record: r })} />
       ),
     },
   ];
@@ -365,7 +371,7 @@ export function DepartmentsTab({ data, perms, onEdit, onStatus }: TabProps) {
 }
 
 // ---------------------------------------------------------------- Designations
-export function DesignationsTab({ data, perms, onEdit, onStatus }: TabProps) {
+export function DesignationsTab({ data, perms, onEdit, onStatus, onDelete }: TabProps) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const locationCodes = useMemo(() => new Map(data.locations.map((l) => [l.id, l.code])), [data.locations]);
@@ -391,7 +397,7 @@ export function DesignationsTab({ data, perms, onEdit, onStatus }: TabProps) {
       header: 'Actions',
       align: 'right',
       render: (r) => (
-        <RowActions canEdit={perms.designations} active={r.isActive} onEdit={() => onEdit({ kind: 'designation', record: r })} onToggle={() => onStatus({ kind: 'designation', record: r })} />
+        <RowActions canEdit={perms.designations} active={r.isActive} onEdit={() => onEdit({ kind: 'designation', record: r })} onToggle={() => onStatus({ kind: 'designation', record: r })} onDelete={() => onDelete({ kind: 'designation', record: r })} />
       ),
     },
   ];

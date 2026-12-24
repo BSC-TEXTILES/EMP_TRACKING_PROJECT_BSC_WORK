@@ -545,6 +545,18 @@ employeesRouter.get(
   }),
 );
 
+employeesRouter.delete(
+  '/designations/:id',
+  requireAny('org.manage'),
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const id = intParam(req.params.id);
+    const force = req.query.force === 'true';
+    const result = await EmployeeService.deleteDesignation(currentUser(req), id, force, clientIp(req));
+    broadcastEvent('org:structure-updated', { kind: 'designation', id });
+    res.json(result);
+  }),
+);
+
 employeesRouter.patch(
   '/locations/:id',
   requireAny('locations.manage', 'org.manage'),
