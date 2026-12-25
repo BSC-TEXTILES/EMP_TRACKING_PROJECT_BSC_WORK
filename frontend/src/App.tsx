@@ -58,7 +58,7 @@ const AuditIssues = lazyWithRetry(() => import('./pages/mall/AuditIssues'), 'mal
 const StockManagement = lazyWithRetry(() => import('./pages/mall/StockManagement'), 'mall-stock');
 const SalesManagement = lazyWithRetry(() => import('./pages/mall/SalesManagement'), 'mall-sales');
 const MallReports = lazyWithRetry(() => import('./pages/mall/MallReports'), 'mall-reports');
-const EmployeeDataImport = lazyWithRetry(() => import('./pages/mall/EmployeeDataImport'), 'employee-import');
+const EmployeeRecords = lazyWithRetry(() => import('./pages/employee-records/EmployeeRecords'), 'employee-records');
 const StoreDirectory = lazyWithRetry(() => import('./pages/mall/StoreDirectory'), 'store-directory');
 const MyEmployeeDetails = lazyWithRetry(() => import('./pages/mall/EmployeePortal').then((m) => ({ default: m.MyEmployeeDetails })), 'my-details');
 const StoreStructureAdmin = lazyWithRetry(() => import('./pages/StoreStructureAdmin'), 'store-structure-admin');
@@ -176,7 +176,8 @@ export function App() {
           <Route path="mall/stock" element={<RequireAdmin><StockManagement /></RequireAdmin>} />
           <Route path="mall/sales" element={<RequireAdmin><SalesManagement /></RequireAdmin>} />
           <Route path="mall/reports" element={<RequireAdmin><MallReports /></RequireAdmin>} />
-          <Route path="mall/employee-import" element={<RequireAdmin><EmployeeDataImport /></RequireAdmin>} />
+          <Route path="mall/employee-records" element={<RequireAdmin><EmployeeRecords /></RequireAdmin>} />
+          <Route path="mall/employee-import" element={<Navigate to="/mall/employee-records?tab=import" replace />} />
           <Route path="mall/store-directory" element={<StoreDirectory />} />
           <Route path="my/details" element={<MyEmployeeDetails />} />
           <Route path="my/attendance" element={<Attendance />} />

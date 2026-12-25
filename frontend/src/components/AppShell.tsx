@@ -312,7 +312,7 @@ export function AppShell() {
             { to: '/department-stock', label: 'Dept. Stock', icon: 'project', show: canAny('stock.view', 'stock.manage', 'stock.verify', 'admin.dashboard') || isAdministrative },
             { to: '/mall/sales', label: 'Sales', icon: 'wallet', show: canAny('sales.view', 'sales.manage', 'admin.dashboard') || isAdministrative },
             { to: '/mall/reports', label: 'Reports', icon: 'report', show: canAny('mall.reports.view', 'reports.view.all', 'admin.dashboard') || isAdministrative },
-            { to: '/mall/employee-import', label: 'Employee Data Import', icon: 'file', show: canAny('employees.manage', 'roles.manage', 'admin.dashboard') || isAdministrative },
+            { to: '/mall/employee-records', label: 'Employee Records', icon: 'file', show: canAny('employees.manage', 'employees.view.team', 'employees.view.all') || isAdministrative },
             { to: '/mall/store-directory', label: 'Store Directory', icon: 'building', show: canAny('mall.overview.view', 'checklist.view.all', 'checklist.view.own') || isAdministrative },
           ],
         },

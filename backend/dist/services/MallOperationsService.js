@@ -1847,7 +1847,7 @@ export class MallOperationsService {
                         employeeCode,
                         fullName,
                         email,
-                        mobile || '0000000000',
+                        mobile || null,
                         defaultPwdHash,
                         matchedRole.id,
                         departmentId,

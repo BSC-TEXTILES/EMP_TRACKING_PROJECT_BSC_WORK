@@ -357,7 +357,7 @@ export default function MallEmployees() {
               <button
                 type="button"
                 className="btn-secondary btn-sm inline-flex items-center gap-1.5"
-                onClick={() => navigate('/mall/employee-import')}
+                onClick={() => navigate('/mall/employee-records?tab=import')}
               >
                 <Icon name="file" size={14} />
                 <span>Bulk Import</span>
