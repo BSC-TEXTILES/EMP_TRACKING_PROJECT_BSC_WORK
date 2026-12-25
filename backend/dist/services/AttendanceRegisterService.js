@@ -8,6 +8,7 @@ import { formatDateDDMMYYYY, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, idsFilterSql, visibleEmployeeIds } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
+import { applicableItems, buildItems, computeCompliance, GroomingService, loadGroomingPolicies, loadSavedItems } from './GroomingService.js';
 import { isEmployeeOnlyUser } from './MallOperationsService.js';
 export const REGISTER_STATUSES = ['present', 'half_day', 'absent', 'on_leave', 'on_duty', 'weekly_off', 'holiday'];
 /** Statuses that mean the employee worked (or was expected to) — blocked on a holiday unless overridden. */
@@ -246,6 +247,8 @@ function emptySummary() {
         lateArrivalsCount: 0,
         groomingCompletedCount: 0,
         groomingPendingCount: 0,
+        groomingPendingItems: 0,
+        genderMissingCount: 0,
         attendanceUnits: 0,
     };
 }
@@ -321,10 +324,9 @@ export class AttendanceRegisterService {
             queryOne(`SELECT COUNT(*) AS n FROM (${derived.sql}) t
          WHERE t.eff_status IN ('present','half_day','on_duty')
            AND TIME_TO_SEC(COALESCE(t.arrival_time, DATE_FORMAT(t.check_in_at, '%H:%i'), '10:00')) > TIME_TO_SEC(COALESCE(t.shift_start_time, '10:00')) + (? * 60)`, [...derived.params, graceMinutes]),
-            query(`SELECT t.employee_id,
-                (SELECT COUNT(*) FROM employee_grooming_checklists g
-                 WHERE g.employee_id = t.employee_id AND g.work_date = ? AND g.status = 'completed') AS done_cnt
-         FROM (${derived.sql}) t`, [date, ...derived.params]).catch(() => []),
+            query(`SELECT t.employee_id, t.gender, t.location_id, t.department_id, t.section_id, t.designation_id
+         FROM (${derived.sql}) t
+         WHERE t.eff_status NOT IN ('absent','on_leave','weekly_off','holiday')`, derived.params).catch(() => []),
             queryOne(`SELECT COUNT(*) AS n FROM (${derived.sql}) t ${sf.clause}`, [...derived.params, ...sf.params]),
         ]);
         const summary = emptySummary();
@@ -362,11 +364,18 @@ export class AttendanceRegisterService {
             }
         }
         summary.lateArrivalsCount = Number(lateRow?.n ?? 0);
+        // Grooming counts cover employees expected at work (not absent, on leave or off).
+        const policies = await loadGroomingPolicies();
+        const statsSaved = await loadSavedItems(groomStatsRows.map((g) => Number(g.employee_id)), date);
         for (const g of groomStatsRows) {
-            if (Number(g.done_cnt) >= 2)
+            const c = computeCompliance(buildItems(applicableItems(policies, g), statsSaved.get(Number(g.employee_id))));
+            if (c.isCompliant)
                 summary.groomingCompletedCount += 1;
             else
                 summary.groomingPendingCount += 1;
+            summary.groomingPendingItems += c.pending;
+            if (!g.gender)
+                summary.genderMissingCount += 1;
         }
         const total = Number(countRow?.n ?? 0);
         const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -376,23 +385,10 @@ export class AttendanceRegisterService {
        ORDER BY t.full_name ASC, t.employee_id ASC
        LIMIT ${pageSize} OFFSET ${offset}`, [...derived.params, ...sf.params]);
         const pageEmpIds = rows.map((r) => Number(r.employee_id));
-        const [groomRows, policyRows, holidays] = await Promise.all([
-            pageEmpIds.length > 0
-                ? query(`SELECT employee_id, item_key, item_label, status, checked_at, remarks
-             FROM employee_grooming_checklists
-             WHERE work_date = ? AND employee_id IN (${pageEmpIds.map(() => '?').join(',')})`, [date, ...pageEmpIds]).catch(() => [])
-                : Promise.resolve([]),
-            query(`SELECT location_id, department_id, section_id, designation_id, gender, item_key, item_label, sort_order
-         FROM grooming_checklist_policies WHERE is_active = 1 ORDER BY sort_order ASC, id ASC`).catch(() => []),
+        const [groomByEmp, holidays] = await Promise.all([
+            loadSavedItems(pageEmpIds, date),
             AttendanceRegisterService.holidaysOnDate(user, date, filters.locationId),
         ]);
-        const groomByEmp = new Map();
-        for (const g of groomRows) {
-            const eid = Number(g.employee_id);
-            if (!groomByEmp.has(eid))
-                groomByEmp.set(eid, new Map());
-            groomByEmp.get(eid).set(g.item_key, { status: g.status, checkedAt: g.checked_at ? String(g.checked_at) : null, remarks: g.remarks });
-        }
         return {
             date,
             dateFormatted: formatDateDDMMYYYY(date),
@@ -446,52 +442,9 @@ export class AttendanceRegisterService {
                             return {};
                         }
                     })(),
-                    groomingItems: (() => {
-                        const empId = Number(r.employee_id);
-                        const savedMap = groomByEmp.get(empId);
-                        const legacyMap = (() => {
-                            if (!r.grooming_checklist_json)
-                                return {};
-                            try {
-                                return JSON.parse(String(r.grooming_checklist_json));
-                            }
-                            catch {
-                                return {};
-                            }
-                        })();
-                        const applicable = policyRows.filter((p) => {
-                            if (p.location_id && Number(p.location_id) !== Number(r.location_id))
-                                return false;
-                            if (p.department_id && Number(p.department_id) !== Number(r.department_id))
-                                return false;
-                            if (p.section_id && Number(p.section_id) !== Number(r.section_id))
-                                return false;
-                            if (p.designation_id && Number(p.designation_id) !== Number(r.designation_id))
-                                return false;
-                            if (p.gender && p.gender !== r.gender)
-                                return false;
-                            return true;
-                        });
-                        const items = applicable.length > 0
-                            ? applicable
-                            : [
-                                ...(r.gender === 'female' ? [{ item_key: 'hair_tied', item_label: 'Hair tied' }] : []),
-                                { item_key: 'shoes', item_label: 'Shoes' },
-                                { item_key: 'decent_dress', item_label: 'Decent Dress' },
-                                { item_key: 'no_phone', item_label: 'No Phone' },
-                                { item_key: 'no_chocolate', item_label: 'No Chocolate' },
-                            ];
-                        return items.map((it) => {
-                            const saved = savedMap?.get(it.item_key);
-                            const status = saved?.status ?? (legacyMap[it.item_key] ? 'completed' : 'not_applicable');
-                            return {
-                                key: it.item_key,
-                                label: it.item_label,
-                                status,
-                                checkedAt: saved?.checkedAt ?? null,
-                                remarks: saved?.remarks ?? null,
-                            };
-                        });
+                    ...(() => {
+                        const groomingItems = buildItems(applicableItems(policies, r), groomByEmp.get(Number(r.employee_id)));
+                        return { groomingItems, groomingCompliance: computeCompliance(groomingItems), genderMissing: !r.gender };
                     })(),
                     isQrVerified: r.raw_source === 'qr' || Boolean(r.check_in_at),
                     qrCheckInAt: r.check_in_at ? String(r.check_in_at) : null,
@@ -590,8 +543,10 @@ export class AttendanceRegisterService {
                 shiftStartTime: e.shiftStartTime ?? null,
                 scheduledClosingTime: e.scheduledClosingTime ?? null,
                 shiftCode: e.shiftCode ?? null,
-                groomingChecklistJson: e.groomingChecklist ? JSON.stringify(e.groomingChecklist) : null,
-                groomingItems: e.groomingItems ?? null,
+                // Grooming is saved item by item (GroomingService). A status save never
+                // overwrites checklist items completed elsewhere, e.g. in the Daily Checklist.
+                groomingChecklistJson: null,
+                groomingItems: null,
             });
         }
         const entries = [...byEmployee.values()];
@@ -685,30 +640,6 @@ export class AttendanceRegisterService {
                 ]);
                 if (e.shiftCode) {
                     await txExecute(conn, 'UPDATE employees SET shift_code = ? WHERE id = ?', [e.shiftCode, e.employeeId]);
-                }
-                if (e.groomingItems && e.groomingItems.length > 0) {
-                    for (const gItem of e.groomingItems) {
-                        await txExecute(conn, `INSERT INTO employee_grooming_checklists (employee_id, work_date, item_key, item_label, status, checked_by, checked_at, remarks)
-               VALUES (?, ?, ?, ?, ?, ?, IF(? = 'completed', NOW(3), NULL), ?)
-               ON DUPLICATE KEY UPDATE
-                 item_label = VALUES(item_label),
-                 status = VALUES(status),
-                 checked_by = VALUES(checked_by),
-                 checked_at = IF(VALUES(status) = 'completed', COALESCE(checked_at, NOW(3)), NULL),
-                 remarks = COALESCE(VALUES(remarks), remarks)`, [e.employeeId, input.date, gItem.key, gItem.label ?? gItem.key, gItem.status, user.id, gItem.status, gItem.remarks ?? null]);
-                    }
-                }
-                else if (e.groomingChecklistJson) {
-                    const parsed = JSON.parse(e.groomingChecklistJson);
-                    for (const [k, checked] of Object.entries(parsed)) {
-                        const st = checked ? 'completed' : 'pending';
-                        await txExecute(conn, `INSERT INTO employee_grooming_checklists (employee_id, work_date, item_key, item_label, status, checked_by, checked_at)
-               VALUES (?, ?, ?, ?, ?, ?, IF(? = 'completed', NOW(3), NULL))
-               ON DUPLICATE KEY UPDATE
-                 status = VALUES(status),
-                 checked_by = VALUES(checked_by),
-                 checked_at = IF(VALUES(status) = 'completed', COALESCE(checked_at, NOW(3)), NULL)`, [e.employeeId, input.date, k, k.replace(/_/g, ' '), st, user.id, st]);
-                    }
                 }
                 const empLocId = empMap.get(e.employeeId)?.location_id ?? null;
                 const prevTimes = prev ? JSON.stringify({ arrivalTime: prev.arrival_time, shiftStartTime: prev.shift_start_time, scheduledClosingTime: prev.scheduled_closing_time }) : null;
@@ -1347,73 +1278,7 @@ export class AttendanceRegisterService {
      * recalculates selected/applicable/N/A counts, logs an audit entry, and broadcasts live sync.
      */
     static async toggleGroomingItem(user, input, ip) {
-        if (isEmployeeOnlyUser(user))
-            throw ApiError.forbidden('Employees are not authorized to edit grooming checklists.');
-        if (!canEditAttendance(user))
-            throw ApiError.forbidden('You do not have permission to update grooming checklists.');
-        if (!isValidIsoDate(input.date))
-            throw ApiError.badRequest('Select a valid date.');
-        const visible = await visibleEmployeeIds(user, 'attendance');
-        if (visible !== null && !visible.includes(input.employeeId)) {
-            throw ApiError.forbidden('This employee is outside your permitted scope.');
-        }
-        const emp = await queryOne('SELECT id, location_id, gender, status FROM employees WHERE id = ?', [input.employeeId]);
-        if (!emp)
-            throw ApiError.notFound('Employee not found.');
-        const label = input.itemLabel?.trim() || input.itemKey.replace(/_/g, ' ');
-        const result = await transaction(async (conn) => {
-            const existing = await txQuery(conn, 'SELECT status FROM employee_grooming_checklists WHERE employee_id = ? AND work_date = ? AND item_key = ? FOR UPDATE', [input.employeeId, input.date, input.itemKey]);
-            const prevStatus = existing[0]?.status ?? 'not_applicable';
-            await txExecute(conn, `INSERT INTO employee_grooming_checklists (employee_id, work_date, item_key, item_label, status, checked_by, checked_at, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, IF(? = 'completed', NOW(3), NULL), ?)
-         ON DUPLICATE KEY UPDATE
-           item_label = VALUES(item_label),
-           status = VALUES(status),
-           checked_by = VALUES(checked_by),
-           checked_at = IF(VALUES(status) = 'completed', NOW(3), NULL),
-           remarks = COALESCE(VALUES(remarks), remarks)`, [input.employeeId, input.date, input.itemKey, label, input.status, user.id, input.status, input.remarks ?? null]);
-            const allItems = await txQuery(conn, 'SELECT item_key, item_label, status, checked_at FROM employee_grooming_checklists WHERE employee_id = ? AND work_date = ?', [input.employeeId, input.date]);
-            await txExecute(conn, `INSERT INTO attendance_change_log
-           (employee_id, location_id, work_date, before_status, after_status, change_source, reason, previous_grooming_json, new_grooming_json, changed_by, ip_address)
-         VALUES (?, ?, ?, ?, ?, 'grooming', ?, ?, ?, ?, ?)`, [
-                input.employeeId,
-                emp.location_id ?? null,
-                input.date,
-                prevStatus,
-                input.status,
-                `Checklist ${label}: ${prevStatus} -> ${input.status}`,
-                JSON.stringify({ itemKey: input.itemKey, status: prevStatus }),
-                JSON.stringify({ itemKey: input.itemKey, status: input.status }),
-                user.id,
-                ip ?? null,
-            ]);
-            const selectedCount = allItems.filter((i) => i.status === 'completed').length;
-            const naCount = allItems.filter((i) => i.status === 'not_applicable').length;
-            const applicableCount = allItems.filter((i) => i.status !== 'not_applicable').length;
-            return {
-                selectedCount,
-                naCount,
-                applicableCount,
-                isCompliant: selectedCount >= 2,
-                items: allItems.map((i) => ({
-                    key: i.item_key,
-                    label: i.item_label,
-                    status: i.status,
-                    checkedAt: i.checked_at ? String(i.checked_at) : null,
-                })),
-            };
-        });
-        await recordAudit({
-            actorId: user.id,
-            action: 'attendance.grooming_toggled',
-            entityType: 'attendance',
-            entityId: input.employeeId,
-            after: { date: input.date, itemKey: input.itemKey, status: input.status, selectedCount: result.selectedCount },
-            ip,
-        });
-        broadcastEvent('mall:updated', { module: 'attendance', date: input.date });
-        broadcastEvent('attendance:updated', { date: input.date, employeeId: input.employeeId });
-        return { ok: true, employeeId: input.employeeId, date: input.date, ...result };
+        return GroomingService.setItem(user, { ...input, source: 'attendance' }, ip);
     }
 }
 //# sourceMappingURL=AttendanceRegisterService.js.map

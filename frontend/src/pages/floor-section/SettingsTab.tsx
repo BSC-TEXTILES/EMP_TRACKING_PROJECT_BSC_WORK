@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, errorMessage } from '../../lib/api';
 import { formatDateTime, relativeTime } from '../../lib/format';
+import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
-import { Card, EmptyState, Pagination, Skeleton } from '../../components/ui';
+import { Card, ConfirmDialog, EmptyState, Field, Pagination, Skeleton } from '../../components/ui';
+import { announceStructureChange } from './useMasterData';
 import type { DeleteRequest, EditorRequest, MasterData, Permissions, StatusRequest } from './types';
 
 interface ChangeLogItem {
@@ -263,10 +266,80 @@ export function SettingsTab({
   onStatus: (r: StatusRequest) => void;
   onDelete: (r: DeleteRequest) => void;
 }) {
+  const { user } = useAuth();
+  const toast = useToast();
+  const isSuperAdmin = user?.roleSlug === 'super_admin' || (user?.roleLevel ?? 0) >= 100;
+  const [resetOpen, setResetOpen] = useState(false);
+  const [confirmText, setConfirmText] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-      <InactiveRecords data={data} perms={perms} onEdit={onEdit} onStatus={onStatus} onDelete={onDelete} />
-      <ChangeLog data={data} />
+    <div className="space-y-4">
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <InactiveRecords data={data} perms={perms} onEdit={onEdit} onStatus={onStatus} onDelete={onDelete} />
+        <ChangeLog data={data} />
+      </div>
+
+      {isSuperAdmin && (
+        <Card className="card-pad border-red-200 bg-red-50/40">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-red-900">Reset Database to Admin-Only Data</h2>
+              <p className="mt-0.5 text-xs text-red-700">
+                Removes all non-admin employees, designations, floors, sections, departments, attendance, and operational records. Only your Super Admin account, roles, and permissions are kept.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn-danger btn-sm shrink-0"
+              onClick={() => { setConfirmText(''); setResetOpen(true); }}
+            >
+              Reset to Admin-Only
+            </button>
+          </div>
+        </Card>
+      )}
+
+      <ConfirmDialog
+        open={resetOpen}
+        title="Reset Database to Admin-Only Data?"
+        confirmLabel={resetBusy ? 'Resetting…' : 'Confirm Reset'}
+        tone="danger"
+        busy={resetBusy}
+        onClose={() => !resetBusy && setResetOpen(false)}
+        onConfirm={async () => {
+          if (confirmText.trim().toUpperCase() !== 'RESET') {
+            toast.error('Type RESET to confirm.');
+            return;
+          }
+          setResetBusy(true);
+          try {
+            const res = await api.post<{ removedEmployees: number; removedDesignations: number }>('/admin/reset-admin-only', { confirm: 'RESET' });
+            toast.success(`Reset complete: removed ${res.removedEmployees} employee(s) and ${res.removedDesignations} designation(s). Only Admin data remains.`);
+            setResetOpen(false);
+            announceStructureChange();
+            window.dispatchEvent(new CustomEvent('org:synced'));
+          } catch (err) {
+            toast.error(errorMessage(err));
+          } finally {
+            setResetBusy(false);
+          }
+        }}
+      >
+        <p className="text-sm text-ink-700">
+          This will permanently remove all non-admin employees, all designations, floors, sections, departments, attendance, stock, sales, and logs. Only Super Admin accounts, roles, and permissions will remain.
+        </p>
+        <div className="mt-3">
+          <Field label="Type RESET to confirm" required>
+            <input
+              className="input font-mono"
+              value={confirmText}
+              onChange={(e) => setConfirmText(e.target.value)}
+              placeholder="RESET"
+            />
+          </Field>
+        </div>
+      </ConfirmDialog>
     </div>
   );
 }

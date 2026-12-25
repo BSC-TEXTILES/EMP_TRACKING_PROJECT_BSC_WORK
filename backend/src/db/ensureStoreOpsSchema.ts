@@ -1,4 +1,4 @@
-import { execute } from './index.js';
+import { execute, queryOne } from './index.js';
 
 async function safeAlter(sql: string): Promise<void> {
   try {
@@ -75,62 +75,69 @@ export async function ensureStoreOpsSchema(): Promise<void> {
     KEY idx_sup_assign_sec (section_id, is_active)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
-  await safeExec(`INSERT IGNORE INTO locations (name, code, city, state, country, timezone, is_active) VALUES
-    ('Davanagere', 'DAV', 'Davanagere', 'Karnataka', 'India', 'Asia/Kolkata', 1),
-    ('Shivamogga', 'SHI', 'Shivamogga', 'Karnataka', 'India', 'Asia/Kolkata', 1),
-    ('Belagavi', 'BEL', 'Belagavi', 'Karnataka', 'India', 'Asia/Kolkata', 1)`);
+  const existingLocs = await queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM locations');
+  const adminOnlySetting = await queryOne<{ setting_value: string }>(
+    "SELECT setting_value FROM system_settings WHERE setting_key = 'admin_only_mode'",
+  ).catch(() => null);
+  const skipDemoSeeds = Number(existingLocs?.cnt ?? 0) > 0 || adminOnlySetting?.setting_value === '1';
 
-  await safeExec(`INSERT IGNORE INTO mall_floors (location_id, name, code, sort_order, is_active)
-    SELECT l.id, f.name, f.code, f.sort_order, 1
-    FROM locations l
-    CROSS JOIN (
-      SELECT 'Ground Floor' AS name, 'GF' AS code, 1 AS sort_order
-      UNION ALL SELECT 'First Floor', 'FF', 2
-      UNION ALL SELECT 'Central Operations & Billing', 'CO', 3
-    ) f
-    WHERE l.code IN ('DAV', 'SHI', 'BEL')`);
+  if (!skipDemoSeeds) {
+    await safeExec(`INSERT IGNORE INTO locations (name, code, city, state, country, timezone, is_active) VALUES
+      ('Davanagere', 'DAV', 'Davanagere', 'Karnataka', 'India', 'Asia/Kolkata', 1),
+      ('Belagavi', 'BEL', 'Belagavi', 'Karnataka', 'India', 'Asia/Kolkata', 1)`);
 
-  const deptSeeds: Array<[string, string, string, string]> = [
-    ['Billing', 'BILL', 'CO', 'Billing & Cashier Operations'],
-    ['Saree Department', 'SAREE', 'GF', 'Ground Floor Saree & Ethnic Wear'],
-    ['Kids Department', 'KIDS', 'FF', 'First Floor Kids Wear'],
-    ['Ladies Department', 'LADIES', 'FF', 'First Floor Ladies Wear'],
-    ['Mens Department', 'MENS', 'FF', 'First Floor Mens Wear'],
-    ['Central Operations', 'COPS', 'CO', 'VM, Data Analyst, Stock, Tailors, Packing & Maintenance'],
-  ];
-  for (const [name, suffix, floorCode, desc] of deptSeeds) {
-    await safeExec(
-      `INSERT IGNORE INTO departments (name, code, location_id, floor_id, description, is_active)
-       SELECT ?, CONCAT(l.code, '-', ?), l.id,
-              (SELECT id FROM mall_floors WHERE location_id = l.id AND code = ? LIMIT 1),
-              ?, 1
-       FROM locations l WHERE l.code IN ('DAV', 'SHI', 'BEL')`,
-      [name, suffix, floorCode, desc],
-    );
-  }
+    await safeExec(`INSERT IGNORE INTO mall_floors (location_id, name, code, sort_order, is_active)
+      SELECT l.id, f.name, f.code, f.sort_order, 1
+      FROM locations l
+      CROSS JOIN (
+        SELECT 'Ground Floor' AS name, 'GF' AS code, 1 AS sort_order
+        UNION ALL SELECT 'First Floor', 'FF', 2
+        UNION ALL SELECT 'Central Operations & Billing', 'CO', 3
+      ) f
+      WHERE l.code IN ('DAV', 'BEL')`);
 
-  const sectionSeeds: Array<[string, string, string, string]> = [
-    ['Billing Counter', 'SEC-BILL', 'CO', 'BILL'],
-    ['Cashier Desk', 'SEC-CASH', 'CO', 'BILL'],
-    ['Silk & Bridal Sarees', 'SEC-SAREE-1', 'GF', 'SAREE'],
-    ['Daily & Fancy Sarees', 'SEC-SAREE-2', 'GF', 'SAREE'],
-    ['Kids Section', 'SEC-KIDS', 'FF', 'KIDS'],
-    ['Ladies Section', 'SEC-LADIES', 'FF', 'LADIES'],
-    ['Mens Section', 'SEC-MENS', 'FF', 'MENS'],
-    ['Stock & Packing', 'SEC-STOCK', 'CO', 'COPS'],
-    ['Tailoring & Alterations', 'SEC-TAILOR', 'CO', 'COPS'],
-    ['Visual Merchandising & Maintenance', 'SEC-VM', 'CO', 'COPS'],
-  ];
-  for (const [secName, secSuffix, floorCode, deptSuffix] of sectionSeeds) {
-    await safeExec(
-      `INSERT IGNORE INTO mall_sections (location_id, floor_id, department_id, name, code, is_active)
-       SELECT l.id,
-              (SELECT id FROM mall_floors WHERE location_id = l.id AND code = ? LIMIT 1),
-              (SELECT id FROM departments WHERE code = CONCAT(l.code, '-', ?) LIMIT 1),
-              ?, CONCAT(l.code, '-', ?), 1
-       FROM locations l WHERE l.code IN ('DAV', 'SHI', 'BEL')`,
-      [floorCode, deptSuffix, secName, secSuffix],
-    );
+    const deptSeeds: Array<[string, string, string, string]> = [
+      ['Billing', 'BILL', 'CO', 'Billing & Cashier Operations'],
+      ['Saree Department', 'SAREE', 'GF', 'Ground Floor Saree & Ethnic Wear'],
+      ['Kids Department', 'KIDS', 'FF', 'First Floor Kids Wear'],
+      ['Ladies Department', 'LADIES', 'FF', 'First Floor Ladies Wear'],
+      ['Mens Department', 'MENS', 'FF', 'First Floor Mens Wear'],
+      ['Central Operations', 'COPS', 'CO', 'VM, Data Analyst, Stock, Tailors, Packing & Maintenance'],
+    ];
+    for (const [name, suffix, floorCode, desc] of deptSeeds) {
+      await safeExec(
+        `INSERT IGNORE INTO departments (name, code, location_id, floor_id, description, is_active)
+         SELECT ?, CONCAT(l.code, '-', ?), l.id,
+                (SELECT id FROM mall_floors WHERE location_id = l.id AND code = ? LIMIT 1),
+                ?, 1
+         FROM locations l WHERE l.code IN ('DAV', 'BEL')`,
+        [name, suffix, floorCode, desc],
+      );
+    }
+
+    const sectionSeeds: Array<[string, string, string, string]> = [
+      ['Billing Counter', 'SEC-BILL', 'CO', 'BILL'],
+      ['Cashier Desk', 'SEC-CASH', 'CO', 'BILL'],
+      ['Silk & Bridal Sarees', 'SEC-SAREE-1', 'GF', 'SAREE'],
+      ['Daily & Fancy Sarees', 'SEC-SAREE-2', 'GF', 'SAREE'],
+      ['Kids Section', 'SEC-KIDS', 'FF', 'KIDS'],
+      ['Ladies Section', 'SEC-LADIES', 'FF', 'LADIES'],
+      ['Mens Section', 'SEC-MENS', 'FF', 'MENS'],
+      ['Stock & Packing', 'SEC-STOCK', 'CO', 'COPS'],
+      ['Tailoring & Alterations', 'SEC-TAILOR', 'CO', 'COPS'],
+      ['Visual Merchandising & Maintenance', 'SEC-VM', 'CO', 'COPS'],
+    ];
+    for (const [secName, secSuffix, floorCode, deptSuffix] of sectionSeeds) {
+      await safeExec(
+        `INSERT IGNORE INTO mall_sections (location_id, floor_id, department_id, name, code, is_active)
+         SELECT l.id,
+                (SELECT id FROM mall_floors WHERE location_id = l.id AND code = ? LIMIT 1),
+                (SELECT id FROM departments WHERE code = CONCAT(l.code, '-', ?) LIMIT 1),
+                ?, CONCAT(l.code, '-', ?), 1
+         FROM locations l WHERE l.code IN ('DAV', 'BEL')`,
+        [floorCode, deptSuffix, secName, secSuffix],
+      );
+    }
   }
 
   const designationSeeds: Array<[string, number]> = [

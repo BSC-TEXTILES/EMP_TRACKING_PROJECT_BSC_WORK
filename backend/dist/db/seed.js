@@ -111,6 +111,7 @@ const DESIGNATIONS = [
 const LOCATIONS = [
     { code: 'BEL', name: 'Belagavi', city: 'Belagavi', address: null, lat: null, lng: null, radius: null },
     { code: 'DAV', name: 'Davanagere', city: 'Davanagere', address: null, lat: null, lng: null, radius: null },
+    { code: 'SHI', name: 'Shivamogga', city: 'Shivamogga', address: null, lat: null, lng: null, radius: null },
 ];
 const EMPLOYEES = [
     { code: 'EMP-DVG-1604', name: 'Renukaradhya M S', email: 'renukaradhya@bsctextiles.in', mobile: '9876543210', role: 'super_admin', dept: 'EXEC', designation: 'Managing Director', manager: null, location: 'BEL', status: 'active' },

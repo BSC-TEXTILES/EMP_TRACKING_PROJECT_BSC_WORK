@@ -7,6 +7,7 @@ import { hashPassword } from '../lib/crypto.js';
 import { addDays, daysBetween, formatDateDDMMYYYY, formatTime24, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, assertLocationAccess, idsFilterSql, rawAllowedLocationIds, visibleEmployeeIds } from '../lib/scope.js';
+import { applicableItems, buildItems, computeCompliance, loadGroomingPolicies, loadSavedItems } from './GroomingService.js';
 import { broadcastEvent } from '../realtime/io.js';
 export function isEmployeeOnlyUser(user) {
     const perms = user.permissions ?? [];
@@ -92,11 +93,33 @@ export class MallOperationsService {
         };
         const attScope = idsFilterSql(empIds, 'a.employee_id');
         const attRow = await safeQueryOne(`SELECT
-         SUM(CASE WHEN a.status IN ('present','half_day','on_duty') THEN 1 ELSE 0 END) AS present_cnt,
-         SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END) AS absent_cnt
+         SUM(CASE WHEN a.status IN ('present','late','half_day','on_duty') THEN 1 ELSE 0 END) AS present_cnt,
+         SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END) AS absent_cnt,
+         SUM(CASE WHEN a.status = 'half_day' THEN 1 ELSE 0 END) AS half_cnt,
+         SUM(CASE WHEN a.status = 'holiday' THEN 1 ELSE 0 END) AS holiday_cnt,
+         COUNT(*) AS marked_cnt
        FROM attendance a
        JOIN employees e ON e.id = a.employee_id
-       WHERE a.work_date = ? AND e.status = 'active' ${attScope.clause}`, [opDate, ...attScope.params]);
+       WHERE a.work_date = ? AND a.session_number = 1 AND e.status = 'active' ${attScope.clause}`, [opDate, ...attScope.params]);
+        // Grooming compliance today for active employees not marked absent / on leave / off.
+        const groomEmps = await query(`SELECT e.id, e.gender, e.location_id, e.department_id, e.section_id, e.designation_id
+       FROM employees e
+       LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ? AND a.session_number = 1
+       WHERE e.status = 'active' AND (a.status IS NULL OR a.status NOT IN ('absent','on_leave','leave','weekly_off','holiday')) ${empScope.clause}`, [opDate, ...empScope.params]).catch(() => []);
+        const groomPolicies = await loadGroomingPolicies();
+        const groomSaved = await loadSavedItems(groomEmps.map((g) => Number(g.id)), opDate);
+        let groomCompliant = 0;
+        let groomPendingItems = 0;
+        let groomChecked = 0;
+        let groomApplicable = 0;
+        for (const g of groomEmps) {
+            const c = computeCompliance(buildItems(applicableItems(groomPolicies, g), groomSaved.get(Number(g.id))));
+            if (c.isCompliant)
+                groomCompliant += 1;
+            groomPendingItems += c.pending;
+            groomChecked += c.checked;
+            groomApplicable += c.applicable;
+        }
         let todaySales = 0;
         let todaySalesBills = 0;
         let todayStockValue = 0;
@@ -151,7 +174,7 @@ export class MallOperationsService {
         const activeEmpCount = Number(activeEmpRow?.cnt ?? 0);
         const presentToday = Number(attRow?.present_cnt ?? 0);
         const absentToday = Number(attRow?.absent_cnt ?? 0);
-        const notMarkedToday = Math.max(0, activeEmpCount - presentToday - absentToday);
+        const notMarkedToday = Math.max(0, activeEmpCount - Number(attRow?.marked_cnt ?? 0));
         const totalT = Number(checklistRow?.total_tasks_sum ?? 0);
         const answeredT = Number(checklistRow?.answered_sum ?? 0);
         const checklistCompletionPercent = totalT > 0 ? Math.round((answeredT / totalT) * 1000) / 10 : 0;
@@ -184,6 +207,12 @@ export class MallOperationsService {
                 attendancePresentToday: presentToday,
                 attendanceAbsentToday: absentToday,
                 attendanceNotMarkedToday: notMarkedToday,
+                attendanceHalfDayToday: Number(attRow?.half_cnt ?? 0),
+                attendanceHolidayToday: Number(attRow?.holiday_cnt ?? 0),
+                groomingEmployees: groomEmps.length,
+                groomingCompliantEmployees: groomCompliant,
+                groomingPendingItems: groomPendingItems,
+                groomingCompliancePercent: groomApplicable > 0 ? Math.round((groomChecked / groomApplicable) * 1000) / 10 : null,
                 todaySales,
                 todaySalesBills,
                 todayStockValue,

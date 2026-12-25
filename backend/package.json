@@ -12,6 +12,7 @@
     "db:create": "tsx src/db/create-database.ts",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
+    "db:reset-admin-only": "tsx src/db/reset-admin-only.ts",
     "test": "vitest run --fileParallelism=false"
   },
   "dependencies": {

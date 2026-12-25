@@ -1,4 +1,4 @@
-import { execute, query, queryOne } from './index.js';
+import { execute, queryOne } from './index.js';
 async function safeAlter(sql) {
     try {
         await execute(sql);
@@ -66,52 +66,57 @@ export async function ensureStoreOpsSchema() {
     KEY idx_sup_assign_dept (department_id, is_active),
     KEY idx_sup_assign_sec (section_id, is_active)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
-    await safeExec(`INSERT IGNORE INTO locations (name, code, city, state, country, timezone, is_active) VALUES
-    ('Davanagere', 'DAV', 'Davanagere', 'Karnataka', 'India', 'Asia/Kolkata', 1),
-    ('Belagavi', 'BEL', 'Belagavi', 'Karnataka', 'India', 'Asia/Kolkata', 1)`);
-    await safeExec(`INSERT IGNORE INTO mall_floors (location_id, name, code, sort_order, is_active)
-    SELECT l.id, f.name, f.code, f.sort_order, 1
-    FROM locations l
-    CROSS JOIN (
-      SELECT 'Ground Floor' AS name, 'GF' AS code, 1 AS sort_order
-      UNION ALL SELECT 'First Floor', 'FF', 2
-      UNION ALL SELECT 'Central Operations & Billing', 'CO', 3
-    ) f
-    WHERE l.code IN ('DAV', 'BEL')`);
-    const deptSeeds = [
-        ['Billing', 'BILL', 'CO', 'Billing & Cashier Operations'],
-        ['Saree Department', 'SAREE', 'GF', 'Ground Floor Saree & Ethnic Wear'],
-        ['Kids Department', 'KIDS', 'FF', 'First Floor Kids Wear'],
-        ['Ladies Department', 'LADIES', 'FF', 'First Floor Ladies Wear'],
-        ['Mens Department', 'MENS', 'FF', 'First Floor Mens Wear'],
-        ['Central Operations', 'COPS', 'CO', 'VM, Data Analyst, Stock, Tailors, Packing & Maintenance'],
-    ];
-    for (const [name, suffix, floorCode, desc] of deptSeeds) {
-        await safeExec(`INSERT IGNORE INTO departments (name, code, location_id, floor_id, description, is_active)
-       SELECT ?, CONCAT(l.code, '-', ?), l.id,
-              (SELECT id FROM mall_floors WHERE location_id = l.id AND code = ? LIMIT 1),
-              ?, 1
-       FROM locations l WHERE l.code IN ('DAV', 'SHI', 'BEL')`, [name, suffix, floorCode, desc]);
-    }
-    const sectionSeeds = [
-        ['Billing Counter', 'SEC-BILL', 'CO', 'BILL'],
-        ['Cashier Desk', 'SEC-CASH', 'CO', 'BILL'],
-        ['Silk & Bridal Sarees', 'SEC-SAREE-1', 'GF', 'SAREE'],
-        ['Daily & Fancy Sarees', 'SEC-SAREE-2', 'GF', 'SAREE'],
-        ['Kids Section', 'SEC-KIDS', 'FF', 'KIDS'],
-        ['Ladies Section', 'SEC-LADIES', 'FF', 'LADIES'],
-        ['Mens Section', 'SEC-MENS', 'FF', 'MENS'],
-        ['Stock & Packing', 'SEC-STOCK', 'CO', 'COPS'],
-        ['Tailoring & Alterations', 'SEC-TAILOR', 'CO', 'COPS'],
-        ['Visual Merchandising & Maintenance', 'SEC-VM', 'CO', 'COPS'],
-    ];
-    for (const [secName, secSuffix, floorCode, deptSuffix] of sectionSeeds) {
-        await safeExec(`INSERT IGNORE INTO mall_sections (location_id, floor_id, department_id, name, code, is_active)
-       SELECT l.id,
-              (SELECT id FROM mall_floors WHERE location_id = l.id AND code = ? LIMIT 1),
-              (SELECT id FROM departments WHERE code = CONCAT(l.code, '-', ?) LIMIT 1),
-              ?, CONCAT(l.code, '-', ?), 1
-       FROM locations l WHERE l.code IN ('DAV', 'SHI', 'BEL')`, [floorCode, deptSuffix, secName, secSuffix]);
+    const existingLocs = await queryOne('SELECT COUNT(*) AS cnt FROM locations');
+    const adminOnlySetting = await queryOne("SELECT setting_value FROM system_settings WHERE setting_key = 'admin_only_mode'").catch(() => null);
+    const skipDemoSeeds = Number(existingLocs?.cnt ?? 0) > 0 || adminOnlySetting?.setting_value === '1';
+    if (!skipDemoSeeds) {
+        await safeExec(`INSERT IGNORE INTO locations (name, code, city, state, country, timezone, is_active) VALUES
+      ('Davanagere', 'DAV', 'Davanagere', 'Karnataka', 'India', 'Asia/Kolkata', 1),
+      ('Belagavi', 'BEL', 'Belagavi', 'Karnataka', 'India', 'Asia/Kolkata', 1)`);
+        await safeExec(`INSERT IGNORE INTO mall_floors (location_id, name, code, sort_order, is_active)
+      SELECT l.id, f.name, f.code, f.sort_order, 1
+      FROM locations l
+      CROSS JOIN (
+        SELECT 'Ground Floor' AS name, 'GF' AS code, 1 AS sort_order
+        UNION ALL SELECT 'First Floor', 'FF', 2
+        UNION ALL SELECT 'Central Operations & Billing', 'CO', 3
+      ) f
+      WHERE l.code IN ('DAV', 'BEL')`);
+        const deptSeeds = [
+            ['Billing', 'BILL', 'CO', 'Billing & Cashier Operations'],
+            ['Saree Department', 'SAREE', 'GF', 'Ground Floor Saree & Ethnic Wear'],
+            ['Kids Department', 'KIDS', 'FF', 'First Floor Kids Wear'],
+            ['Ladies Department', 'LADIES', 'FF', 'First Floor Ladies Wear'],
+            ['Mens Department', 'MENS', 'FF', 'First Floor Mens Wear'],
+            ['Central Operations', 'COPS', 'CO', 'VM, Data Analyst, Stock, Tailors, Packing & Maintenance'],
+        ];
+        for (const [name, suffix, floorCode, desc] of deptSeeds) {
+            await safeExec(`INSERT IGNORE INTO departments (name, code, location_id, floor_id, description, is_active)
+         SELECT ?, CONCAT(l.code, '-', ?), l.id,
+                (SELECT id FROM mall_floors WHERE location_id = l.id AND code = ? LIMIT 1),
+                ?, 1
+         FROM locations l WHERE l.code IN ('DAV', 'BEL')`, [name, suffix, floorCode, desc]);
+        }
+        const sectionSeeds = [
+            ['Billing Counter', 'SEC-BILL', 'CO', 'BILL'],
+            ['Cashier Desk', 'SEC-CASH', 'CO', 'BILL'],
+            ['Silk & Bridal Sarees', 'SEC-SAREE-1', 'GF', 'SAREE'],
+            ['Daily & Fancy Sarees', 'SEC-SAREE-2', 'GF', 'SAREE'],
+            ['Kids Section', 'SEC-KIDS', 'FF', 'KIDS'],
+            ['Ladies Section', 'SEC-LADIES', 'FF', 'LADIES'],
+            ['Mens Section', 'SEC-MENS', 'FF', 'MENS'],
+            ['Stock & Packing', 'SEC-STOCK', 'CO', 'COPS'],
+            ['Tailoring & Alterations', 'SEC-TAILOR', 'CO', 'COPS'],
+            ['Visual Merchandising & Maintenance', 'SEC-VM', 'CO', 'COPS'],
+        ];
+        for (const [secName, secSuffix, floorCode, deptSuffix] of sectionSeeds) {
+            await safeExec(`INSERT IGNORE INTO mall_sections (location_id, floor_id, department_id, name, code, is_active)
+         SELECT l.id,
+                (SELECT id FROM mall_floors WHERE location_id = l.id AND code = ? LIMIT 1),
+                (SELECT id FROM departments WHERE code = CONCAT(l.code, '-', ?) LIMIT 1),
+                ?, CONCAT(l.code, '-', ?), 1
+         FROM locations l WHERE l.code IN ('DAV', 'BEL')`, [floorCode, deptSuffix, secName, secSuffix]);
+        }
     }
     const designationSeeds = [
         ['Billing Supervisor', 10],
@@ -586,53 +591,18 @@ export async function ensureStoreOpsSchema() {
     await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN previous_grooming_json TEXT NULL AFTER new_times_json');
     await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN new_grooming_json TEXT NULL AFTER previous_grooming_json');
     await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN location_id BIGINT UNSIGNED NULL AFTER employee_id');
-    // Remove any Shivamogga (SHI) location, structure, and non-super-admin S1/SHI data cleanly.
-    await purgeShivamoggaData();
-}
-async function purgeShivamoggaData() {
-    try {
-        const shiLocs = await query("SELECT id FROM locations WHERE UPPER(code) = 'SHI' OR LOWER(name) LIKE '%shivamogga%' OR LOWER(name) LIKE '%shimoga%'");
-        const davLoc = await queryOne("SELECT id FROM locations WHERE UPPER(code) = 'DAV' AND is_active = 1 LIMIT 1")
-            ?? await queryOne("SELECT id FROM locations WHERE UPPER(code) = 'BEL' AND is_active = 1 LIMIT 1");
-        const shiIds = shiLocs.map((l) => Number(l.id));
-        if (shiIds.length > 0) {
-            const marks = shiIds.map(() => '?').join(',');
-            if (davLoc) {
-                await safeExec(`UPDATE employees e JOIN roles r ON r.id = e.role_id
-           SET e.location_id = ?
-           WHERE e.location_id IN (${marks}) AND r.slug = 'super_admin'`, [davLoc.id, ...shiIds]);
-            }
-            await safeExec(`DELETE s FROM employee_sessions s
-         JOIN employees e ON e.id = s.employee_id
-         JOIN roles r ON r.id = e.role_id
-         WHERE (e.location_id IN (${marks}) OR UPPER(e.employee_code) LIKE 'S1-%') AND r.slug <> 'super_admin'`, shiIds);
-            await safeExec(`UPDATE employees e JOIN roles r ON r.id = e.role_id
-         SET e.status = 'deleted', e.location_id = NULL, e.floor_id = NULL, e.section_id = NULL, e.department_id = NULL
-         WHERE (e.location_id IN (${marks}) OR UPPER(e.employee_code) LIKE 'S1-%') AND r.slug <> 'super_admin'`, shiIds);
-            await safeExec(`DELETE FROM employee_locations WHERE location_id IN (${marks})`, shiIds);
-            await safeExec(`DELETE FROM location_hr_assignments WHERE location_id IN (${marks})`, shiIds);
-            await safeExec(`DELETE FROM holiday_locations WHERE location_id IN (${marks})`, shiIds);
-            await safeExec(`DELETE FROM mall_sections WHERE location_id IN (${marks})`, shiIds);
-            await safeExec(`DELETE FROM mall_floors WHERE location_id IN (${marks})`, shiIds);
-            await safeExec(`DELETE FROM departments WHERE location_id IN (${marks})`, shiIds);
-            await safeExec(`DELETE FROM workforce_groups WHERE location_id IN (${marks})`, shiIds);
-            for (const id of shiIds) {
-                try {
-                    await execute('DELETE FROM locations WHERE id = ?', [id]);
-                }
-                catch {
-                    await safeExec('UPDATE locations SET is_active = 0 WHERE id = ?', [id]);
-                }
-            }
-        }
-        else {
-            await safeExec(`UPDATE employees e JOIN roles r ON r.id = e.role_id
-         SET e.status = 'deleted', e.location_id = NULL, e.floor_id = NULL, e.section_id = NULL, e.department_id = NULL
-         WHERE UPPER(e.employee_code) LIKE 'S1-%' AND r.slug <> 'super_admin' AND e.status <> 'deleted'`);
-        }
-    }
-    catch (err) {
-        console.warn('[schema] purgeShivamoggaData skipped:', err.message);
-    }
+    // ---- 085: Grooming checklist is the single source of truth shared by the
+    // Daily Checklist and the Attendance register. Each row records the shop it was
+    // completed in and which screen completed it. (employee, date, item) stays unique,
+    // so repeating the same action can never create a duplicate.
+    await safeAlter('ALTER TABLE employee_grooming_checklists ADD COLUMN location_id BIGINT UNSIGNED NULL AFTER employee_id');
+    await safeAlter("ALTER TABLE employee_grooming_checklists ADD COLUMN source VARCHAR(24) NOT NULL DEFAULT 'attendance' AFTER remarks");
+    await safeAlter('ALTER TABLE employee_grooming_checklists ADD KEY idx_egc_loc_date (location_id, work_date)');
+    await safeAlter('ALTER TABLE employee_grooming_checklists ADD CONSTRAINT fk_egc_employee FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE');
+    await safeAlter('ALTER TABLE employee_grooming_checklists ADD CONSTRAINT fk_egc_location FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE SET NULL');
+    await safeAlter('ALTER TABLE employee_grooming_checklists ADD CONSTRAINT fk_egc_checked_by FOREIGN KEY (checked_by) REFERENCES employees(id) ON DELETE SET NULL');
+    await safeExec(`UPDATE employee_grooming_checklists g JOIN employees e ON e.id = g.employee_id
+    SET g.location_id = e.location_id WHERE g.location_id IS NULL`);
+    await safeExec("UPDATE grooming_checklist_policies SET gender = 'female', item_label = 'Hair Tied' WHERE item_key = 'hair_tied'");
 }
 //# sourceMappingURL=ensureStoreOpsSchema.js.map

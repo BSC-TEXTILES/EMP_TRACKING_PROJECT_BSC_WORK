@@ -13,6 +13,8 @@ import { config } from '../config.js';
 import { validateEnvironment } from '../lib/envValidation.js';
 import { allowedLocationIds } from '../lib/scope.js';
 import { getIO } from '../realtime/io.js';
+import { resetDatabaseToAdminOnly } from '../db/resetAdminOnly.js';
+import { ApiError } from '../lib/http.js';
 /** JSON columns arrive already parsed from mysql2; legacy string rows still need parsing. */
 function parseAuditJson(value) {
     if (value === null || value === undefined)
@@ -29,6 +31,16 @@ function parseAuditJson(value) {
 }
 export const adminRouter = Router();
 adminRouter.use(authenticate);
+adminRouter.post('/reset-admin-only', asyncHandler(async (req, res) => {
+    const user = currentUser(req);
+    if (user.roleSlug !== 'super_admin' && (user.roleLevel ?? 0) < 100) {
+        throw ApiError.forbidden('Only Super Admin can reset the database to admin-only data.');
+    }
+    const body = parseBody(z.object({ confirm: z.literal('RESET') }), req.body);
+    void body;
+    const result = await resetDatabaseToAdminOnly(user.id);
+    res.json({ ok: true, ...result });
+}));
 adminRouter.get('/settings', requireAny('settings.manage', 'admin.dashboard'), asyncHandler(async (_req, res) => {
     const rows = await query('SELECT setting_key, setting_value, updated_at FROM system_settings ORDER BY setting_key');
     const settings = { ...SETTING_DEFAULTS };
