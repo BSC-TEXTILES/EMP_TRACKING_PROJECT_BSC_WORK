@@ -4,6 +4,7 @@ import { Card, EmptyState } from '../../components/ui';
 import { DataTable, ListToolbar, StatusPill, matchesSearch, matchesStatus, type Column } from './DataTable';
 import type { DeleteRequest, DepartmentRow, DesignationRow, EditorRequest, FloorRow, LocationRow, MasterData, Permissions, SectionRow, StatusRequest } from './types';
 import type { BulkDeleteRequest } from './BulkDeleteDialog';
+import type { MasterImportKind } from './ImportMasterModal';
 
 interface TabProps {
   data: MasterData;
@@ -13,6 +14,7 @@ interface TabProps {
   onDelete: (request: DeleteRequest) => void;
   onBulkDelete?: (request: BulkDeleteRequest) => void;
   onImportSections?: () => void;
+  onImportKind?: (kind: MasterImportKind) => void;
 }
 
 function RowActions({ canEdit, active, onEdit, onToggle, onDelete, extra }: { canEdit: boolean; active: boolean; onEdit: () => void; onToggle: () => void; onDelete: () => void; extra?: ReactNode }) {
@@ -137,7 +139,7 @@ export function LocationsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDe
 }
 
 // ---------------------------------------------------------------- Floors
-export function FloorsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelete }: TabProps) {
+export function FloorsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelete, onImportKind }: TabProps) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [locationId, setLocationId] = useState('');
@@ -197,7 +199,19 @@ export function FloorsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelet
         status={status}
         onStatus={setStatus}
         placeholder="Floor name or code"
-        action={perms.structure ? <AddButton label="Add floor" onClick={() => onEdit({ kind: 'floor', preset: { locationId: locationId ? Number(locationId) : undefined } })} /> : undefined}
+        action={
+          perms.structure ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {onImportKind && (
+                <button type="button" className="btn-secondary" onClick={() => onImportKind('floor')}>
+                  <Icon name="file" size={16} />
+                  Import floors
+                </button>
+              )}
+              <AddButton label="Add floor" onClick={() => onEdit({ kind: 'floor', preset: { locationId: locationId ? Number(locationId) : undefined } })} />
+            </div>
+          ) : undefined
+        }
       >
         <LocationFilter data={data} value={locationId} onChange={setLocationId} />
       </ListToolbar>
@@ -346,7 +360,7 @@ export function SectionsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDel
 }
 
 // ---------------------------------------------------------------- Departments
-export function DepartmentsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelete }: TabProps) {
+export function DepartmentsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelete, onImportKind }: TabProps) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [locationId, setLocationId] = useState('');
@@ -391,7 +405,19 @@ export function DepartmentsTab({ data, perms, onEdit, onStatus, onDelete, onBulk
         status={status}
         onStatus={setStatus}
         placeholder="Department, code or head"
-        action={perms.structure ? <AddButton label="Add department" onClick={() => onEdit({ kind: 'department', preset: { locationId: locationId ? Number(locationId) : undefined } })} /> : undefined}
+        action={
+          perms.structure ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {onImportKind && (
+                <button type="button" className="btn-secondary" onClick={() => onImportKind('department')}>
+                  <Icon name="file" size={16} />
+                  Import departments
+                </button>
+              )}
+              <AddButton label="Add department" onClick={() => onEdit({ kind: 'department', preset: { locationId: locationId ? Number(locationId) : undefined } })} />
+            </div>
+          ) : undefined
+        }
       >
         <LocationFilter data={data} value={locationId} onChange={setLocationId} />
       </ListToolbar>
@@ -422,7 +448,7 @@ export function DepartmentsTab({ data, perms, onEdit, onStatus, onDelete, onBulk
 }
 
 // ---------------------------------------------------------------- Designations
-export function DesignationsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelete }: TabProps) {
+export function DesignationsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelete, onImportKind }: TabProps) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -461,7 +487,19 @@ export function DesignationsTab({ data, perms, onEdit, onStatus, onDelete, onBul
         status={status}
         onStatus={setStatus}
         placeholder="Title, code or department"
-        action={perms.designations ? <AddButton label="Add designation" onClick={() => onEdit({ kind: 'designation' })} /> : undefined}
+        action={
+          perms.designations ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {onImportKind && (
+                <button type="button" className="btn-secondary" onClick={() => onImportKind('designation')}>
+                  <Icon name="file" size={16} />
+                  Import designations
+                </button>
+              )}
+              <AddButton label="Add designation" onClick={() => onEdit({ kind: 'designation' })} />
+            </div>
+          ) : undefined
+        }
       />
       <DataTable
         caption="Designations"

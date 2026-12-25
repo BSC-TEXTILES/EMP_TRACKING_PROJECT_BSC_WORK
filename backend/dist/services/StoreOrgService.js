@@ -893,6 +893,222 @@ export class StoreOrgService {
             throw ApiError.badRequest('No section names found in the uploaded file.');
         return this.importSections(user, { ...options, items }, ip);
     }
+    static extractCellText(val) {
+        if (val === null || val === undefined)
+            return '';
+        if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean')
+            return String(val).trim();
+        if (typeof val === 'object') {
+            const obj = val;
+            if (Array.isArray(obj.richText))
+                return obj.richText.map((r) => r.text ?? '').join('').trim();
+            if (typeof obj.text === 'string')
+                return obj.text.trim();
+            if (obj.result !== undefined)
+                return this.extractCellText(obj.result);
+        }
+        return '';
+    }
+    static async parseSpreadsheetItems(buffer, nameHeaders, codeHeaders) {
+        const ExcelJS = (await import('exceljs')).default;
+        const wb = new ExcelJS.Workbook();
+        try {
+            await wb.xlsx.load(buffer);
+        }
+        catch {
+            const text = buffer.toString('utf8');
+            const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+            const items = [];
+            for (let i = 0; i < lines.length; i++) {
+                const parts = lines[i].split(',').map((p) => p.replace(/^"|"$/g, '').trim());
+                const name = parts[0] || '';
+                if (i === 0 && nameHeaders.includes(name.toLowerCase()))
+                    continue;
+                if (name)
+                    items.push({ name, code: parts[1] || undefined });
+            }
+            return items;
+        }
+        const ws = wb.worksheets[0];
+        if (!ws)
+            throw ApiError.badRequest('Uploaded workbook has no sheets.');
+        const headerRow = ws.getRow(1);
+        let nameCol = 0;
+        let codeCol = 0;
+        let hasHeader = false;
+        headerRow.eachCell((cell, colNumber) => {
+            const val = this.extractCellText(cell.value).toLowerCase();
+            if (nameHeaders.includes(val)) {
+                nameCol = colNumber;
+                hasHeader = true;
+            }
+            else if (codeHeaders.includes(val)) {
+                codeCol = colNumber;
+                hasHeader = true;
+            }
+        });
+        if (!nameCol) {
+            const r1c1 = this.extractCellText(ws.getRow(1).getCell(1).value);
+            const r2c1 = this.extractCellText(ws.getRow(2).getCell(1).value);
+            const r2c2 = this.extractCellText(ws.getRow(2).getCell(2).value);
+            if (/^(s\.?no\.?|sl\.?|#|sr\.?\s*no\.?)$/i.test(r1c1) || (/^\d+$/.test(r2c1) && r2c2 && !/^\d+$/.test(r2c2))) {
+                nameCol = 2;
+                if (/^(s\.?no\.?|sl\.?|#|sr\.?\s*no\.?)$/i.test(r1c1))
+                    hasHeader = true;
+            }
+            else {
+                nameCol = 1;
+            }
+        }
+        const items = [];
+        ws.eachRow((row, rowNumber) => {
+            if (hasHeader && rowNumber === 1)
+                return;
+            const name = this.extractCellText(row.getCell(nameCol).value);
+            const code = codeCol > 0 ? this.extractCellText(row.getCell(codeCol).value) : '';
+            if (name && !nameHeaders.includes(name.toLowerCase())) {
+                items.push({ name, code: code || undefined });
+            }
+        });
+        return items;
+    }
+    static async importFloors(user, input, ip) {
+        assertOrgAdmin(user);
+        const targetLocs = input.locationId
+            ? await query('SELECT id, code FROM locations WHERE id = ? AND is_active = 1', [input.locationId])
+            : await query('SELECT id, code FROM locations WHERE is_active = 1 ORDER BY id');
+        if (targetLocs.length === 0)
+            throw ApiError.badRequest('No active store location found.');
+        const created = [];
+        const skipped = [];
+        for (const loc of targetLocs) {
+            await assertLocationAccess(user, loc.id);
+            let order = 1;
+            for (const raw of input.items) {
+                const name = raw.name?.trim();
+                if (!name || name.length < 2)
+                    continue;
+                const dup = await queryOne('SELECT id FROM mall_floors WHERE location_id = ? AND LOWER(name) = LOWER(?)', [loc.id, name]);
+                if (dup) {
+                    skipped.push({ name, reason: `Already exists in ${loc.code}` });
+                    continue;
+                }
+                let code = (raw.code || '')
+                    .trim()
+                    .toUpperCase()
+                    .replace(/[^A-Z0-9_-]/g, '');
+                if (!code) {
+                    code = name.toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 8) || `FL${order}`;
+                }
+                let uniqueCode = code.slice(0, 24);
+                let s = 1;
+                while (await queryOne('SELECT id FROM mall_floors WHERE location_id = ? AND code = ?', [loc.id, uniqueCode])) {
+                    const tag = `${s++}`;
+                    uniqueCode = `${code.slice(0, 24 - tag.length)}${tag}`;
+                }
+                const res = await execute('INSERT INTO mall_floors (location_id, name, code, sort_order, is_active) VALUES (?, ?, ?, ?, 1)', [loc.id, name.slice(0, 120), uniqueCode, order++]);
+                created.push({ id: res.insertId, name, code: uniqueCode });
+            }
+        }
+        if (created.length > 0) {
+            await recordAudit({ actorId: user.id, action: 'store_org.floor.imported', entityType: 'mall_floor', entityId: created[0].id, after: { createdCount: created.length }, ip });
+            structureChanged('floor', created[0].id);
+        }
+        return { ok: true, createdCount: created.length, skippedCount: skipped.length, created, skipped };
+    }
+    static async importFloorsFromFile(user, buffer, locationId, ip) {
+        const items = await this.parseSpreadsheetItems(buffer, ['name', 'floor', 'floors', 'floor name', 'floor_name', 'title'], ['code', 'floor code', 'floor_code']);
+        if (items.length === 0)
+            throw ApiError.badRequest('No floor names found in the uploaded file.');
+        return this.importFloors(user, { locationId, items }, ip);
+    }
+    static async importDepartments(user, input, ip) {
+        assertOrgAdmin(user);
+        if (input.locationId)
+            await assertLocationAccess(user, input.locationId);
+        const locRow = input.locationId
+            ? await queryOne('SELECT code FROM locations WHERE id = ?', [input.locationId])
+            : null;
+        const prefix = (locRow?.code || 'DEPT').replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 4);
+        const created = [];
+        const skipped = [];
+        for (const raw of input.items) {
+            const name = raw.name?.trim();
+            if (!name || name.length < 2)
+                continue;
+            const dup = input.locationId
+                ? await queryOne('SELECT id FROM departments WHERE location_id = ? AND LOWER(name) = LOWER(?)', [input.locationId, name])
+                : await queryOne('SELECT id FROM departments WHERE location_id IS NULL AND LOWER(name) = LOWER(?)', [name]);
+            if (dup) {
+                skipped.push({ name, reason: 'Already exists' });
+                continue;
+            }
+            let code = (raw.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+            if (!code) {
+                const slug = name.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 14);
+                code = `${prefix}-${slug || 'DEPT'}`.slice(0, 24);
+            }
+            let uniqueCode = code;
+            let s = 1;
+            while (await queryOne('SELECT id FROM departments WHERE code = ?', [uniqueCode])) {
+                const tag = `-${s++}`;
+                uniqueCode = `${code.slice(0, 24 - tag.length)}${tag}`;
+            }
+            const res = await execute('INSERT INTO departments (name, code, location_id, is_active) VALUES (?, ?, ?, 1)', [name.slice(0, 120), uniqueCode, input.locationId ?? null]);
+            created.push({ id: res.insertId, name, code: uniqueCode });
+        }
+        if (created.length > 0) {
+            await recordAudit({ actorId: user.id, action: 'store_org.department.imported', entityType: 'department', entityId: created[0].id, after: { createdCount: created.length }, ip });
+            structureChanged('department', created[0].id);
+        }
+        return { ok: true, createdCount: created.length, skippedCount: skipped.length, created, skipped };
+    }
+    static async importDepartmentsFromFile(user, buffer, locationId, ip) {
+        const items = await this.parseSpreadsheetItems(buffer, ['name', 'department', 'departments', 'department name', 'department_name', 'title'], ['code', 'department code', 'department_code', 'dept code']);
+        if (items.length === 0)
+            throw ApiError.badRequest('No department names found in the uploaded file.');
+        return this.importDepartments(user, { locationId, items }, ip);
+    }
+    static async importDesignations(user, input, ip) {
+        if (!user.permissions.includes('org.manage') && user.roleSlug !== 'super_admin' && (user.roleLevel ?? 0) < 90) {
+            throw ApiError.forbidden('You do not have permission to import designations.');
+        }
+        const created = [];
+        const skipped = [];
+        for (const raw of input.items) {
+            const title = raw.name?.trim();
+            if (!title || title.length < 2)
+                continue;
+            const dup = await queryOne('SELECT id FROM designations WHERE LOWER(title) = LOWER(?)', [title]);
+            if (dup) {
+                skipped.push({ name: title, reason: 'Already exists' });
+                continue;
+            }
+            let code = (raw.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+            if (!code) {
+                code = `DES-${title.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 14)}`.slice(0, 24);
+            }
+            let uniqueCode = code;
+            let s = 1;
+            while (await queryOne('SELECT id FROM designations WHERE code = ?', [uniqueCode])) {
+                const tag = `-${s++}`;
+                uniqueCode = `${code.slice(0, 24 - tag.length)}${tag}`;
+            }
+            const res = await execute('INSERT INTO designations (title, code, level, is_active) VALUES (?, ?, 5, 1)', [title.slice(0, 120), uniqueCode]);
+            created.push({ id: res.insertId, name: title, code: uniqueCode });
+        }
+        if (created.length > 0) {
+            await recordAudit({ actorId: user.id, action: 'designation.imported', entityType: 'designation', entityId: created[0].id, after: { createdCount: created.length }, ip });
+            broadcastEvent('org:structure-updated', { kind: 'designation', id: created[0].id });
+        }
+        return { ok: true, createdCount: created.length, skippedCount: skipped.length, created, skipped };
+    }
+    static async importDesignationsFromFile(user, buffer, ip) {
+        const items = await this.parseSpreadsheetItems(buffer, ['name', 'title', 'designation', 'designations', 'designation title', 'designation_name'], ['code', 'designation code', 'designation_code']);
+        if (items.length === 0)
+            throw ApiError.badRequest('No designation names found in the uploaded file.');
+        return this.importDesignations(user, { items }, ip);
+    }
     // ------------------------------------------------------------------ Roles
     static async listRoles() {
         const rows = await query(`SELECT r.id, r.name, r.slug, r.category, r.level, r.description, r.is_system,

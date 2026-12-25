@@ -68,6 +68,19 @@ storeOrgRouter.delete('/floors/:id', requireAny('org.manage', 'locations.manage'
     const force = req.query.force === 'true';
     res.json(await StoreOrgService.deleteFloor(currentUser(req), intParam(req.params.id), clientIp(req), force));
 }));
+storeOrgRouter.post('/floors/import', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        locationId: z.coerce.number().int().positive().nullable().optional(),
+        items: z.array(z.object({ name: z.string().trim().min(1).max(120), code: z.string().trim().max(24).nullable().optional() })).min(1).max(200),
+    }), req.body);
+    res.status(201).json(await StoreOrgService.importFloors(currentUser(req), body, clientIp(req)));
+}));
+storeOrgRouter.post('/floors/import-file', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), uploadFile.single('file'), asyncHandler(async (req, res) => {
+    if (!req.file)
+        throw ApiError.badRequest('Select an Excel (.xlsx) or CSV (.csv) file to upload.');
+    const locationId = req.body?.locationId ? Number(req.body.locationId) : null;
+    res.status(201).json(await StoreOrgService.importFloorsFromFile(currentUser(req), req.file.buffer, locationId, clientIp(req)));
+}));
 // Departments
 storeOrgRouter.get('/departments', asyncHandler(async (req, res) => {
     res.json({
@@ -104,6 +117,30 @@ storeOrgRouter.patch('/departments/:id', requireAny('org.manage', 'locations.man
 storeOrgRouter.delete('/departments/:id', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
     const force = req.query.force === 'true';
     res.json(await StoreOrgService.deleteDepartment(currentUser(req), intParam(req.params.id), clientIp(req), force));
+}));
+storeOrgRouter.post('/departments/import', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        locationId: z.coerce.number().int().positive().nullable().optional(),
+        items: z.array(z.object({ name: z.string().trim().min(1).max(120), code: z.string().trim().max(24).nullable().optional() })).min(1).max(200),
+    }), req.body);
+    res.status(201).json(await StoreOrgService.importDepartments(currentUser(req), body, clientIp(req)));
+}));
+storeOrgRouter.post('/departments/import-file', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), uploadFile.single('file'), asyncHandler(async (req, res) => {
+    if (!req.file)
+        throw ApiError.badRequest('Select an Excel (.xlsx) or CSV (.csv) file to upload.');
+    const locationId = req.body?.locationId ? Number(req.body.locationId) : null;
+    res.status(201).json(await StoreOrgService.importDepartmentsFromFile(currentUser(req), req.file.buffer, locationId, clientIp(req)));
+}));
+storeOrgRouter.post('/designations/import', requireAny('org.manage'), asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        items: z.array(z.object({ name: z.string().trim().min(1).max(120), code: z.string().trim().max(24).nullable().optional() })).min(1).max(300),
+    }), req.body);
+    res.status(201).json(await StoreOrgService.importDesignations(currentUser(req), body, clientIp(req)));
+}));
+storeOrgRouter.post('/designations/import-file', requireAny('org.manage'), uploadFile.single('file'), asyncHandler(async (req, res) => {
+    if (!req.file)
+        throw ApiError.badRequest('Select an Excel (.xlsx) or CSV (.csv) file to upload.');
+    res.status(201).json(await StoreOrgService.importDesignationsFromFile(currentUser(req), req.file.buffer, clientIp(req)));
 }));
 // Sections
 storeOrgRouter.get('/sections', asyncHandler(async (req, res) => {
