@@ -490,7 +490,7 @@ export default function DailyReports() {
                 { value: 'compliance', label: 'Compliance & Exports' },
               ]
             : []),
-          { value: 'apk', label: '📱 Mobile APK' },
+          { value: 'apk', label: 'Mobile APK' },
         ]}
         value={tab}
         onChange={(value) => setParams({ tab: value })}

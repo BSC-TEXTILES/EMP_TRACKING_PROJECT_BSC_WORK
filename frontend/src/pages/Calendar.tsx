@@ -513,13 +513,13 @@ export default function Calendar() {
           <span className="flex items-center gap-1 font-medium"><span className="h-2 w-2 rounded bg-emerald-400" /> Weekly off (Sunday)</span>
           <span className="flex items-center gap-1 font-medium"><span className="h-2 w-2 rounded bg-violet-400" /> Holiday</span>
           <span className="flex items-center gap-1 font-medium"><span className="h-2 w-2 rounded bg-sky-400" /> Leave</span>
-          <span className="ml-auto text-ink-400 italic">💡 Tip: Click any date cell or "+X more" to inspect full task details</span>
+          <span className="ml-auto text-ink-400">Tip: Click any date cell or &ldquo;+X more&rdquo; to inspect full task details</span>
         </div>
       </Card>
 
       {/* Selected Day Quick Inspector (Persistent below Month calendar) */}
       {view === 'month' && selected && (
-        <Card className="card-pad space-y-3.5 border-brand-200 bg-gradient-to-br from-white via-slate-50/40 to-brand-50/20">
+        <Card className="card-pad space-y-3.5 border-brand-200 bg-surface">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-ink-100">
             <div>
               <div className="flex items-center gap-2">
@@ -807,7 +807,7 @@ export default function Calendar() {
 
                       {task.projectName && (
                         <span className="rounded bg-brand-50 px-2 py-0.5 text-brand-700 font-medium text-[11px] border border-brand-100">
-                          📁 {task.projectName}
+                          {task.projectName}
                         </span>
                       )}
 

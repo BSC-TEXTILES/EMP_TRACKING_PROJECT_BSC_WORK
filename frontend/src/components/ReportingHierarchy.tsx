@@ -390,7 +390,7 @@ export default function ReportingHierarchy() {
 function RootHeader({ root, summary, mode }: { root: Partial<HierarchyNode> | null; summary: Summary; mode: Overview['scope']['mode'] }) {
   return (
     <Card className="overflow-hidden">
-      <div className="bg-gradient-to-r from-brand-700 to-brand-500 px-5 py-5 text-white sm:px-6">
+      <div className="bg-brand-700 px-5 py-5 text-white sm:px-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-4">
             <div className="rounded-full ring-4 ring-white/30">

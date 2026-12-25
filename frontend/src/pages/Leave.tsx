@@ -527,7 +527,7 @@ export default function Leave() {
               { value: 'mine', label: 'My requests' },
               ...(has('leave.view.team', 'leave.view.all') ? [{ value: 'team', label: 'Team requests' }] : []),
               ...(has('leave.view.all') ? [{ value: 'all', label: 'All requests' }] : []),
-              { value: 'live', label: '🟢 Live Store View' },
+              { value: 'live', label: 'Live Store View' },
             ]}
             value={tab}
             onChange={(value) => setTab(value as 'mine' | 'team' | 'all' | 'live')}
