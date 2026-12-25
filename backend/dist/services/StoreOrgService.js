@@ -839,53 +839,6 @@ export class StoreOrgService {
             throw ApiError.badRequest('No floor names found in the uploaded file.');
         return this.importFloors(user, { locationId, items }, ip);
     }
-    static async importDepartments(user, input, ip) {
-        assertOrgAdmin(user);
-        if (input.locationId)
-            await assertLocationAccess(user, input.locationId);
-        const locRow = input.locationId
-            ? await queryOne('SELECT code FROM locations WHERE id = ?', [input.locationId])
-            : null;
-        const prefix = (locRow?.code || 'DEPT').replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 4);
-        const created = [];
-        const skipped = [];
-        for (const raw of input.items) {
-            const name = raw.name?.trim();
-            if (!name || name.length < 2)
-                continue;
-            const dup = input.locationId
-                ? await queryOne('SELECT id FROM departments WHERE location_id = ? AND LOWER(name) = LOWER(?)', [input.locationId, name])
-                : await queryOne('SELECT id FROM departments WHERE location_id IS NULL AND LOWER(name) = LOWER(?)', [name]);
-            if (dup) {
-                skipped.push({ name, reason: 'Already exists' });
-                continue;
-            }
-            let code = (raw.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-            if (!code) {
-                const slug = name.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 14);
-                code = `${prefix}-${slug || 'DEPT'}`.slice(0, 24);
-            }
-            let uniqueCode = code;
-            let s = 1;
-            while (await queryOne('SELECT id FROM departments WHERE code = ?', [uniqueCode])) {
-                const tag = `-${s++}`;
-                uniqueCode = `${code.slice(0, 24 - tag.length)}${tag}`;
-            }
-            const res = await execute('INSERT INTO departments (name, code, location_id, is_active) VALUES (?, ?, ?, 1)', [name.slice(0, 120), uniqueCode, input.locationId ?? null]);
-            created.push({ id: res.insertId, name, code: uniqueCode });
-        }
-        if (created.length > 0) {
-            await recordAudit({ actorId: user.id, action: 'store_org.department.imported', entityType: 'department', entityId: created[0].id, after: { createdCount: created.length }, ip });
-            structureChanged('department', created[0].id);
-        }
-        return { ok: true, createdCount: created.length, skippedCount: skipped.length, created, skipped };
-    }
-    static async importDepartmentsFromFile(user, buffer, locationId, ip) {
-        const items = await this.parseSpreadsheetItems(buffer, ['name', 'department', 'departments', 'department name', 'department_name', 'title'], ['code', 'department code', 'department_code', 'dept code']);
-        if (items.length === 0)
-            throw ApiError.badRequest('No department names found in the uploaded file.');
-        return this.importDepartments(user, { locationId, items }, ip);
-    }
     static async importDesignations(user, input, ip) {
         if (!user.permissions.includes('org.manage') && user.roleSlug !== 'super_admin' && (user.roleLevel ?? 0) < 90) {
             throw ApiError.forbidden('You do not have permission to import designations.');

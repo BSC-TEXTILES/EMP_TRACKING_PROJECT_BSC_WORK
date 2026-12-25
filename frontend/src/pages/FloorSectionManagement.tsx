@@ -14,6 +14,7 @@ import { DeleteDialog } from './floor-section/DeleteDialog';
 import { BulkDeleteDialog, type BulkDeleteRequest } from './floor-section/BulkDeleteDialog';
 import { ImportSectionsModal } from './floor-section/ImportSectionsModal';
 import { ImportMasterModal, type MasterImportKind } from './floor-section/ImportMasterModal';
+import { ImportDepartmentsModal } from './floor-section/ImportDepartmentsModal';
 import type { DeleteRequest, EditorRequest, Permissions, StatusRequest } from './floor-section/types';
 
 const TAB_KEYS: TabKey[] = ['overview', 'locations', 'floors', 'sections', 'departments', 'designations', 'assignment', 'history', 'settings'];
@@ -187,7 +188,15 @@ export default function FloorSectionManagement() {
           onImported={() => void reload()}
         />
       )}
-      {importMasterKind && data && (
+      {importMasterKind === 'department' && data && (
+        <ImportDepartmentsModal
+          data={data}
+          canGlobal={perms.designations}
+          onClose={() => setImportMasterKind(null)}
+          onImported={() => void reload()}
+        />
+      )}
+      {importMasterKind && importMasterKind !== 'department' && data && (
         <ImportMasterModal
           kind={importMasterKind}
           data={data}

@@ -407,48 +407,7 @@ export class SectionImportService {
      * Old binary .xls files are refused with a clear message (they cannot be read safely).
      */
     static async parseFile(buffer, fileName) {
-        if (buffer.length === 0)
-            throw ApiError.badRequest('The uploaded file is empty.');
-        const isZip = buffer.length > 3 && buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04;
-        const isOle = buffer.length > 7 && buffer.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]));
-        let table;
-        if (isOle) {
-            throw ApiError.badRequest('This is an old Excel 97-2003 (.xls) file. Open it in Excel and use File → Save As → Excel Workbook (.xlsx) or CSV, then upload again.');
-        }
-        else if (isZip) {
-            const ExcelJS = (await import('exceljs')).default;
-            const wb = new ExcelJS.Workbook();
-            try {
-                await wb.xlsx.load(buffer);
-            }
-            catch {
-                throw ApiError.badRequest('This Excel file could not be read. Check that it is a valid .xlsx workbook.');
-            }
-            const ws = wb.worksheets.find((w) => w.actualRowCount > 0) ?? wb.worksheets[0];
-            if (!ws)
-                throw ApiError.badRequest('The workbook has no sheets.');
-            table = [];
-            ws.eachRow({ includeEmpty: false }, (row) => {
-                const cells = [];
-                for (let c = 1; c <= Math.max(row.cellCount, 1); c += 1)
-                    cells.push(cellText(row.getCell(c).value));
-                table.push(cells);
-            });
-        }
-        else {
-            let text = buffer.toString('utf8');
-            if (text.includes('\u0000') || text.includes('\ufffd\ufffd')) {
-                throw ApiError.badRequest('This file is not a CSV or .xlsx file. Upload an Excel workbook (.xlsx) or a CSV file.');
-            }
-            if (text.charCodeAt(0) === 0xfeff)
-                text = text.slice(1);
-            table = parseCsv(text);
-        }
-        table = table.map((r) => r.map((c) => c.trim())).filter((r) => r.some((c) => c !== ''));
-        if (table.length === 0)
-            throw ApiError.badRequest('No data rows were found in the file.');
-        if (table.length > MAX_IMPORT_ROWS + 1)
-            throw ApiError.badRequest(`The file has more than ${MAX_IMPORT_ROWS} rows. Split it into smaller files.`);
+        const table = await readSpreadsheetTable(buffer);
         const width = Math.max(...table.map((r) => r.length));
         const first = table[0].map((c) => c.toLowerCase());
         const find = (names) => first.findIndex((c) => names.includes(c.replace(/[_\s]+/g, ' ').trim()));
@@ -476,6 +435,55 @@ export class SectionImportService {
             mapping: { name: guessName, code: codeIdx, floor: floorIdx, department: deptIdx },
         };
     }
+}
+/**
+ * Reads an uploaded .xlsx or .csv into trimmed, non-empty rows of cell text.
+ * Old binary .xls files are refused with a clear message (they cannot be read safely).
+ */
+export async function readSpreadsheetTable(buffer) {
+    if (buffer.length === 0)
+        throw ApiError.badRequest('The uploaded file is empty.');
+    const isZip = buffer.length > 3 && buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04;
+    const isOle = buffer.length > 7 && buffer.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]));
+    let table;
+    if (isOle) {
+        throw ApiError.badRequest('This is an old Excel 97-2003 (.xls) file. Open it in Excel and use File → Save As → Excel Workbook (.xlsx) or CSV, then upload again.');
+    }
+    else if (isZip) {
+        const ExcelJS = (await import('exceljs')).default;
+        const wb = new ExcelJS.Workbook();
+        try {
+            await wb.xlsx.load(buffer);
+        }
+        catch {
+            throw ApiError.badRequest('This Excel file could not be read. Check that it is a valid .xlsx workbook.');
+        }
+        const ws = wb.worksheets.find((w) => w.actualRowCount > 0) ?? wb.worksheets[0];
+        if (!ws)
+            throw ApiError.badRequest('The workbook has no sheets.');
+        table = [];
+        ws.eachRow({ includeEmpty: false }, (row) => {
+            const cells = [];
+            for (let c = 1; c <= Math.max(row.cellCount, 1); c += 1)
+                cells.push(cellText(row.getCell(c).value));
+            table.push(cells);
+        });
+    }
+    else {
+        let text = buffer.toString('utf8');
+        if (text.includes('\u0000') || text.includes('\ufffd\ufffd')) {
+            throw ApiError.badRequest('This file is not a CSV or .xlsx file. Upload an Excel workbook (.xlsx) or a CSV file.');
+        }
+        if (text.charCodeAt(0) === 0xfeff)
+            text = text.slice(1);
+        table = parseCsv(text);
+    }
+    table = table.map((r) => r.map((c) => c.trim())).filter((r) => r.some((c) => c !== ''));
+    if (table.length === 0)
+        throw ApiError.badRequest('No data rows were found in the file.');
+    if (table.length > MAX_IMPORT_ROWS + 1)
+        throw ApiError.badRequest(`The file has more than ${MAX_IMPORT_ROWS} rows. Split it into smaller files.`);
+    return table;
 }
 /**
  * Makes sure the import schema of migration 086 exists, whatever happened to the

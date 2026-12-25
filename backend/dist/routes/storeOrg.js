@@ -5,6 +5,7 @@ import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/ht
 import { authenticate, currentUser, requireAny } from '../middleware/auth.js';
 import { MAX_IMPORT_ROWS, SectionImportService } from '../services/SectionImportService.js';
 import { StoreOrgService } from '../services/StoreOrgService.js';
+import { DepartmentImportService } from '../services/DepartmentImportService.js';
 import { EmployeeService } from '../services/EmployeeService.js';
 import { OrgAssignmentService } from '../services/OrgAssignmentService.js';
 export const storeOrgRouter = Router();
@@ -119,18 +120,37 @@ storeOrgRouter.delete('/departments/:id', requireAny('org.manage', 'locations.ma
     const force = req.query.force === 'true';
     res.json(await StoreOrgService.deleteDepartment(currentUser(req), intParam(req.params.id), clientIp(req), force));
 }));
-storeOrgRouter.post('/departments/import', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
-    const body = parseBody(z.object({
-        locationId: z.coerce.number().int().positive().nullable().optional(),
-        items: z.array(z.object({ name: z.string().trim().min(1).max(120), code: z.string().trim().max(24).nullable().optional() })).min(1).max(200),
-    }), req.body);
-    res.status(201).json(await StoreOrgService.importDepartments(currentUser(req), body, clientIp(req)));
+const deptImportRowSchema = z.object({
+    rowNumber: z.coerce.number().int().positive().optional(),
+    name: z.string().max(500).nullable().optional(),
+    code: z.string().max(100).nullable().optional(),
+    floor: z.string().max(120).nullable().optional(),
+    description: z.string().max(500).nullable().optional(),
+});
+const deptImportScopeSchema = {
+    locationId: z.coerce.number().int().positive().nullable().optional(),
+    rows: z.array(deptImportRowSchema).min(1, 'Add at least one department.').max(MAX_IMPORT_ROWS),
+};
+storeOrgRouter.get('/departments/import/standard', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), asyncHandler(async (_req, res) => {
+    res.json(DepartmentImportService.standardList());
 }));
-storeOrgRouter.post('/departments/import-file', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), uploadFile.single('file'), asyncHandler(async (req, res) => {
+storeOrgRouter.post('/departments/import/parse-file', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), uploadFile.single('file'), asyncHandler(async (req, res) => {
     if (!req.file)
         throw ApiError.badRequest('Select an Excel (.xlsx) or CSV (.csv) file to upload.');
-    const locationId = req.body?.locationId ? Number(req.body.locationId) : null;
-    res.status(201).json(await StoreOrgService.importDepartmentsFromFile(currentUser(req), req.file.buffer, locationId, clientIp(req)));
+    res.json(await DepartmentImportService.parseFile(req.file.buffer, req.file.originalname));
+}));
+storeOrgRouter.post('/departments/import/preview', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
+    const body = parseBody(z.object(deptImportScopeSchema), req.body);
+    res.json(await DepartmentImportService.preview(currentUser(req), { locationId: body.locationId ?? null, rows: body.rows }));
+}));
+storeOrgRouter.post('/departments/import', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        ...deptImportScopeSchema,
+        source: z.enum(['paste', 'file', 'master']).default('paste'),
+        fileName: z.string().max(255).nullable().optional(),
+    }), req.body);
+    const result = await DepartmentImportService.importRows(currentUser(req), { locationId: body.locationId ?? null, rows: body.rows, source: body.source, fileName: body.fileName ?? null }, clientIp(req));
+    res.status(result.insertedCount > 0 ? 201 : 200).json(result);
 }));
 storeOrgRouter.post('/designations/import', requireAny('org.manage'), asyncHandler(async (req, res) => {
     const body = parseBody(z.object({

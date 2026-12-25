@@ -7,14 +7,11 @@ import type { MasterData } from './types';
 
 export type MasterImportKind = 'floor' | 'department' | 'designation';
 
-const PRESETS: Record<MasterImportKind, { label: string; items: string[] }> = {
+/** Departments have their own dialog (ImportDepartmentsModal). */
+const PRESETS: Record<Exclude<MasterImportKind, 'department'>, { label: string; items: string[] }> = {
   floor: {
     label: 'Load 5 BSC Floors',
     items: ['Ground Floor', '1F', '2F', '3F', 'STORE'],
-  },
-  department: {
-    label: 'Load Standard Departments',
-    items: ['1F – SAREES', 'ACCOUNTS', 'BILLERS', 'CASHIERS', 'BRAND MENS', 'CRM TEAM', 'EXECUTIVE OFFICE'],
   },
   designation: {
     label: 'Load 32 BSC Designations',
@@ -36,7 +33,7 @@ export function ImportMasterModal({
   onClose,
   onImported,
 }: {
-  kind: MasterImportKind;
+  kind: Exclude<MasterImportKind, 'department'>;
   data: MasterData;
   onClose: () => void;
   onImported: () => void;
@@ -62,13 +59,8 @@ export function ImportMasterModal({
       .filter((x) => x.name.length > 0);
   }, [textInput]);
 
-  const titleLabel = kind === 'floor' ? 'Import Floors' : kind === 'department' ? 'Import Departments' : 'Import Designations';
-  const endpointBase =
-    kind === 'floor'
-      ? '/store-org/floors'
-      : kind === 'department'
-        ? '/store-org/departments'
-        : '/store-org/designations';
+  const titleLabel = kind === 'floor' ? 'Import Floors' : 'Import Designations';
+  const endpointBase = kind === 'floor' ? '/store-org/floors' : '/store-org/designations';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -135,7 +127,7 @@ export function ImportMasterModal({
         {kind !== 'designation' && (
           <Field label="Store Location">
             <select className="input" value={locationId} onChange={(e) => setLocationId(e.target.value)}>
-              <option value="">{kind === 'floor' ? 'All Active Locations' : 'All / Global'}</option>
+              <option value="">All Active Locations</option>
               {activeLocations.map((l) => (
                 <option key={l.id} value={l.id}>
                   {l.code} – {l.name}
