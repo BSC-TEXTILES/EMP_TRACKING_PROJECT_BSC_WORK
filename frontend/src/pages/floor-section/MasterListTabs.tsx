@@ -12,6 +12,7 @@ interface TabProps {
   onStatus: (request: StatusRequest) => void;
   onDelete: (request: DeleteRequest) => void;
   onBulkDelete?: (request: BulkDeleteRequest) => void;
+  onImportSections?: () => void;
 }
 
 function RowActions({ canEdit, active, onEdit, onToggle, onDelete, extra }: { canEdit: boolean; active: boolean; onEdit: () => void; onToggle: () => void; onDelete: () => void; extra?: ReactNode }) {
@@ -227,7 +228,7 @@ export function FloorsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelet
 }
 
 // ---------------------------------------------------------------- Sections
-export function SectionsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelete }: TabProps) {
+export function SectionsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelete, onImportSections }: TabProps) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [locationId, setLocationId] = useState('');
@@ -282,10 +283,18 @@ export function SectionsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDel
         placeholder="Section, code or department"
         action={
           perms.structure ? (
-            <AddButton
-              label="Add section"
-              onClick={() => onEdit({ kind: 'section', preset: { locationId: locationId ? Number(locationId) : undefined, floorId: floorId ? Number(floorId) : undefined } })}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              {onImportSections && (
+                <button type="button" className="btn-secondary" onClick={onImportSections}>
+                  <Icon name="file" size={16} />
+                  Import sections
+                </button>
+              )}
+              <AddButton
+                label="Add section"
+                onClick={() => onEdit({ kind: 'section', preset: { locationId: locationId ? Number(locationId) : undefined, floorId: floorId ? Number(floorId) : undefined } })}
+              />
+            </div>
           ) : undefined
         }
       >

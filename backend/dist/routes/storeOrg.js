@@ -1,12 +1,14 @@
 import { Router } from 'express';
+import multer from 'multer';
 import { z } from 'zod';
-import { asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
+import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser, requireAny } from '../middleware/auth.js';
 import { StoreOrgService } from '../services/StoreOrgService.js';
 import { EmployeeService } from '../services/EmployeeService.js';
 import { OrgAssignmentService } from '../services/OrgAssignmentService.js';
 export const storeOrgRouter = Router();
 storeOrgRouter.use(authenticate);
+const uploadFile = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 const optInt = (v) => (v === undefined || v === '' || v === 'all' ? undefined : Number(v));
 // Locations
 storeOrgRouter.get('/locations', asyncHandler(async (req, res) => {
@@ -139,6 +141,25 @@ storeOrgRouter.patch('/sections/:id', requireAny('org.manage', 'locations.manage
 storeOrgRouter.delete('/sections/:id', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
     const force = req.query.force === 'true';
     res.json(await StoreOrgService.deleteSection(currentUser(req), intParam(req.params.id), clientIp(req), force));
+}));
+storeOrgRouter.post('/sections/import', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        locationId: z.coerce.number().int().positive().nullable().optional(),
+        floorId: z.coerce.number().int().positive(),
+        departmentId: z.coerce.number().int().positive().nullable().optional(),
+        items: z.array(z.object({ name: z.string().trim().min(1).max(120), code: z.string().trim().max(24).nullable().optional() })).min(1).max(500),
+    }), req.body);
+    res.status(201).json(await StoreOrgService.importSections(currentUser(req), body, clientIp(req)));
+}));
+storeOrgRouter.post('/sections/import-file', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), uploadFile.single('file'), asyncHandler(async (req, res) => {
+    if (!req.file)
+        throw ApiError.badRequest('Select an Excel (.xlsx) or CSV (.csv) file to upload.');
+    const floorId = Number(req.body?.floorId);
+    if (!Number.isInteger(floorId) || floorId <= 0)
+        throw ApiError.badRequest('Select a valid floor.');
+    const locationId = req.body?.locationId ? Number(req.body.locationId) : null;
+    const departmentId = req.body?.departmentId ? Number(req.body.departmentId) : null;
+    res.status(201).json(await StoreOrgService.importSectionsFromFile(currentUser(req), req.file.buffer, { locationId, floorId, departmentId }, clientIp(req)));
 }));
 // Roles
 storeOrgRouter.get('/roles', asyncHandler(async (_req, res) => {

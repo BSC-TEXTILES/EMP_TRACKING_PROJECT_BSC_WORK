@@ -763,6 +763,161 @@ export class StoreOrgService {
     if (dup) throw ApiError.conflict(`A section named "${name.trim()}" already exists on this floor.`);
   }
 
+  static async importSections(
+    user: AuthUser,
+    input: {
+      locationId?: number | null;
+      floorId: number;
+      departmentId?: number | null;
+      items: Array<{ name: string; code?: string | null }>;
+    },
+    ip?: string,
+  ) {
+    assertOrgAdmin(user);
+    const floor = await queryOne<{ id: number; location_id: number | null; code: string; is_active: number }>(
+      'SELECT id, location_id, code, is_active FROM mall_floors WHERE id = ?',
+      [input.floorId],
+    );
+    if (!floor || !Number(floor.is_active)) throw ApiError.badRequest('Select an active floor.');
+
+    const resolvedLocationId = input.locationId ?? (floor.location_id ? Number(floor.location_id) : null);
+    if (resolvedLocationId) {
+      await assertLocationAccess(user, resolvedLocationId);
+      await this.assertFloorInLocation(input.floorId, resolvedLocationId);
+    }
+    if (input.departmentId) {
+      await this.assertDepartmentInLocation(input.departmentId, resolvedLocationId);
+    }
+
+    const locRow = resolvedLocationId
+      ? await queryOne<{ code: string }>('SELECT code FROM locations WHERE id = ?', [resolvedLocationId])
+      : null;
+    const locPrefix = (locRow?.code || 'STR').replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 4);
+
+    const created: { id: number; name: string; code: string }[] = [];
+    const skipped: { name: string; reason: string }[] = [];
+
+    for (const raw of input.items) {
+      const name = raw.name?.trim();
+      if (!name || name.length < 2) {
+        if (name) skipped.push({ name, reason: 'Name too short' });
+        continue;
+      }
+      const existingByName = await queryOne<{ id: number }>(
+        'SELECT id FROM mall_sections WHERE floor_id = ? AND LOWER(name) = LOWER(?)',
+        [input.floorId, name],
+      );
+      if (existingByName) {
+        skipped.push({ name, reason: 'Already exists on this floor' });
+        continue;
+      }
+
+      let code = (raw.code || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '');
+      if (!code) {
+        const slug = name
+          .toUpperCase()
+          .replace(/[^A-Z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 14);
+        code = `${locPrefix}-${slug || 'SEC'}`.slice(0, 24);
+      }
+
+      let uniqueCode = code;
+      let suffix = 1;
+      while (await queryOne<{ id: number }>('SELECT id FROM mall_sections WHERE code = ?', [uniqueCode])) {
+        const tag = `-${suffix++}`;
+        uniqueCode = `${code.slice(0, 24 - tag.length)}${tag}`;
+      }
+
+      const res = await execute(
+        `INSERT INTO mall_sections (location_id, floor_id, department_id, name, code, is_active)
+         VALUES (?, ?, ?, ?, ?, 1)`,
+        [resolvedLocationId, input.floorId, input.departmentId ?? null, name.slice(0, 120), uniqueCode],
+      );
+      created.push({ id: res.insertId, name, code: uniqueCode });
+    }
+
+    if (created.length > 0) {
+      await recordAudit({
+        actorId: user.id,
+        action: 'store_org.section.imported',
+        entityType: 'mall_section',
+        entityId: created[0].id,
+        after: { floorId: input.floorId, createdCount: created.length, skippedCount: skipped.length },
+        ip,
+      });
+      structureChanged('section', created[0].id);
+    }
+
+    return {
+      ok: true,
+      createdCount: created.length,
+      skippedCount: skipped.length,
+      created,
+      skipped,
+    };
+  }
+
+  static async importSectionsFromFile(
+    user: AuthUser,
+    buffer: Buffer,
+    options: { locationId?: number | null; floorId: number; departmentId?: number | null },
+    ip?: string,
+  ) {
+    const ExcelJS = (await import('exceljs')).default;
+    const wb = new ExcelJS.Workbook();
+    try {
+      await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+    } catch {
+      // Fallback: parse as UTF-8 CSV
+      const text = buffer.toString('utf8');
+      const lines = text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const items: { name: string; code?: string }[] = [];
+      for (let i = 0; i < lines.length; i++) {
+        const parts = lines[i].split(',').map((p) => p.replace(/^"|"$/g, '').trim());
+        const name = parts[0] || '';
+        if (i === 0 && /^(name|section|section name)$/i.test(name)) continue;
+        if (name) items.push({ name, code: parts[1] || undefined });
+      }
+      return this.importSections(user, { ...options, items }, ip);
+    }
+
+    const ws = wb.worksheets[0];
+    if (!ws) throw ApiError.badRequest('Uploaded workbook has no sheets.');
+
+    const headerRow = ws.getRow(1);
+    let nameCol = 1;
+    let codeCol = 2;
+    let hasHeader = false;
+    headerRow.eachCell((cell, colNumber) => {
+      const val = String(cell.value ?? '').trim().toLowerCase();
+      if (['name', 'section', 'section name', 'section_name'].includes(val)) {
+        nameCol = colNumber;
+        hasHeader = true;
+      } else if (['code', 'section code', 'section_code'].includes(val)) {
+        codeCol = colNumber;
+        hasHeader = true;
+      }
+    });
+
+    const items: { name: string; code?: string }[] = [];
+    ws.eachRow((row, rowNumber) => {
+      if (hasHeader && rowNumber === 1) return;
+      const name = String(row.getCell(nameCol).value ?? '').trim();
+      const code = String(row.getCell(codeCol).value ?? '').trim();
+      if (name) items.push({ name, code: code || undefined });
+    });
+
+    if (items.length === 0) throw ApiError.badRequest('No section names found in the uploaded file.');
+    return this.importSections(user, { ...options, items }, ip);
+  }
+
   // ------------------------------------------------------------------ Roles
   static async listRoles() {
     const rows = await query<Record<string, unknown>>(
