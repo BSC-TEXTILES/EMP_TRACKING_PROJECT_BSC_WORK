@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser } from '../middleware/auth.js';
 import { AttendanceRegisterService } from '../services/AttendanceRegisterService.js';
+import { GroomingService } from '../services/GroomingService.js';
 import { MallOperationsService } from '../services/MallOperationsService.js';
 import { StoreAuditService } from '../services/StoreAuditService.js';
 import { StoreDirectoryService } from '../services/StoreDirectoryService.js';
@@ -726,6 +727,45 @@ mallRouter.post(
     res.json(
       await MallOperationsService.importEmployeesExcel(currentUser(req), file.buffer, file.originalname, locationId, clientIp(req)),
     );
+  }),
+);
+
+// ------------------------------------------------- Shop grooming checklist
+// The Daily Checklist's staff grooming tab. Writes the same records the
+// Attendance register shows, so a checked item appears there at once.
+mallRouter.get(
+  '/grooming',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const q = parseBody(
+      z.object({
+        locationId: z.coerce.number().int().positive(),
+        date: isoDate,
+        floorId: z.coerce.number().int().positive().optional(),
+        sectionId: z.coerce.number().int().positive().optional(),
+        search: z.string().max(80).optional(),
+        compliance: z.enum(['all', 'pending', 'compliant', 'gender_missing']).optional(),
+      }),
+      req.query,
+    );
+    res.json(await GroomingService.roster(currentUser(req), { ...q, complianceFilter: q.compliance }));
+  }),
+);
+
+mallRouter.put(
+  '/grooming/item',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(
+      z.object({
+        employeeId: z.coerce.number().int().positive(),
+        locationId: z.coerce.number().int().positive(),
+        date: isoDate,
+        itemKey: z.string().trim().min(1).max(48),
+        status: z.enum(['completed', 'pending', 'not_applicable']),
+        remarks: z.string().max(255).nullable().optional(),
+      }),
+      req.body,
+    );
+    res.json(await GroomingService.setItem(currentUser(req), { ...body, source: 'daily_checklist' }, clientIp(req)));
   }),
 );
 

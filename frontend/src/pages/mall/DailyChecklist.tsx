@@ -4,6 +4,7 @@ import { api, downloadFile, errorMessage, fileUrl, openFileInNewTab, printFile }
 import { cx, formatDateTime, shiftDate, todayDateString } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { Badge, Card, EmptyState, Field, Modal, PageHeader, Skeleton, StatCard, Tabs } from '../../components/ui';
+import StaffGroomingChecklist from './StaffGroomingChecklist';
 
 // ------------------------------------------------------------------ Types
 
@@ -196,6 +197,7 @@ export default function DailyChecklist() {
   const tabs = [
     ...(setup?.isAuthorisedManager ? [{ value: 'dashboard', label: 'Audit Dashboard' }] : []),
     { value: 'checklist', label: 'Opening / Closing Checklist' },
+    ...(setup && !setup.employeeOnly ? [{ value: 'grooming', label: 'Staff Grooming' }] : []),
     { value: 'history', label: 'History & Reports' },
     ...(setup?.canManage ? [{ value: 'sop', label: 'SOP Master' }] : []),
     ...(setup?.canConfigureManagers ? [{ value: 'managers', label: 'Authorised Managers (3)' }] : []),
@@ -217,6 +219,7 @@ export default function DailyChecklist() {
         <AuditDashboard setup={setup} onOpen={(p) => { const n = new URLSearchParams(p); n.set('tab', 'checklist'); setParams(n); }} />
       )}
       {setup && effectiveTab === 'checklist' && <ChecklistWorkspace setup={setup} />}
+      {setup && effectiveTab === 'grooming' && !setup.employeeOnly && <StaffGroomingChecklist setup={setup} />}
       {setup && effectiveTab === 'history' && <AuditHistory setup={setup} />}
       {setup && effectiveTab === 'sop' && setup.canManage && <SopMaster setup={setup} />}
       {setup && effectiveTab === 'managers' && setup.canConfigureManagers && <AuthorisedManagersPanel />}

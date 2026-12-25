@@ -813,10 +813,9 @@ export default function DailyReports() {
                     setPage(1);
                   }}
                 >
-                  <option value="">All Locations (BEL, DAV, SHI, HQ)</option>
+                  <option value="">All Locations (BEL, DAV, HQ)</option>
                   <option value="1">DAV – Davanagere</option>
                   <option value="2">BEL – Belagavi</option>
-                  <option value="3">SHI – Shivamogga</option>
                   <option value="4">HUB-HQ – Head Office</option>
                 </select>
               </Field>
@@ -962,7 +961,6 @@ export default function DailyReports() {
                 <option value="">All Locations</option>
                 <option value="1">DAV – Davanagere</option>
                 <option value="2">BEL – Belagavi</option>
-                <option value="3">SHI – Shivamogga</option>
                 <option value="4">HUB-HQ – Head Office</option>
               </select>
             </div>

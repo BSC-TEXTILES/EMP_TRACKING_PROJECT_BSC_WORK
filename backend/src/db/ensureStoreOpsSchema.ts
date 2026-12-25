@@ -626,14 +626,29 @@ export async function ensureStoreOpsSchema(): Promise<void> {
       UNION ALL SELECT NULL, 'shoes', 'Shoes', 2
       UNION ALL SELECT NULL, 'decent_dress', 'Decent Dress', 3
       UNION ALL SELECT NULL, 'no_phone', 'No Phone', 4
+      UNION ALL SELECT NULL, 'no_chocolate', 'No Chocolate', 5
     ) v
-    WHERE NOT EXISTS (SELECT 1 FROM grooming_checklist_policies LIMIT 1)`);
+    WHERE NOT EXISTS (SELECT 1 FROM grooming_checklist_policies WHERE item_key = v.item_key)`);
 
-  await safeExec("UPDATE grooming_checklist_policies SET is_active = 0 WHERE item_key = 'no_chocolate'");
+  await safeExec("UPDATE grooming_checklist_policies SET is_active = 1 WHERE item_key = 'no_chocolate'");
 
   await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN previous_times_json TEXT NULL AFTER reason');
   await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN new_times_json TEXT NULL AFTER previous_times_json');
   await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN previous_grooming_json TEXT NULL AFTER new_times_json');
   await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN new_grooming_json TEXT NULL AFTER previous_grooming_json');
   await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN location_id BIGINT UNSIGNED NULL AFTER employee_id');
+
+  // ---- 085: Grooming checklist is the single source of truth shared by the
+  // Daily Checklist and the Attendance register. Each row records the shop it was
+  // completed in and which screen completed it. (employee, date, item) stays unique,
+  // so repeating the same action can never create a duplicate.
+  await safeAlter('ALTER TABLE employee_grooming_checklists ADD COLUMN location_id BIGINT UNSIGNED NULL AFTER employee_id');
+  await safeAlter("ALTER TABLE employee_grooming_checklists ADD COLUMN source VARCHAR(24) NOT NULL DEFAULT 'attendance' AFTER remarks");
+  await safeAlter('ALTER TABLE employee_grooming_checklists ADD KEY idx_egc_loc_date (location_id, work_date)');
+  await safeAlter('ALTER TABLE employee_grooming_checklists ADD CONSTRAINT fk_egc_employee FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE');
+  await safeAlter('ALTER TABLE employee_grooming_checklists ADD CONSTRAINT fk_egc_location FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE SET NULL');
+  await safeAlter('ALTER TABLE employee_grooming_checklists ADD CONSTRAINT fk_egc_checked_by FOREIGN KEY (checked_by) REFERENCES employees(id) ON DELETE SET NULL');
+  await safeExec(`UPDATE employee_grooming_checklists g JOIN employees e ON e.id = g.employee_id
+    SET g.location_id = e.location_id WHERE g.location_id IS NULL`);
+  await safeExec("UPDATE grooming_checklist_policies SET gender = 'female', item_label = 'Hair Tied' WHERE item_key = 'hair_tied'");
 }

@@ -64,7 +64,6 @@ const LOCATIONS = [
   { code: 'all', label: 'All Branches' },
   { code: 'BEL', label: 'BEL – Belagavi' },
   { code: 'DAV', label: 'DAV – Davanagere' },
-  { code: 'SHI', label: 'SHI – Shivamogga' },
   { code: 'HUB', label: 'HUB/HQ – Head Office' },
 ];
 

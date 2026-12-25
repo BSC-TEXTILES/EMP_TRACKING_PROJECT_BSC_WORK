@@ -1,4 +1,4 @@
-import { execute } from './index.js';
+import { execute, query, queryOne } from './index.js';
 async function safeAlter(sql) {
     try {
         await execute(sql);
@@ -68,7 +68,6 @@ export async function ensureStoreOpsSchema() {
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
     await safeExec(`INSERT IGNORE INTO locations (name, code, city, state, country, timezone, is_active) VALUES
     ('Davanagere', 'DAV', 'Davanagere', 'Karnataka', 'India', 'Asia/Kolkata', 1),
-    ('Shivamogga', 'SHI', 'Shivamogga', 'Karnataka', 'India', 'Asia/Kolkata', 1),
     ('Belagavi', 'BEL', 'Belagavi', 'Karnataka', 'India', 'Asia/Kolkata', 1)`);
     await safeExec(`INSERT IGNORE INTO mall_floors (location_id, name, code, sort_order, is_active)
     SELECT l.id, f.name, f.code, f.sort_order, 1
@@ -78,7 +77,7 @@ export async function ensureStoreOpsSchema() {
       UNION ALL SELECT 'First Floor', 'FF', 2
       UNION ALL SELECT 'Central Operations & Billing', 'CO', 3
     ) f
-    WHERE l.code IN ('DAV', 'SHI', 'BEL')`);
+    WHERE l.code IN ('DAV', 'BEL')`);
     const deptSeeds = [
         ['Billing', 'BILL', 'CO', 'Billing & Cashier Operations'],
         ['Saree Department', 'SAREE', 'GF', 'Ground Floor Saree & Ethnic Wear'],
@@ -578,13 +577,62 @@ export async function ensureStoreOpsSchema() {
       UNION ALL SELECT NULL, 'shoes', 'Shoes', 2
       UNION ALL SELECT NULL, 'decent_dress', 'Decent Dress', 3
       UNION ALL SELECT NULL, 'no_phone', 'No Phone', 4
+      UNION ALL SELECT NULL, 'no_chocolate', 'No Chocolate', 5
     ) v
-    WHERE NOT EXISTS (SELECT 1 FROM grooming_checklist_policies LIMIT 1)`);
-    await safeExec("UPDATE grooming_checklist_policies SET is_active = 0 WHERE item_key = 'no_chocolate'");
+    WHERE NOT EXISTS (SELECT 1 FROM grooming_checklist_policies WHERE item_key = v.item_key)`);
+    await safeExec("UPDATE grooming_checklist_policies SET is_active = 1 WHERE item_key = 'no_chocolate'");
     await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN previous_times_json TEXT NULL AFTER reason');
     await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN new_times_json TEXT NULL AFTER previous_times_json');
     await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN previous_grooming_json TEXT NULL AFTER new_times_json');
     await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN new_grooming_json TEXT NULL AFTER previous_grooming_json');
     await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN location_id BIGINT UNSIGNED NULL AFTER employee_id');
+    // Remove any Shivamogga (SHI) location, structure, and non-super-admin S1/SHI data cleanly.
+    await purgeShivamoggaData();
+}
+async function purgeShivamoggaData() {
+    try {
+        const shiLocs = await query("SELECT id FROM locations WHERE UPPER(code) = 'SHI' OR LOWER(name) LIKE '%shivamogga%' OR LOWER(name) LIKE '%shimoga%'");
+        const davLoc = await queryOne("SELECT id FROM locations WHERE UPPER(code) = 'DAV' AND is_active = 1 LIMIT 1")
+            ?? await queryOne("SELECT id FROM locations WHERE UPPER(code) = 'BEL' AND is_active = 1 LIMIT 1");
+        const shiIds = shiLocs.map((l) => Number(l.id));
+        if (shiIds.length > 0) {
+            const marks = shiIds.map(() => '?').join(',');
+            if (davLoc) {
+                await safeExec(`UPDATE employees e JOIN roles r ON r.id = e.role_id
+           SET e.location_id = ?
+           WHERE e.location_id IN (${marks}) AND r.slug = 'super_admin'`, [davLoc.id, ...shiIds]);
+            }
+            await safeExec(`DELETE s FROM employee_sessions s
+         JOIN employees e ON e.id = s.employee_id
+         JOIN roles r ON r.id = e.role_id
+         WHERE (e.location_id IN (${marks}) OR UPPER(e.employee_code) LIKE 'S1-%') AND r.slug <> 'super_admin'`, shiIds);
+            await safeExec(`UPDATE employees e JOIN roles r ON r.id = e.role_id
+         SET e.status = 'deleted', e.location_id = NULL, e.floor_id = NULL, e.section_id = NULL, e.department_id = NULL
+         WHERE (e.location_id IN (${marks}) OR UPPER(e.employee_code) LIKE 'S1-%') AND r.slug <> 'super_admin'`, shiIds);
+            await safeExec(`DELETE FROM employee_locations WHERE location_id IN (${marks})`, shiIds);
+            await safeExec(`DELETE FROM location_hr_assignments WHERE location_id IN (${marks})`, shiIds);
+            await safeExec(`DELETE FROM holiday_locations WHERE location_id IN (${marks})`, shiIds);
+            await safeExec(`DELETE FROM mall_sections WHERE location_id IN (${marks})`, shiIds);
+            await safeExec(`DELETE FROM mall_floors WHERE location_id IN (${marks})`, shiIds);
+            await safeExec(`DELETE FROM departments WHERE location_id IN (${marks})`, shiIds);
+            await safeExec(`DELETE FROM workforce_groups WHERE location_id IN (${marks})`, shiIds);
+            for (const id of shiIds) {
+                try {
+                    await execute('DELETE FROM locations WHERE id = ?', [id]);
+                }
+                catch {
+                    await safeExec('UPDATE locations SET is_active = 0 WHERE id = ?', [id]);
+                }
+            }
+        }
+        else {
+            await safeExec(`UPDATE employees e JOIN roles r ON r.id = e.role_id
+         SET e.status = 'deleted', e.location_id = NULL, e.floor_id = NULL, e.section_id = NULL, e.department_id = NULL
+         WHERE UPPER(e.employee_code) LIKE 'S1-%' AND r.slug <> 'super_admin' AND e.status <> 'deleted'`);
+        }
+    }
+    catch (err) {
+        console.warn('[schema] purgeShivamoggaData skipped:', err.message);
+    }
 }
 //# sourceMappingURL=ensureStoreOpsSchema.js.map

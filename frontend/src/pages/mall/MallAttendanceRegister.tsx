@@ -37,7 +37,9 @@ interface AttendanceRow {
   shiftStartTime: string;
   scheduledClosingTime: string;
   groomingChecklist: Record<string, boolean>;
-  groomingItems?: { key: string; label: string; status: 'completed' | 'pending' | 'not_applicable'; checkedAt: string | null; remarks: string | null }[];
+  groomingItems?: GroomingItem[];
+  groomingCompliance?: GroomingCompliance;
+  genderMissing?: boolean;
   isQrVerified?: boolean;
   qrCheckInAt?: string | null;
   isLateArrival?: boolean;
@@ -114,13 +116,17 @@ const SHIFT_START_OPTIONS = [
   { value: '14:00', label: '02:00 PM' },
 ];
 
-function groomingItemsFor(gender: 'male' | 'female' | 'other' | null) {
-  const base = [
-    { key: 'shoes', label: 'Shoes' },
-    { key: 'decent_dress', label: 'Decent Dress' },
-    { key: 'no_phone', label: 'No Phone' },
-  ];
-  return gender === 'female' ? [{ key: 'hair_tied', label: 'Hair tied' }, ...base] : base;
+type GroomingItem = { key: string; label: string; status: 'completed' | 'pending' | 'not_applicable'; checkedAt: string | null; remarks: string | null };
+type GroomingCompliance = { checked: number; applicable: number; pending: number; notApplicable: number; isCompliant: boolean; label: string };
+type GroomingUpdate = { employeeId: number; date: string; items: GroomingItem[]; compliance: GroomingCompliance };
+
+/** Same rule as the server: N/A items leave the denominator, unchecked ones are pending. */
+function groomingCompliance(items: { status: GroomingItem['status'] }[]): GroomingCompliance {
+  const checked = items.filter((i) => i.status === 'completed').length;
+  const notApplicable = items.filter((i) => i.status === 'not_applicable').length;
+  const applicable = items.length - notApplicable;
+  const isCompliant = applicable > 0 && checked === applicable;
+  return { checked, applicable, pending: applicable - checked, notApplicable, isCompliant, label: `${checked}/${applicable} ${isCompliant ? 'Compliant' : 'Pending'}` };
 }
 
 function useDebounced<T>(value: T, delay: number): T {
@@ -239,23 +245,27 @@ export default function MallAttendanceRegister() {
 
   const dirtyCount = Object.keys(draft).length;
 
+  const buildParams = useCallback(() => {
+    const params = new URLSearchParams({ date, page: String(page), pageSize: String(pageSize) });
+    if (search) params.set('search', search);
+    if (locationId) params.set('locationId', locationId);
+    if (floorId) params.set('floorId', floorId);
+    if (sectionId) params.set('sectionId', sectionId);
+    if (departmentId) params.set('departmentId', departmentId);
+    if (designationId) params.set('designationId', designationId);
+    if (shiftFilter) params.set('shiftCode', shiftFilter);
+    if (genderFilter) params.set('gender', genderFilter);
+    if (lateOnly) params.set('lateOnly', 'true');
+    if (statusFilter) params.set('status', statusFilter);
+    if (typeFilter) params.set('attendanceType', typeFilter);
+    return params;
+  }, [date, page, pageSize, search, locationId, floorId, sectionId, departmentId, designationId, shiftFilter, genderFilter, lateOnly, statusFilter, typeFilter]);
+
   const load = useCallback(async () => {
     const seq = ++requestSeq.current;
     setLoading(true);
     try {
-      const params = new URLSearchParams({ date, page: String(page), pageSize: String(pageSize) });
-      if (search) params.set('search', search);
-      if (locationId) params.set('locationId', locationId);
-      if (floorId) params.set('floorId', floorId);
-      if (sectionId) params.set('sectionId', sectionId);
-      if (departmentId) params.set('departmentId', departmentId);
-      if (designationId) params.set('designationId', designationId);
-      if (shiftFilter) params.set('shiftCode', shiftFilter);
-      if (genderFilter) params.set('gender', genderFilter);
-      if (lateOnly) params.set('lateOnly', 'true');
-      if (statusFilter) params.set('status', statusFilter);
-      if (typeFilter) params.set('attendanceType', typeFilter);
-      const res = await api.get<RegisterResponse>(`/mall/attendance-register?${params.toString()}`);
+      const res = await api.get<RegisterResponse>(`/mall/attendance-register?${buildParams().toString()}`);
       if (seq !== requestSeq.current) return; // a newer request superseded this one
       setData(res);
       if (res.page !== page) setPage(res.page);
@@ -265,7 +275,17 @@ export default function MallAttendanceRegister() {
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
-  }, [date, page, pageSize, search, locationId, floorId, sectionId, departmentId, designationId, shiftFilter, genderFilter, lateOnly, statusFilter, typeFilter]);
+  }, [buildParams, page]);
+
+  /** Recount the summary cards without touching rows or unsaved edits. */
+  const refreshSummary = useCallback(async () => {
+    try {
+      const res = await api.get<RegisterResponse>(`/mall/attendance-register?${buildParams().toString()}`);
+      setData((prev) => (prev && prev.date === res.date ? { ...prev, summary: res.summary } : prev));
+    } catch {
+      /* counts refresh on the next load */
+    }
+  }, [buildParams]);
 
   useEffect(() => {
     if (viewMode === 'daily') void load();
@@ -285,8 +305,21 @@ export default function MallAttendanceRegister() {
   const refreshIfClean = () => {
     if (viewMode === 'daily' && Object.keys(draft).length === 0 && !saving) void load();
   };
-  useSocketEvent('mall:updated', refreshIfClean);
-  useSocketEvent('attendance:updated', refreshIfClean);
+  const applyGrooming = (u: GroomingUpdate) => {
+    if (u.date !== date) return;
+    setData((prev) => prev && {
+      ...prev,
+      records: prev.records.map((r) => (r.employeeId === u.employeeId ? { ...r, groomingItems: u.items, groomingCompliance: u.compliance } : r)),
+    });
+  };
+  useSocketEvent('mall:updated', (p) => { if ((p as { module?: string } | undefined)?.module !== 'grooming') refreshIfClean(); });
+  // Grooming ticks (e.g. from the shop Daily Checklist) patch the row in place, even with unsaved attendance edits.
+  useSocketEvent('grooming:updated', (p) => applyGrooming(p as GroomingUpdate));
+  useSocketEvent('attendance:updated', (p) => {
+    const reason = (p as { reason?: string } | undefined)?.reason;
+    if (reason === 'grooming') { void refreshSummary(); return; }
+    refreshIfClean();
+  });
 
   /** Filter/date/page changes discard unsaved edits only after confirmation. */
   const guarded = (apply: () => void) => {
@@ -311,39 +344,21 @@ export default function MallAttendanceRegister() {
     const lockKey = `${row.employeeId}:${item.key}`;
     if (togglingKey === lockKey) return;
     setTogglingKey(lockKey);
-    // Optimistically update the row's groomingItems immediately
-    setData((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        records: prev.records.map((r) => {
-          if (r.employeeId !== row.employeeId) return r;
-          const baseList = r.groomingItems ?? groomingItemsFor(r.gender).map((g) => ({
-            key: g.key,
-            label: g.label,
-            status: 'not_applicable' as const,
-            checkedAt: null,
-            remarks: null,
-          }));
-          return {
-            ...r,
-            groomingItems: baseList.map((x) => (x.key === item.key ? { ...x, status: nextStatus } : x)),
-          };
-        }),
-      };
-    });
+    const before = row.groomingItems ?? [];
+    const optimistic = before.map((x) => (x.key === item.key ? { ...x, status: nextStatus } : x));
+    applyGrooming({ employeeId: row.employeeId, date, items: optimistic, compliance: groomingCompliance(optimistic) });
     try {
-      await api.post('/mall/attendance-register/grooming-toggle', {
+      const res = await api.post<GroomingUpdate>('/mall/attendance-register/grooming-toggle', {
         employeeId: row.employeeId,
         date,
         itemKey: item.key,
-        itemLabel: item.label,
         status: nextStatus,
       });
-      await load();
+      applyGrooming(res);
+      void refreshSummary();
     } catch (err) {
-      toast.error(errorMessage(err));
-      await load();
+      toast.error(`Not saved: ${errorMessage(err)}`);
+      applyGrooming({ employeeId: row.employeeId, date, items: before, compliance: groomingCompliance(before) });
     } finally {
       setTogglingKey(null);
     }
@@ -415,8 +430,6 @@ export default function MallAttendanceRegister() {
         shiftStartTime: d.shiftStartTime ?? row?.shiftStartTime,
         scheduledClosingTime: d.scheduledClosingTime ?? row?.scheduledClosingTime,
         shiftCode: d.shiftCode ?? row?.shiftCode ?? undefined,
-        groomingChecklist: d.groomingChecklist ?? row?.groomingChecklist,
-        groomingItems: d.groomingItems,
         // Optimistic concurrency: the server skips rows changed by someone else since we loaded them.
         ...(row ? { expectedMarkedAt: row.isMarked ? row.markedAt : null } : {}),
       };
@@ -581,7 +594,7 @@ export default function MallAttendanceRegister() {
             {viewMode === 'daily' && data?.canEdit && (
               <button type="button" className="btn-primary btn-sm" disabled={saving || dirtyCount === 0} onClick={openConfirm}>
                 <Icon name="save" size={14} />
-                <span>{saving ? 'Saving…' : dirtyCount > 0 ? `Save / Update (${dirtyCount})` : 'Save / Update'}</span>
+                <span>{saving ? 'Saving…' : dirtyCount > 0 ? `Save All Attendance (${dirtyCount})` : 'Save All Attendance'}</span>
               </button>
             )}
           </div>
@@ -925,11 +938,7 @@ export default function MallAttendanceRegister() {
                       const arrivalVal = rowDraft?.arrivalTime ?? row.arrivalTime ?? '10:00';
                       const shiftStartVal = rowDraft?.shiftStartTime ?? row.shiftStartTime ?? '10:00';
                       const closingVal = rowDraft?.scheduledClosingTime ?? row.scheduledClosingTime ?? (row.gender === 'female' ? '20:00' : '21:00');
-                      const groomingList = rowDraft?.groomingItems ?? row.groomingItems ?? groomingItemsFor(row.gender).map((g) => ({
-                        key: g.key,
-                        label: g.label,
-                        status: (row.groomingChecklist?.[g.key] ? 'completed' : 'pending') as 'completed' | 'pending' | 'not_applicable',
-                      }));
+                      const groomingList = row.groomingItems ?? [];
                       const updateExtra = (patch: Partial<Draft>) => {
                         setDraft((prev) => {
                           const existing = prev[row.employeeId];
@@ -1047,7 +1056,7 @@ export default function MallAttendanceRegister() {
                                         disabled={!data?.canEdit || isBusy}
                                         checked={item.status === 'completed'}
                                         onChange={(e) => {
-                                          const nextStatus = e.target.checked ? 'completed' : 'not_applicable';
+                                          const nextStatus = e.target.checked ? 'completed' : 'pending';
                                           void autoToggleGrooming(row, item, nextStatus);
                                         }}
                                       />
@@ -1073,15 +1082,13 @@ export default function MallAttendanceRegister() {
                                   </div>
                                 );
                               })}
+                              {row.genderMissing && <Badge tone="danger">Gender not recorded</Badge>}
                               {(() => {
-                                const selectedCount = groomingList.filter((x) => x.status === 'completed').length;
-                                const naCount = groomingList.filter((x) => x.status === 'not_applicable').length;
+                                const c = groomingCompliance(groomingList);
                                 return (
                                   <div className="pt-0.5 flex items-center gap-1.5 text-[10px]">
-                                    <Badge tone={selectedCount >= 2 ? 'success' : 'neutral'}>
-                                      {selectedCount}/{groomingList.length} {selectedCount >= 2 ? 'Compliant' : 'Pending'}
-                                    </Badge>
-                                    {naCount > 0 && <span className="text-ink-400">{naCount} N/A</span>}
+                                    <Badge tone={c.isCompliant ? 'success' : 'warning'}>{c.label}</Badge>
+                                    {c.notApplicable > 0 && <span className="text-ink-400">{c.notApplicable} N/A</span>}
                                   </div>
                                 );
                               })()}
@@ -1329,7 +1336,6 @@ export default function MallAttendanceRegister() {
           const arrivalVal = rowDraft?.arrivalTime ?? groomingRow.arrivalTime ?? '10:00';
           const shiftStartVal = rowDraft?.shiftStartTime ?? groomingRow.shiftStartTime ?? '10:00';
           const closingVal = rowDraft?.scheduledClosingTime ?? groomingRow.scheduledClosingTime ?? (groomingRow.gender === 'female' ? '20:00' : '21:00');
-          const groomingVal = rowDraft?.groomingChecklist ?? groomingRow.groomingChecklist ?? {};
           const updateExtra = (patch: Partial<Draft>) => {
             setDraft((prev) => {
               const existing = prev[groomingRow.employeeId];
@@ -1367,22 +1373,9 @@ export default function MallAttendanceRegister() {
                   <input type="time" className="input h-8 w-full text-xs" disabled={!data?.canEdit} value={closingVal} onChange={(e) => updateExtra({ scheduledClosingTime: e.target.value })} />
                 </div>
               </div>
-              <div>
-                <p className="font-semibold text-ink-700 mb-2">Grooming Checklist ({groomingRow.gender ?? 'Standard'} · {groomingRow.shiftCode ?? (groomingRow.gender === 'female' ? 'FEM2' : 'MEN2')})</p>
-                <div className="grid grid-cols-2 gap-2">
-                  {groomingItemsFor(groomingRow.gender).map((item) => (
-                    <label key={item.key} className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        disabled={!data?.canEdit}
-                        checked={Boolean(groomingVal[item.key])}
-                        onChange={(e) => updateExtra({ groomingChecklist: { ...groomingVal, [item.key]: e.target.checked } })}
-                      />
-                      <span>{item.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
+              <p className="text-ink-500">
+                Grooming items are ticked in the register table or the shop Daily Checklist (Staff Grooming), and save straight away.
+              </p>
             </div>
           );
         })()}

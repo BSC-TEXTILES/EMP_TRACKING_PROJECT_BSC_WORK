@@ -827,7 +827,6 @@ export function TravelBookingDashboard() {
                 <option value="all">All Stores</option>
                 <option value="1">BEL - Belagavi</option>
                 <option value="2">DAV - Davanagere</option>
-                <option value="3">SHI - Shivamogga</option>
               </select>
             )}
           </div>

@@ -1351,14 +1351,14 @@ export class MallOperationsService {
             'Status',
         ]);
         ws.addRow([
-            'EMP-SMG-2001',
+            'EMP-DVG-2001',
             'Ananya Rao',
             'ananya.rao@bsctextiles.in',
             '9876543210',
             'employee',
             'Sales & Floor',
             'Sales Executive',
-            'SHI',
+            'DAV',
             'GF',
             'SAREES',
             today(),
@@ -1387,14 +1387,14 @@ export class MallOperationsService {
             'Status',
         ];
         const sample1 = [
-            'EMP-SMG-2001',
+            'EMP-DVG-2001',
             'Ananya Rao',
             'ananya.rao@bsctextiles.in',
             '9876543210',
             'employee',
             'Sales & Floor',
             'Sales Executive',
-            'SHI',
+            'DAV',
             'GF',
             'SAREES',
             today(),

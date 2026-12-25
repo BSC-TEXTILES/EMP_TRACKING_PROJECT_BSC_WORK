@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, errorMessage } from '../../lib/api';
+import { api, downloadReport, errorMessage } from '../../lib/api';
 import { formatDate } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -323,6 +323,26 @@ export default function MallEmployees() {
             <span className="text-xs text-ink-500">{total} employee(s) found</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn-secondary btn-sm inline-flex items-center gap-1.5"
+              onClick={() =>
+                downloadReport({
+                  type: 'employees',
+                  format: 'xlsx',
+                  ...(locationId ? { locationId } : {}),
+                  ...(departmentId ? { departmentId } : {}),
+                  ...(floorId ? { floorId } : {}),
+                  ...(sectionId ? { sectionId } : {}),
+                  ...(designationId ? { designationId } : {}),
+                  ...(status ? { status } : {}),
+                  ...(search.trim() ? { search: search.trim() } : {}),
+                })
+              }
+            >
+              <Icon name="download" size={14} />
+              <span>Export</span>
+            </button>
             {canAssign && (
               <button
                 type="button"

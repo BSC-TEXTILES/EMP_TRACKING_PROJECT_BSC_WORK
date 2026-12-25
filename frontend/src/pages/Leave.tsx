@@ -556,7 +556,6 @@ export default function Leave() {
                   <option value="ALL">All Store Locations</option>
                   <option value="BEL">BEL – Belagavi</option>
                   <option value="DAV">DAV – Davanagere</option>
-                  <option value="SHI">SHI – Shivamogga</option>
                   <option value="HUB-HQ">HUB-HQ – Head Office</option>
                 </select>
               </div>
@@ -573,7 +572,6 @@ export default function Leave() {
                   const loc = (l.locationName ?? '').toUpperCase();
                   if (liveLocation === 'BEL' && !loc.includes('BEL') && !loc.includes('BELAGAVI')) return false;
                   if (liveLocation === 'DAV' && !loc.includes('DAV') && !loc.includes('DAVANAGERE')) return false;
-                  if (liveLocation === 'SHI' && !loc.includes('SHI') && !loc.includes('SHIVAMOGGA')) return false;
                   if (liveLocation === 'HUB-HQ' && !loc.includes('HUB') && !loc.includes('HEAD OFFICE')) return false;
                 }
                 return true;

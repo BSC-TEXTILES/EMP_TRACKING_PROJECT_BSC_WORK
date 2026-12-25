@@ -654,15 +654,14 @@ export default function Organization() {
                         </td>
                         <td>
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold ${
-                              role.level >= 90
-                                ? 'bg-purple-100 text-purple-800'
-                                : role.level >= 60
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold ${role.level >= 90
+                              ? 'bg-purple-100 text-purple-800'
+                              : role.level >= 60
                                 ? 'bg-blue-100 text-blue-800'
                                 : role.level >= 30
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-slate-100 text-slate-700'
-                            }`}
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-slate-100 text-slate-700'
+                              }`}
                           >
                             Level {role.level}
                           </span>
@@ -1307,7 +1306,6 @@ function OrganisationChangeHistory() {
     { id: 'all', label: 'All Stores' },
     { id: '1', label: 'BEL – Belagavi' },
     { id: '2', label: 'DAV – Davanagere' },
-    { id: '3', label: 'SHI – Shivamogga' },
     { id: '7', label: 'HQ – Executive Office' },
   ];
 

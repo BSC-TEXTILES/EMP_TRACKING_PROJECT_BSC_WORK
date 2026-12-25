@@ -379,7 +379,6 @@ export default function CallsPage() {
                 <option value="all">All Branches</option>
                 <option value="BEL">BEL – Belagavi</option>
                 <option value="DAV">DAV – Davanagere</option>
-                <option value="SHI">SHI – Shivamogga</option>
                 <option value="HUB">HUB/HQ – Head Office</option>
               </select>
             </div>

@@ -473,12 +473,13 @@ export class AttendanceRegisterService {
                             return true;
                         });
                         const items = applicable.length > 0
-                            ? applicable.filter((p) => p.item_key !== 'no_chocolate')
+                            ? applicable
                             : [
                                 ...(r.gender === 'female' ? [{ item_key: 'hair_tied', item_label: 'Hair tied' }] : []),
                                 { item_key: 'shoes', item_label: 'Shoes' },
                                 { item_key: 'decent_dress', item_label: 'Decent Dress' },
                                 { item_key: 'no_phone', item_label: 'No Phone' },
+                                { item_key: 'no_chocolate', item_label: 'No Chocolate' },
                             ];
                         return items.map((it) => {
                             const saved = savedMap?.get(it.item_key);
@@ -1352,8 +1353,6 @@ export class AttendanceRegisterService {
             throw ApiError.forbidden('You do not have permission to update grooming checklists.');
         if (!isValidIsoDate(input.date))
             throw ApiError.badRequest('Select a valid date.');
-        if (input.itemKey === 'no_chocolate')
-            throw ApiError.badRequest('Invalid checklist item.');
         const visible = await visibleEmployeeIds(user, 'attendance');
         if (visible !== null && !visible.includes(input.employeeId)) {
             throw ApiError.forbidden('This employee is outside your permitted scope.');

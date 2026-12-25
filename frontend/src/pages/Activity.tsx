@@ -670,7 +670,6 @@ export default function Activity() {
                   {[
                     { key: 'ALL', label: 'All' },
                     { key: 'DAV', label: 'Davanagere' },
-                    { key: 'SHI', label: 'Shivamogga' },
                     { key: 'BEL', label: 'Belagavi' },
                     { key: 'HQ', label: 'Head Office' },
                   ].map((s) => (
@@ -1301,7 +1300,6 @@ export default function Activity() {
                 {[
                   { key: 'ALL', label: 'All Stores' },
                   { key: 'DAV', label: 'Davanagere (DAV)' },
-                  { key: 'SHI', label: 'Shivamogga (SHI)' },
                   { key: 'BEL', label: 'Belagavi (BEL)' },
                   { key: 'HQ', label: 'Head Office (HQ)' },
                 ].map((item) => (
@@ -1343,7 +1341,6 @@ export default function Activity() {
                   if (locationFilter !== 'ALL') {
                     const loc = (emp.location ?? '').toLowerCase();
                     if (locationFilter === 'DAV' && !loc.includes('davanagere') && !loc.includes('dav')) return false;
-                    if (locationFilter === 'SHI' && !loc.includes('shivamogga') && !loc.includes('shi')) return false;
                     if (locationFilter === 'BEL' && !loc.includes('belagavi') && !loc.includes('bel')) return false;
                     if (locationFilter === 'HQ' && !loc.includes('head') && !loc.includes('main') && !loc.includes('hq')) return false;
                   }
@@ -1592,7 +1589,6 @@ export default function Activity() {
                 {[
                   { key: 'ALL', label: 'All Stores' },
                   { key: 'DAV', label: 'Davanagere (DAV)' },
-                  { key: 'SHI', label: 'Shivamogga (SHI)' },
                   { key: 'BEL', label: 'Belagavi (BEL)' },
                   { key: 'HQ', label: 'Head Office (HQ)' },
                 ].map((item) => (

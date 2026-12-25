@@ -32,6 +32,12 @@ interface OverviewResponse {
     attendancePresentToday: number;
     attendanceAbsentToday: number;
     attendanceNotMarkedToday: number;
+    attendanceHalfDayToday?: number;
+    attendanceHolidayToday?: number;
+    groomingEmployees?: number;
+    groomingCompliantEmployees?: number;
+    groomingPendingItems?: number;
+    groomingCompliancePercent?: number | null;
     todaySales: number;
     todaySalesBills: number;
     todayStockValue: number;
@@ -139,8 +145,8 @@ export default function MallOverview() {
     },
     {
       title: "Today's Attendance",
-      value: `${cards.attendancePresentToday + cards.attendanceAbsentToday} / ${cards.activeEmployees}`,
-      sub: 'Present + Absent recorded today',
+      value: `${cards.activeEmployees - cards.attendanceNotMarkedToday} / ${cards.activeEmployees}`,
+      sub: 'Employees with attendance recorded today',
       icon: 'clock' as const,
       tone: 'text-brand-700 bg-brand-50',
       to: '/mall/attendance',
@@ -168,6 +174,22 @@ export default function MallOverview() {
       icon: 'clock' as const,
       tone: 'text-amber-700 bg-amber-50',
       to: '/mall/attendance',
+    },
+    {
+      title: 'Half Day',
+      value: String(cards.attendanceHalfDayToday ?? 0),
+      sub: `${cards.attendanceHolidayToday ?? 0} on government holiday today`,
+      icon: 'clock' as const,
+      tone: 'text-brand-700 bg-brand-50',
+      to: '/mall/attendance',
+    },
+    {
+      title: 'Grooming Compliance',
+      value: cards.groomingCompliancePercent != null ? `${cards.groomingCompliancePercent}%` : '—',
+      sub: `${cards.groomingCompliantEmployees ?? 0}/${cards.groomingEmployees ?? 0} fully compliant · ${cards.groomingPendingItems ?? 0} item(s) pending`,
+      icon: 'check' as const,
+      tone: 'text-emerald-700 bg-emerald-50',
+      to: '/mall/checklist?tab=grooming',
     },
     {
       title: "Today's Sales",
