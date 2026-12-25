@@ -828,35 +828,66 @@ export class StoreOrgService {
         const ws = wb.worksheets[0];
         if (!ws)
             throw ApiError.badRequest('Uploaded workbook has no sheets.');
+        const cellText = (val) => {
+            if (val === null || val === undefined)
+                return '';
+            if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean')
+                return String(val).trim();
+            if (typeof val === 'object') {
+                const obj = val;
+                if (Array.isArray(obj.richText))
+                    return obj.richText.map((r) => r.text ?? '').join('').trim();
+                if (typeof obj.text === 'string')
+                    return obj.text.trim();
+                if (obj.result !== undefined)
+                    return cellText(obj.result);
+            }
+            return '';
+        };
         const headerRow = ws.getRow(1);
-        let nameCol = 1;
-        let codeCol = 2;
+        let nameCol = 0;
+        let codeCol = 0;
         let floorCol = 0;
         let hasHeader = false;
         headerRow.eachCell((cell, colNumber) => {
-            const val = String(cell.value ?? '').trim().toLowerCase();
-            if (['name', 'section', 'section name', 'section_name'].includes(val)) {
+            const val = cellText(cell.value).toLowerCase();
+            if (['name', 'section', 'sections', 'section name', 'section_name', 'sectionname', 'title'].includes(val)) {
                 nameCol = colNumber;
                 hasHeader = true;
             }
-            else if (['code', 'section code', 'section_code'].includes(val)) {
+            else if (['code', 'section code', 'section_code', 'sectioncode'].includes(val)) {
                 codeCol = colNumber;
                 hasHeader = true;
             }
-            else if (['floor', 'floor name', 'floor_name', 'floor code', 'floor_code'].includes(val)) {
+            else if (['floor', 'floors', 'floor name', 'floor_name', 'floor code', 'floor_code'].includes(val)) {
                 floorCol = colNumber;
                 hasHeader = true;
             }
         });
+        if (!nameCol) {
+            // Fallback when header is missing or non-standard: if col 1 is serial numbers and col 2 has text, use col 2.
+            const r1c1 = cellText(ws.getRow(1).getCell(1).value);
+            const r2c1 = cellText(ws.getRow(2).getCell(1).value);
+            const r2c2 = cellText(ws.getRow(2).getCell(2).value);
+            if (/^(s\.?no\.?|sl\.?|#|sr\.?\s*no\.?)$/i.test(r1c1) || (/^\d+$/.test(r2c1) && r2c2 && !/^\d+$/.test(r2c2))) {
+                nameCol = 2;
+                if (/^(s\.?no\.?|sl\.?|#|sr\.?\s*no\.?)$/i.test(r1c1))
+                    hasHeader = true;
+            }
+            else {
+                nameCol = 1;
+            }
+        }
         const items = [];
         ws.eachRow((row, rowNumber) => {
             if (hasHeader && rowNumber === 1)
                 return;
-            const name = String(row.getCell(nameCol).value ?? '').trim();
-            const code = String(row.getCell(codeCol).value ?? '').trim();
-            const floor = floorCol > 0 ? String(row.getCell(floorCol).value ?? '').trim() : '';
-            if (name)
+            const name = cellText(row.getCell(nameCol).value);
+            const code = codeCol > 0 ? cellText(row.getCell(codeCol).value) : '';
+            const floor = floorCol > 0 ? cellText(row.getCell(floorCol).value) : '';
+            if (name && !/^(name|section|sections|section name)$/i.test(name)) {
                 items.push({ name, code: code || undefined, floor: floor || undefined });
+            }
         });
         if (items.length === 0)
             throw ApiError.badRequest('No section names found in the uploaded file.');
