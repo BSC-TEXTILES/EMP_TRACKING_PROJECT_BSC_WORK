@@ -1109,7 +1109,7 @@ export default function MallAttendanceRegister() {
                                         try {
                                           await api.patch(`/employees/${row.employeeId}`, { gender: g });
                                           toast.success(`Updated gender for ${row.fullName} to ${g}.`);
-                                          void loadRegister();
+                                          void load();
                                         } catch (err) {
                                           toast.error(errorMessage(err));
                                         }
@@ -1422,7 +1422,7 @@ export default function MallAttendanceRegister() {
       <GroomingPolicyModal
         open={policyModalOpen}
         onClose={() => setPolicyModalOpen(false)}
-        onChanged={() => void loadRegister()}
+        onChanged={() => void load()}
         locations={options?.locations ?? []}
         departments={options?.departments ?? []}
         sections={options?.sections ?? []}
