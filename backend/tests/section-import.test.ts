@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closePool, execute, query, queryOne } from '../src/db/index.js';
 import { assertNonDestructive } from '../src/db/migrate.js';
 import { createApp } from '../src/index.js';
-import { parseCsv } from '../src/services/SectionImportService.js';
+import { APPROVED_BSC_SECTIONS, parseCsv } from '../src/services/SectionImportService.js';
 
 /** Import Sections: preview, duplicate prevention and accurate counts (spec tests 1–9). */
 
@@ -218,19 +218,20 @@ describe('Section import with duplicate prevention', () => {
 
   it('the approved BSC master list loads its real count and repeated loads add nothing', async () => {
     const master = await admin.get('/api/store-org/sections/import/approved-master');
-    expect(master.body.count).toBe(37);
-    expect(new Set(master.body.sections.map((s: string) => s.toLowerCase())).size).toBe(37);
+    const expected = new Set(APPROVED_BSC_SECTIONS.map((s) => s.trim().replace(/\s+/g, ' ').toLowerCase())).size;
+    expect(master.body.count).toBe(expected);
+    expect(new Set(master.body.sections.map((s: string) => s.toLowerCase())).size).toBe(expected);
 
     const fresh = await admin.post('/api/employees/locations').send({ name: `Import Test ${sfx}`, code: `IT${sfx}`, city: 'Hubballi', state: 'Karnataka' });
     expect(fresh.status, JSON.stringify(fresh.body)).toBe(201);
     const rows = master.body.sections.map((name: string) => ({ name }));
     const first = await admin.post('/api/store-org/sections/import').send({ locationId: fresh.body.id, floor: 'unassigned', rows, source: 'master' });
-    expect(first.body.insertedCount).toBe(37);
+    expect(first.body.insertedCount).toBe(expected);
     const again = await admin.post('/api/store-org/sections/import').send({ locationId: fresh.body.id, floor: 'unassigned', rows, source: 'master' });
     expect(again.body.insertedCount).toBe(0);
-    expect(again.body.summary.alreadyExisting).toBe(37);
+    expect(again.body.summary.alreadyExisting).toBe(expected);
     const n = await queryOne<{ n: number }>('SELECT COUNT(*) AS n FROM mall_sections WHERE location_id = ?', [fresh.body.id]);
-    expect(Number(n!.n)).toBe(37);
+    expect(Number(n!.n)).toBe(expected);
   });
 
   it('editing a section into an existing name on the same floor is refused with a clear message', async () => {

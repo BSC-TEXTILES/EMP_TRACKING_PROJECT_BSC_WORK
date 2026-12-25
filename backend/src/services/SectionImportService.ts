@@ -1,4 +1,4 @@
-import { query, queryOne, transaction, txExecute, txQuery } from '../db/index.js';
+import { execute, query, queryOne, transaction, txExecute, txQuery } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, assertLocationAccess } from '../lib/scope.js';
@@ -170,6 +170,7 @@ export class SectionImportService {
 
   private static async context(user: AuthUser, input: { locationId: number; floor: FloorMode; departmentId?: number | null }): Promise<Context> {
     if (!canManageSections(user)) throw ApiError.forbidden('Only authorized administrators can import sections.');
+    await ensureSectionImportSchema();
     const loc = await queryOne<{ id: number; code: string; is_active: number }>('SELECT id, code, is_active FROM locations WHERE id = ?', [input.locationId]);
     if (!loc || !Number(loc.is_active)) throw ApiError.badRequest('Select an active store location.');
     await assertLocationAccess(user, input.locationId);
@@ -229,11 +230,11 @@ export class SectionImportService {
     if (inputRows.length > MAX_IMPORT_ROWS) throw ApiError.badRequest(`At most ${MAX_IMPORT_ROWS} rows can be imported at once.`);
 
     const existing = await query<ExistingRow>(
-      `SELECT s.id, s.name, s.code, s.floor_key, s.name_key, s.is_active, f.name AS floor_name
+      `SELECT s.id, s.name, s.code, COALESCE(s.floor_id, 0) AS floor_key, s.is_active, f.name AS floor_name
        FROM mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id
-       WHERE s.loc_key = ?`,
+       WHERE COALESCE(s.location_id, 0) = ?`,
       [ctx.locationId],
-    );
+    ).then((list) => list.map((e) => ({ ...e, name_key: sectionNameKey(e.name) })));
     const givenCodes = [...new Set(inputRows.map((r) => String(r.code ?? '').trim().toUpperCase()).filter(Boolean))];
     const usedCodes = new Map<string, string>();
     if (givenCodes.length > 0) {
@@ -432,6 +433,7 @@ export class SectionImportService {
 
   static async history(user: AuthUser, locationId?: number) {
     if (!canManageSections(user)) throw ApiError.forbidden('Only authorized administrators can view section import history.');
+    await ensureSectionImportSchema();
     const allowed = await allowedLocationIds(user);
     const where: string[] = [];
     const params: unknown[] = [];
@@ -542,6 +544,108 @@ export class SectionImportService {
       rowCount: dataRows.length,
       mapping: { name: guessName, code: codeIdx, floor: floorIdx, department: deptIdx },
     };
+  }
+}
+
+/**
+ * Makes sure the import schema of migration 086 exists, whatever happened to the
+ * migration on this server (e.g. it stopped part-way, or the database is MariaDB).
+ * Runs once per process; every step is idempotent and non-destructive, and a step
+ * that fails is logged and does not block the others. Without the database unique
+ * key, duplicates are still prevented by the per-store import lock and the checks.
+ */
+let schemaReady: Promise<void> | null = null;
+export function ensureSectionImportSchema(): Promise<void> {
+  if (!schemaReady) {
+    schemaReady = buildSectionImportSchema().catch((err) => {
+      schemaReady = null; // try again on the next request
+      throw err;
+    });
+  }
+  return schemaReady;
+}
+
+async function columnExists(table: string, column: string): Promise<boolean> {
+  const r = await queryOne<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+    [table, column],
+  );
+  return Number(r?.n ?? 0) > 0;
+}
+
+async function indexExists(table: string, index: string): Promise<boolean> {
+  const r = await queryOne<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?',
+    [table, index],
+  );
+  return Number(r?.n ?? 0) > 0;
+}
+
+async function step(label: string, work: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await work();
+    return true;
+  } catch (err) {
+    console.warn(`[section-import] schema step "${label}" failed:`, (err as Error).message);
+    return false;
+  }
+}
+
+async function buildSectionImportSchema(): Promise<void> {
+  // History table: required for import and history. Created without foreign keys
+  // if the keyed version is refused, so it can never block the feature.
+  const keyed = await step('history table', () => execute(`CREATE TABLE IF NOT EXISTS section_import_batches (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    location_id BIGINT UNSIGNED NULL,
+    floor_mode VARCHAR(16) NOT NULL DEFAULT 'all',
+    floor_id BIGINT UNSIGNED NULL,
+    department_id BIGINT UNSIGNED NULL,
+    source VARCHAR(16) NOT NULL,
+    file_name VARCHAR(255) NULL,
+    total_entries INT NOT NULL DEFAULT 0,
+    valid_entries INT NOT NULL DEFAULT 0,
+    unique_entries INT NOT NULL DEFAULT 0,
+    existing_count INT NOT NULL DEFAULT 0,
+    duplicate_count INT NOT NULL DEFAULT 0,
+    invalid_count INT NOT NULL DEFAULT 0,
+    inserted_count INT NOT NULL DEFAULT 0,
+    inserted_ids_json TEXT NULL,
+    created_by BIGINT UNSIGNED NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_sib_location_created (location_id, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`));
+  if (!keyed) throw new Error('Section import history table could not be created. See the server log.');
+
+  if (!(await columnExists('mall_sections', 'dup_tag'))) {
+    await step('dup_tag column', () => execute('ALTER TABLE mall_sections ADD COLUMN dup_tag BIGINT UNSIGNED NOT NULL DEFAULT 0'));
+  }
+  if (!(await columnExists('mall_sections', 'name_key'))) {
+    const added = await step('key columns', () => execute(`ALTER TABLE mall_sections
+      ADD COLUMN loc_key BIGINT UNSIGNED AS (COALESCE(location_id, 0)) VIRTUAL,
+      ADD COLUMN floor_key BIGINT UNSIGNED AS (COALESCE(floor_id, 0)) VIRTUAL,
+      ADD COLUMN name_key VARCHAR(120) AS (LOWER(TRIM(REGEXP_REPLACE(name, '[[:space:]]+', ' ')))) VIRTUAL`));
+    if (!added) {
+      // Databases that refuse REGEXP_REPLACE here: imports already save names with single spaces.
+      await step('key columns (fallback)', () => execute(`ALTER TABLE mall_sections
+        ADD COLUMN loc_key BIGINT UNSIGNED AS (COALESCE(location_id, 0)) VIRTUAL,
+        ADD COLUMN floor_key BIGINT UNSIGNED AS (COALESCE(floor_id, 0)) VIRTUAL,
+        ADD COLUMN name_key VARCHAR(120) AS (LOWER(TRIM(name))) VIRTUAL`));
+    }
+  }
+  if ((await columnExists('mall_sections', 'name_key')) && (await columnExists('mall_sections', 'dup_tag'))
+    && !(await indexExists('mall_sections', 'uq_mall_section_scope_name'))) {
+    // Tag older duplicates (never delete them) so the unique key can be created.
+    const groups = await query<{ loc_key: number; floor_key: number; name_key: string; keep_id: number }>(
+      `SELECT loc_key, floor_key, name_key, MIN(id) AS keep_id FROM mall_sections WHERE dup_tag = 0
+       GROUP BY loc_key, floor_key, name_key HAVING COUNT(*) > 1`,
+    ).catch(() => []);
+    for (const g of groups) {
+      await step('tag duplicates', () => execute(
+        'UPDATE mall_sections SET dup_tag = id WHERE loc_key = ? AND floor_key = ? AND name_key = ? AND id <> ? AND dup_tag = 0',
+        [g.loc_key, g.floor_key, g.name_key, g.keep_id],
+      ));
+    }
+    await step('unique key', () => execute('ALTER TABLE mall_sections ADD UNIQUE KEY uq_mall_section_scope_name (loc_key, floor_key, name_key, dup_tag)'));
   }
 }
 
