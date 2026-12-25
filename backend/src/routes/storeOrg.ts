@@ -3,6 +3,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser, requireAny, type AuthedRequest } from '../middleware/auth.js';
+import { MAX_IMPORT_ROWS, SectionImportService } from '../services/SectionImportService.js';
 import { StoreOrgService } from '../services/StoreOrgService.js';
 import { EmployeeService } from '../services/EmployeeService.js';
 import { OrgAssignmentService } from '../services/OrgAssignmentService.js';
@@ -314,44 +315,73 @@ storeOrgRouter.delete(
   }),
 );
 
+// Section import: preview first, then import only the eligible unique rows.
+const sectionImportScope = {
+  locationId: z.coerce.number().int().positive({ message: 'Select a store location.' }),
+  floor: z.union([z.literal('all'), z.literal('unassigned'), z.coerce.number().int().positive()]).default('all'),
+  departmentId: z.coerce.number().int().positive().nullable().optional(),
+  rows: z
+    .array(
+      z.object({
+        rowNumber: z.coerce.number().int().positive().optional(),
+        name: z.string().max(500).nullable().optional(),
+        code: z.string().max(100).nullable().optional(),
+        floor: z.string().max(120).nullable().optional(),
+        department: z.string().max(120).nullable().optional(),
+      }),
+    )
+    .min(1, 'Add at least one section.')
+    .max(MAX_IMPORT_ROWS, `At most ${MAX_IMPORT_ROWS} rows can be imported at once.`),
+};
+
+storeOrgRouter.get(
+  '/sections/import/approved-master',
+  requireAny('org.manage', 'locations.manage', 'hierarchy.manage'),
+  asyncHandler(async (_req: AuthedRequest, res) => {
+    res.json(SectionImportService.approvedMaster());
+  }),
+);
+
+storeOrgRouter.post(
+  '/sections/import/parse-file',
+  requireAny('org.manage', 'locations.manage', 'hierarchy.manage'),
+  uploadFile.single('file'),
+  asyncHandler(async (req: AuthedRequest, res) => {
+    if (!req.file) throw ApiError.badRequest('Select an Excel (.xlsx) or CSV (.csv) file to upload.');
+    res.json(await SectionImportService.parseFile(req.file.buffer, req.file.originalname));
+  }),
+);
+
+storeOrgRouter.post(
+  '/sections/import/preview',
+  requireAny('org.manage', 'locations.manage', 'hierarchy.manage'),
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(z.object(sectionImportScope), req.body);
+    res.json(await SectionImportService.preview(currentUser(req), body));
+  }),
+);
+
 storeOrgRouter.post(
   '/sections/import',
   requireAny('org.manage', 'locations.manage', 'hierarchy.manage'),
   asyncHandler(async (req: AuthedRequest, res) => {
     const body = parseBody(
       z.object({
-        locationId: z.coerce.number().int().positive().nullable().optional(),
-        floorId: z.coerce.number().int().positive().nullable().optional(),
-        allFloors: z.boolean().optional(),
-        departmentId: z.coerce.number().int().positive().nullable().optional(),
-        items: z.array(z.object({ name: z.string().trim().min(1).max(120), code: z.string().trim().max(24).nullable().optional(), floor: z.string().trim().max(120).nullable().optional() })).min(1).max(500),
+        ...sectionImportScope,
+        source: z.enum(['paste', 'file', 'master']).default('paste'),
+        fileName: z.string().max(255).nullable().optional(),
       }),
       req.body,
     );
-    res.status(201).json(await StoreOrgService.importSections(currentUser(req), body, clientIp(req)));
+    res.json(await SectionImportService.importRows(currentUser(req), body, clientIp(req)));
   }),
 );
 
-storeOrgRouter.post(
-  '/sections/import-file',
+storeOrgRouter.get(
+  '/sections/import/history',
   requireAny('org.manage', 'locations.manage', 'hierarchy.manage'),
-  uploadFile.single('file'),
   asyncHandler(async (req: AuthedRequest, res) => {
-    if (!req.file) throw ApiError.badRequest('Select an Excel (.xlsx) or CSV (.csv) file to upload.');
-    const rawFloor = req.body?.floorId;
-    const allFloors = rawFloor === 'all' || !rawFloor;
-    const floorId = !allFloors ? Number(rawFloor) : null;
-    if (floorId !== null && (!Number.isInteger(floorId) || floorId <= 0)) throw ApiError.badRequest('Select a valid floor.');
-    const locationId = req.body?.locationId ? Number(req.body.locationId) : null;
-    const departmentId = req.body?.departmentId ? Number(req.body.departmentId) : null;
-    res.status(201).json(
-      await StoreOrgService.importSectionsFromFile(
-        currentUser(req),
-        req.file.buffer,
-        { locationId, floorId, allFloors, departmentId },
-        clientIp(req),
-      ),
-    );
+    res.json(await SectionImportService.history(currentUser(req), optInt(req.query.locationId)));
   }),
 );
 

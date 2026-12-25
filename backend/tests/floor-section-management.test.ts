@@ -252,13 +252,14 @@ describe('Floor & Section Management workflow', () => {
       "INSERT INTO mall_floors (location_id, name, code, sort_order, is_active) VALUES (NULL, ?, ?, 95, 1)",
       [`Shared Floor ${suffix}`, `SF${suffix}`],
     );
-    const res = await admin
-      .post('/api/store-org/sections/import-file')
-      .field('floorId', 'all')
-      .field('locationId', String(loc.body.id))
-      .attach('file', Buffer.from(`Section Name\nSHARED IMPORT ${suffix}\n`), { filename: 'sections.csv', contentType: 'text/csv' });
-    expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(res.body.createdCount).toBeGreaterThan(0);
+    const res = await admin.post('/api/store-org/sections/import').send({
+      locationId: loc.body.id,
+      floor: shared.insertId,
+      source: 'paste',
+      rows: [{ name: `SHARED IMPORT ${suffix}` }],
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.insertedCount).toBe(1);
     const row = await queryOne<{ floor_id: number; location_id: number }>('SELECT floor_id, location_id FROM mall_sections WHERE name = ?', [`SHARED IMPORT ${suffix}`]);
     expect(row).toMatchObject({ location_id: loc.body.id });
     expect((await query('SELECT id FROM mall_sections WHERE floor_id = ? AND name = ?', [shared.insertId, `SHARED IMPORT ${suffix}`])).length).toBe(1);
