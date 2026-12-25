@@ -152,7 +152,7 @@ export function FloorsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDelet
   const rows = useMemo(
     () =>
       data.floors.filter(
-        (f) => matchesStatus(f.isActive, status) && (!locationId || String(f.locationId) === locationId) && matchesSearch(search, f.name, f.code, f.locationName, f.locationCode),
+        (f) => matchesStatus(f.isActive, status) && (!locationId || f.locationId === null || String(f.locationId) === locationId) && matchesSearch(search, f.name, f.code, f.locationName, f.locationCode),
       ),
     [data.floors, search, status, locationId],
   );
@@ -248,7 +248,7 @@ export function SectionsTab({ data, perms, onEdit, onStatus, onDelete, onBulkDel
   const [locationId, setLocationId] = useState('');
   const [floorId, setFloorId] = useState('');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const floorOptions = data.floors.filter((f) => !locationId || String(f.locationId) === locationId);
+  const floorOptions = data.floors.filter((f) => !locationId || f.locationId === null || String(f.locationId) === locationId);
   const rows = useMemo(
     () =>
       data.sections.filter(

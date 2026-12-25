@@ -801,7 +801,8 @@ export class StoreOrgService {
       ? [singleFloor]
       : await query<{ id: number; location_id: number | null; name: string; code: string }>(
           resolvedLocationId
-            ? 'SELECT id, location_id, name, code FROM mall_floors WHERE location_id = ? AND is_active = 1 ORDER BY sort_order, id'
+            // Floors with no location are shared by every store.
+            ? 'SELECT id, location_id, name, code FROM mall_floors WHERE (location_id = ? OR location_id IS NULL) AND is_active = 1 ORDER BY sort_order, id'
             : 'SELECT id, location_id, name, code FROM mall_floors WHERE is_active = 1 ORDER BY sort_order, id',
           resolvedLocationId ? [resolvedLocationId] : [],
         );

@@ -68,7 +68,7 @@ export function ImportSectionsModal({
   const [error, setError] = useState('');
 
   const floorOptions = useMemo(
-    () => data.floors.filter((f) => f.isActive && (!locationId || String(f.locationId) === locationId)),
+    () => data.floors.filter((f) => f.isActive && (!locationId || f.locationId === null || String(f.locationId) === locationId)),
     [data.floors, locationId],
   );
   const deptOptions = useMemo(

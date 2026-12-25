@@ -67,7 +67,7 @@ export function AssignmentTab({ data, perms, initialUnassigned }: { data: Master
   }, [searchInput]);
 
   const floors = useMemo(
-    () => data.floors.filter((f) => f.isActive && (!locationId || String(f.locationId) === locationId)),
+    () => data.floors.filter((f) => f.isActive && (!locationId || f.locationId === null || String(f.locationId) === locationId)),
     [data.floors, locationId],
   );
   const sections = useMemo(

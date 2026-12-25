@@ -243,4 +243,24 @@ describe('Floor & Section Management workflow', () => {
     expect((await staff.patch(`/api/store-org/sections/${ids.sarees}`).send({ name: 'X' })).status).toBe(403);
     expect((await staff.post('/api/store-org/assignments/execute').send({ match: { employeeIds: [ids.employee] }, target: { sectionId: ids.sarees } })).status).toBe(403);
   });
+
+  it('imports a section file for a store whose only floors are shared (no location of their own)', async () => {
+    const admin = await loginAs('renukaradhya@bsctextiles.in');
+    const loc = await admin.post('/api/employees/locations').send({ name: `Shared ${suffix}`, code: `S${suffix}`, city: 'Hubballi', state: 'Karnataka' });
+    expect(loc.status, JSON.stringify(loc.body)).toBe(201);
+    const shared = await execute(
+      "INSERT INTO mall_floors (location_id, name, code, sort_order, is_active) VALUES (NULL, ?, ?, 95, 1)",
+      [`Shared Floor ${suffix}`, `SF${suffix}`],
+    );
+    const res = await admin
+      .post('/api/store-org/sections/import-file')
+      .field('floorId', 'all')
+      .field('locationId', String(loc.body.id))
+      .attach('file', Buffer.from(`Section Name\nSHARED IMPORT ${suffix}\n`), { filename: 'sections.csv', contentType: 'text/csv' });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.createdCount).toBeGreaterThan(0);
+    const row = await queryOne<{ floor_id: number; location_id: number }>('SELECT floor_id, location_id FROM mall_sections WHERE name = ?', [`SHARED IMPORT ${suffix}`]);
+    expect(row).toMatchObject({ location_id: loc.body.id });
+    expect((await query('SELECT id FROM mall_sections WHERE floor_id = ? AND name = ?', [shared.insertId, `SHARED IMPORT ${suffix}`])).length).toBe(1);
+  });
 });

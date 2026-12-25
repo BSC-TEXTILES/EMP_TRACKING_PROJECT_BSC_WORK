@@ -100,7 +100,7 @@ function buildFields(request: EditorRequest, values: Values, data: MasterData): 
   const locationOptions = activeLocations.map((l) => ({ value: String(l.id), label: `${l.code} – ${l.name}` }));
   const floorsFor = (locationId: string) =>
     data.floors
-      .filter((f) => String(f.locationId) === locationId && (f.isActive || String(f.id) === values.floorId))
+      .filter((f) => (f.locationId === null || String(f.locationId) === locationId) && (f.isActive || String(f.id) === values.floorId))
       .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
       .map((f) => ({ value: String(f.id), label: `${f.name} (${f.code})` }));
 
