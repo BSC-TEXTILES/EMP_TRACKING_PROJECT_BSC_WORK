@@ -245,9 +245,10 @@ storeOrgRouter.post(
     const body = parseBody(
       z.object({
         locationId: z.coerce.number().int().positive().nullable().optional(),
-        floorId: z.coerce.number().int().positive(),
+        floorId: z.coerce.number().int().positive().nullable().optional(),
+        allFloors: z.boolean().optional(),
         departmentId: z.coerce.number().int().positive().nullable().optional(),
-        items: z.array(z.object({ name: z.string().trim().min(1).max(120), code: z.string().trim().max(24).nullable().optional() })).min(1).max(500),
+        items: z.array(z.object({ name: z.string().trim().min(1).max(120), code: z.string().trim().max(24).nullable().optional(), floor: z.string().trim().max(120).nullable().optional() })).min(1).max(500),
       }),
       req.body,
     );
@@ -261,15 +262,17 @@ storeOrgRouter.post(
   uploadFile.single('file'),
   asyncHandler(async (req: AuthedRequest, res) => {
     if (!req.file) throw ApiError.badRequest('Select an Excel (.xlsx) or CSV (.csv) file to upload.');
-    const floorId = Number(req.body?.floorId);
-    if (!Number.isInteger(floorId) || floorId <= 0) throw ApiError.badRequest('Select a valid floor.');
+    const rawFloor = req.body?.floorId;
+    const allFloors = rawFloor === 'all' || !rawFloor;
+    const floorId = !allFloors ? Number(rawFloor) : null;
+    if (floorId !== null && (!Number.isInteger(floorId) || floorId <= 0)) throw ApiError.badRequest('Select a valid floor.');
     const locationId = req.body?.locationId ? Number(req.body.locationId) : null;
     const departmentId = req.body?.departmentId ? Number(req.body.departmentId) : null;
     res.status(201).json(
       await StoreOrgService.importSectionsFromFile(
         currentUser(req),
         req.file.buffer,
-        { locationId, floorId, departmentId },
+        { locationId, floorId, allFloors, departmentId },
         clientIp(req),
       ),
     );

@@ -59,7 +59,7 @@ export function ImportSectionsModal({
   const toast = useToast();
   const activeLocations = useMemo(() => data.locations.filter((l) => l.isActive), [data.locations]);
   const [locationId, setLocationId] = useState<string>(() => (activeLocations[0] ? String(activeLocations[0].id) : ''));
-  const [floorId, setFloorId] = useState<string>('');
+  const [floorId, setFloorId] = useState<string>('all');
   const [departmentId, setDepartmentId] = useState<string>('');
   const [mode, setMode] = useState<'paste' | 'file'>('paste');
   const [textInput, setTextInput] = useState('');
@@ -89,10 +89,7 @@ export function ImportSectionsModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!floorId) {
-      toast.error('Please select a target floor.');
-      return;
-    }
+    const isAllFloors = floorId === 'all' || !floorId;
     setBusy(true);
     try {
       let res: { createdCount: number; skippedCount: number };
@@ -104,7 +101,7 @@ export function ImportSectionsModal({
         }
         const formData = new FormData();
         formData.append('file', file);
-        formData.append('floorId', floorId);
+        formData.append('floorId', isAllFloors ? 'all' : floorId);
         if (locationId) formData.append('locationId', locationId);
         if (departmentId) formData.append('departmentId', departmentId);
         const token = localStorage.getItem('wfm_token');
@@ -125,7 +122,8 @@ export function ImportSectionsModal({
         }
         res = await api.post<{ createdCount: number; skippedCount: number }>('/store-org/sections/import', {
           locationId: locationId ? Number(locationId) : null,
-          floorId: Number(floorId),
+          floorId: isAllFloors ? null : Number(floorId),
+          allFloors: isAllFloors,
           departmentId: departmentId ? Number(departmentId) : null,
           items: parsedItems,
         });
@@ -153,7 +151,7 @@ export function ImportSectionsModal({
               value={locationId}
               onChange={(e) => {
                 setLocationId(e.target.value);
-                setFloorId('');
+                setFloorId('all');
               }}
             >
               <option value="">All / Auto from floor</option>
@@ -164,9 +162,9 @@ export function ImportSectionsModal({
               ))}
             </select>
           </Field>
-          <Field label="Target Floor" required>
-            <select className="input" value={floorId} onChange={(e) => setFloorId(e.target.value)} required>
-              <option value="">Select floor…</option>
+          <Field label="Target Floor *">
+            <select className="input" value={floorId} onChange={(e) => setFloorId(e.target.value)}>
+              <option value="all">All Floors (or match Floor column in file)</option>
               {floorOptions.map((f) => (
                 <option key={f.id} value={f.id}>
                   {locationId ? f.name : `${f.locationCode ?? '—'} · ${f.name}`}
@@ -229,7 +227,7 @@ export function ImportSectionsModal({
         ) : (
           <Field
             label="Excel (.xlsx) or CSV (.csv) File"
-            hint="Columns: Section Name (or Name) and optional Code"
+            hint="Columns: Section Name (or Name), optional Code, and optional Floor"
           >
             <input
               type="file"

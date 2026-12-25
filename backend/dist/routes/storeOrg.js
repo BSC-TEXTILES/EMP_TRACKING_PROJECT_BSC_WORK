@@ -145,21 +145,24 @@ storeOrgRouter.delete('/sections/:id', requireAny('org.manage', 'locations.manag
 storeOrgRouter.post('/sections/import', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
     const body = parseBody(z.object({
         locationId: z.coerce.number().int().positive().nullable().optional(),
-        floorId: z.coerce.number().int().positive(),
+        floorId: z.coerce.number().int().positive().nullable().optional(),
+        allFloors: z.boolean().optional(),
         departmentId: z.coerce.number().int().positive().nullable().optional(),
-        items: z.array(z.object({ name: z.string().trim().min(1).max(120), code: z.string().trim().max(24).nullable().optional() })).min(1).max(500),
+        items: z.array(z.object({ name: z.string().trim().min(1).max(120), code: z.string().trim().max(24).nullable().optional(), floor: z.string().trim().max(120).nullable().optional() })).min(1).max(500),
     }), req.body);
     res.status(201).json(await StoreOrgService.importSections(currentUser(req), body, clientIp(req)));
 }));
 storeOrgRouter.post('/sections/import-file', requireAny('org.manage', 'locations.manage', 'hierarchy.manage'), uploadFile.single('file'), asyncHandler(async (req, res) => {
     if (!req.file)
         throw ApiError.badRequest('Select an Excel (.xlsx) or CSV (.csv) file to upload.');
-    const floorId = Number(req.body?.floorId);
-    if (!Number.isInteger(floorId) || floorId <= 0)
+    const rawFloor = req.body?.floorId;
+    const allFloors = rawFloor === 'all' || !rawFloor;
+    const floorId = !allFloors ? Number(rawFloor) : null;
+    if (floorId !== null && (!Number.isInteger(floorId) || floorId <= 0))
         throw ApiError.badRequest('Select a valid floor.');
     const locationId = req.body?.locationId ? Number(req.body.locationId) : null;
     const departmentId = req.body?.departmentId ? Number(req.body.departmentId) : null;
-    res.status(201).json(await StoreOrgService.importSectionsFromFile(currentUser(req), req.file.buffer, { locationId, floorId, departmentId }, clientIp(req)));
+    res.status(201).json(await StoreOrgService.importSectionsFromFile(currentUser(req), req.file.buffer, { locationId, floorId, allFloors, departmentId }, clientIp(req)));
 }));
 // Roles
 storeOrgRouter.get('/roles', asyncHandler(async (_req, res) => {
