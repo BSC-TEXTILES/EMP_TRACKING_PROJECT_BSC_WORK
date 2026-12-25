@@ -161,7 +161,9 @@ export async function ensureStoreOpsSchema(): Promise<void> {
     ['Packing Supervisor', 9],
     ['Floor Maintenance Supervisor', 9],
   ];
-  for (const [title, level] of designationSeeds) {
+  // Starter designations for a brand-new database only. On an existing database
+  // they are master data the admin manages: a deleted designation must not come back.
+  for (const [title, level] of skipDemoSeeds ? [] : designationSeeds) {
     await safeExec(
       `INSERT INTO designations (title, department_id, level, is_active)
        SELECT ?, NULL, ?, 1
@@ -626,10 +628,13 @@ export async function ensureStoreOpsSchema(): Promise<void> {
     KEY idx_gcp_scope (location_id, department_id, section_id, gender, is_active)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
-  await safeExec(`INSERT INTO grooming_checklist_policies (location_id, department_id, section_id, designation_id, gender, item_key, item_label, sort_order, is_active)
-    SELECT NULL, NULL, NULL, NULL, v.gender, v.item_key, v.item_label, v.sort_order, 1
+  await safeAlter('ALTER TABLE grooming_checklist_policies ADD COLUMN is_mandatory TINYINT(1) NOT NULL DEFAULT 1 AFTER sort_order');
+  await safeAlter('ALTER TABLE grooming_checklist_policies ADD COLUMN effective_date DATE NULL AFTER is_mandatory');
+
+  await safeExec(`INSERT INTO grooming_checklist_policies (location_id, department_id, section_id, designation_id, gender, item_key, item_label, sort_order, is_mandatory, is_active)
+    SELECT NULL, NULL, NULL, NULL, v.gender, v.item_key, v.item_label, v.sort_order, 1, 1
     FROM (
-      SELECT 'female' AS gender, 'hair_tied' AS item_key, 'Hair tied' AS item_label, 1 AS sort_order
+      SELECT 'female' AS gender, 'hairline' AS item_key, 'Hairline' AS item_label, 1 AS sort_order
       UNION ALL SELECT NULL, 'shoes', 'Shoes', 2
       UNION ALL SELECT NULL, 'decent_dress', 'Decent Dress', 3
       UNION ALL SELECT NULL, 'no_phone', 'No Phone', 4
@@ -637,7 +642,8 @@ export async function ensureStoreOpsSchema(): Promise<void> {
     ) v
     WHERE NOT EXISTS (SELECT 1 FROM grooming_checklist_policies WHERE item_key = v.item_key)`);
 
-  await safeExec("UPDATE grooming_checklist_policies SET is_active = 1 WHERE item_key = 'no_chocolate'");
+  await safeExec("UPDATE grooming_checklist_policies SET is_active = 0 WHERE item_key = 'hair_tied'");
+  await safeExec("UPDATE grooming_checklist_policies SET is_active = 1 WHERE item_key IN ('hairline', 'no_chocolate')");
 
   await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN previous_times_json TEXT NULL AFTER reason');
   await safeAlter('ALTER TABLE attendance_change_log ADD COLUMN new_times_json TEXT NULL AFTER previous_times_json');

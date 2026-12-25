@@ -1,4 +1,4 @@
-import { query, queryOne, transaction, txExecute, txQuery } from '../db/index.js';
+import { execute, query, queryOne, transaction, txExecute, txQuery } from '../db/index.js';
 import { getSettings, recordAudit } from '../lib/audit.js';
 import { isValidIsoDate } from '../lib/calendar.js';
 import { today } from '../lib/dates.js';
@@ -25,6 +25,7 @@ export type GroomSource = 'daily_checklist' | 'attendance';
 export type Gender = 'male' | 'female' | 'other' | null;
 
 export interface GroomPolicy {
+  id?: number;
   location_id: number | null;
   department_id: number | null;
   section_id: number | null;
@@ -32,6 +33,8 @@ export interface GroomPolicy {
   gender: string | null;
   item_key: string;
   item_label: string;
+  is_mandatory?: number | boolean;
+  effective_date?: string | null;
 }
 
 export interface GroomEmployee {
@@ -62,17 +65,21 @@ export interface Compliance {
 }
 
 const DEFAULT_POLICIES: GroomPolicy[] = [
-  { item_key: 'hair_tied', item_label: 'Hair Tied', gender: 'female' },
-  { item_key: 'shoes', item_label: 'Shoes', gender: null },
-  { item_key: 'decent_dress', item_label: 'Decent Dress', gender: null },
-  { item_key: 'no_phone', item_label: 'No Phone', gender: null },
-  { item_key: 'no_chocolate', item_label: 'No Chocolate', gender: null },
-].map((p) => ({ ...p, location_id: null, department_id: null, section_id: null, designation_id: null }));
+  { item_key: 'hairline', item_label: 'Hairline', gender: 'female', is_mandatory: 1 },
+  { item_key: 'shoes', item_label: 'Shoes', gender: null, is_mandatory: 1 },
+  { item_key: 'decent_dress', item_label: 'Decent Dress', gender: null, is_mandatory: 1 },
+  { item_key: 'no_phone', item_label: 'No Phone', gender: null, is_mandatory: 1 },
+  { item_key: 'no_chocolate', item_label: 'No Chocolate', gender: null, is_mandatory: 1 },
+].map((p) => ({ ...p, location_id: null, department_id: null, section_id: null, designation_id: null, effective_date: null }));
 
-export async function loadGroomingPolicies(): Promise<GroomPolicy[]> {
+export async function loadGroomingPolicies(workDate?: string): Promise<GroomPolicy[]> {
   const rows = await query<GroomPolicy>(
-    `SELECT location_id, department_id, section_id, designation_id, gender, item_key, item_label
-     FROM grooming_checklist_policies WHERE is_active = 1 ORDER BY sort_order ASC, id ASC`,
+    `SELECT id, location_id, department_id, section_id, designation_id, gender, item_key, item_label,
+            COALESCE(is_mandatory, 1) AS is_mandatory, effective_date
+     FROM grooming_checklist_policies
+     WHERE is_active = 1 AND (effective_date IS NULL OR effective_date <= ?)
+     ORDER BY sort_order ASC, id ASC`,
+    [workDate || today()],
   ).catch(() => [] as GroomPolicy[]);
   return rows.length > 0 ? rows : DEFAULT_POLICIES;
 }
@@ -100,8 +107,11 @@ export function computeCompliance(items: { status: GroomStatus }[]): Compliance 
   const checked = items.filter((i) => i.status === 'completed').length;
   const notApplicable = items.filter((i) => i.status === 'not_applicable').length;
   const applicable = items.length - notApplicable;
+  if (applicable === 0) {
+    return { checked: 0, applicable: 0, pending: 0, notApplicable, isCompliant: true, label: 'N/A' };
+  }
   const pending = applicable - checked;
-  const isCompliant = applicable > 0 && pending === 0;
+  const isCompliant = pending === 0;
   return { checked, applicable, pending, notApplicable, isCompliant, label: `${checked}/${applicable} ${isCompliant ? 'Compliant' : 'Pending'}` };
 }
 
@@ -392,5 +402,140 @@ export class GroomingService {
       applicableCount: compliance.applicable,
       isCompliant: compliance.isCompliant,
     };
+  }
+
+  static async listPolicies() {
+    const rows = await query<Record<string, unknown>>(
+      `SELECT p.id, p.location_id, l.name AS location_name, l.code AS location_code,
+              p.department_id, d.name AS department_name,
+              p.section_id, s.name AS section_name,
+              p.designation_id, dg.title AS designation_title,
+              p.gender, p.item_key, p.item_label, p.sort_order,
+              COALESCE(p.is_mandatory, 1) AS is_mandatory, p.effective_date, p.is_active,
+              (SELECT COUNT(*) FROM employee_grooming_checklists egc WHERE egc.item_key = p.item_key) AS usage_count
+       FROM grooming_checklist_policies p
+       LEFT JOIN locations l ON l.id = p.location_id
+       LEFT JOIN departments d ON d.id = p.department_id
+       LEFT JOIN mall_sections s ON s.id = p.section_id
+       LEFT JOIN designations dg ON dg.id = p.designation_id
+       ORDER BY p.is_active DESC, p.sort_order ASC, p.id ASC`,
+    );
+    return rows.map((r) => ({
+      id: Number(r.id),
+      locationId: r.location_id ? Number(r.location_id) : null,
+      locationName: r.location_name ? String(r.location_name) : null,
+      locationCode: r.location_code ? String(r.location_code) : null,
+      departmentId: r.department_id ? Number(r.department_id) : null,
+      departmentName: r.department_name ? String(r.department_name) : null,
+      sectionId: r.section_id ? Number(r.section_id) : null,
+      sectionName: r.section_name ? String(r.section_name) : null,
+      designationId: r.designation_id ? Number(r.designation_id) : null,
+      designationTitle: r.designation_title ? String(r.designation_title) : null,
+      gender: r.gender ? (String(r.gender) as 'male' | 'female' | 'other') : null,
+      itemKey: String(r.item_key),
+      itemLabel: String(r.item_label),
+      sortOrder: Number(r.sort_order ?? 1),
+      isMandatory: Boolean(r.is_mandatory ?? 1),
+      effectiveDate: r.effective_date ? String(r.effective_date).slice(0, 10) : null,
+      isActive: Boolean(r.is_active),
+      usageCount: Number(r.usage_count ?? 0),
+    }));
+  }
+
+  static async createPolicy(
+    user: AuthUser,
+    input: {
+      itemLabel: string;
+      gender?: 'male' | 'female' | 'other' | null;
+      isMandatory?: boolean;
+      effectiveDate?: string | null;
+      locationId?: number | null;
+      departmentId?: number | null;
+      sectionId?: number | null;
+      designationId?: number | null;
+      sortOrder?: number;
+    },
+    ip?: string,
+  ) {
+    const label = input.itemLabel.trim();
+    if (label.length < 2) throw ApiError.badRequest('Checklist item name must be at least 2 characters.');
+    const baseKey = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'custom_item';
+    let itemKey = baseKey;
+    let suffix = 1;
+    while (await queryOne('SELECT id FROM grooming_checklist_policies WHERE item_key = ?', [itemKey])) {
+      const tag = `_${suffix++}`;
+      itemKey = `${baseKey.slice(0, 48 - tag.length)}${tag}`;
+    }
+    const res = await execute(
+      `INSERT INTO grooming_checklist_policies
+       (location_id, department_id, section_id, designation_id, gender, item_key, item_label, sort_order, is_mandatory, effective_date, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+      [
+        input.locationId ?? null,
+        input.departmentId ?? null,
+        input.sectionId ?? null,
+        input.designationId ?? null,
+        input.gender ?? null,
+        itemKey,
+        label,
+        input.sortOrder ?? 10,
+        input.isMandatory === false ? 0 : 1,
+        input.effectiveDate || null,
+      ],
+    );
+    await recordAudit({ actorId: user.id, action: 'grooming.policy_created', entityType: 'grooming_policy', entityId: res.insertId, after: { ...input, itemKey }, ip });
+    broadcastEvent('mall:updated', { module: 'grooming' });
+    return { id: res.insertId, itemKey };
+  }
+
+  static async updatePolicy(
+    user: AuthUser,
+    id: number,
+    input: {
+      itemLabel?: string;
+      gender?: 'male' | 'female' | 'other' | null;
+      isMandatory?: boolean;
+      effectiveDate?: string | null;
+      locationId?: number | null;
+      departmentId?: number | null;
+      sectionId?: number | null;
+      sortOrder?: number;
+      isActive?: boolean;
+    },
+    ip?: string,
+  ) {
+    const existing = await queryOne<Record<string, unknown>>('SELECT * FROM grooming_checklist_policies WHERE id = ?', [id]);
+    if (!existing) throw ApiError.notFound('Checklist item not found.');
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    if (input.itemLabel !== undefined) { sets.push('item_label = ?'); params.push(input.itemLabel.trim()); }
+    if (input.gender !== undefined) { sets.push('gender = ?'); params.push(input.gender); }
+    if (input.isMandatory !== undefined) { sets.push('is_mandatory = ?'); params.push(input.isMandatory ? 1 : 0); }
+    if (input.effectiveDate !== undefined) { sets.push('effective_date = ?'); params.push(input.effectiveDate || null); }
+    if (input.locationId !== undefined) { sets.push('location_id = ?'); params.push(input.locationId); }
+    if (input.departmentId !== undefined) { sets.push('department_id = ?'); params.push(input.departmentId); }
+    if (input.sectionId !== undefined) { sets.push('section_id = ?'); params.push(input.sectionId); }
+    if (input.sortOrder !== undefined) { sets.push('sort_order = ?'); params.push(input.sortOrder); }
+    if (input.isActive !== undefined) { sets.push('is_active = ?'); params.push(input.isActive ? 1 : 0); }
+    if (sets.length > 0) {
+      params.push(id);
+      await execute(`UPDATE grooming_checklist_policies SET ${sets.join(', ')} WHERE id = ?`, params);
+      await recordAudit({ actorId: user.id, action: 'grooming.policy_updated', entityType: 'grooming_policy', entityId: id, before: existing, after: input, ip });
+      broadcastEvent('mall:updated', { module: 'grooming' });
+    }
+    return { ok: true };
+  }
+
+  static async deletePolicy(user: AuthUser, id: number, ip?: string) {
+    const existing = await queryOne<{ id: number; item_key: string; item_label: string }>('SELECT id, item_key, item_label FROM grooming_checklist_policies WHERE id = ?', [id]);
+    if (!existing) throw ApiError.notFound('Checklist item not found.');
+    const used = await queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM employee_grooming_checklists WHERE item_key = ?', [existing.item_key]);
+    if (Number(used?.cnt ?? 0) > 0) {
+      throw ApiError.conflict(`"${existing.item_label}" has ${used?.cnt} historical record(s). Deactivate it instead so history is preserved.`);
+    }
+    await execute('DELETE FROM grooming_checklist_policies WHERE id = ?', [id]);
+    await recordAudit({ actorId: user.id, action: 'grooming.policy_deleted', entityType: 'grooming_policy', entityId: id, before: existing, ip });
+    broadcastEvent('mall:updated', { module: 'grooming' });
+    return { ok: true };
   }
 }

@@ -1300,26 +1300,39 @@ export class EmployeeService {
         if (count > 0 && !force) {
             throw ApiError.conflict(`Cannot delete "${existing.title}": ${count} active employee(s) still hold this designation.`);
         }
-        if (force && count > 0) {
-            await transaction(async (conn) => {
-                await conn.execute('UPDATE employees SET designation_id = NULL WHERE designation_id = ?', [id]);
+        // A real delete. Former (non-active) employees, and with force the active
+        // ones too, lose this designation; other links clear by their foreign keys.
+        // Only if something else still needs the row is it archived (Inactive) instead.
+        const outcome = await transaction(async (conn) => {
+            await conn.execute(force
+                ? 'UPDATE employees SET designation_id = NULL WHERE designation_id = ?'
+                : "UPDATE employees SET designation_id = NULL WHERE designation_id = ? AND status <> 'active'", [id]);
+            try {
+                await conn.query('SAVEPOINT before_designation_delete');
+                await conn.execute('DELETE FROM designations WHERE id = ?', [id]);
+                return 'removed';
+            }
+            catch (err) {
+                const code = err.code;
+                if (code !== 'ER_ROW_IS_REFERENCED_2' && code !== 'ER_ROW_IS_REFERENCED')
+                    throw err;
+                await conn.query('ROLLBACK TO SAVEPOINT before_designation_delete');
                 await conn.execute('UPDATE designations SET is_active = 0 WHERE id = ?', [id]);
-            });
+                return 'archived';
+            }
+        });
+        if (count > 0)
             broadcastEvent('employees:updated', { designationId: id });
-        }
-        else {
-            await execute('UPDATE designations SET is_active = 0 WHERE id = ?', [id]);
-        }
         await recordAudit({
             actorId: actor.id,
             action: 'designation.deleted',
             entityType: 'designation',
             entityId: id,
             before: existing,
-            after: { force },
+            after: { force, outcome },
             ip,
         });
-        return { ok: true };
+        return { ok: true, outcome };
     }
     // ----------------------------- Locations -----------------------------------
     static async createLocation(actor, input) {

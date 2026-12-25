@@ -7,6 +7,7 @@ import { Avatar, Badge, Card, EmptyState, Modal, Skeleton } from '../../componen
 import { Icon } from '../../components/icons';
 import { MonthlyAttendanceMatrix } from '../../components/MonthlyAttendanceMatrix';
 import { HolidayCalendar } from '../../components/attendance/HolidayCalendar';
+import { GroomingPolicyModal } from '../../components/attendance/GroomingPolicyModal';
 import {
   BULK_OPTIONS,
   STATUS_OPTIONS,
@@ -234,6 +235,7 @@ export default function MallAttendanceRegister() {
   const [historyFor, setHistoryFor] = useState<AttendanceRow | null>(null);
   const [history, setHistory] = useState<{ before: string; after: string; source: string; isOverride: boolean; reason: string | null; changedAt: string; changedBy: string | null }[] | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [policyModalOpen, setPolicyModalOpen] = useState(false);
   const [sessionForm, setSessionForm] = useState<SessionTimes | null>(null);
   const [groomingRow, setGroomingRow] = useState<AttendanceRow | null>(null);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
@@ -580,6 +582,17 @@ export default function MallAttendanceRegister() {
                 </button>
               ))}
             </div>
+            {viewMode === 'daily' && data?.canEdit && (
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                title="Manage dynamic grooming checklist items"
+                onClick={() => setPolicyModalOpen(true)}
+              >
+                <Icon name="check" size={14} />
+                <span className="hidden sm:inline">Manage Checklist</span>
+              </button>
+            )}
             {viewMode === 'daily' && data?.canOverride && (
               <button
                 type="button"
@@ -1082,7 +1095,33 @@ export default function MallAttendanceRegister() {
                                   </div>
                                 );
                               })}
-                              {row.genderMissing && <Badge tone="danger">Gender not recorded</Badge>}
+                              {row.genderMissing && (
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <Badge tone="danger">Gender not recorded</Badge>
+                                  {data?.canEdit && (
+                                    <select
+                                      aria-label={`Set gender for ${row.fullName}`}
+                                      className="rounded border border-red-300 bg-white px-1.5 py-0.5 text-[10px] font-medium text-ink-800"
+                                      defaultValue=""
+                                      onChange={async (e) => {
+                                        const g = e.target.value as 'female' | 'male';
+                                        if (!g) return;
+                                        try {
+                                          await api.patch(`/employees/${row.employeeId}`, { gender: g });
+                                          toast.success(`Updated gender for ${row.fullName} to ${g}.`);
+                                          void loadRegister();
+                                        } catch (err) {
+                                          toast.error(errorMessage(err));
+                                        }
+                                      }}
+                                    >
+                                      <option value="" disabled>Set gender…</option>
+                                      <option value="female">Female</option>
+                                      <option value="male">Male</option>
+                                    </select>
+                                  )}
+                                </div>
+                              )}
                               {(() => {
                                 const c = groomingCompliance(groomingList);
                                 return (
@@ -1380,6 +1419,14 @@ export default function MallAttendanceRegister() {
           );
         })()}
       </Modal>
+      <GroomingPolicyModal
+        open={policyModalOpen}
+        onClose={() => setPolicyModalOpen(false)}
+        onChanged={() => void loadRegister()}
+        locations={options?.locations ?? []}
+        departments={options?.departments ?? []}
+        sections={options?.sections ?? []}
+      />
     </div>
   );
 }

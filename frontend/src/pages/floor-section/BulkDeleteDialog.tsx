@@ -59,6 +59,7 @@ export function BulkDeleteDialog({
         setBusy(true);
         setError('');
         let deleted = 0;
+        let archived = 0;
         const failures: string[] = [];
         const qs =
           request.kind === 'location'
@@ -67,21 +68,23 @@ export function BulkDeleteDialog({
 
         for (const id of request.ids) {
           try {
-            await api.del(`${endpointFor(id)}${qs}`);
-            deleted++;
+            const res = await api.del<{ outcome?: 'removed' | 'archived' }>(`${endpointFor(id)}${qs}`);
+            if (res?.outcome === 'archived') archived++;
+            else deleted++;
           } catch (err) {
             failures.push(`#${id}: ${errorMessage(err)}`);
           }
         }
 
         setBusy(false);
-        if (deleted > 0) {
-          toast.success(`Deleted ${deleted} ${request.kind}(s).`);
-          announceStructureChange();
+        if (deleted > 0) toast.success(`Deleted ${deleted} ${request.kind}(s).`);
+        if (archived > 0) {
+          toast.info(`${archived} ${request.kind}(s) are still used by other records, so they were made Inactive instead of deleted.`);
         }
+        if (deleted > 0 || archived > 0) announceStructureChange();
         if (failures.length > 0) {
           setError(`Failed on ${failures.length} item(s): ${failures[0]}`);
-          if (deleted > 0) onDone();
+          if (deleted > 0 || archived > 0) onDone();
           return;
         }
         onDone();

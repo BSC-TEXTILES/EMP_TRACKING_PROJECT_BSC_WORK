@@ -788,6 +788,74 @@ mallRouter.post(
 );
 
 mallRouter.get(
+  '/grooming-policies',
+  asyncHandler(async (_req, res) => {
+    res.json({ policies: await GroomingService.listPolicies() });
+  }),
+);
+
+mallRouter.post(
+  '/grooming-policies',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const user = currentUser(req);
+    const allowed = user.roleSlug === 'super_admin' || (user.roleLevel ?? 0) >= 80
+      || user.permissions.some((p) => ['*', 'org.manage', 'settings.manage', 'attendance.manage'].includes(p));
+    if (!allowed) throw ApiError.forbidden('Only authorized administrators can manage grooming checklist items.');
+    const body = parseBody(
+      z.object({
+        itemLabel: z.string().trim().min(2).max(120),
+        gender: z.enum(['male', 'female', 'other']).nullable().optional(),
+        isMandatory: z.boolean().optional(),
+        effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+        locationId: z.coerce.number().int().positive().nullable().optional(),
+        departmentId: z.coerce.number().int().positive().nullable().optional(),
+        sectionId: z.coerce.number().int().positive().nullable().optional(),
+        designationId: z.coerce.number().int().positive().nullable().optional(),
+        sortOrder: z.coerce.number().int().min(0).max(999).optional(),
+      }),
+      req.body,
+    );
+    res.status(201).json(await GroomingService.createPolicy(user, body, clientIp(req)));
+  }),
+);
+
+mallRouter.patch(
+  '/grooming-policies/:id',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const user = currentUser(req);
+    const allowed = user.roleSlug === 'super_admin' || (user.roleLevel ?? 0) >= 80
+      || user.permissions.some((p) => ['*', 'org.manage', 'settings.manage', 'attendance.manage'].includes(p));
+    if (!allowed) throw ApiError.forbidden('Only authorized administrators can manage grooming checklist items.');
+    const body = parseBody(
+      z.object({
+        itemLabel: z.string().trim().min(2).max(120).optional(),
+        gender: z.enum(['male', 'female', 'other']).nullable().optional(),
+        isMandatory: z.boolean().optional(),
+        effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+        locationId: z.coerce.number().int().positive().nullable().optional(),
+        departmentId: z.coerce.number().int().positive().nullable().optional(),
+        sectionId: z.coerce.number().int().positive().nullable().optional(),
+        sortOrder: z.coerce.number().int().min(0).max(999).optional(),
+        isActive: z.boolean().optional(),
+      }),
+      req.body,
+    );
+    res.json(await GroomingService.updatePolicy(user, intParam(req.params.id), body, clientIp(req)));
+  }),
+);
+
+mallRouter.delete(
+  '/grooming-policies/:id',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const user = currentUser(req);
+    const allowed = user.roleSlug === 'super_admin' || (user.roleLevel ?? 0) >= 80
+      || user.permissions.some((p) => ['*', 'org.manage', 'settings.manage', 'attendance.manage'].includes(p));
+    if (!allowed) throw ApiError.forbidden('Only authorized administrators can manage grooming checklist items.');
+    res.json(await GroomingService.deletePolicy(user, intParam(req.params.id), clientIp(req)));
+  }),
+);
+
+mallRouter.get(
   '/attendance-register/export-daily',
   asyncHandler(async (req: AuthedRequest, res) => {
     const format = req.query.format === 'pdf' ? 'pdf' : 'xlsx';

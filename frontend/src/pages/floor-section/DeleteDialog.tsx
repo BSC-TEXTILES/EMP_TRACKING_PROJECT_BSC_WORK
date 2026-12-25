@@ -94,8 +94,12 @@ export function DeleteDialog({
               : force
                 ? '?force=true'
                 : '';
-          await api.del(`${info.path}${qs}`);
-          toast.success(`${info.name} deleted.`);
+          const res = await api.del<{ outcome?: 'removed' | 'archived' }>(`${info.path}${qs}`);
+          if (res?.outcome === 'archived') {
+            toast.info(`${info.name} is still used by other records, so it was made Inactive instead of deleted.`);
+          } else {
+            toast.success(`${info.name} deleted.`);
+          }
           announceStructureChange();
           onDone();
         } catch (err) {

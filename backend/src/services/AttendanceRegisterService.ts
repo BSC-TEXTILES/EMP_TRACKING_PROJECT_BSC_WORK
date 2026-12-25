@@ -1344,20 +1344,10 @@ export class AttendanceRegisterService {
     );
 
     const empIds = rows.map((r) => Number(r.employee_id));
-    const groomRows = empIds.length > 0
-      ? await query<{ employee_id: number; status: string }>(
-          `SELECT employee_id, status FROM employee_grooming_checklists WHERE work_date = ? AND employee_id IN (${empIds.map(() => '?').join(',')})`,
-          [date, ...empIds],
-        ).catch(() => [])
-      : [];
-    const groomCounts = new Map<number, { done: number; total: number }>();
-    for (const g of groomRows) {
-      const eid = Number(g.employee_id);
-      const cur = groomCounts.get(eid) ?? { done: 0, total: 0 };
-      if (g.status !== 'not_applicable') cur.total += 1;
-      if (g.status === 'completed') cur.done += 1;
-      groomCounts.set(eid, cur);
-    }
+    const [policies, savedGroom] = await Promise.all([
+      loadGroomingPolicies(),
+      loadSavedItems(empIds, date),
+    ]);
 
     await recordAudit({ actorId: user.id, action: 'attendance.daily_export', entityType: 'attendance', after: { date, format, rows: rows.length }, ip });
 
@@ -1366,7 +1356,11 @@ export class AttendanceRegisterService {
       const wb = new ExcelJS.Workbook();
       const ws = wb.addWorksheet(`Daily ${date}`);
       ws.addRow([`BSC Textiles — Daily Attendance & Grooming Report (${date})`]).font = { bold: true, size: 13 };
-      const header = ws.addRow(['Emp ID', 'Employee', 'Loc', 'Floor', 'Section', 'Designation', 'Gender', 'Shift', 'Arrival', 'Shift Start', 'Closing', 'Late', 'Grooming', 'Status']);
+      const header = ws.addRow([
+        'Emp ID', 'Employee', 'Loc', 'Department', 'Floor', 'Section', 'Designation', 'Gender', 'Shift',
+        'Arrival', 'Shift Start', 'Closing', 'Late', 'Hairline', 'Grooming Items', 'Grooming Status',
+        'Attendance Status', 'Marked By', 'Last Updated',
+      ]);
       header.font = { bold: true };
       for (const r of rows) {
         const eff = r.eff_status as EffectiveStatus;
@@ -1374,23 +1368,31 @@ export class AttendanceRegisterService {
         const shiftStart = r.shift_start_time ?? '10:00';
         const closing = r.scheduled_closing_time ?? (r.gender === 'female' ? '20:00' : '21:00');
         const isLate = ['present', 'half_day', 'on_duty'].includes(eff) && parseMinutes(arr, '10:00') > parseMinutes(shiftStart, '10:00') + graceMinutes;
-        const gc = groomCounts.get(Number(r.employee_id));
-        const groomStr = gc && gc.total > 0 ? `${gc.done}/${gc.total}` : '0/4';
+        const items = buildItems(applicableItems(policies, r), savedGroom.get(Number(r.employee_id)));
+        const comp = computeCompliance(items);
+        const hairlineItem = items.find((i) => i.key === 'hairline' || i.key === 'hair_tied');
+        const hairlineStr = r.gender === 'female' ? (hairlineItem?.status ?? 'pending') : 'N/A';
+        const itemSummary = items.map((i) => `${i.label}: ${i.status}`).join(', ');
         ws.addRow([
           r.employee_code,
           r.full_name,
           r.location_code ?? '—',
+          r.department_name ?? '—',
           r.floor_name ?? 'Unassigned',
           r.section_name ?? 'General',
           r.designation_title ?? 'Staff',
-          r.gender ?? '—',
+          r.gender ?? 'Missing',
           r.shift_code ?? (r.gender === 'female' ? 'FEM2' : 'MEN2'),
           arr,
           shiftStart,
           closing,
           isLate ? 'Late' : 'On Time',
-          groomStr,
+          hairlineStr,
+          itemSummary || '—',
+          comp.label,
           statusLabel(eff, r.eff_session, r.holiday_type),
+          r.marked_by_name ?? '—',
+          r.marked_at ? String(r.marked_at) : '—',
         ]);
       }
       return { buffer: Buffer.from(await wb.xlsx.writeBuffer()), filename, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
@@ -1402,16 +1404,17 @@ export class AttendanceRegisterService {
     const done = new Promise<Buffer>((resolve) => doc.on('end', () => resolve(Buffer.concat(chunks))));
     doc.font('Helvetica-Bold').fontSize(12).text(`BSC Textiles — Daily Attendance & Grooming Report (${date})`, 24, 24);
     let y = 50;
-    doc.font('Helvetica-Bold').fontSize(8).text('Emp ID | Name | Loc | Floor/Section | Shift | Arrival | Closing | Grooming | Status', 24, y);
+    doc.font('Helvetica-Bold').fontSize(8).text('Emp ID | Name | Loc | Dept | Floor/Section | Gender | Shift | Arrival | Hairline | Grooming | Status', 24, y);
     y += 14;
     doc.font('Helvetica').fontSize(7.5);
     for (const r of rows) {
       if (y > doc.page.height - 30) { doc.addPage(); y = 30; }
-      const gc = groomCounts.get(Number(r.employee_id));
-      const groomStr = gc && gc.total > 0 ? `${gc.done}/${gc.total}` : '0/4';
+      const items = buildItems(applicableItems(policies, r), savedGroom.get(Number(r.employee_id)));
+      const comp = computeCompliance(items);
+      const hairlineItem = items.find((i) => i.key === 'hairline' || i.key === 'hair_tied');
+      const hairlineStr = r.gender === 'female' ? (hairlineItem?.status ?? 'pending') : 'N/A';
       const arr = r.arrival_time ?? (r.check_in_at ? String(r.check_in_at).slice(11, 16) : '10:00');
-      const closing = r.scheduled_closing_time ?? (r.gender === 'female' ? '20:00' : '21:00');
-      const line = `${r.employee_code} | ${r.full_name} | ${r.location_code ?? '—'} | ${r.floor_name ?? 'Unassigned'}/${r.section_name ?? 'General'} | ${r.shift_code ?? (r.gender === 'female' ? 'FEM2' : 'MEN2')} | ${arr} | ${closing} | ${groomStr} | ${statusLabel(r.eff_status as EffectiveStatus, r.eff_session, r.holiday_type)}`;
+      const line = `${r.employee_code} | ${r.full_name} | ${r.location_code ?? '—'} | ${r.department_name ?? '—'} | ${r.floor_name ?? 'Unassigned'}/${r.section_name ?? 'General'} | ${r.gender ?? 'Missing'} | ${r.shift_code ?? (r.gender === 'female' ? 'FEM2' : 'MEN2')} | ${arr} | ${hairlineStr} | ${comp.label} | ${statusLabel(r.eff_status as EffectiveStatus, r.eff_session, r.holiday_type)}`;
       doc.text(line, 24, y, { width: doc.page.width - 48, lineBreak: false });
       y += 11;
     }
