@@ -1,6 +1,6 @@
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
-import { today } from '../lib/dates.js';
+import { toIso, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import {
   allowedLocationIds,
@@ -89,6 +89,17 @@ export class DepartmentAttendanceService {
           if (struct.sectionIds) {
             where.push(`section_id IN (${struct.sectionIds.map(() => '?').join(',')})`);
             params.push(...struct.sectionIds);
+          }
+          // Two heads can share one section or department. Employees allocated to the other
+          // head are that head's to mark; unallocated employees stay visible to both.
+          if (struct.sectionIds || struct.departmentIds) {
+            where.push(`(id = ? OR assigned_supervisor_id IS NULL OR assigned_supervisor_id = ? OR NOT EXISTS (
+              SELECT 1 FROM supervisor_assignments mine
+              JOIN supervisor_assignments other ON other.scope_type = mine.scope_type AND other.is_active = 1
+                AND ((mine.scope_type = 'section' AND other.section_id = mine.section_id AND mine.section_id = employees.section_id)
+                  OR (mine.scope_type = 'department' AND other.department_id = mine.department_id AND mine.department_id = employees.department_id))
+              WHERE mine.employee_id = ? AND mine.is_active = 1 AND other.employee_id = employees.assigned_supervisor_id))`);
+            params.push(user.id, user.id, user.id);
           }
           const rows = await query<{ id: number }>(`SELECT id FROM employees WHERE ${where.join(' AND ')}`, params);
           authorizedEmployeeIds = rows.map((r) => Number(r.id));
@@ -385,7 +396,7 @@ export class DepartmentAttendanceService {
       submission: subRow
         ? {
             id: Number(subRow.id),
-            submittedAt: String(subRow.submitted_at),
+            submittedAt: toIso(String(subRow.submitted_at)) ?? '',
             submittedByName: String(subRow.submitted_by_name),
             notes: subRow.notes ? String(subRow.notes) : null,
           }

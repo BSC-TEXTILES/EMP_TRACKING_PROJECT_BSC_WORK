@@ -7,6 +7,7 @@ import { useMasterData } from './floor-section/useMasterData';
 import { OverviewTab, type TabKey } from './floor-section/OverviewTab';
 import { DepartmentsTab, DesignationsTab, FloorsTab, LocationsTab, SectionsTab } from './floor-section/MasterListTabs';
 import { AssignmentTab, type Unassigned } from './floor-section/AssignmentTab';
+import { HeadsTab } from './floor-section/HeadsTab';
 import { SettingsTab } from './floor-section/SettingsTab';
 import { RecordEditor } from './floor-section/RecordEditor';
 import { StatusDialog } from './floor-section/StatusDialog';
@@ -17,7 +18,7 @@ import { ImportMasterModal, type MasterImportKind } from './floor-section/Import
 import { ImportDepartmentsModal } from './floor-section/ImportDepartmentsModal';
 import type { DeleteRequest, EditorRequest, Permissions, StatusRequest } from './floor-section/types';
 
-const TAB_KEYS: TabKey[] = ['overview', 'locations', 'floors', 'sections', 'departments', 'designations', 'assignment', 'history', 'settings'];
+const TAB_KEYS: TabKey[] = ['overview', 'locations', 'floors', 'sections', 'departments', 'designations', 'assignment', 'heads', 'history', 'settings'];
 
 export default function FloorSectionManagement() {
   const { user, canAny } = useAuth();
@@ -61,6 +62,7 @@ export default function FloorSectionManagement() {
     { value: 'departments', label: 'Departments', count: data?.departments.filter((d) => d.isActive).length },
     { value: 'designations', label: 'Designations', count: data?.designations.filter((d) => d.isActive).length },
     { value: 'assignment', label: 'Assignment' },
+    { value: 'heads', label: 'Heads' },
     { value: 'history', label: 'History' },
     { value: 'settings', label: 'Settings' },
   ];
@@ -131,6 +133,7 @@ export default function FloorSectionManagement() {
           {tab === 'departments' && <DepartmentsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} onBulkDelete={setBulkDeleteRequest} onImportKind={setImportMasterKind} />}
           {tab === 'designations' && <DesignationsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} onBulkDelete={setBulkDeleteRequest} onImportKind={setImportMasterKind} />}
           {tab === 'assignment' && <AssignmentTab data={data} perms={perms} initialUnassigned={unassigned} />}
+          {tab === 'heads' && <HeadsTab data={data} perms={perms} />}
           {tab === 'history' && <OrgAssignmentAuditSection />}
           {tab === 'settings' && <SettingsTab data={data} perms={perms} onEdit={setEditor} onStatus={setStatusRequest} onDelete={setDeleteRequest} />}
         </div>

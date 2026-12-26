@@ -836,7 +836,7 @@ export class DepartmentStockService {
   // ------------------------------------------------------------------ Transactions & Reports
   static async listTransactions(
     user: AuthUser,
-    filters: { from?: string; to?: string; locationId?: number; departmentId?: number; txType?: string } = {},
+    filters: { from?: string; to?: string; locationId?: number; departmentId?: number; sectionId?: number; txType?: string } = {},
   ) {
     const { where, params } = await this.buildScopeWhere(user, filters, 't');
     const extra: string[] = [];

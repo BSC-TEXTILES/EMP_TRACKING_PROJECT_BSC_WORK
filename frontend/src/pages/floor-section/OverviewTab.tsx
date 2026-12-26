@@ -4,7 +4,7 @@ import { Card, EmptyState, StatCard } from '../../components/ui';
 import { StatusPill } from './DataTable';
 import type { DeleteRequest, EditorRequest, MasterData, Permissions, SummaryFloor, SummaryLocation } from './types';
 
-export type TabKey = 'overview' | 'locations' | 'floors' | 'sections' | 'departments' | 'designations' | 'assignment' | 'history' | 'settings';
+export type TabKey = 'overview' | 'locations' | 'floors' | 'sections' | 'departments' | 'designations' | 'assignment' | 'heads' | 'history' | 'settings';
 
 function Chevron({ open }: { open: boolean }) {
   return <Icon name="chevronRight" size={16} className={`shrink-0 text-ink-500 transition-transform ${open ? 'rotate-90' : ''}`} />;

@@ -43,6 +43,8 @@ export interface AuthUser {
   teamLeaderId?: number | null;
   teamLeaderName?: string | null;
   allowedLocations?: Array<{ id: number; name: string; code: string; city: string | null }>;
+  /** Looks after a section or department (Floor & Section Management > Heads). */
+  isSectionHead?: boolean;
   employmentType: string;
   joiningDate: string | null;
   permissions: string[];
@@ -230,7 +232,13 @@ export class AuthService {
       );
     }
 
+    const headOf = await queryOne<{ id: number }>(
+      "SELECT id FROM supervisor_assignments WHERE employee_id = ? AND is_active = 1 AND scope_type IN ('department','section') LIMIT 1",
+      [row.id],
+    ).catch(() => null);
+
     return {
+      isSectionHead: Boolean(headOf),
       id: Number(row.id),
       employeeCode: row.employee_code,
       fullName: row.full_name,

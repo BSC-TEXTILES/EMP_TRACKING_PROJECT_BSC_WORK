@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser, requireAny } from '../middleware/auth.js';
 import { MAX_IMPORT_ROWS, SectionImportService } from '../services/SectionImportService.js';
+import { SectionHeadService } from '../services/SectionHeadService.js';
 import { StoreOrgService } from '../services/StoreOrgService.js';
 import { DepartmentImportService } from '../services/DepartmentImportService.js';
 import { EmployeeService } from '../services/EmployeeService.js';
@@ -281,6 +282,44 @@ storeOrgRouter.post('/supervisors', requireAny('org.manage', 'employees.manage',
 }));
 storeOrgRouter.delete('/supervisors/:id', requireAny('org.manage', 'employees.manage', 'hierarchy.manage'), asyncHandler(async (req, res) => {
     res.json(await StoreOrgService.removeSupervisor(currentUser(req), intParam(req.params.id), clientIp(req)));
+}));
+// Section / department heads and their teams
+const headAdmin = requireAny('org.manage', 'employees.manage', 'hierarchy.manage');
+const employeeIdList = z.array(z.coerce.number().int().positive()).min(1).max(500);
+storeOrgRouter.get('/my-section', asyncHandler(async (req, res) => {
+    res.json(await SectionHeadService.mine(currentUser(req)));
+}));
+storeOrgRouter.get('/heads', headAdmin, asyncHandler(async (req, res) => {
+    res.json(await SectionHeadService.list(currentUser(req), optInt(req.query.locationId)));
+}));
+storeOrgRouter.post('/heads', headAdmin, asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        employeeId: z.coerce.number().int().positive(),
+        locationId: z.coerce.number().int().positive(),
+        scopeType: z.enum(['department', 'section']),
+        departmentId: z.coerce.number().int().positive().nullable().optional(),
+        sectionId: z.coerce.number().int().positive().nullable().optional(),
+        roleId: z.coerce.number().int().positive().nullable().optional(),
+    }), req.body);
+    res.status(201).json(await SectionHeadService.assign(currentUser(req), body, clientIp(req)));
+}));
+storeOrgRouter.put('/heads/:id/role', headAdmin, asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({ roleId: z.coerce.number().int().positive() }), req.body);
+    res.json(await SectionHeadService.setRole(currentUser(req), intParam(req.params.id), body.roleId, clientIp(req)));
+}));
+storeOrgRouter.delete('/heads/:id', headAdmin, asyncHandler(async (req, res) => {
+    res.json(await SectionHeadService.remove(currentUser(req), intParam(req.params.id), clientIp(req)));
+}));
+storeOrgRouter.get('/heads/:id/team', headAdmin, asyncHandler(async (req, res) => {
+    res.json(await SectionHeadService.team(currentUser(req), intParam(req.params.id)));
+}));
+storeOrgRouter.post('/heads/:id/team', headAdmin, asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({ employeeIds: employeeIdList, makeManager: z.boolean() }), req.body);
+    res.json(await SectionHeadService.addToTeam(currentUser(req), intParam(req.params.id), body, clientIp(req)));
+}));
+storeOrgRouter.post('/heads/:id/team/remove', headAdmin, asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({ employeeIds: employeeIdList }), req.body);
+    res.json(await SectionHeadService.removeFromTeam(currentUser(req), intParam(req.params.id), body.employeeIds, clientIp(req)));
 }));
 // Employee Mapping
 storeOrgRouter.get('/employees', asyncHandler(async (req, res) => {

@@ -65,6 +65,7 @@ const StoreStructureAdmin = lazyWithRetry(() => import('./pages/StoreStructureAd
 const DepartmentAttendance = lazyWithRetry(() => import('./pages/DepartmentAttendance'), 'department-attendance');
 const DepartmentStock = lazyWithRetry(() => import('./pages/DepartmentStock'), 'department-stock');
 const RoleSopManagement = lazyWithRetry(() => import('./pages/RoleSopManagement'), 'role-sop');
+const MySection = lazyWithRetry(() => import('./pages/MySection'), 'my-section');
 const StoreTasks = lazyWithRetry(() => import('./pages/StoreTasks'), 'store-tasks');
 const DepartmentIssues = lazyWithRetry(() => import('./pages/DepartmentIssues'), 'department-issues');
 const DepartmentEod = lazyWithRetry(() => import('./pages/DepartmentEod'), 'department-eod');
@@ -101,6 +102,12 @@ function RequireAdmin({ children }: { children: ReactNode }) {
   );
   if (!isAuthorized) return <Navigate to="/" replace />;
   return <>{children}</>;
+}
+
+/** Section and department heads land on their daily round; everyone else on the dashboard. */
+function Home() {
+  const { user } = useAuth();
+  return user?.isSectionHead && user.roleLevel < 40 ? <Navigate to="/my-section" replace /> : <Dashboard />;
 }
 
 function GuestOnly({ children }: { children: ReactNode }) {
@@ -166,7 +173,9 @@ export function App() {
             </Protected>
           }
         >
-          <Route index element={<Dashboard />} />
+          <Route index element={<Home />} />
+          <Route path="dashboard" element={<Dashboard />} />
+          <Route path="my-section/:step?" element={<MySection />} />
           <Route path="mall/overview" element={<RequireAdmin><MallOverview /></RequireAdmin>} />
           <Route path="mall/employees" element={<RequireAdmin><MallEmployees /></RequireAdmin>} />
           <Route path="mall/floor-sections" element={<RequireAdmin><FloorSectionManagement /></RequireAdmin>} />
