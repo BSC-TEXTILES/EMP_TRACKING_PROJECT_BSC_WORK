@@ -8,19 +8,26 @@ import { broadcastEvent } from '../realtime/io.js';
 import { departmentNameKey } from './DepartmentImportService.js';
 import { MAX_IMPORT_ROWS, readSpreadsheetTable } from './SectionImportService.js';
 /**
- * Employee master: the 11 employee fields, completeness ("Unfilled Data"),
+ * Employee master: the 18 employee fields, completeness ("Unfilled Data"),
  * Excel/CSV import that keeps every employee row, exports and change history.
  *
  * Missing information is always stored as NULL. Nothing is ever filled with a
  * placeholder; the UI shows "Missing" for a NULL value.
  */
 export const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-/** The 11 fields, in display order. `required` fields decide Complete / Incomplete. */
+/** The 18 fields, in display order. COMPLETENESS_FIELDS decide Complete / Incomplete. */
 export const EMPLOYEE_FIELDS = [
     { key: 'employeeCode', label: 'Emp ID' },
     { key: 'fullName', label: 'Emp Name' },
+    { key: 'joiningDate', label: 'DOJ' },
+    { key: 'gender', label: 'Gender' },
+    { key: 'dateOfBirth', label: 'DOB' },
+    { key: 'email', label: 'Email ID' },
     { key: 'phone', label: 'Phone No' },
     { key: 'bloodGroup', label: 'Blood Group' },
+    { key: 'employmentStatus', label: 'Employment Status' },
+    { key: 'panNumber', label: 'PAN No' },
+    { key: 'uanNumber', label: 'UAN No' },
     { key: 'section', label: 'Section' },
     { key: 'location', label: 'Location' },
     { key: 'division', label: 'Division' },
@@ -31,6 +38,10 @@ export const EMPLOYEE_FIELDS = [
 ];
 /** Fields that can be missing (Emp ID and Emp Name are always present on a saved record). */
 export const COMPLETENESS_FIELDS = ['phone', 'bloodGroup', 'section', 'location', 'division', 'designation', 'floor', 'department', 'shift'];
+/** Fields that may be empty without making the record Incomplete. */
+const OPTIONAL_FIELDS = ['joiningDate', 'gender', 'dateOfBirth', 'panNumber', 'uanNumber'];
+/** Government ID numbers: shown only to users who can manage employee records. */
+const SENSITIVE_FIELDS = ['panNumber', 'uanNumber'];
 const LABEL = Object.fromEntries(EMPLOYEE_FIELDS.map((f) => [f.key, f.label]));
 /** SQL that is true when the field is missing for employee alias `e`. */
 const MISSING_SQL = {
@@ -43,11 +54,17 @@ const MISSING_SQL = {
     floor: 'e.floor_id IS NULL',
     department: 'e.department_id IS NULL',
     shift: "(e.shift_code IS NULL OR e.shift_code = '')",
+    joiningDate: 'e.joining_date IS NULL',
+    gender: 'e.gender IS NULL',
+    dateOfBirth: 'e.date_of_birth IS NULL',
+    panNumber: "(e.pan_number IS NULL OR e.pan_number = '')",
+    uanNumber: "(e.uan_number IS NULL OR e.uan_number = '')",
 };
 const MISSING_COUNT_SQL = `(${COMPLETENESS_FIELDS.map((k) => `(${MISSING_SQL[k]})`).join(' + ')})`;
 const ACTIVE_RECORD_SQL = "e.status NOT IN ('deleted', 'rejected')";
 const RECORD_SELECT = `
   SELECT e.id, e.employee_code, e.full_name, e.mobile, e.blood_group, e.division, e.shift_code, e.status,
+         e.email, e.joining_date, e.gender, e.date_of_birth, e.pan_number, e.uan_number, r.slug AS role_slug,
          e.location_id, l.code AS location_code, l.name AS location_name,
          e.floor_id, f.name AS floor_name, f.code AS floor_code,
          e.section_id, s.name AS section_name,
@@ -60,7 +77,8 @@ const RECORD_SELECT = `
   LEFT JOIN mall_floors f ON f.id = e.floor_id
   LEFT JOIN mall_sections s ON s.id = e.section_id
   LEFT JOIN departments dp ON dp.id = e.department_id
-  LEFT JOIN designations dg ON dg.id = e.designation_id`;
+  LEFT JOIN designations dg ON dg.id = e.designation_id
+  LEFT JOIN roles r ON r.id = e.role_id`;
 function parseHints(raw) {
     if (!raw)
         return {};
@@ -94,17 +112,29 @@ function missingOf(r) {
         out.push('shift');
     return out;
 }
-function toRecord(r) {
+const isoDate = (v) => (v ? String(v).slice(0, 10) : null);
+/** Optional fields that are still empty on the record. */
+function emptyOptionalOf(r) {
+    const value = { joiningDate: r.joining_date, gender: r.gender, dateOfBirth: r.date_of_birth, panNumber: r.pan_number, uanNumber: r.uan_number };
+    return OPTIONAL_FIELDS.filter((k) => !value[k]);
+}
+function toRecord(r, showSensitive) {
     const missingFields = missingOf(r);
     const hints = parseHints(r.import_hints_json);
-    // A hint is only useful while the field is still missing.
-    for (const k of Object.keys(hints))
-        if (!missingFields.includes(k))
+    // A hint is only useful while the field is still empty.
+    const empty = [...missingFields, ...emptyOptionalOf(r)];
+    for (const k of Object.keys(hints)) {
+        if (!empty.includes(k) || (!showSensitive && SENSITIVE_FIELDS.includes(k)))
             delete hints[k];
+    }
     return {
         id: Number(r.id),
         employeeCode: r.employee_code,
         fullName: r.full_name,
+        joiningDate: isoDate(r.joining_date),
+        gender: r.gender || null,
+        dateOfBirth: isoDate(r.date_of_birth),
+        email: r.email,
         phone: r.mobile || null,
         bloodGroup: r.blood_group || null,
         sectionId: r.section_id == null ? null : Number(r.section_id), sectionName: r.section_name,
@@ -114,6 +144,8 @@ function toRecord(r) {
         floorId: r.floor_id == null ? null : Number(r.floor_id), floorName: r.floor_name,
         departmentId: r.department_id == null ? null : Number(r.department_id), departmentName: r.department_name,
         shift: r.shift_code || null,
+        panNumber: showSensitive ? r.pan_number || null : null,
+        uanNumber: showSensitive ? r.uan_number || null : null,
         status: r.status,
         missingFields,
         complete: missingFields.length === 0,
@@ -141,6 +173,68 @@ export function normalizeBloodGroup(raw) {
     const sign = m[2] === '+' || m[2].startsWith('POS') ? '+' : '-';
     return `${m[1]}${sign}`;
 }
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/**
+ * YYYY-MM-DD from an Excel date cell or serial, or from text written day first
+ * (31-12-2024, 31/12/24, 31 Dec 2024). Null when it is not a real calendar date;
+ * month-first text such as 12/31/2024 is refused rather than guessed.
+ */
+export function normalizeDate(raw) {
+    const s = String(raw ?? '').trim().replace(/[T ]\d{1,2}:\d{2}(:\d{2})?(\.\d+)?\s*([AP]M)?Z?$/i, '');
+    let y = 0, mo = 0, d = 0;
+    let m;
+    if (/^\d{5}(\.\d+)?$/.test(s)) {
+        return new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(s)) * 86_400_000).toISOString().slice(0, 10);
+    }
+    if ((m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(s)))
+        [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    else if ((m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})$/.exec(s)))
+        [d, mo, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    else if ((m = /^(\d{1,2})(?:st|nd|rd|th)?[-/. ]*([a-z]{3,9})[-/., ]*(\d{4}|\d{2})$/i.exec(s))) {
+        [d, mo, y] = [Number(m[1]), MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()) + 1, Number(m[3])];
+    }
+    else
+        return null;
+    // Two-digit years are the most recent matching year (98 → 1998, 21 → 2021).
+    if (y < 100)
+        y += y > new Date().getUTCFullYear() % 100 ? 1900 : 2000;
+    const date = new Date(Date.UTC(y, mo - 1, d));
+    if (y < 1900 || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d)
+        return null;
+    return date.toISOString().slice(0, 10);
+}
+const isFuture = (date) => date > new Date().toISOString().slice(0, 10);
+export function normalizeGender(raw) {
+    const s = lc(raw).replace(/\.$/, '');
+    if (['m', 'male', 'man', 'gents'].includes(s))
+        return 'male';
+    if (['f', 'female', 'woman', 'ladies'].includes(s))
+        return 'female';
+    return ['o', 'other', 'others', 'transgender'].includes(s) ? 'other' : null;
+}
+/** PAN: five letters, four digits, one letter. */
+export function normalizePan(raw) {
+    const s = String(raw ?? '').toUpperCase().replace(/[\s-]/g, '');
+    return /^[A-Z]{5}\d{4}[A-Z]$/.test(s) ? s : null;
+}
+/** UAN: 12 digits. */
+export function normalizeUan(raw) {
+    const s = String(raw ?? '').replace(/[\s-]/g, '');
+    return /^\d{12}$/.test(s) ? s : null;
+}
+const EMPLOYED_WORDS = new Set(['active', 'working', 'employed', 'current', 'present', 'confirmed', 'permanent', 'probation', 'probationary', 'on probation', 'trainee', 'on roll', 'on rolls', 'notice period', 'on notice', 'serving notice']);
+const LEFT_WORDS = new Set(['inactive', 'in active', 'in-active', 'not active', 'not working', 'resigned', 'left', 'relieved', 'terminated', 'exited', 'exit', 'absconded', 'absconding', 'retired', 'suspended', 'deceased', 'expired', 'ex employee', 'ex-employee']);
+/** Employment Status text → account status, or null when the wording is not known. */
+export function normalizeEmploymentStatus(raw) {
+    const s = lc(raw);
+    if (EMPLOYED_WORDS.has(s))
+        return 'active';
+    return LEFT_WORDS.has(s) ? 'inactive' : null;
+}
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** The part before @ of the login e-mail generated for an employee without one. */
+const generatedLocal = (code) => code.toLowerCase().replace(/[^a-z0-9]/g, '') || 'employee';
+const isGeneratedEmail = (email, code) => new RegExp(`^${generatedLocal(code)}(\\.\\d+)?@bsctextiles\\.in$`).test(email.toLowerCase());
 const clean = (raw, max) => {
     const v = String(raw ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
     return v ? v.slice(0, max) : null;
@@ -194,7 +288,8 @@ async function scopeClause(user) {
 const SORTS = {
     employeeCode: 'e.employee_code', fullName: 'e.full_name', phone: 'e.mobile', bloodGroup: 'e.blood_group',
     section: 's.name', location: 'l.code', division: 'e.division', designation: 'dg.title', floor: 'f.name',
-    department: 'dp.name', shift: 'e.shift_code', updatedAt: 'e.updated_at',
+    department: 'dp.name', shift: 'e.shift_code', joiningDate: 'e.joining_date', gender: 'e.gender', dateOfBirth: 'e.date_of_birth',
+    email: 'e.email', employmentStatus: 'e.status', updatedAt: 'e.updated_at',
 };
 SORTS.missing = MISSING_COUNT_SQL;
 function buildWhere(filters, scope) {
@@ -292,8 +387,15 @@ function findDesignation(m, raw) {
 const HEADER_ALIASES = {
     employeeCode: ['empid', 'employeeid', 'empcode', 'employeecode', 'empno', 'employeeno', 'employeenumber', 'staffid', 'staffcode', 'eid', 'id', 'code'],
     fullName: ['empname', 'employeename', 'name', 'fullname', 'staffname', 'employeefullname'],
+    joiningDate: ['doj', 'dateofjoining', 'joiningdate', 'dateofjoin', 'joindate', 'joinedon'],
+    gender: ['gender', 'sex'],
+    dateOfBirth: ['dob', 'dateofbirth', 'birthdate'],
+    email: ['emailid', 'email', 'emailaddress', 'mailid', 'mail'],
     phone: ['phoneno', 'phone', 'phonenumber', 'mobile', 'mobileno', 'mobilenumber', 'contact', 'contactno', 'contactnumber', 'cell', 'cellno'],
     bloodGroup: ['bloodgroup', 'blood', 'bloodgrp', 'bg', 'bloodtype'],
+    employmentStatus: ['employmentstatus', 'employeestatus', 'empstatus', 'workingstatus', 'status'],
+    panNumber: ['panno', 'pan', 'pannumber', 'pancard', 'pancardno', 'pancardnumber'],
+    uanNumber: ['uanno', 'uan', 'uannumber'],
     section: ['section', 'sectionname', 'sec', 'counter'],
     location: ['location', 'store', 'branch', 'locationcode', 'storecode', 'storename', 'loc'],
     division: ['division', 'div', 'divisionname'],
@@ -319,11 +421,20 @@ function summarize(rows) {
         withWarnings: rows.filter((r) => r.warnings.length > 0).length,
     };
 }
+const genderLabel = (g) => (g ? g[0].toUpperCase() + g.slice(1) : null);
+const statusLabel = (s) => s[0].toUpperCase() + s.slice(1).replace(/_/g, ' ');
 /** Display value of a field for history entries and reports. */
 function displayOf(m, key, v) {
     switch (key) {
         case 'employeeCode': return v.employeeCode ?? null;
         case 'fullName': return v.fullName ?? null;
+        case 'joiningDate': return v.joiningDate;
+        case 'gender': return genderLabel(v.gender);
+        case 'dateOfBirth': return v.dateOfBirth;
+        case 'email': return v.email ?? null;
+        case 'employmentStatus': return v.status ? statusLabel(v.status) : null;
+        case 'panNumber': return v.panNumber;
+        case 'uanNumber': return v.uanNumber;
         case 'phone': return v.phone;
         case 'bloodGroup': return v.bloodGroup;
         case 'division': return v.division;
@@ -351,13 +462,20 @@ function displayOf(m, key, v) {
     }
 }
 const COLUMN_OF = {
+    joiningDate: 'joiningDate', gender: 'gender', dateOfBirth: 'dateOfBirth', panNumber: 'panNumber', uanNumber: 'uanNumber',
     phone: 'phone', bloodGroup: 'bloodGroup', division: 'division', shift: 'shift', location: 'locationId',
     floor: 'floorId', section: 'sectionId', department: 'departmentId', designation: 'designationId',
 };
 const DB_COLUMN = {
+    joiningDate: 'joining_date', gender: 'gender', dateOfBirth: 'date_of_birth', panNumber: 'pan_number', uanNumber: 'uan_number',
     phone: 'mobile', bloodGroup: 'blood_group', division: 'division', shift: 'shift_code', locationId: 'location_id',
     floorId: 'floor_id', sectionId: 'section_id', departmentId: 'department_id', designationId: 'designation_id',
 };
+/** Values for the audit log, without government ID numbers. */
+function auditable(v) {
+    const { panNumber: _pan, uanNumber: _uan, ...rest } = v;
+    return rest;
+}
 // ------------------------------------------------------------------ service
 export class EmployeeMasterService {
     static fields() {
@@ -401,7 +519,7 @@ export class EmployeeMasterService {
         const dir = filters.sortDir === 'desc' ? 'DESC' : 'ASC';
         const [countRow] = await query(`SELECT COUNT(*) AS n FROM employees e LEFT JOIN locations l ON l.id = e.location_id WHERE ${sql}`, params);
         const rows = await query(`${RECORD_SELECT} WHERE ${sql} ORDER BY ${sortCol} IS NULL, ${sortCol} ${dir}, e.id ${dir} LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`, params);
-        return { items: rows.map(toRecord), total: Number(countRow?.n ?? 0), page, pageSize };
+        return { items: rows.map((r) => toRecord(r, canManage(user))), total: Number(countRow?.n ?? 0), page, pageSize };
     }
     static async summary(user) {
         await ensureEmployeeMasterSchema();
@@ -443,14 +561,14 @@ export class EmployeeMasterService {
        FROM employee_profile_history h LEFT JOIN employees c ON c.id = h.changed_by
        WHERE h.employee_id = ? ORDER BY h.created_at DESC, h.id DESC LIMIT 200`, [id]);
         return {
-            record: toRecord(row),
-            history: history.map((h) => ({
+            record: toRecord(row, canManage(user)),
+            history: history.filter((h) => canManage(user) || !SENSITIVE_FIELDS.includes(h.field_key)).map((h) => ({
                 id: Number(h.id), field: h.field_key, fieldLabel: LABEL[h.field_key] ?? h.field_key,
                 oldValue: h.old_value, newValue: h.new_value, source: h.source, changedAt: String(h.created_at), changedByName: h.changed_by_name,
             })),
         };
     }
-    /** Validates the 11 field values against the masters and the user's locations. */
+    /** Validates the field values against the masters and the user's locations. */
     static async validateValues(user, m, v, selfId) {
         if (v.phone !== null) {
             const dup = await queryOne(`SELECT employee_code FROM employees e WHERE (e.mobile = ? OR RIGHT(REGEXP_REPLACE(e.mobile, '[^0-9]', ''), 10) = ?) AND e.id <> ? AND ${ACTIVE_RECORD_SQL} LIMIT 1`, [v.phone, v.phone, selfId ?? 0]);
@@ -459,6 +577,10 @@ export class EmployeeMasterService {
         }
         if (v.bloodGroup !== null && !BLOOD_GROUPS.includes(v.bloodGroup))
             throw ApiError.badRequest('Choose a valid blood group.');
+        if (v.dateOfBirth !== null && isFuture(v.dateOfBirth))
+            throw ApiError.badRequest('DOB cannot be in the future.');
+        if (v.dateOfBirth !== null && v.joiningDate !== null && v.dateOfBirth >= v.joiningDate)
+            throw ApiError.badRequest('DOB must be before DOJ.');
         if (v.locationId !== null) {
             const l = m.locations.find((x) => Number(x.id) === v.locationId);
             if (!l || !Number(l.is_active))
@@ -525,15 +647,17 @@ export class EmployeeMasterService {
         const pwd = await hashPassword(DEFAULT_PASSWORD);
         const id = await transaction(async (conn) => {
             const res = await txExecute(conn, `INSERT INTO employees (employee_code, full_name, email, mobile, password_hash, role_id, blood_group, division, shift_code,
-           location_id, floor_id, section_id, department_id, designation_id, status, must_change_password)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 1)`, [code, name, email, v.phone, pwd, role.id, v.bloodGroup, v.division, v.shift, v.locationId, v.floorId, v.sectionId, v.departmentId, v.designationId]);
+           location_id, floor_id, section_id, department_id, designation_id, joining_date, gender, date_of_birth, pan_number, uan_number,
+           status, must_change_password)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 1)`, [code, name, email, v.phone, pwd, role.id, v.bloodGroup, v.division, v.shift, v.locationId, v.floorId, v.sectionId, v.departmentId, v.designationId,
+                v.joiningDate, v.gender, v.dateOfBirth, v.panNumber, v.uanNumber]);
             const newId = Number(res.insertId);
-            const changes = EMPLOYEE_FIELDS.map((f) => ({ field: f.key, oldValue: null, newValue: displayOf(m, f.key, { ...v, employeeCode: code, fullName: name }) }))
+            const changes = EMPLOYEE_FIELDS.map((f) => ({ field: f.key, oldValue: null, newValue: displayOf(m, f.key, { ...v, employeeCode: code, fullName: name, email, status: 'active' }) }))
                 .filter((c) => c.newValue !== null);
             await EmployeeMasterService.writeHistory(conn, newId, changes, 'created', user.id);
             return newId;
         });
-        await recordAudit({ actorId: user.id, action: 'employee_master.created', entityType: 'employee', entityId: id, after: { employeeCode: code, fullName: name, ...v }, ip });
+        await recordAudit({ actorId: user.id, action: 'employee_master.created', entityType: 'employee', entityId: id, after: { employeeCode: code, fullName: name, ...auditable(v) }, ip });
         broadcastEvent('employees:updated', { id });
         return (await EmployeeMasterService.detail(user, id)).record;
     }
@@ -552,6 +676,8 @@ export class EmployeeMasterService {
             locationId: current.location_id == null ? null : Number(current.location_id), floorId: current.floor_id == null ? null : Number(current.floor_id),
             sectionId: current.section_id == null ? null : Number(current.section_id), departmentId: current.department_id == null ? null : Number(current.department_id),
             designationId: current.designation_id == null ? null : Number(current.designation_id),
+            joiningDate: isoDate(current.joining_date), gender: current.gender || null, dateOfBirth: isoDate(current.date_of_birth),
+            panNumber: current.pan_number || null, uanNumber: current.uan_number || null,
         };
         // Only the fields sent are changed; everything else is kept as it is.
         const next = { ...before, ...EmployeeMasterService.coerce(input, before) };
@@ -578,12 +704,14 @@ export class EmployeeMasterService {
         await transaction(async (conn) => {
             await txQuery(conn, 'SELECT id FROM employees WHERE id = ? FOR UPDATE', [id]);
             await txExecute(conn, `UPDATE employees SET employee_code = ?, full_name = ?, mobile = ?, blood_group = ?, division = ?, shift_code = ?,
-           location_id = ?, floor_id = ?, section_id = ?, department_id = ?, designation_id = ?
+           location_id = ?, floor_id = ?, section_id = ?, department_id = ?, designation_id = ?,
+           joining_date = ?, gender = ?, date_of_birth = ?, pan_number = ?, uan_number = ?
          WHERE id = ?`, [next.employeeCode, next.fullName, next.phone, next.bloodGroup, next.division, next.shift,
-                next.locationId, next.floorId, next.sectionId, next.departmentId, next.designationId, id]);
+                next.locationId, next.floorId, next.sectionId, next.departmentId, next.designationId,
+                next.joiningDate, next.gender, next.dateOfBirth, next.panNumber, next.uanNumber, id]);
             await EmployeeMasterService.writeHistory(conn, id, changes, 'manual', user.id);
         });
-        await recordAudit({ actorId: user.id, action: 'employee_master.updated', entityType: 'employee', entityId: id, before, after: next, ip });
+        await recordAudit({ actorId: user.id, action: 'employee_master.updated', entityType: 'employee', entityId: id, before: auditable(before), after: auditable(next), ip });
         broadcastEvent('employees:updated', { id });
         return (await EmployeeMasterService.detail(user, id)).record;
     }
@@ -621,9 +749,24 @@ export class EmployeeMasterService {
                     throw ApiError.badRequest('Choose a valid blood group.');
             }
         }
+        const parsed = (k, parse, message) => {
+            if (!has(k))
+                return (base?.[k] ?? null);
+            if (input[k] === null || String(input[k]).trim() === '')
+                return null;
+            const v = parse(input[k]);
+            if (v === null)
+                throw ApiError.badRequest(message);
+            return v;
+        };
         return {
             phone,
             bloodGroup,
+            joiningDate: parsed('joiningDate', normalizeDate, 'DOJ must be a valid date.'),
+            gender: parsed('gender', normalizeGender, 'Choose a valid gender.'),
+            dateOfBirth: parsed('dateOfBirth', normalizeDate, 'DOB must be a valid date.'),
+            panNumber: parsed('panNumber', normalizePan, 'PAN No must be 5 letters, 4 digits and 1 letter, e.g. ABCDE1234F.'),
+            uanNumber: parsed('uanNumber', normalizeUan, 'UAN No must be 12 digits.'),
             division: has('division') ? clean(input.division, 80) : base?.division ?? null,
             shift: has('shift') ? (clean(input.shift, 24)?.toUpperCase() ?? null) : base?.shift ?? null,
             locationId: idOf('locationId'),
@@ -637,14 +780,14 @@ export class EmployeeMasterService {
     static async loginEmail(code, given) {
         const email = String(given ?? '').trim().toLowerCase();
         if (email) {
-            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+            if (!EMAIL_RE.test(email))
                 throw ApiError.badRequest('Enter a valid e-mail address.');
             const dup = await queryOne('SELECT id FROM employees WHERE email = ?', [email]);
             if (dup)
                 throw ApiError.conflict(`E-mail ${email} is already used by another employee.`);
             return email;
         }
-        const local = code.toLowerCase().replace(/[^a-z0-9]/g, '') || 'employee';
+        const local = generatedLocal(code);
         for (let i = 0; i < 100; i += 1) {
             const candidate = `${local}${i ? `.${i}` : ''}@bsctextiles.in`;
             if (!(await queryOne('SELECT id FROM employees WHERE email = ?', [candidate])))
@@ -727,6 +870,15 @@ export class EmployeeMasterService {
             for (const f of found)
                 phoneOwner.set(f.p, f.employee_code.toUpperCase());
         }
+        const fileEmails = [...new Set(input.rows.map((r) => String(r.email ?? '').trim().toLowerCase()).filter((e) => EMAIL_RE.test(e)))];
+        const emailOwner = new Map();
+        for (let i = 0; i < fileEmails.length; i += 500) {
+            const chunk = fileEmails.slice(i, i + 500);
+            const found = await q(`SELECT employee_code, email FROM employees WHERE email IN (${chunk.map(() => '?').join(',')})`, chunk);
+            for (const f of found)
+                emailOwner.set(f.email.toLowerCase(), f.employee_code.toUpperCase());
+        }
+        const seenEmails = new Map();
         const seenCodes = new Map();
         const seenPhones = new Map();
         const out = [];
@@ -739,7 +891,9 @@ export class EmployeeMasterService {
             const name = clean(values.fullName, 160) ?? '';
             const row = {
                 rowNumber, employeeCode: code, fullName: name, values,
-                resolved: { phone: null, bloodGroup: null, division: null, shift: null, locationId: null, floorId: null, sectionId: null, departmentId: null, designationId: null },
+                resolved: { phone: null, bloodGroup: null, division: null, shift: null, locationId: null, floorId: null, sectionId: null, departmentId: null, designationId: null,
+                    joiningDate: null, gender: null, dateOfBirth: null, panNumber: null, uanNumber: null },
+                email: null, accountStatus: 'active',
                 status: 'new', complete: false, missingFields: [], fillFields: [], warnings: [], reason: null, hints: {}, employeeId: null,
             };
             out.push(row);
@@ -785,6 +939,50 @@ export class EmployeeMasterService {
                     row.hints.bloodGroup = values.bloodGroup;
                 }
             }
+            const read = (k, parse, rule) => {
+                if (isBlank(values[k]))
+                    return null;
+                const v = parse(values[k]);
+                if (v === null) {
+                    row.warnings.push(`${LABEL[k]} "${values[k]}" is not ${rule}, so it was left empty.`);
+                    row.hints[k] = values[k];
+                }
+                return v;
+            };
+            r.joiningDate = read('joiningDate', normalizeDate, 'a valid date (use DD-MM-YYYY)');
+            r.dateOfBirth = read('dateOfBirth', normalizeDate, 'a valid date (use DD-MM-YYYY)');
+            r.gender = read('gender', normalizeGender, 'Male, Female or Other');
+            r.panNumber = read('panNumber', normalizePan, 'a valid PAN (5 letters, 4 digits, 1 letter)');
+            r.uanNumber = read('uanNumber', normalizeUan, 'a 12-digit UAN');
+            const ex = existing.get(code);
+            const joined = r.joiningDate ?? isoDate(ex?.joining_date ?? null);
+            if (r.dateOfBirth && (isFuture(r.dateOfBirth) || (joined && r.dateOfBirth >= joined))) {
+                row.warnings.push(`DOB "${values.dateOfBirth}" is ${isFuture(r.dateOfBirth) ? 'in the future' : 'not before the DOJ'}, so it was left empty.`);
+                row.hints.dateOfBirth = values.dateOfBirth;
+                r.dateOfBirth = null;
+            }
+            if (!isBlank(values.email)) {
+                const e = values.email.toLowerCase();
+                const instead = ex ? 'the current e-mail was kept' : 'a login e-mail is created from the Emp ID';
+                const problem = !EMAIL_RE.test(e) || e.length > 190 ? 'is not a valid e-mail address'
+                    : seenEmails.has(e) ? `is also in row ${seenEmails.get(e)}`
+                        : emailOwner.has(e) && emailOwner.get(e) !== code ? `already belongs to employee ${emailOwner.get(e)}` : null;
+                if (problem) {
+                    row.warnings.push(`Email "${values.email}" ${problem}, so ${instead}.`);
+                    row.hints.email = values.email;
+                }
+                else {
+                    row.email = e;
+                    seenEmails.set(e, rowNumber);
+                }
+            }
+            // "Complete" / "Incomplete" is the record status column of our own older exports.
+            const statusGiven = !isBlank(values.employmentStatus) && !['complete', 'incomplete'].includes(lc(values.employmentStatus));
+            const fileStatus = statusGiven ? normalizeEmploymentStatus(values.employmentStatus) : null;
+            // It decides whether the new employee can sign in, so unknown wording is never guessed.
+            if (statusGiven && !fileStatus && !ex)
+                return fail(`Employment Status "${values.employmentStatus}" was not recognised. Use Active or Inactive.`);
+            row.accountStatus = fileStatus ?? 'active';
             if (!isBlank(values.division))
                 r.division = clean(values.division, 80);
             if (!isBlank(values.shift))
@@ -846,20 +1044,26 @@ export class EmployeeMasterService {
                     row.hints.designation = values.designation;
                 }
             }
-            const ex = existing.get(code);
             if (ex) {
                 row.employeeId = Number(ex.id);
                 if (['deleted', 'rejected'].includes(ex.status))
                     return fail(`Emp ID ${code} belongs to a removed employee record. Use a different Emp ID or restore that employee.`);
                 if (ex.location_id !== null && allowed !== null && !allowed.includes(Number(ex.location_id)))
                     return fail(`Emp ID ${code} belongs to an employee of another location.`);
-                const missingNow = missingOf(ex);
+                if (fileStatus && fileStatus !== ex.status) {
+                    row.warnings.push(`Employment Status in the file is ${statusLabel(fileStatus)}, but this employee is ${statusLabel(ex.status)}. The import does not change it.`);
+                }
+                const emptyNow = [...missingOf(ex), ...emptyOptionalOf(ex)];
                 if (mode === 'fill') {
-                    row.fillFields = missingNow.filter((k) => r[COLUMN_OF[k]] !== null);
+                    row.fillFields = emptyNow.filter((k) => r[COLUMN_OF[k]] !== null);
                 }
                 const after = { ...ex };
                 for (const k of row.fillFields)
                     after[DB_COLUMN[COLUMN_OF[k]]] = r[COLUMN_OF[k]];
+                // A generated login e-mail counts as empty, but only on ordinary employee accounts:
+                // the e-mail receives password resets, so an import must not redirect a privileged one.
+                if (mode === 'fill' && row.email && row.email !== ex.email.toLowerCase() && ex.role_slug === 'employee' && isGeneratedEmail(ex.email, code))
+                    row.fillFields.push('email');
                 row.missingFields = missingOf(after);
                 row.complete = row.missingFields.length === 0;
                 if (row.fillFields.length > 0) {
@@ -896,13 +1100,14 @@ export class EmployeeMasterService {
                 const m = await loadMasters();
                 ({ rows, importId } = await transaction(async (conn) => {
                     const classified = await EmployeeMasterService.classify(user, m, input, conn);
-                    const usedEmails = new Set();
+                    // Addresses other rows of this file will use, so a generated one never takes them.
+                    const usedEmails = new Set(classified.map((c) => c.email).filter((e) => !!e));
                     for (const row of classified) {
                         const r = row.resolved;
                         const hints = Object.keys(row.hints).length ? JSON.stringify(row.hints) : null;
                         if (row.status === 'new') {
-                            const local = row.employeeCode.toLowerCase().replace(/[^a-z0-9]/g, '') || 'employee';
-                            let email = '';
+                            const local = generatedLocal(row.employeeCode);
+                            let email = row.email ?? '';
                             for (let i = 0; i < 100 && !email; i += 1) {
                                 const c = `${local}${i ? `.${i}` : ''}@bsctextiles.in`;
                                 if (usedEmails.has(c))
@@ -918,12 +1123,14 @@ export class EmployeeMasterService {
                             }
                             usedEmails.add(email);
                             const res = await txExecute(conn, `INSERT INTO employees (employee_code, full_name, email, mobile, password_hash, role_id, blood_group, division, shift_code,
-                   location_id, floor_id, section_id, department_id, designation_id, import_hints_json, status, must_change_password)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 1)`, [row.employeeCode, row.fullName, email, r.phone, pwd, role.id, r.bloodGroup, r.division, r.shift,
-                                r.locationId, r.floorId, r.sectionId, r.departmentId, r.designationId, hints]);
+                   location_id, floor_id, section_id, department_id, designation_id, import_hints_json,
+                   joining_date, gender, date_of_birth, pan_number, uan_number, status, deactivated_at, must_change_password)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? = 'inactive', NOW(3), NULL), 1)`, [row.employeeCode, row.fullName, email, r.phone, pwd, role.id, r.bloodGroup, r.division, r.shift,
+                                r.locationId, r.floorId, r.sectionId, r.departmentId, r.designationId, hints,
+                                r.joiningDate, r.gender, r.dateOfBirth, r.panNumber, r.uanNumber, row.accountStatus, row.accountStatus]);
                             row.employeeId = Number(res.insertId);
                             row.status = 'created';
-                            const changes = EMPLOYEE_FIELDS.map((f) => ({ field: f.key, oldValue: null, newValue: displayOf(m, f.key, { ...r, employeeCode: row.employeeCode, fullName: row.fullName }) }))
+                            const changes = EMPLOYEE_FIELDS.map((f) => ({ field: f.key, oldValue: null, newValue: displayOf(m, f.key, { ...r, employeeCode: row.employeeCode, fullName: row.fullName, email, status: row.accountStatus }) }))
                                 .filter((c) => c.newValue !== null);
                             await EmployeeMasterService.writeHistory(conn, row.employeeId, changes, 'import', user.id);
                         }
@@ -932,6 +1139,15 @@ export class EmployeeMasterService {
                             const params = [];
                             const changes = [];
                             for (const k of row.fillFields) {
+                                if (k === 'email') {
+                                    const [cur] = await txQuery(conn, 'SELECT email FROM employees WHERE id = ? FOR UPDATE', [row.employeeId]);
+                                    if (!cur || !isGeneratedEmail(cur.email, row.employeeCode))
+                                        continue;
+                                    sets.push('email = ?');
+                                    params.push(row.email);
+                                    changes.push({ field: 'email', oldValue: cur.email, newValue: row.email });
+                                    continue;
+                                }
                                 const col = COLUMN_OF[k];
                                 // Only fills a value that is still empty at write time; never overwrites.
                                 sets.push(`${DB_COLUMN[col]} = IF(${MISSING_SQL[k].replace(/e\./g, '')}, ?, ${DB_COLUMN[col]})`);
@@ -942,7 +1158,8 @@ export class EmployeeMasterService {
                                 sets.push('import_hints_json = ?');
                                 params.push(hints);
                             }
-                            await txExecute(conn, `UPDATE employees SET ${sets.join(', ')} WHERE id = ?`, [...params, row.employeeId]);
+                            if (sets.length)
+                                await txExecute(conn, `UPDATE employees SET ${sets.join(', ')} WHERE id = ?`, [...params, row.employeeId]);
                             await EmployeeMasterService.writeHistory(conn, row.employeeId, changes, 'import', user.id);
                             row.status = 'updated';
                         }
@@ -1014,11 +1231,19 @@ export class EmployeeMasterService {
         await ensureEmployeeMasterSchema();
         const scope = await scopeClause(user);
         const { sql, params } = buildWhere(filters, scope);
-        const rows = (await query(`${RECORD_SELECT} WHERE ${sql} ORDER BY l.code IS NULL, l.code, e.employee_code`, params)).map(toRecord);
-        const header = [...EMPLOYEE_FIELDS.map((f) => f.label), 'Status', 'Missing Fields'];
+        const rows = (await query(`${RECORD_SELECT} WHERE ${sql} ORDER BY l.code IS NULL, l.code, e.employee_code`, params)).map((r) => toRecord(r, canManage(user)));
+        const dmy = (v) => (v ? v.split('-').reverse().join('-') : '');
+        const fields = EMPLOYEE_FIELDS.filter((f) => canManage(user) || !SENSITIVE_FIELDS.includes(f.key));
+        const header = [...fields.map((f) => f.label), 'Record Status', 'Missing Fields'];
+        const valueFor = {
+            employeeCode: (r) => r.employeeCode, fullName: (r) => r.fullName, joiningDate: (r) => dmy(r.joiningDate), gender: (r) => genderLabel(r.gender),
+            dateOfBirth: (r) => dmy(r.dateOfBirth), email: (r) => r.email, phone: (r) => r.phone, bloodGroup: (r) => r.bloodGroup,
+            employmentStatus: (r) => statusLabel(r.status), panNumber: (r) => r.panNumber, uanNumber: (r) => r.uanNumber,
+            section: (r) => r.sectionName, location: (r) => r.locationCode, division: (r) => r.division, designation: (r) => r.designationTitle,
+            floor: (r) => r.floorName, department: (r) => r.departmentName, shift: (r) => r.shift,
+        };
         const line = (r) => [
-            r.employeeCode, r.fullName, r.phone ?? '', r.bloodGroup ?? '', r.sectionName ?? '', r.locationCode ?? '', r.division ?? '',
-            r.designationTitle ?? '', r.floorName ?? '', r.departmentName ?? '', r.shift ?? '',
+            ...fields.map((f) => valueFor[f.key](r) ?? ''),
             r.complete ? 'Complete' : 'Incomplete', r.missingFields.map((k) => LABEL[k]).join(', '),
         ];
         const scopeName = filters.completeness ?? 'all';
@@ -1068,7 +1293,7 @@ async function writeTable(base, format, sheets) {
     return { buffer: Buffer.from(buf), filename: `${base}.xlsx`, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
 }
 /**
- * Makes sure migration 087's schema exists even if the migration did not run on
+ * Makes sure the schema of migrations 087 and 089 exists even if they did not run on
  * this server. Every step is idempotent and non-destructive; failures are logged.
  */
 let schemaReady = null;
@@ -1089,6 +1314,9 @@ export function ensureEmployeeMasterSchema() {
             await step('blood_group', 'ALTER TABLE employees ADD COLUMN blood_group VARCHAR(8) NULL');
             await step('division', 'ALTER TABLE employees ADD COLUMN division VARCHAR(80) NULL');
             await step('import_hints_json', 'ALTER TABLE employees ADD COLUMN import_hints_json TEXT NULL');
+            await step('gender', "ALTER TABLE employees ADD COLUMN gender ENUM('male','female','other') NULL");
+            await step('pan_number', 'ALTER TABLE employees ADD COLUMN pan_number VARCHAR(20) NULL');
+            await step('uan_number', 'ALTER TABLE employees ADD COLUMN uan_number VARCHAR(30) NULL');
             const col = await queryOne("SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'employees' AND COLUMN_NAME = 'mobile'").catch(() => null);
             if (col && col.IS_NULLABLE !== 'YES') {
                 await step('mobile nullable', 'ALTER TABLE employees MODIFY COLUMN mobile VARCHAR(20) NULL');

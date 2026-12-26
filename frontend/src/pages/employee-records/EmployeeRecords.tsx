@@ -8,12 +8,12 @@ import { ImportTab } from './ImportTab';
 import { RecordEditorModal } from './RecordEditorModal';
 import { RecordProfileModal } from './RecordProfileModal';
 import {
-  COMPLETENESS_FIELDS, EMPTY_FILTERS, FIELDS, LABEL, toQuery, valueOf,
+  COMPLETENESS_FIELDS, EMPTY_FILTERS, FIELDS, LABEL, SENSITIVE_FIELDS, toQuery, valueOf,
   type EmployeeRecord, type FieldKey, type Filters, type Group, type Options, type Summary,
 } from './types';
 
 /**
- * Employee Records: all 11 employee fields, a dashboard, Unfilled Data (records
+ * Employee Records: all employee fields, a dashboard, Unfilled Data (records
  * with missing details), Excel/CSV import and export. Location limits are applied
  * by the server, so every list, count and export shows only permitted employees.
  */
@@ -23,6 +23,7 @@ const TABS: TabKey[] = ['dashboard', 'records', 'unfilled', 'import'];
 const SORT_KEY: Partial<Record<FieldKey, string>> = {
   employeeCode: 'employeeCode', fullName: 'fullName', phone: 'phone', bloodGroup: 'bloodGroup', section: 'section', location: 'location',
   division: 'division', designation: 'designation', floor: 'floor', department: 'department', shift: 'shift',
+  joiningDate: 'joiningDate', gender: 'gender', dateOfBirth: 'dateOfBirth', email: 'email', employmentStatus: 'employmentStatus',
 };
 
 export default function EmployeeRecords() {
@@ -117,6 +118,7 @@ export default function EmployeeRecords() {
   };
 
   const canManage = options?.canManage ?? false;
+  const columns = FIELDS.filter((f) => canManage || !SENSITIVE_FIELDS.includes(f.key));
   const floors = useMemo(() => (options?.floors ?? []).filter((f) => !filters.locationId || f.locationId === null || String(f.locationId) === filters.locationId), [options, filters.locationId]);
   const sections = useMemo(() => (options?.sections ?? []).filter((s) =>
     (!filters.locationId || s.locationId === null || String(s.locationId) === filters.locationId) && (!filters.floorId || filters.floorId === 'missing' || String(s.floorId) === filters.floorId)), [options, filters.locationId, filters.floorId]);
@@ -128,7 +130,7 @@ export default function EmployeeRecords() {
     <div className="w-full space-y-4">
       <PageHeader
         title="Employee Records"
-        description="All 11 employee fields, missing information, Excel import and export, for the locations you are permitted to see."
+        description="All employee fields, missing information, Excel import and export, for the locations you are permitted to see."
         actions={
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn-secondary" onClick={() => setExportOpen(true)}>Export</button>
@@ -223,19 +225,19 @@ export default function EmployeeRecords() {
           ) : items.length === 0 ? (
             <EmptyState
               title={tab === 'unfilled' && activeFilterCount === 0 ? 'No unfilled data' : 'No employees match'}
-              description={tab === 'unfilled' && activeFilterCount === 0 ? 'Every employee record you can see has all 11 fields filled.' : 'Clear or change the filters to see more employees.'}
+              description={tab === 'unfilled' && activeFilterCount === 0 ? 'Every employee record you can see has all the required fields filled.' : 'Clear or change the filters to see more employees.'}
               action={activeFilterCount ? <button type="button" className="btn-secondary btn-sm" onClick={clearFilters}>Clear filters</button> : undefined}
             />
           ) : (
             <div className={`overflow-x-auto rounded-md border border-ink-200 ${loading ? 'opacity-60' : ''}`}>
-              <table className="table min-w-[1280px] text-xs">
+              <table className="table min-w-[2000px] text-xs">
                 <thead className="sticky top-0 bg-white">
                   <tr>
-                    {FIELDS.map((f) => (
+                    {columns.map((f) => (
                       <th key={f.key}>
-                        <button type="button" className="inline-flex items-center gap-1 font-semibold" onClick={() => setSort((s) => ({ by: SORT_KEY[f.key]!, dir: s.by === SORT_KEY[f.key] && s.dir === 'asc' ? 'desc' : 'asc' }))}>
+                        {!SORT_KEY[f.key] ? f.label : <button type="button" className="inline-flex items-center gap-1 font-semibold" onClick={() => setSort((s) => ({ by: SORT_KEY[f.key]!, dir: s.by === SORT_KEY[f.key] && s.dir === 'asc' ? 'desc' : 'asc' }))}>
                           {f.label}{sort.by === SORT_KEY[f.key] ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
-                        </button>
+                        </button>}
                       </th>
                     ))}
                     <th>
@@ -249,11 +251,11 @@ export default function EmployeeRecords() {
                 <tbody>
                   {items.map((r) => (
                     <tr key={r.id}>
-                      {FIELDS.map((f) => {
+                      {columns.map((f) => {
                         const v = valueOf(r, f.key);
                         return (
                           <td key={f.key} className={f.key === 'fullName' ? 'font-medium text-ink-900' : undefined}>
-                            {v ?? <span className="font-medium text-amber-700" title={r.importHints[f.key] ? `Import file said "${r.importHints[f.key]}"` : undefined}>Missing</span>}
+                            {v ?? (!COMPLETENESS_FIELDS.includes(f.key) && !r.importHints[f.key] ? <span className="text-ink-400">—</span> : <span className="font-medium text-amber-700" title={r.importHints[f.key] ? `Import file said "${r.importHints[f.key]}"` : undefined}>Missing</span>)}
                           </td>
                         );
                       })}
@@ -387,7 +389,7 @@ function ExportModal({ filters, tab, onClose, toastError }: { filters: Filters; 
     }
   };
   return (
-    <Modal open onClose={onClose} title="Export employees" description="All 11 fields with each record's status. Missing values are left empty." size="sm"
+    <Modal open onClose={onClose} title="Export employees" description="All fields with each record's status. Missing values are left empty." size="sm"
       footer={
         <>
           <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>

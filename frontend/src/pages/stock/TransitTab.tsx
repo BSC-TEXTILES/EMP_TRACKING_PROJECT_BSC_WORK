@@ -41,7 +41,7 @@ export default function TransitTab({ sections }: { sections: { id: number; name:
   }, [filters]);
   useEffect(() => { void load(); }, [load]);
   useSocketEvent('mall:updated', (p) => { if ((p as { module?: string } | undefined)?.module === 'stock_transfer') void load(); });
-  // Every store name is needed here, also of stores this person cannot open. Viewers without send access filter by status and date only.
+  // Every store name is needed here, also of stores this person cannot open.
   useEffect(() => {
     api.get<{ stores: { id: number; name: string }[] }>('/department-stock/transfers/destinations').then((r) => setStores(r.stores)).catch(() => {});
   }, []);
@@ -67,6 +67,8 @@ export default function TransitTab({ sections }: { sections: { id: number; name:
     { label: 'Missing or damaged', total: summary.cards.difference, tone: 'text-red-700', hint: 'In the chosen dates' },
     { label: 'Late', total: summary.cards.late, tone: 'text-red-700', hint: `More than ${summary.lateDays} days` },
   ];
+  // The Late card counts every late parcel, also those sent before the chosen dates.
+  const lateHidden = !filters.fromLocationId && !filters.toLocationId && filters.from > daysAgo(365) && summary.cards.late.transfers > transfers.filter((t) => t.isLate).length;
   const pair = (p: Pair) => <><span className="font-medium text-ink-900">{count(p.pieces)}</span><span className="block text-xs text-ink-500">{parcelText(p.parcels)}</span></>;
 
   return (
@@ -130,6 +132,13 @@ export default function TransitTab({ sections }: { sections: { id: number; name:
             </table>
           </div>
         </Card>
+      )}
+
+      {lateHidden && (
+        <p className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          Some late parcels are not in this list.
+          <button type="button" className="btn-secondary btn-sm" onClick={() => setFilters({ from: daysAgo(365), to: todayDateString(), fromLocationId: '', toLocationId: '', status: 'in_transit' })}>Show late parcels</button>
+        </p>
       )}
 
       <Card>

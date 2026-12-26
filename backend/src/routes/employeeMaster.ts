@@ -7,7 +7,7 @@ import { EmployeeMasterService, type RecordFilters } from '../services/EmployeeM
 import { MAX_IMPORT_ROWS } from '../services/SectionImportService.js';
 
 /**
- * Employee Records: the 11 employee fields, Unfilled Data, import and export.
+ * Employee Records: the 18 employee fields, Unfilled Data, import and export.
  * Permissions and location limits are enforced in EmployeeMasterService.
  */
 export const employeeMasterRouter = Router();
@@ -36,6 +36,11 @@ function sendFile(res: Response, out: { buffer: Buffer; filename: string; conten
 const nullableId = z.union([z.coerce.number().int().positive(), z.null(), z.literal('')]).optional();
 const nullableText = (max: number) => z.string().max(max).nullable().optional();
 const recordBody = {
+  joiningDate: nullableText(20),
+  gender: nullableText(10),
+  dateOfBirth: nullableText(20),
+  panNumber: nullableText(20),
+  uanNumber: nullableText(30),
   phone: nullableText(20),
   bloodGroup: nullableText(16),
   division: nullableText(80),
@@ -101,6 +106,8 @@ employeeMasterRouter.post('/import/parse-file', upload.single('file'), asyncHand
 const importRow = z.object({
   rowNumber: z.coerce.number().int().positive().optional(),
   employeeCode: nullableText(200), fullName: nullableText(300), phone: nullableText(100), bloodGroup: nullableText(100),
+  joiningDate: nullableText(100), gender: nullableText(100), dateOfBirth: nullableText(100), email: nullableText(300),
+  employmentStatus: nullableText(100), panNumber: nullableText(100), uanNumber: nullableText(100),
   section: nullableText(200), location: nullableText(200), division: nullableText(200), designation: nullableText(200),
   floor: nullableText(200), department: nullableText(200), shift: nullableText(200),
 });

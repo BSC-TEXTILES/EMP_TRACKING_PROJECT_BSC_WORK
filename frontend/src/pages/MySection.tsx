@@ -26,7 +26,7 @@ interface Register {
   submission: { submittedAt: string; submittedByName: string } | null;
   records: Member[];
 }
-interface StockDay { id: number; departmentId: number; sectionId: number | null; unit: string; openingStockBalance: number; inwardQty: number; cartonsReceived: number; cartonsOpened: number; outwardQty: number; damagedQty: number; closingStock: number }
+interface StockDay { id: number; stockDate: string; departmentId: number; sectionId: number | null; unit: string; openingStockBalance: number; inwardQty: number; cartonsReceived: number; cartonsOpened: number; outwardQty: number; damagedQty: number; closingStock: number }
 interface StockEntry { id: number; txType: string; quantity: number; cartonsCount: number; unit: string; supplierName: string | null; referenceNo: string | null; destinationName: string | null; damageReason: string | null; transferId: number | null; createdAt: string }
 type SopStatus = 'pending' | 'completed' | 'not_completed' | 'not_applicable';
 interface Sop { templateId: number; title: string; description: string | null; timeSlot: string | null; deadlineTime: string | null; status: SopStatus; isOverdue: boolean; remarks: string | null; verificationStatus: string; verificationNote: string | null }
@@ -40,6 +40,17 @@ function stockTotals(rows: StockDay[], u: Unit) {
   const sum = (k: 'cartonsReceived' | 'cartonsOpened' | 'inwardQty' | 'outwardQty' | 'damagedQty' | 'closingStock') => own.reduce((n, r) => n + r[k], 0);
   return { entries: own.length, received: sum('cartonsReceived'), opened: sum('cartonsOpened'), inward: sum('inwardQty'), outward: sum('outwardQty'), damaged: sum('damagedQty'), closing: sum('closingStock') };
 }
+
+const daysBefore = (date: string, n: number) => { const d = new Date(`${date}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
+/** Yesterday's closing stock is still there today, before anything is entered. Rows arrive newest first. */
+function carriedClosing(rows: StockDay[], u: Unit) {
+  const latest = new Map<string, StockDay>();
+  for (const r of rows) if (!latest.has(`${r.departmentId}-${r.sectionId}-${r.unit}`)) latest.set(`${r.departmentId}-${r.sectionId}-${r.unit}`, r);
+  return stockTotals([...latest.values()], u).closing;
+}
+/** A parcel often arrives days after it was sent, so its result must stay visible to the sender. */
+const SENT_DAYS = 14;
+const CARRY_DAYS = 90;
 
 /** Parcels this unit can take in: named for it, or for its department without a section. */
 const isForUnit = (t: Transfer, u: Unit) => t.to.locationId === u.locationId && t.to.departmentId === u.departmentId && (u.scopeType === 'department' || t.to.sectionId === null || t.to.sectionId === u.sectionId);
@@ -350,6 +361,7 @@ function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit:
   const [receiving, setReceiving] = useState<Transfer | null>(null);
   const [cancelling, setCancelling] = useState<Transfer | null>(null);
   const [days, setDays] = useState<StockDay[] | null>(null);
+  const [closing, setClosing] = useState(0);
   const [entries, setEntries] = useState<StockEntry[]>([]);
   const [error, setError] = useState('');
   const [open, setOpen] = useState<Entry | null>(null);
@@ -358,12 +370,12 @@ function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit:
     if (!unit.departmentId) return;
     try {
       const [d, t, c, s] = await Promise.all([
-        api.get<{ records: StockDay[] }>(`/department-stock/daily?date=${date}&locationId=${unit.locationId}`),
+        api.get<{ records: StockDay[] }>(`/department-stock/daily?from=${daysBefore(date, CARRY_DAYS)}&to=${date}&${unitQuery(unit)}`),
         api.get<{ transactions: StockEntry[] }>(`/department-stock/transactions?from=${date}&to=${date}&${unitQuery(unit)}`),
         api.get<{ transfers: Transfer[] }>(comingPath),
-        api.get<{ transfers: Transfer[] }>(`/department-stock/transfers?direction=out&includeOpen=true&from=${date}&to=${date}`),
+        api.get<{ transfers: Transfer[] }>(`/department-stock/transfers?direction=out&includeOpen=true&from=${daysBefore(date, SENT_DAYS)}&to=${date}`),
       ]);
-      setDays(d.records); setEntries(t.transactions); setError('');
+      setDays(d.records.filter((r) => r.stockDate === date)); setClosing(carriedClosing(d.records, unit)); setEntries(t.transactions); setError('');
       setComing(c.transfers.filter((x) => isForUnit(x, unit))); setSent(s.transfers.filter((x) => isFromUnit(x, unit)));
     } catch (err) {
       setError(errorMessage(err));
@@ -378,7 +390,7 @@ function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit:
   if (!days) return <div className="card p-4"><Skeleton lines={7} /></div>;
 
   const t = stockTotals(days, unit);
-  const figures: [string, number][] = [['Pieces in', t.inward], ['Pieces out', t.outward], ['Damaged', t.damaged], ['Closing stock', t.closing]];
+  const figures: [string, number][] = [['Pieces in', t.inward], ['Pieces out', t.outward], ['Damaged', t.damaged], ['Closing stock', closing]];
   return (
     <>
       {coming.length > 0 && (
@@ -414,7 +426,7 @@ function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit:
       )}
       {sent.length > 0 && (
         <section>
-          <h2 className="mb-2 text-sm font-semibold text-ink-900">You sent</h2>
+          <h2 className="mb-2 text-sm font-semibold text-ink-900">You sent <span className="font-normal text-ink-600">(last {SENT_DAYS} days)</span></h2>
           <ul className="card divide-y divide-ink-100">
             {sent.map((c) => (
               <TransferCard key={c.id} transfer={c} side="out">
