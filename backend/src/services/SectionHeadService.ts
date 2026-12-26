@@ -2,6 +2,7 @@ import { execute, query, queryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, assertLocationAccess } from '../lib/scope.js';
+import { sopAppliesSql } from '../lib/sopAudience.js';
 import { broadcastEvent, emitToEmployee } from '../realtime/io.js';
 import { AuthService, type AuthUser } from './AuthService.js';
 import { OrgAssignmentService, type AssignmentTargetFields } from './OrgAssignmentService.js';
@@ -62,7 +63,8 @@ export class SectionHeadService {
     const marks = HEAD_ROLE_SLUGS.map(() => '?').join(',');
     const rows = await query<{ id: number; slug: string; name: string; sops: number }>(
       `SELECT r.id, r.slug, r.name,
-              (SELECT COUNT(*) FROM role_sop_templates t WHERE t.role_id = r.id AND t.is_active = 1) AS sops
+              (SELECT COUNT(*) FROM role_sop_targets g JOIN role_sop_templates t ON t.id = g.template_id
+                WHERE g.target_type = 'role' AND g.target_id = r.id AND t.audience = 'targeted' AND t.is_active = 1) AS sops
        FROM roles r WHERE r.slug IN (${marks}) ORDER BY FIELD(r.slug, ${marks})`,
       [...HEAD_ROLE_SLUGS, ...HEAD_ROLE_SLUGS],
     );
@@ -81,7 +83,7 @@ export class SectionHeadService {
               (SELECT COUNT(*) FROM employees t WHERE t.status = 'active' AND t.id <> sa.employee_id AND t.location_id = sa.location_id
                  AND ((sa.scope_type = 'section' AND t.section_id = sa.section_id)
                    OR (sa.scope_type = 'department' AND t.department_id = sa.department_id))) AS team_count,
-              (SELECT COUNT(*) FROM role_sop_templates t WHERE t.role_id = e.role_id AND t.is_active = 1) AS sop_count
+              (SELECT COUNT(*) FROM role_sop_templates t WHERE t.is_active = 1 AND ${sopAppliesSql()}) AS sop_count
        FROM supervisor_assignments sa
        JOIN employees e ON e.id = sa.employee_id
        JOIN roles r ON r.id = e.role_id

@@ -256,6 +256,7 @@ export function Modal({
   children,
   footer,
   size = 'md',
+  className,
 }: {
   open: boolean;
   onClose: () => void;
@@ -264,6 +265,7 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   size?: 'sm' | 'md' | 'lg' | 'xl';
+  className?: string;
 }) {
   const titleId = useId();
   const descriptionId = useId();
@@ -285,6 +287,7 @@ export function Modal({
         className={cx(
           'modal-enter relative z-10 flex max-h-[92vh] w-full flex-col rounded-t-xl border border-ink-200 bg-surface shadow-xl outline-none sm:rounded-xl',
           widths[size],
+          className,
         )}
       >
         <div className="flex items-start justify-between gap-4 border-b border-ink-200 px-5 py-4">
@@ -336,6 +339,7 @@ export function ConfirmDialog({
       title={title}
       description={description}
       size="sm"
+      className="touch"
       footer={
         <>
           <button type="button" className="btn-secondary" onClick={onClose} disabled={busy} data-dialog-initial-focus>

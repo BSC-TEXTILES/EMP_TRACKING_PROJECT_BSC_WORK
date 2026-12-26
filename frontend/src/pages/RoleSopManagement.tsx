@@ -4,7 +4,8 @@ import { todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { Badge, Card, Field, Modal, PageHeader, Skeleton, Tabs } from '../components/ui';
+import { Badge, Card, EmptyState, Field, Modal, PageHeader, Skeleton, Tabs } from '../components/ui';
+import SopTemplatesTab from './role-sop/SopTemplatesTab';
 
 type ExecStatus = 'pending' | 'completed' | 'not_completed' | 'not_applicable';
 type TabKey = 'my-sops' | 'monitor' | 'templates';
@@ -61,25 +62,8 @@ interface MonitorSubmission {
   verificationStatus: string;
 }
 
-interface TemplateItem {
-  id: number;
-  code: string;
-  title: string;
-  category: string;
-  locationName: string | null;
-  floorName: string | null;
-  departmentName: string | null;
-  sectionName: string | null;
-  roleName: string | null;
-  shift: string;
-  timeSlot: string | null;
-  deadlineTime: string | null;
-}
-
-interface OrgOption {
-  id: number;
-  name: string;
-}
+const EXEC_LABEL: Record<ExecStatus, string> = { pending: 'Pending', completed: 'Completed', not_completed: 'Not completed', not_applicable: 'Not applicable' };
+const EXEC_TONE: Record<ExecStatus, string> = { pending: 'warning', completed: 'success', not_completed: 'danger', not_applicable: 'neutral' };
 
 export default function RoleSopManagement() {
   useDocumentTitle('Role-Wise SOP & Checklists');
@@ -102,13 +86,6 @@ export default function RoleSopManagement() {
 
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
   const [monitorRows, setMonitorRows] = useState<MonitorSubmission[]>([]);
-  const [templates, setTemplates] = useState<TemplateItem[]>([]);
-
-  const [locations, setLocations] = useState<OrgOption[]>([]);
-  const [floors, setFloors] = useState<OrgOption[]>([]);
-  const [departments, setDepartments] = useState<OrgOption[]>([]);
-  const [sections, setSections] = useState<OrgOption[]>([]);
-  const [roles, setRoles] = useState<OrgOption[]>([]);
 
   const [execTarget, setExecTarget] = useState<MySopItem | null>(null);
   const [execStatus, setExecStatus] = useState<ExecStatus>('completed');
@@ -138,35 +115,13 @@ export default function RoleSopManagement() {
     }
   }, [date, toast]);
 
-  const loadTemplates = useCallback(async () => {
-    try {
-      const [tplRes, lRes, fRes, dRes, sRes, rRes] = await Promise.all([
-        api.get<{ templates: TemplateItem[] }>('/role-sop/templates'),
-        api.get<{ locations: OrgOption[] }>('/store-org/locations'),
-        api.get<{ floors: OrgOption[] }>('/store-org/floors'),
-        api.get<{ departments: OrgOption[] }>('/store-org/departments'),
-        api.get<{ sections: OrgOption[] }>('/store-org/sections'),
-        api.get<{ roles: OrgOption[] }>('/store-org/roles'),
-      ]);
-      setTemplates(tplRes.templates);
-      setLocations(lRes.locations);
-      setFloors(fRes.floors);
-      setDepartments(dRes.departments);
-      setSections(sRes.sections);
-      setRoles(rRes.roles);
-    } catch (err) {
-      toast(errorMessage(err), 'error');
-    }
-  }, [toast]);
-
   useEffect(() => {
     void loadDashboard();
   }, [loadDashboard]);
 
   useEffect(() => {
     if (tab === 'monitor' && canMonitor) void loadMonitor();
-    if (tab === 'templates' && canConfigure) void loadTemplates();
-  }, [tab, canMonitor, canConfigure, loadMonitor, loadTemplates]);
+  }, [tab, canMonitor, loadMonitor]);
 
   const handleExecute = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -191,16 +146,29 @@ export default function RoleSopManagement() {
     }
   };
 
+  const judge = async (id: number, verificationStatus: 'verified' | 'rejected') => {
+    setBusy(true);
+    try {
+      await api.post(`/role-sop/submissions/${id}/verify`, { verificationStatus });
+      toast(verificationStatus === 'verified' ? 'Verified.' : 'Rejected.', verificationStatus === 'verified' ? 'success' : 'info');
+      await loadMonitor();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const s = dashboard?.summary;
 
   const tabs = [
     { value: 'my-sops', label: 'My Assigned SOPs', count: s?.totalAssigned },
     ...(canMonitor ? [{ value: 'monitor', label: 'Manager Monitoring' }] : []),
-    ...(canConfigure ? [{ value: 'templates', label: 'SOP Configuration' }] : []),
+    ...(canConfigure ? [{ value: 'templates', label: 'SOP Setup' }] : []),
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="touch space-y-5">
       <PageHeader
         title="Role-Wise SOP & Daily Checklists"
         description="Execute assigned daily SOP checklists, track deadlines, and monitor department compliance."
@@ -251,323 +219,79 @@ export default function RoleSopManagement() {
 
       <Tabs tabs={tabs} value={tab} onChange={(v) => setTab(v as TabKey)} />
 
-      {/* Tab 1: My Assigned SOPs */}
+      {/* My assigned SOPs */}
       {tab === 'my-sops' && (
-        <Card className="overflow-x-auto">
-          {loading ? (
-            <div className="p-4">
-              <Skeleton className="h-28 w-full" />
-            </div>
-          ) : (
-            <table className="table-base">
-              <thead>
-                <tr>
-                  <th>SOP</th>
-                  <th>Category / Shift / Slot</th>
-                  <th>Status</th>
-                  <th>Verification</th>
-                  <th>Remarks / Action</th>
-                  <th>Execute</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(dashboard?.sops ?? []).map((item) => (
-                  <tr key={item.templateId}>
-                    <td>
-                      <div className="font-medium text-ink-900">{item.title}</div>
-                      <div className="text-xs text-ink-500">{item.code}</div>
-                    </td>
-                    <td className="text-xs">
-                      <div>{item.category}</div>
-                      <div className="text-ink-500">
-                        {item.shift} {item.timeSlot ? `· ${item.timeSlot}` : ''}
-                      </div>
-                    </td>
-                    <td>
-                      <div className="flex flex-wrap gap-1">
-                        <Badge
-                          tone={
-                            item.status === 'completed'
-                              ? 'success'
-                              : item.status === 'not_completed'
-                                ? 'danger'
-                                : item.status === 'not_applicable'
-                                  ? 'neutral'
-                                  : 'warning'
-                          }
-                        >
-                          {item.status.replace('_', ' ')}
-                        </Badge>
-                        {item.isOverdue && <Badge tone="danger">Overdue</Badge>}
-                      </div>
-                    </td>
-                    <td>
-                      <Badge
-                        tone={
-                          item.verificationStatus === 'verified'
-                            ? 'success'
-                            : item.verificationStatus === 'rejected'
-                              ? 'danger'
-                              : 'neutral'
-                        }
-                      >
-                        {item.verificationStatus}
-                      </Badge>
-                    </td>
-                    <td className="text-xs text-ink-600">
-                      {item.remarks && <div>{item.remarks}</div>}
-                      {item.correctiveAction && <div className="text-amber-700">Action: {item.correctiveAction}</div>}
-                      {!item.remarks && !item.correctiveAction && '—'}
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn-secondary text-xs"
-                        onClick={() => {
-                          setExecTarget(item);
-                          setExecStatus(item.status === 'pending' ? 'completed' : item.status);
-                          setExecRemarks(item.remarks ?? '');
-                          setExecPhoto(item.photoEvidenceUrl ?? '');
-                          setExecAction(item.correctiveAction ?? '');
-                        }}
-                      >
-                        Update
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          {!loading && (dashboard?.sops.length ?? 0) === 0 && (
-            <p className="p-5 text-sm text-ink-500">No SOPs are assigned to your role/location/department for this shift.</p>
-          )}
-        </Card>
-      )}
-
-      {/* Tab 2: Manager Monitoring */}
-      {tab === 'monitor' && (
-        <Card className="overflow-x-auto">
-          <table className="table-base">
-            <thead>
-              <tr>
-                <th>Employee</th>
-                <th>SOP</th>
-                <th>Dept / Store</th>
-                <th>Status</th>
-                <th>Verification</th>
-                <th>Verify</th>
-              </tr>
-            </thead>
-            <tbody>
-              {monitorRows.map((m) => (
-                <tr key={m.id}>
-                  <td>
-                    <div className="font-medium">{m.employeeName}</div>
-                    <div className="text-xs text-ink-500">{m.employeeCode}</div>
-                  </td>
-                  <td>
-                    <div className="font-medium">{m.sopTitle}</div>
-                    <div className="text-xs text-ink-500">{m.category}</div>
-                  </td>
-                  <td className="text-xs">
-                    {m.departmentName ?? '—'} · {m.locationName ?? '—'}
-                  </td>
-                  <td>
-                    <Badge tone={m.status === 'completed' ? 'success' : m.status === 'not_completed' ? 'danger' : 'warning'}>
-                      {m.status.replace('_', ' ')}
-                    </Badge>
-                  </td>
-                  <td>
-                    <Badge tone={m.verificationStatus === 'verified' ? 'success' : m.verificationStatus === 'rejected' ? 'danger' : 'neutral'}>
-                      {m.verificationStatus}
-                    </Badge>
-                  </td>
-                  <td>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        className="text-xs text-emerald-700 hover:underline"
-                        disabled={busy}
-                        onClick={async () => {
-                          setBusy(true);
-                          try {
-                            await api.post(`/role-sop/submissions/${m.id}/verify`, { verificationStatus: 'verified' });
-                            toast('Verified.', 'success');
-                            await loadMonitor();
-                          } catch (err) {
-                            toast(errorMessage(err), 'error');
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        Verify
-                      </button>
-                      <button
-                        type="button"
-                        className="text-xs text-red-600 hover:underline"
-                        disabled={busy}
-                        onClick={async () => {
-                          setBusy(true);
-                          try {
-                            await api.post(`/role-sop/submissions/${m.id}/verify`, { verificationStatus: 'rejected' });
-                            toast('Rejected.', 'info');
-                            await loadMonitor();
-                          } catch (err) {
-                            toast(errorMessage(err), 'error');
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  </td>
-                </tr>
+        <Card>
+          {loading && <div className="p-4"><Skeleton className="h-28 w-full" /></div>}
+          {!loading && (dashboard?.sops.length ?? 0) === 0 && <EmptyState compact title="No SOPs for you on this day" description="Your manager assigns them. Try All shifts if you chose one shift." />}
+          {!loading && (
+            <ul className="divide-y divide-ink-100">
+              {(dashboard?.sops ?? []).map((item) => (
+                <li key={item.templateId} className="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:gap-4">
+                  <div className="min-w-0 flex-1">
+                    <p className="break-words text-sm font-medium text-ink-900">{item.title}</p>
+                    {item.description && <p className="break-words text-sm text-ink-600">{item.description}</p>}
+                    <p className="text-xs text-ink-600">{[item.category, item.timeSlot, item.deadlineTime && `by ${item.deadlineTime.slice(0, 5)}`].filter(Boolean).join(' · ')}</p>
+                    {item.remarks && <p className="break-words text-xs text-ink-700">{item.remarks}</p>}
+                    {item.correctiveAction && <p className="break-words text-xs text-amber-700">Action: {item.correctiveAction}</p>}
+                  </div>
+                  <div className="flex flex-wrap gap-1 sm:max-w-56 sm:justify-end">
+                    <Badge tone={EXEC_TONE[item.status]}>{EXEC_LABEL[item.status]}</Badge>
+                    {item.isOverdue && <Badge tone="danger">Overdue</Badge>}
+                    {item.verificationStatus === 'verified' && <Badge tone="success">Verified</Badge>}
+                    {item.verificationStatus === 'rejected' && <Badge tone="danger">Sent back</Badge>}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => {
+                      setExecTarget(item);
+                      setExecStatus(item.status === 'pending' ? 'completed' : item.status);
+                      setExecRemarks(item.remarks ?? '');
+                      setExecPhoto(item.photoEvidenceUrl ?? '');
+                      setExecAction(item.correctiveAction ?? '');
+                    }}
+                  >
+                    Update
+                  </button>
+                </li>
               ))}
-            </tbody>
-          </table>
-          {monitorRows.length === 0 && <p className="p-5 text-sm text-ink-500">No SOP submissions recorded for {date}.</p>}
+            </ul>
+          )}
         </Card>
       )}
 
-      {/* Tab 3: SOP Template Configuration */}
-      {tab === 'templates' && (
-        <div className="space-y-4">
-          <Card className="card-pad">
-            <h3 className="mb-3 text-sm font-semibold text-ink-900">Create Configurable SOP Template</h3>
-            <form
-              className="grid items-end gap-3 sm:grid-cols-3 lg:grid-cols-4"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const form = e.currentTarget;
-                const fd = new FormData(form);
-                setBusy(true);
-                try {
-                  await api.post('/role-sop/templates', {
-                    title: String(fd.get('title')),
-                    category: String(fd.get('category')),
-                    locationId: fd.get('locationId') ? Number(fd.get('locationId')) : null,
-                    floorId: fd.get('floorId') ? Number(fd.get('floorId')) : null,
-                    departmentId: fd.get('departmentId') ? Number(fd.get('departmentId')) : null,
-                    sectionId: fd.get('sectionId') ? Number(fd.get('sectionId')) : null,
-                    roleId: fd.get('roleId') ? Number(fd.get('roleId')) : null,
-                    shift: String(fd.get('shift') || 'both'),
-                    timeSlot: String(fd.get('timeSlot') || '') || null,
-                    deadlineTime: String(fd.get('deadlineTime') || '') || null,
-                  });
-                  form.reset();
-                  toast('SOP template created.', 'success');
-                  await loadTemplates();
-                } catch (err) {
-                  toast(errorMessage(err), 'error');
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              <Field label="SOP Title" required>
-                <input name="title" className="input" required minLength={2} placeholder="e.g. Evening Cash Audit" />
-              </Field>
-              <Field label="Category" required>
-                <input name="category" className="input" required minLength={2} placeholder="e.g. Billing Supervisor" />
-              </Field>
-              <Field label="Role">
-                <select name="roleId" className="input" defaultValue="">
-                  <option value="">Any Role</option>
-                  {roles.map((r) => (
-                    <option key={r.id} value={r.id}>{r.name}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Location">
-                <select name="locationId" className="input" defaultValue="">
-                  <option value="">All Stores</option>
-                  {locations.map((l) => (
-                    <option key={l.id} value={l.id}>{l.name}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Floor">
-                <select name="floorId" className="input" defaultValue="">
-                  <option value="">All Floors</option>
-                  {floors.map((f) => (
-                    <option key={f.id} value={f.id}>{f.name}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Department">
-                <select name="departmentId" className="input" defaultValue="">
-                  <option value="">All Departments</option>
-                  {departments.map((d) => (
-                    <option key={d.id} value={d.id}>{d.name}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Section">
-                <select name="sectionId" className="input" defaultValue="">
-                  <option value="">All Sections</option>
-                  {sections.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Shift">
-                <select name="shift" className="input" defaultValue="both">
-                  <option value="both">Both</option>
-                  <option value="morning">Morning</option>
-                  <option value="evening">Evening</option>
-                  <option value="night">Night</option>
-                </select>
-              </Field>
-              <Field label="Time Slot">
-                <input name="timeSlot" className="input" placeholder="09:30 - 10:30" />
-              </Field>
-              <Field label="Deadline Time">
-                <input name="deadlineTime" type="time" className="input" />
-              </Field>
-              <button type="submit" className="btn-primary" disabled={busy}>
-                Add SOP Template
-              </button>
-            </form>
-          </Card>
-
-          <Card className="overflow-x-auto">
-            <table className="table-base">
-              <thead>
-                <tr>
-                  <th>Code</th>
-                  <th>Title</th>
-                  <th>Category</th>
-                  <th>Target Role / Scope</th>
-                  <th>Shift / Slot</th>
-                </tr>
-              </thead>
-              <tbody>
-                {templates.map((t) => (
-                  <tr key={t.id}>
-                    <td className="font-mono text-xs">{t.code}</td>
-                    <td className="font-medium">{t.title}</td>
-                    <td>{t.category}</td>
-                    <td className="text-xs">
-                      {t.roleName ?? 'Any Role'} · {t.locationName ?? 'All Stores'}
-                      {t.departmentName ? ` · ${t.departmentName}` : ''}
-                    </td>
-                    <td className="text-xs">
-                      {t.shift} {t.timeSlot ? `· ${t.timeSlot}` : ''}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Card>
-        </div>
+      {/* Manager monitoring */}
+      {tab === 'monitor' && (
+        <Card>
+          {monitorRows.length === 0 && <EmptyState compact title="No SOP entries on this day" />}
+          <ul className="divide-y divide-ink-100">
+            {monitorRows.map((m) => (
+              <li key={m.id} className="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:gap-4">
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-sm font-medium text-ink-900">{m.sopTitle}</p>
+                  <p className="text-xs text-ink-700">{m.employeeName} · {m.employeeCode}</p>
+                  <p className="text-xs text-ink-500">{[m.category, m.departmentName, m.locationName].filter(Boolean).join(' · ')}</p>
+                  {m.remarks && <p className="break-words text-xs text-ink-700">{m.remarks}</p>}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  <Badge tone={EXEC_TONE[m.status as ExecStatus]}>{EXEC_LABEL[m.status as ExecStatus]}</Badge>
+                  {m.verificationStatus !== 'pending' && <Badge tone={m.verificationStatus === 'verified' ? 'success' : 'danger'}>{m.verificationStatus === 'verified' ? 'Verified' : 'Sent back'}</Badge>}
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:flex">
+                  <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => void judge(m.id, 'verified')}>Verify</button>
+                  <button type="button" className="btn-secondary btn-sm text-red-700" disabled={busy} onClick={() => void judge(m.id, 'rejected')}>Reject</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
+
+      {tab === 'templates' && canConfigure && <SopTemplatesTab />}
 
       {/* Execute SOP Modal */}
-      <Modal open={Boolean(execTarget)} onClose={() => setExecTarget(null)} title={execTarget ? `Execute SOP: ${execTarget.title}` : ''}>
+      <Modal className="touch" open={Boolean(execTarget)} onClose={() => setExecTarget(null)} title={execTarget ? `Execute SOP: ${execTarget.title}` : ''}>
         <form onSubmit={handleExecute} className="space-y-3">
           <Field label="Execution Status" required>
             <select className="input" value={execStatus} onChange={(e) => setExecStatus(e.target.value as ExecStatus)} required>

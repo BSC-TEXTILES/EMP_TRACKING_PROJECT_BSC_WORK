@@ -205,3 +205,16 @@ html[data-native] #root > div:not(.app-shell) {
   .toast-enter,
   [class*='animate-[pwa-in'] { animation: none !important; }
 }
+
+/* Screens used on the shop floor: finger-sized controls on phones, compact on larger screens. */
+@media (width < 40rem) {
+  .touch button,
+  .touch a[class*='btn-'],
+  .touch label[class*='btn-'],
+  .touch .input {
+    min-height: 2.75rem;
+  }
+  .touch button {
+    min-width: 2.75rem;
+  }
+}

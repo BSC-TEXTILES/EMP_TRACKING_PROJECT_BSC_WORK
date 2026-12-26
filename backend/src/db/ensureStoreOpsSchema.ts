@@ -325,6 +325,8 @@ export async function ensureStoreOpsSchema(): Promise<void> {
     KEY idx_rss_verify (verification_status, sop_date)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
+  await ensureSopTargets();
+
   // ---- 078: Store Task Deadlines & EOD ----
   await safeAlter('ALTER TABLE tasks ADD COLUMN location_id BIGINT UNSIGNED NULL AFTER department_id');
   await safeAlter('ALTER TABLE tasks ADD COLUMN section_id BIGINT UNSIGNED NULL AFTER location_id');
@@ -666,4 +668,36 @@ export async function ensureStoreOpsSchema(): Promise<void> {
   await safeExec(`UPDATE employee_grooming_checklists g JOIN employees e ON e.id = g.employee_id
     SET g.location_id = e.location_id WHERE g.location_id IS NULL`);
   await safeExec("UPDATE grooming_checklist_policies SET gender = 'female', item_label = 'Hair Tied' WHERE item_key = 'hair_tied'");
+}
+
+/** 090: SOP targets. The copy of the old single-value columns happens once, then never again. */
+async function ensureSopTargets(): Promise<void> {
+  await safeExec(`CREATE TABLE IF NOT EXISTS role_sop_targets (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    template_id BIGINT UNSIGNED NOT NULL,
+    target_type ENUM('location','floor','department','section','designation','role','employee') NOT NULL,
+    target_id BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_role_sop_target (template_id, target_type, target_id),
+    KEY idx_role_sop_target_lookup (target_type, target_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await safeAlter("ALTER TABLE role_sop_templates ADD COLUMN audience ENUM('everyone','targeted') NOT NULL DEFAULT 'targeted' AFTER role_id");
+  try {
+    if (await queryOne("SELECT 1 AS done FROM system_settings WHERE setting_key = 'sop_targets_copied'")) return;
+    const types = ['location', 'floor', 'department', 'section', 'designation', 'role'];
+    for (const type of types) {
+      await execute(
+        `INSERT IGNORE INTO role_sop_targets (template_id, target_type, target_id)
+         SELECT id, '${type}', ${type}_id FROM role_sop_templates WHERE ${type}_id IS NOT NULL`,
+      );
+    }
+    await execute(
+      `UPDATE role_sop_templates SET audience = 'everyone', updated_at = updated_at
+       WHERE ${types.map((type) => `${type}_id IS NULL`).join(' AND ')}
+         AND NOT EXISTS (SELECT 1 FROM role_sop_targets g WHERE g.template_id = role_sop_templates.id)`,
+    );
+    await execute("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES ('sop_targets_copied', 'true')");
+  } catch (err) {
+    console.warn('[ensureStoreOpsSchema] SOP targets not copied:', (err as Error)?.message);
+  }
 }

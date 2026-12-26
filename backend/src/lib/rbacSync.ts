@@ -82,7 +82,17 @@ export async function linkDefaultSops(roleIds: Map<string, number>): Promise<num
     for (const [prefix, slug] of Object.entries(DEFAULT_SOP_ROLES)) {
       const roleId = roleIds.get(slug);
       if (!roleId) continue;
-      const res = await execute('UPDATE role_sop_templates SET role_id = ? WHERE role_id IS NULL AND code REGEXP ?', [roleId, `^SOP-${prefix}-[0-9]$`]);
+      const code = `^SOP-${prefix}-[0-9]$`;
+      // Target first, then audience: matching reads these two, and an SOP left on 'everyone' would show to all.
+      await execute(
+        `INSERT IGNORE INTO role_sop_targets (template_id, target_type, target_id)
+         SELECT id, 'role', ? FROM role_sop_templates WHERE role_id IS NULL AND code REGEXP ?`,
+        [roleId, code],
+      );
+      const res = await execute(
+        "UPDATE role_sop_templates SET role_id = ?, audience = 'targeted' WHERE role_id IS NULL AND code REGEXP ?",
+        [roleId, code],
+      );
       linked += res.affectedRows;
     }
     await execute("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, 'true')", [KEY]);

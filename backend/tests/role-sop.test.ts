@@ -44,6 +44,7 @@ describe('Phase 4: Role-Wise SOP & Daily Checklist Management', () => {
       shift: 'morning',
       timeSlot: '09:30 - 10:00',
       deadlineTime: '10:00:00',
+      audience: 'everyone',
     });
     expect(created.status).toBe(201);
     const templateId = created.body.id as number;
