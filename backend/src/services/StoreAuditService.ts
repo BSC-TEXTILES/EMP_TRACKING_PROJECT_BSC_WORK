@@ -1,12 +1,13 @@
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { ensureStoreAuditSchema } from '../db/ensureMallSchema.js';
 import { recordAudit } from '../lib/audit.js';
-import { addDays, formatDateDDMMYYYY, today } from '../lib/dates.js';
+import { addDays, formatDateDDMMYYYY, localDate, parseUtc, toIso, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
-import { allowedLocationIds } from '../lib/scope.js';
+import { getSelectedLocationId } from '../lib/locationContext.js';
+import { AUDIT_CONDUCT, AUDIT_VERIFY } from '../lib/rbac.js';
+import { allowedLocationIds, rawAllowedLocationIds } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
-import type { AuthUser } from './AuthService.js';
-import { isEmployeeOnlyUser } from './MallOperationsService.js';
+import { AuthService, type AuthUser } from './AuthService.js';
 import { NotificationService } from './NotificationService.js';
 import {
   computeAuditSummary,
@@ -48,71 +49,80 @@ export interface AuditContextInput {
 // ------------------------------------------------------------------- Scope
 
 interface AuditScope {
-  employeeOnly: boolean;
-  canManage: boolean;
-  canViewAll: boolean;
+  canConduct: boolean;
+  canVerify: boolean;
   /** null = every location */
   locations: number[] | null;
   /** null = every floor */
   floors: number[] | null;
 }
 
+/** Roles that audit every store. Everyone else is kept to the stores they are permitted. */
+const ALL_STORE_ROLES = ['super_admin', 'general_manager'];
+
+/** The three store roles every store should have for its audits. */
+const STORE_AUDIT_ROLES = [
+  { slug: 'store_manager', name: 'Store Manager' },
+  { slug: 'assistant_store_manager', name: 'Assistant Store Manager' },
+  { slug: 'junior_admin_manager', name: 'Junior Admin Manager' },
+];
+
 function hasPerm(user: AuthUser, code: string): boolean {
   const perms = user.permissions ?? [];
-  return perms.includes('*') || perms.includes(code);
+  return user.roleSlug === 'super_admin' || perms.includes('*') || perms.includes(code);
 }
 
 async function auditScope(user: AuthUser): Promise<AuditScope> {
-  const employeeOnly = isEmployeeOnlyUser(user);
-  const canManage = !employeeOnly && (user.roleSlug === 'super_admin' || hasPerm(user, 'checklist.manage'));
-  const canViewAll = canManage || (!employeeOnly && hasPerm(user, 'checklist.view.all'));
-
+  const canConduct = hasPerm(user, AUDIT_CONDUCT);
+  const canVerify = hasPerm(user, AUDIT_VERIFY);
+  if (ALL_STORE_ROLES.includes(user.roleSlug)) {
+    // The store switcher narrows people who can switch to every store; for a manager tied to
+    // one store it is always set, and must not hide the others.
+    const selected = getSelectedLocationId();
+    const narrowed = selected !== null && (await rawAllowedLocationIds(user)) === null;
+    return { canConduct, canVerify, locations: narrowed ? [selected] : null, floors: null };
+  }
   const grantRows = await query<{ floor_id: number }>(
     'SELECT floor_id FROM employee_floor_access WHERE employee_id = ?',
     [user.id],
   ).catch(() => [] as { floor_id: number }[]);
-  const granted = grantRows.map((r) => Number(r.floor_id));
-
-  let floors: number[] | null;
-  let locations: number[] | null;
-  if (employeeOnly) {
-    // A floor in-charge on an employee account works on their own floor (plus explicit grants), in their own store.
-    const me = await queryOne<{ floor_id: number | null }>('SELECT floor_id FROM employees WHERE id = ?', [user.id]);
-    floors = [...new Set([...(me?.floor_id ? [Number(me.floor_id)] : []), ...granted])];
-    locations = user.locationId ? [Number(user.locationId)] : [];
-  } else {
-    // Explicit floor grants narrow a manager to those floors; super admins are never narrowed.
-    floors = granted.length > 0 && user.roleSlug !== 'super_admin' ? granted : null;
-    locations = await allowedLocationIds(user);
-  }
-  return { employeeOnly, canManage, canViewAll, locations, floors };
+  return {
+    canConduct,
+    canVerify,
+    locations: await allowedLocationIds(user),
+    // Explicit floor grants narrow a person to those floors.
+    floors: grantRows.length > 0 ? grantRows.map((r) => Number(r.floor_id)) : null,
+  };
 }
 
 function floorAllowed(scope: AuditScope, floorId: number): boolean {
   return scope.floors === null || scope.floors.includes(floorId);
 }
 
+/** Old audits saved without a store are visible only to people who see every store. */
 function locationAllowed(scope: AuditScope, locationId: number | null): boolean {
-  if (scope.locations === null) return true;
-  if (locationId === null) return scope.canViewAll; // legacy audits saved without a store
-  return scope.locations.includes(locationId);
+  return scope.locations === null || (locationId !== null && scope.locations.includes(locationId));
 }
 
-function canConduct(user: AuthUser, scope: AuditScope): boolean {
-  return scope.canManage || hasPerm(user, 'checklist.view.own') || hasPerm(user, 'checklist.view.all');
+function canView(scope: AuditScope): boolean {
+  return scope.canConduct || scope.canVerify;
 }
 
-function assertCanConduct(user: AuthUser, scope: AuditScope): void {
-  if (!canConduct(user, scope)) throw ApiError.forbidden('You do not have permission to conduct store audits.');
+function assertCanView(scope: AuditScope): void {
+  if (!canView(scope)) throw ApiError.forbidden('Store audits are for Store Managers, Assistant Store Managers and Junior Admin Managers.');
+}
+
+function assertCanConduct(scope: AuditScope): void {
+  if (!scope.canConduct) throw ApiError.forbidden('You do not have permission to conduct store audits.');
 }
 
 function scopeSql(scope: AuditScope, alias = 'r'): { clause: string; params: unknown[] } {
   const parts: string[] = [];
   const params: unknown[] = [];
   if (scope.locations !== null) {
-    if (scope.locations.length === 0) parts.push(scope.canViewAll ? `${alias}.location_id IS NULL` : '1 = 0');
+    if (scope.locations.length === 0) parts.push('1 = 0');
     else {
-      parts.push(`(${alias}.location_id IN (${scope.locations.map(() => '?').join(',')})${scope.canViewAll ? ` OR ${alias}.location_id IS NULL` : ''})`);
+      parts.push(`${alias}.location_id IN (${scope.locations.map(() => '?').join(',')})`);
       params.push(...scope.locations);
     }
   }
@@ -147,8 +157,7 @@ export class StoreAuditService {
   static async getSetup(user: AuthUser) {
     await ensureStoreAuditSchema();
     const scope = await auditScope(user);
-    assertCanConduct(user, scope);
-    const managerAccess = await StoreAuditService.checkManagerAccess(user);
+    assertCanView(scope);
     const floorRows = await query<{ id: number; name: string; code: string; location_id: number | null }>(
       'SELECT id, name, code, location_id FROM mall_floors WHERE is_active = 1 ORDER BY sort_order ASC, name ASC',
     );
@@ -172,140 +181,67 @@ export class StoreAuditService {
       locations,
       departments: deptRows.map((d) => String(d.department)),
       defaultLocationId: user.locationId && (scope.locations === null || scope.locations.includes(Number(user.locationId))) ? Number(user.locationId) : (locations[0]?.id ?? null),
-      canManage: scope.canManage && managerAccess.isAuthorisedManager,
-      employeeOnly: scope.employeeOnly,
-      isAuthorisedManager: managerAccess.isAuthorisedManager,
-      managerAllowlistConfigured: managerAccess.configuredCount > 0,
-      canConfigureManagers: user.roleSlug === 'super_admin' || hasPerm(user, '*'),
+      canConduct: scope.canConduct,
+      canVerify: scope.canVerify,
+      canManageSop: scope.canVerify && hasPerm(user, 'checklist.manage'),
     };
   }
 
-  // ----------------------------------------- 3-Manager Authorised Allowlist
-
-  private static envManagerCodes(): string[] {
-    const raw = process.env.SOP_AUDIT_MANAGER_CODES ?? '';
-    return raw.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean).slice(0, 3);
-  }
-
-  private static async checkManagerAccess(user: AuthUser): Promise<{ isAuthorisedManager: boolean; configuredCount: number }> {
-    await ensureStoreAuditSchema();
-    const rows = await query<{ employee_id: number; employee_code: string | null }>(
-      'SELECT employee_id, employee_code FROM sop_audit_manager_allowlist WHERE is_active = 1 ORDER BY slot_number ASC LIMIT 3',
-    ).catch(() => [] as { employee_id: number; employee_code: string | null }[]);
-    const envCodes = StoreAuditService.envManagerCodes();
-    const configuredCount = rows.length + envCodes.filter((c) => !rows.some((r) => String(r.employee_code ?? '').toUpperCase() === c)).length;
-
-    if (configuredCount === 0) {
-      // Fresh install before admin configures the 3 slots: super_admin can set up; ordinary users cannot view manager dashboard.
-      return {
-        isAuthorisedManager: user.roleSlug === 'super_admin' || hasPerm(user, '*'),
-        configuredCount: 0,
-      };
-    }
-    const matchedDb = rows.some((r) => Number(r.employee_id) === Number(user.id));
-    const matchedEnv = envCodes.includes(String(user.employeeCode ?? '').toUpperCase());
-    return {
-      isAuthorisedManager: matchedDb || matchedEnv,
-      configuredCount: Math.min(3, configuredCount),
-    };
-  }
-
-  static async getAuthorisedManagers(user: AuthUser) {
-    await ensureStoreAuditSchema();
-    const access = await StoreAuditService.checkManagerAccess(user);
-    const canConfigure = user.roleSlug === 'super_admin' || hasPerm(user, '*');
-    if (!canConfigure && !access.isAuthorisedManager) {
-      throw ApiError.forbidden('Only authorised audit managers or administrators can view manager assignments.');
-    }
-    const rows = await query<{
-      slot_number: number;
-      employee_id: number;
-      employee_code: string;
-      full_name: string;
-      email: string | null;
-      designation: string | null;
-      location_name: string | null;
-      notes: string | null;
-      updated_at: string;
-    }>(
-      `SELECT a.slot_number, a.employee_id, e.employee_code, e.full_name, e.email,
-              dg.title AS designation, l.name AS location_name, a.notes, a.updated_at
-       FROM sop_audit_manager_allowlist a
-       JOIN employees e ON e.id = a.employee_id
-       LEFT JOIN designations dg ON dg.id = e.designation_id
-       LEFT JOIN locations l ON l.id = e.location_id
-       WHERE a.is_active = 1
-       ORDER BY a.slot_number ASC
-       LIMIT 3`,
+  /**
+   * Who can audit, grouped by store, from the permissions people really hold (role plus any
+   * personal change). Read-only: access is given by role. Someone in an audit role whose own
+   * permissions were customised without it is listed too, marked as having no access.
+   */
+  static async whoCanAudit(user: AuthUser) {
+    const scope = await auditScope(user);
+    assertCanView(scope);
+    const rows = await query<{ id: number; full_name: string; employee_code: string; location_id: number | null; role_id: number; slug: string; role_name: string; level: number }>(
+      `SELECT e.id, e.full_name, e.employee_code, e.location_id, e.role_id, r.slug, r.name AS role_name, r.level
+       FROM employees e JOIN roles r ON r.id = e.role_id
+       WHERE e.status = 'active' AND (
+         r.slug IN (${STORE_AUDIT_ROLES.map(() => '?').join(',')})
+         OR EXISTS (SELECT 1 FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = r.id AND p.code IN (?, ?))
+         OR EXISTS (SELECT 1 FROM user_permissions up JOIN permissions p ON p.id = up.permission_id WHERE up.employee_id = e.id AND up.effect = 'grant' AND p.code IN (?, ?))
+         OR EXISTS (SELECT 1 FROM user_access_profiles uap WHERE uap.employee_id = e.id AND (uap.full_project_access = 1 OR uap.permission_mode = 'full_access')))
+       ORDER BY r.level DESC, e.full_name`,
+      [...STORE_AUDIT_ROLES.map((r) => r.slug), AUDIT_CONDUCT, AUDIT_VERIFY, AUDIT_CONDUCT, AUDIT_VERIFY],
     );
+    const people = await Promise.all(rows.map(async (r) => {
+      const permissions = await AuthService.permissionsFor(Number(r.id), Number(r.role_id));
+      const actor = { id: Number(r.id), permissions, roleSlug: r.slug, locationId: r.location_id ? Number(r.location_id) : null } as AuthUser;
+      return {
+        stores: ALL_STORE_ROLES.includes(r.slug) ? null : await rawAllowedLocationIds(actor),
+        view: { id: actor.id, name: r.full_name, code: r.employee_code, roleSlug: r.slug, roleName: r.role_name, canConduct: hasPerm(actor, AUDIT_CONDUCT), canVerify: hasPerm(actor, AUDIT_VERIFY) },
+      };
+    }));
+    const stores = (await query<{ id: number; name: string }>("SELECT id, name FROM locations WHERE is_active = 1 AND code <> 'ALL' ORDER BY name"))
+      .filter((l) => locationAllowed(scope, Number(l.id)));
     return {
-      maxManagers: 3,
-      isCurrentUserAuthorisedManager: access.isAuthorisedManager,
-      canConfigure,
-      envOverrideCodes: StoreAuditService.envManagerCodes(),
-      managers: rows.map((r) => ({
-        slotNumber: Number(r.slot_number),
-        employeeId: Number(r.employee_id),
-        employeeCode: String(r.employee_code),
-        fullName: String(r.full_name),
-        email: r.email ? String(r.email) : null,
-        designation: r.designation ? String(r.designation) : null,
-        locationName: r.location_name ? String(r.location_name) : null,
-        notes: r.notes ? String(r.notes) : null,
-        updatedAt: String(r.updated_at),
-      })),
+      allStores: people.filter((p) => p.stores === null).map((p) => p.view),
+      stores: stores.map((l) => {
+        const here = people.filter((p) => p.stores?.includes(Number(l.id))).map((p) => p.view);
+        return {
+          id: Number(l.id),
+          name: l.name,
+          people: here,
+          missingRoles: STORE_AUDIT_ROLES.filter((r) => !here.some((p) => p.roleSlug === r.slug && p.canConduct)).map((r) => r.name),
+        };
+      }),
     };
-  }
-
-  static async setAuthorisedManagers(user: AuthUser, employeeIds: number[], ip?: string) {
-    await ensureStoreAuditSchema();
-    if (user.roleSlug !== 'super_admin' && !hasPerm(user, '*')) {
-      throw ApiError.forbidden('Only Super Admin can configure the 3 authorised audit managers.');
-    }
-    const uniqueIds = [...new Set(employeeIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
-    if (uniqueIds.length > 3) {
-      throw ApiError.badRequest('Exactly up to 3 authorised manager accounts may be configured.');
-    }
-    const verifiedEmployees = uniqueIds.length
-      ? await query<{ id: number; employee_code: string; full_name: string }>(
-        `SELECT id, employee_code, full_name FROM employees WHERE status = 'active' AND id IN (${uniqueIds.map(() => '?').join(',')})`,
-        uniqueIds,
-      )
-      : [];
-    if (verifiedEmployees.length !== uniqueIds.length) {
-      throw ApiError.badRequest('One or more selected employees are invalid or inactive.');
-    }
-    await transaction(async (conn) => {
-      await conn.execute('DELETE FROM sop_audit_manager_allowlist');
-      for (let i = 0; i < uniqueIds.length; i++) {
-        const emp = verifiedEmployees.find((e) => Number(e.id) === uniqueIds[i])!;
-        await conn.execute(
-          `INSERT INTO sop_audit_manager_allowlist (employee_id, employee_code, slot_number, assigned_by, is_active)
-           VALUES (?, ?, ?, ?, 1)`,
-          [emp.id, emp.employee_code, i + 1, user.id],
-        );
-      }
-    });
-    await recordAudit({
-      actorId: user.id,
-      action: 'mall.audit_managers.update',
-      entityType: 'sop_audit_manager_allowlist',
-      entityId: user.id,
-      after: { employeeIds: uniqueIds },
-      ip,
-    });
-    return StoreAuditService.getAuthorisedManagers(user);
   }
 
   /** People who can be assigned as floor in-charge or issue owner for a store. */
-  static async listAssignees(user: AuthUser, locationId: number | null, floorId: number | null) {
+  static async listAssignees(user: AuthUser, locationId: number | null) {
     const scope = await auditScope(user);
-    assertCanConduct(user, scope);
-    if (!locationAllowed(scope, locationId)) throw ApiError.forbidden('You do not have access to this store.');
+    assertCanView(scope);
+    if (locationId && !locationAllowed(scope, locationId)) throw ApiError.forbidden('You do not have access to this store.');
     const clauses = ["e.status = 'active'"];
     const params: unknown[] = [];
     if (locationId) { clauses.push('e.location_id = ?'); params.push(locationId); }
-    if (scope.employeeOnly && floorId) { clauses.push('(e.floor_id = ? OR e.id = ?)'); params.push(floorId, user.id); }
+    else if (scope.locations !== null) {
+      clauses.push(scope.locations.length ? `e.location_id IN (${scope.locations.map(() => '?').join(',')})` : '1 = 0');
+      params.push(...scope.locations);
+    }
     const rows = await query<{ id: number; full_name: string; employee_code: string; designation: string | null; floor_name: string | null }>(
       `SELECT e.id, e.full_name, e.employee_code, dg.title AS designation, mf.name AS floor_name
        FROM employees e
@@ -326,9 +262,7 @@ export class StoreAuditService {
   }
 
   private static async resolveContext(user: AuthUser, scope: AuditScope, p: { locationId?: number | null; floorId?: number | null }) {
-    let locationId: number | null;
-    if (scope.employeeOnly) locationId = user.locationId ? Number(user.locationId) : null;
-    else locationId = p.locationId ?? (user.locationId ? Number(user.locationId) : null);
+    const locationId = p.locationId ?? (user.locationId ? Number(user.locationId) : null);
     if (locationId !== null) {
       const loc = await queryOne<{ code: string }>('SELECT code FROM locations WHERE id = ?', [locationId]);
       if (!loc) throw ApiError.badRequest('Selected store does not exist.');
@@ -338,13 +272,15 @@ export class StoreAuditService {
 
     let floorId = p.floorId ?? null;
     if (!floorId) {
-      const candidates = scope.floors ?? (await query<{ id: number }>('SELECT id FROM mall_floors WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')).map((f) => Number(f.id));
-      floorId = candidates[0] ?? null;
+      const candidates = await query<{ id: number }>(
+        'SELECT id FROM mall_floors WHERE is_active = 1 AND (location_id IS NULL OR location_id = ?) ORDER BY sort_order ASC, id ASC', [locationId]);
+      floorId = candidates.map((f) => Number(f.id)).find((id) => floorAllowed(scope, id)) ?? null;
     }
     if (!floorId) throw ApiError.badRequest('No floor is available for your account. Ask an administrator to assign a floor.');
     if (!floorAllowed(scope, floorId)) throw ApiError.forbidden('You do not have access to this floor.');
-    const floor = await queryOne<{ id: number; name: string; code: string }>('SELECT id, name, code FROM mall_floors WHERE id = ?', [floorId]);
+    const floor = await queryOne<{ id: number; name: string; code: string; location_id: number | null }>('SELECT id, name, code, location_id FROM mall_floors WHERE id = ?', [floorId]);
     if (!floor) throw ApiError.notFound('Selected floor not found.');
+    if (floor.location_id !== null && !locationAllowed(scope, Number(floor.location_id))) throw ApiError.forbidden('This floor belongs to another store.');
     return { locationId, floor: { id: Number(floor.id), name: String(floor.name), code: String(floor.code) } };
   }
 
@@ -428,7 +364,7 @@ export class StoreAuditService {
   /** The audit for one store/floor/shift/date: saved answers merged onto the live SOP master (drafts) or the frozen snapshot (submitted). */
   static async getAudit(user: AuthUser, p: { date?: string; floorId?: number; shift?: string; locationId?: number }) {
     const scope = await auditScope(user);
-    assertCanConduct(user, scope);
+    assertCanView(scope);
     const auditDate = p.date && ISO_DATE.test(p.date) ? p.date : today();
     const shift: AuditShift = p.shift === 'night' ? 'night' : 'morning';
     const { locationId, floor } = await StoreAuditService.resolveContext(user, scope, p);
@@ -487,12 +423,14 @@ export class StoreAuditService {
       managerId: report?.manager_id ? Number(report.manager_id) : null,
       managerName: strOrNull(report?.manager_name),
       conductedByName: strOrNull(report?.submitted_by_name) ?? user.fullName,
-      submittedAt: report && status === 'submitted' ? String(report.submitted_at) : null,
-      lastSavedAt: report ? String(report.updated_at) : null,
+      submittedAt: status === 'submitted' ? toIso(report?.submitted_at as string | null) : null,
+      lastSavedAt: toIso(report?.updated_at as string | null),
       verifiedByName: strOrNull(report?.verified_by_name),
-      verifiedAt: report?.verified_at ? String(report.verified_at) : null,
-      canEdit: status !== 'submitted',
-      canManage: scope.canManage,
+      verifiedAt: toIso(report?.verified_at as string | null),
+      canEdit: status !== 'submitted' && scope.canConduct,
+      canVerify: status === 'submitted' && scope.canVerify && !report?.verified_at && Number(report?.submitted_by) !== user.id,
+      canReopen: status === 'submitted' && scope.canVerify,
+      submittedByMe: status === 'submitted' && Number(report?.submitted_by) === user.id,
       summary,
       tasks: fullTasks,
     };
@@ -673,7 +611,7 @@ export class StoreAuditService {
 
   static async saveDraft(user: AuthUser, input: AuditContextInput, ip?: string) {
     const scope = await auditScope(user);
-    assertCanConduct(user, scope);
+    assertCanConduct(scope);
     const res = await StoreAuditService.persist(user, scope, input, 'draft');
     broadcastEvent('mall:updated', { module: 'checklist', auditDate: input.auditDate });
     void ip;
@@ -683,7 +621,7 @@ export class StoreAuditService {
   static async submit(user: AuthUser, input: AuditContextInput & { declaration: boolean }, ip?: string) {
     if (input.declaration !== true) throw ApiError.badRequest('Please confirm the audit declaration before submitting.');
     const scope = await auditScope(user);
-    assertCanConduct(user, scope);
+    assertCanConduct(scope);
     const res = await StoreAuditService.persist(user, scope, input, 'submit');
     await recordAudit({
       actorId: user.id,
@@ -701,13 +639,19 @@ export class StoreAuditService {
         type: 'store_audit.completed',
         title: `${shiftLabel(input.shift).title} submitted for ${res.floor.name}`,
         body: `${user.fullName} submitted the ${formatAuditDate(input.auditDate)} audit.`,
-        link: `/mall/checklist?report=${res.reportId}`,
+        link: (await StoreAuditService.mayOpenAudits(Number(report.manager_id))) ? '/mall/checklist?tab=history' : undefined,
         actorId: user.id,
         dedupeKey: `store-audit-submitted-${res.reportId}`,
       });
     }
     broadcastEvent('mall:updated', { module: 'checklist', auditDate: input.auditDate });
     return StoreAuditService.getAudit(user, { date: input.auditDate, floorId: res.floor.id, shift: input.shift, locationId: res.locationId ?? undefined });
+  }
+
+  private static async mayOpenAudits(employeeId: number): Promise<boolean> {
+    const emp = await queryOne<{ role_id: number }>('SELECT role_id FROM employees WHERE id = ?', [employeeId]);
+    const perms = emp ? await AuthService.permissionsFor(employeeId, Number(emp.role_id)) : [];
+    return ['*', AUDIT_CONDUCT, AUDIT_VERIFY].some((code) => perms.includes(code));
   }
 
   /** Notification failures are logged and never undo saved audit data. */
@@ -746,6 +690,7 @@ export class StoreAuditService {
 
   private static async loadReportForUser(user: AuthUser, reportId: number) {
     const scope = await auditScope(user);
+    assertCanView(scope);
     const report = await queryOne<Record<string, unknown>>(
       `SELECT r.*, f.name AS floor_name, l.name AS location_name, m.full_name AS manager_name,
               sb.full_name AS submitted_by_name, vb.full_name AS verified_by_name
@@ -760,11 +705,7 @@ export class StoreAuditService {
     );
     if (!report) throw ApiError.notFound('Audit report not found.');
     const locId = report.location_id ? Number(report.location_id) : null;
-    const inScope = locationAllowed(scope, locId) && floorAllowed(scope, Number(report.floor_id));
-    const isOwn = Number(report.submitted_by) === user.id || Number(report.manager_id) === user.id;
-    const managerAccess = await StoreAuditService.checkManagerAccess(user);
-    const allowed = isOwn || (inScope && managerAccess.isAuthorisedManager && scope.canViewAll);
-    if (!allowed) {
+    if (!locationAllowed(scope, locId) || !floorAllowed(scope, Number(report.floor_id))) {
       throw ApiError.forbidden('You do not have access to this audit report.');
     }
     return { report, scope };
@@ -790,10 +731,10 @@ export class StoreAuditService {
       floorName: String(report.floor_name),
       conductedByName: report.submitted_by_name ? String(report.submitted_by_name) : '—',
       inChargeName: strOrNull(report.manager_name),
-      submittedAt: String(report.status) === 'submitted' ? String(report.submitted_at) : null,
-      declaredAt: report.declared_at ? String(report.declared_at) : null,
+      submittedAt: String(report.status) === 'submitted' ? toIso(report.submitted_at as string) : null,
+      declaredAt: toIso(report.declared_at as string | null),
       verifiedByName: strOrNull(report.verified_by_name),
-      verifiedAt: report.verified_at ? String(report.verified_at) : null,
+      verifiedAt: toIso(report.verified_at as string | null),
       items,
       summary: computeAuditSummary(items.map((i) => ({ department: i.department, status: i.status }))),
     };
@@ -830,7 +771,7 @@ export class StoreAuditService {
         evidence: evidence.get(Number(rows[idx].id)) ?? [],
         history: history.filter((h) => Number(h.item_id) === Number(rows[idx].id)).map((h) => ({
           action: String(h.action), fromStatus: strOrNull(h.from_status), toStatus: strOrNull(h.to_status),
-          notes: strOrNull(h.notes), at: String(h.created_at), actorName: strOrNull(h.actor_name),
+          notes: strOrNull(h.notes), at: toIso(h.created_at as string), actorName: strOrNull(h.actor_name),
         })),
       })),
     };
@@ -838,23 +779,22 @@ export class StoreAuditService {
 
   static async verifyAudit(user: AuthUser, reportId: number, ip?: string) {
     const { report, scope } = await StoreAuditService.loadReportForUser(user, reportId);
-    const access = await StoreAuditService.checkManagerAccess(user);
-    if (!scope.canManage || !access.isAuthorisedManager) {
-      throw ApiError.forbidden('Only the 3 authorised store audit managers can verify audits.');
-    }
+    if (!scope.canVerify) throw ApiError.forbidden('Only a Store Manager, Location Manager, General Manager or Super Admin can verify audits.');
     if (String(report.status) !== 'submitted') throw ApiError.conflict('Only submitted audits can be verified.');
     if (report.verified_at) throw ApiError.conflict('This audit has already been verified.');
-    await execute('UPDATE floor_audit_reports SET verified_by = ?, verified_at = NOW(3) WHERE id = ? AND verified_at IS NULL', [user.id, reportId]);
+    if (Number(report.submitted_by) === user.id) throw ApiError.forbidden('You submitted this audit, so another manager must verify it.');
+    const res = await execute(
+      "UPDATE floor_audit_reports SET verified_by = ?, verified_at = NOW(3) WHERE id = ? AND verified_at IS NULL AND status = 'submitted' AND submitted_by <> ?",
+      [user.id, reportId, user.id],
+    );
+    if (res.affectedRows === 0) throw ApiError.conflict('This audit was changed by someone else. Refresh and try again.');
     await recordAudit({ actorId: user.id, action: 'mall.checklist.verify', entityType: 'floor_audit_report', entityId: reportId, ip });
     return { ok: true };
   }
 
   static async reopenAudit(user: AuthUser, reportId: number, reason: string, ip?: string) {
     const { report, scope } = await StoreAuditService.loadReportForUser(user, reportId);
-    const access = await StoreAuditService.checkManagerAccess(user);
-    if (!scope.canManage || !access.isAuthorisedManager) {
-      throw ApiError.forbidden('Only the 3 authorised store audit managers can reopen a submitted audit.');
-    }
+    if (!scope.canVerify) throw ApiError.forbidden('Only a Store Manager, Location Manager, General Manager or Super Admin can reopen audits.');
     if (String(report.status) !== 'submitted') throw ApiError.conflict('This audit is not submitted.');
     await execute("UPDATE floor_audit_reports SET status = 'draft', verified_by = NULL, verified_at = NULL WHERE id = ?", [reportId]);
     await recordAudit({ actorId: user.id, action: 'mall.checklist.reopen', entityType: 'floor_audit_report', entityId: reportId, before: { status: 'submitted' }, after: { status: 'draft', reason }, ip });
@@ -869,15 +809,10 @@ export class StoreAuditService {
   ) {
     await ensureStoreAuditSchema();
     const scope = await auditScope(user);
-    assertCanConduct(user, scope);
-    const access = await StoreAuditService.checkManagerAccess(user);
+    assertCanView(scope);
     const sc = scopeSql(scope);
     const clauses = [sc.clause];
     const params: unknown[] = [...sc.params];
-    if (scope.employeeOnly || !access.isAuthorisedManager) {
-      clauses.push('(r.submitted_by = ? OR r.manager_id = ?)');
-      params.push(user.id, user.id);
-    }
     if (f.fromDate && ISO_DATE.test(f.fromDate)) { clauses.push('r.audit_date >= ?'); params.push(f.fromDate); }
     if (f.toDate && ISO_DATE.test(f.toDate)) { clauses.push('r.audit_date <= ?'); params.push(f.toDate); }
     if (f.locationId) { clauses.push('r.location_id = ?'); params.push(f.locationId); }
@@ -921,8 +856,8 @@ export class StoreAuditService {
         score,
         scoreLabel: score === null ? 'Not Scored' : `${Number(score.toFixed(1))}%`,
         openIssues: Number(r.open_issues),
-        submittedAt: r.status === 'submitted' ? String(r.submitted_at) : null,
-        verifiedAt: r.verified_at ? String(r.verified_at) : null,
+        submittedAt: r.status === 'submitted' ? toIso(r.submitted_at as string) : null,
+        verifiedAt: toIso(r.verified_at as string | null),
       };
     });
   }
@@ -930,11 +865,7 @@ export class StoreAuditService {
   /** Today's audit coverage per floor and shift plus issue counts. */
   static async dashboard(user: AuthUser, p: { date?: string; locationId?: number }) {
     const scope = await auditScope(user);
-    assertCanConduct(user, scope);
-    const access = await StoreAuditService.checkManagerAccess(user);
-    if (!access.isAuthorisedManager) {
-      throw ApiError.forbidden('Section-wise audit dashboard access is restricted to the 3 authorised audit managers.');
-    }
+    assertCanView(scope);
     const date = p.date && ISO_DATE.test(p.date) ? p.date : today();
     const setup = await StoreAuditService.getSetup(user);
     const locationId = p.locationId ?? setup.defaultLocationId;
@@ -963,7 +894,8 @@ export class StoreAuditService {
         overdue: open.filter((i) => i.isOverdue).length,
         pendingVerification: open.filter((i) => i.actionStatus === 'pending_verification').length,
         critical: open.filter((i) => i.priority === 'critical' || i.priority === 'high').length,
-        resolvedToday: issues.filter((i) => i.actionStatus === 'resolved' && (i.verifiedAt ?? '').slice(0, 10) === date).length,
+        // Times are stored in UTC, so the India date decides the day: 01:00 in the store is still yesterday in UTC.
+        resolvedToday: issues.filter((i) => i.actionStatus === 'resolved' && i.verifiedAt && localDate(parseUtc(i.verifiedAt)!) === date).length,
       },
     };
   }
@@ -979,13 +911,10 @@ export class StoreAuditService {
     const sc = scopeSql(scope);
     const clauses = ["i.status = 'need_action'", "r.status = 'submitted'"];
     const params: unknown[] = [];
-    if (!canConduct(user, scope)) {
+    if (!canView(scope)) {
       // Anyone may work on issues assigned to them, even without audit permissions.
       clauses.push('i.responsible_employee_id = ?');
       params.push(user.id);
-    } else if (scope.employeeOnly) {
-      clauses.push('(i.responsible_employee_id = ? OR r.submitted_by = ? OR r.manager_id = ?)');
-      params.push(user.id, user.id, user.id);
     } else {
       clauses.push(`((${sc.clause}) OR i.responsible_employee_id = ?)`);
       params.push(...sc.params, user.id);
@@ -1043,9 +972,9 @@ export class StoreAuditService {
         dueDate: due,
         actionStatus,
         resolutionNotes: str(r.resolution_notes),
-        resolvedAt: r.resolved_at ? String(r.resolved_at) : null,
+        resolvedAt: toIso(r.resolved_at as string | null),
         verifiedByName: strOrNull(r.verified_by_name),
-        verifiedAt: r.verified_at ? String(r.verified_at) : null,
+        verifiedAt: toIso(r.verified_at as string | null),
         reportedByName: strOrNull(r.reported_by_name),
         evidenceCount: Number(r.evidence_count ?? 0),
         isOverdue: actionStatus !== 'resolved' && Boolean(due && due < todayStr),
@@ -1068,7 +997,7 @@ export class StoreAuditService {
       evidence,
       history: history.map((h) => ({
         action: String(h.action), fromStatus: strOrNull(h.from_status), toStatus: strOrNull(h.to_status),
-        notes: strOrNull(h.notes), at: String(h.created_at), actorName: strOrNull(h.actor_name),
+        notes: strOrNull(h.notes), at: toIso(h.created_at as string), actorName: strOrNull(h.actor_name),
       })),
     };
   }
@@ -1091,7 +1020,7 @@ export class StoreAuditService {
     const scope = await auditScope(user);
     const [issue] = await StoreAuditService.listIssues(user, { itemId });
     if (!issue) throw ApiError.notFound('Issue not found or outside your access.');
-    const isManager = scope.canManage;
+    const isManager = scope.canVerify;
     const isAssignee = issue.responsibleEmployeeId === user.id;
     const from = issue.actionStatus;
     let to: ActionStatus = from;
@@ -1190,11 +1119,15 @@ export class StoreAuditService {
       [itemId],
     );
     if (!row) throw ApiError.notFound('Checklist item not found.');
+    const openIssue = row.status === 'need_action' && row.action_status !== 'resolved';
+    // The person fixing an issue adds proof without being able to open the audit itself.
+    if (openIssue && Number(row.responsible_employee_id) === user.id) {
+      const parent = await queryOne<{ status: string }>('SELECT status FROM floor_audit_reports WHERE id = ?', [row.report_id]);
+      if (parent?.status === 'submitted') return row;
+    }
     const { report, scope } = await StoreAuditService.loadReportForUser(user, Number(row.report_id));
-    const draft = String(report.status) === 'draft';
-    const openIssue = row.status === 'need_action' && row.action_status !== 'resolved'
-      && (scope.canManage || Number(row.responsible_employee_id) === user.id);
-    if (!draft && !openIssue) throw ApiError.conflict('Evidence can only be changed while the audit is a draft or the issue is still open.');
+    const allowed = String(report.status) === 'draft' ? scope.canConduct : openIssue && scope.canVerify;
+    if (!allowed) throw ApiError.conflict('Evidence can only be changed while the audit is a draft or the issue is still open.');
     return row;
   }
 
@@ -1214,14 +1147,20 @@ export class StoreAuditService {
     await StoreAuditService.itemForEvidence(user, itemId);
     const ev = await queryOne<{ uploaded_by: number | null }>('SELECT uploaded_by FROM floor_audit_item_evidence WHERE id = ? AND item_id = ?', [evidenceId, itemId]);
     if (!ev) throw ApiError.notFound('Evidence not found.');
-    if (Number(ev.uploaded_by) !== user.id && !(await auditScope(user)).canManage) throw ApiError.forbidden('Only the uploader or a manager can remove evidence.');
+    if (Number(ev.uploaded_by) !== user.id && !(await auditScope(user)).canVerify) throw ApiError.forbidden('Only the uploader or a manager can remove evidence.');
     await execute('DELETE FROM floor_audit_item_evidence WHERE id = ? AND item_id = ?', [evidenceId, itemId]);
     await execute("INSERT INTO floor_audit_item_history (item_id, actor_id, action, notes) VALUES (?, ?, 'evidence_removed', ?)", [itemId, user.id, `evidence #${evidenceId}`]);
     return { evidence: (await StoreAuditService.loadEvidence([itemId])).get(itemId) ?? [] };
   }
 
-  /** Used by FileService: a file attached as audit evidence is readable by anyone who may open that audit. */
+  /** Used by FileService: a file attached as audit evidence is readable by anyone who may open that audit, or who has to fix that issue. */
   static async canReadEvidenceFile(user: AuthUser, fileId: number): Promise<boolean> {
+    const own = await queryOne<{ id: number }>(
+      `SELECT i.id FROM floor_audit_item_evidence ev JOIN floor_audit_items i ON i.id = ev.item_id JOIN floor_audit_reports r ON r.id = i.report_id
+       WHERE ev.file_id = ? AND i.responsible_employee_id = ? AND i.status = 'need_action' AND r.status = 'submitted' LIMIT 1`,
+      [fileId, user.id],
+    );
+    if (own) return true;
     const rows = await query<{ report_id: number }>(
       'SELECT DISTINCT i.report_id FROM floor_audit_item_evidence ev JOIN floor_audit_items i ON i.id = ev.item_id WHERE ev.file_id = ?',
       [fileId],

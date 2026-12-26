@@ -4,8 +4,9 @@ import PDFDocument from 'pdfkit';
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { hashPassword } from '../lib/crypto.js';
-import { addDays, daysBetween, formatDateDDMMYYYY, formatTime24, today } from '../lib/dates.js';
+import { addDays, daysBetween, formatDateDDMMYYYY, formatTime24, toIso, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
+import { AUDIT_CONDUCT, AUDIT_VERIFY } from '../lib/rbac.js';
 import { allowedLocationIds, assertLocationAccess, idsFilterSql, rawAllowedLocationIds, visibleEmployeeIds } from '../lib/scope.js';
 import { applicableItems, buildItems, computeCompliance, loadGroomingPolicies, loadSavedItems, type GroomEmployee } from './GroomingService.js';
 import { broadcastEvent } from '../realtime/io.js';
@@ -34,6 +35,12 @@ export function isEmployeeOnlyUser(user: AuthUser): boolean {
     return false;
   }
   return true;
+}
+
+/** Store audit results are for the people who conduct or verify audits. */
+export function canSeeStoreAudits(user: AuthUser): boolean {
+  const perms = user.permissions ?? [];
+  return user.roleSlug === 'super_admin' || perms.includes('*') || perms.includes(AUDIT_CONDUCT) || perms.includes(AUDIT_VERIFY);
 }
 
 function locationScopeSql(allowedLocs: number[] | null, column: string): { clause: string; params: unknown[] } {
@@ -184,7 +191,8 @@ export class MallOperationsService {
       lowStockCount = Number(stockRow?.low_cnt ?? 0);
     }
 
-    const checklistRow = await safeQueryOne<{ report_cnt: number; avg_score: number | null; total_tasks_sum: number | null; answered_sum: number | null }>(
+    const seesAudits = canSeeStoreAudits(user);
+    const checklistRow = !seesAudits ? null : await safeQueryOne<{ report_cnt: number; avg_score: number | null; total_tasks_sum: number | null; answered_sum: number | null }>(
       `SELECT COUNT(*) AS report_cnt, AVG(compliance_score) AS avg_score,
               SUM(total_tasks) AS total_tasks_sum,
               SUM(compliant_count + need_action_count + na_count) AS answered_sum
@@ -194,7 +202,7 @@ export class MallOperationsService {
     );
 
     const floorCountRow = await safeQueryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM mall_floors WHERE is_active = 1', []);
-    const latestInspection = await safeQueryOne<Record<string, unknown>>(
+    const latestInspection = !seesAudits ? null : await safeQueryOne<Record<string, unknown>>(
       `SELECT r.id, r.shift, r.compliance_score, r.submitted_at, f.name AS floor_name, m.full_name AS manager_name
        FROM floor_audit_reports r
        JOIN mall_floors f ON f.id = r.floor_id
@@ -468,6 +476,9 @@ export class MallOperationsService {
     user: AuthUser,
     filters: { shift?: SopShift; department?: string; floorId?: number; includeInactive?: boolean },
   ) {
+    if (!canSeeStoreAudits(user) && !user.permissions.includes('checklist.manage')) {
+      throw ApiError.forbidden('You do not have access to store audits.');
+    }
     const clauses: string[] = ['1=1'];
     const params: unknown[] = [];
 
@@ -637,20 +648,15 @@ export class MallOperationsService {
     user: AuthUser,
     filters: { fromDate?: string; toDate?: string; floorId?: number; shift?: SopShift; managerId?: number; locationId?: number },
   ) {
-    const empOnly = isEmployeeOnlyUser(user);
+    if (!canSeeStoreAudits(user)) throw ApiError.forbidden('You do not have access to store audits.');
     const allowedLocs = await allowedLocationIds(user);
     const clauses: string[] = ["r.status = 'submitted'"];
     const params: unknown[] = [];
 
-    if (empOnly) {
-      clauses.push('r.submitted_by = ?');
-      params.push(user.id);
-    } else {
-      const locScope = locationScopeSql(allowedLocs, 'r.location_id');
-      if (locScope.clause) {
-        clauses.push(locScope.clause.replace(/^\s*AND\s+/i, ''));
-        params.push(...locScope.params);
-      }
+    const locScope = locationScopeSql(allowedLocs, 'r.location_id');
+    if (locScope.clause) {
+      clauses.push(locScope.clause.replace(/^\s*AND\s+/i, ''));
+      params.push(...locScope.params);
     }
     if (filters.fromDate) {
       clauses.push('r.audit_date >= ?');
@@ -668,11 +674,11 @@ export class MallOperationsService {
       clauses.push('r.shift = ?');
       params.push(filters.shift);
     }
-    if (filters.managerId && !empOnly) {
+    if (filters.managerId) {
       clauses.push('r.manager_id = ?');
       params.push(filters.managerId);
     }
-    if (filters.locationId && !empOnly) {
+    if (filters.locationId) {
       assertValidLocationAccess(allowedLocs, filters.locationId);
       clauses.push('r.location_id = ?');
       params.push(filters.locationId);
@@ -712,7 +718,7 @@ export class MallOperationsService {
       needActionCount: Number(r.need_action_count),
       naCount: Number(r.na_count),
       complianceScore: Number(r.compliance_score),
-      submittedAt: String(r.submitted_at),
+      submittedAt: toIso(String(r.submitted_at)),
     }));
   }
 

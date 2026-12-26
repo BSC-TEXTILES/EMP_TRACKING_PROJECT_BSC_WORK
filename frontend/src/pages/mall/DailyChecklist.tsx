@@ -62,7 +62,9 @@ interface AuditResponse {
   verifiedByName: string | null;
   verifiedAt: string | null;
   canEdit: boolean;
-  canManage: boolean;
+  canVerify: boolean;
+  canReopen: boolean;
+  submittedByMe: boolean;
   summary: Summary;
   tasks: AuditTask[];
 }
@@ -72,11 +74,9 @@ interface Setup {
   locations: { id: number; name: string; code: string }[];
   departments: string[];
   defaultLocationId: number | null;
-  canManage: boolean;
-  employeeOnly: boolean;
-  isAuthorisedManager?: boolean;
-  managerAllowlistConfigured?: boolean;
-  canConfigureManagers?: boolean;
+  canConduct: boolean;
+  canVerify: boolean;
+  canManageSop: boolean;
 }
 
 interface Assignee { id: number; name: string; code: string; designation: string | null; floorName: string | null }
@@ -195,18 +195,18 @@ export default function DailyChecklist() {
   };
 
   const tabs = [
-    ...(setup?.isAuthorisedManager ? [{ value: 'dashboard', label: 'Audit Dashboard' }] : []),
+    { value: 'dashboard', label: 'Audit Dashboard' },
     { value: 'checklist', label: 'Opening / Closing Checklist' },
-    ...(setup && !setup.employeeOnly ? [{ value: 'grooming', label: 'Staff Grooming' }] : []),
+    { value: 'grooming', label: 'Staff Grooming' },
     { value: 'history', label: 'History & Reports' },
-    ...(setup?.canManage ? [{ value: 'sop', label: 'SOP Master' }] : []),
-    ...(setup?.canConfigureManagers ? [{ value: 'managers', label: 'Authorised Managers (3)' }] : []),
+    ...(setup?.canManageSop ? [{ value: 'sop', label: 'SOP Master' }] : []),
+    { value: 'people', label: 'Who can audit' },
   ];
 
   const effectiveTab = tabs.some((t) => t.value === tab) ? tab : 'checklist';
 
   return (
-    <div className="space-y-4">
+    <div className="touch space-y-4">
       <PageHeader
         title="Store Operations Audit"
         description="Morning opening and night closing SOP checklists, scored per section, with issue tracking and the official BSC audit report."
@@ -215,14 +215,14 @@ export default function DailyChecklist() {
       <Tabs tabs={tabs} value={effectiveTab} onChange={setTab} />
       {setupError && <Card className="card-pad text-sm text-red-700">{setupError}</Card>}
       {!setup && !setupError && <Card className="card-pad"><Skeleton lines={6} /></Card>}
-      {setup && effectiveTab === 'dashboard' && setup.isAuthorisedManager && (
+      {setup && effectiveTab === 'dashboard' && (
         <AuditDashboard setup={setup} onOpen={(p) => { const n = new URLSearchParams(p); n.set('tab', 'checklist'); setParams(n); }} />
       )}
       {setup && effectiveTab === 'checklist' && <ChecklistWorkspace setup={setup} />}
-      {setup && effectiveTab === 'grooming' && !setup.employeeOnly && <StaffGroomingChecklist setup={setup} />}
+      {setup && effectiveTab === 'grooming' && <StaffGroomingChecklist setup={setup} />}
       {setup && effectiveTab === 'history' && <AuditHistory setup={setup} />}
-      {setup && effectiveTab === 'sop' && setup.canManage && <SopMaster setup={setup} />}
-      {setup && effectiveTab === 'managers' && setup.canConfigureManagers && <AuthorisedManagersPanel />}
+      {setup && effectiveTab === 'sop' && setup.canManageSop && <SopMaster setup={setup} />}
+      {setup && effectiveTab === 'people' && <WhoCanAudit />}
     </div>
   );
 }
@@ -318,6 +318,12 @@ function AuditDashboard({ setup, onOpen }: { setup: Setup; onOpen: (p: Record<st
 
 // -------------------------------------------------------------- Checklist
 
+/** First floor of a store, so an audit never starts on a floor of another store. */
+function floorIn(setup: Setup, locationId: string): string {
+  const floor = setup.floors.find((f) => String(f.locationId) === locationId) ?? setup.floors.find((f) => f.locationId === null);
+  return floor ? String(floor.id) : '';
+}
+
 type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved'; at: Date } | { kind: 'error'; message: string };
 
 function ChecklistWorkspace({ setup }: { setup: Setup }) {
@@ -326,7 +332,7 @@ function ChecklistWorkspace({ setup }: { setup: Setup }) {
   const auditDate = params.get('date') ?? todayDateString();
   const shift: Shift = params.get('shift') === 'night' ? 'night' : 'morning';
   const locationId = params.get('locationId') ?? (setup.defaultLocationId ? String(setup.defaultLocationId) : '');
-  const floorId = params.get('floorId') ?? (setup.floors[0] ? String(setup.floors[0].id) : '');
+  const floorId = params.get('floorId') ?? floorIn(setup, locationId);
 
   const [audit, setAudit] = useState<AuditResponse | null>(null);
   const [answers, setAnswers] = useState<Record<number, Answer>>({});
@@ -626,7 +632,7 @@ function ChecklistWorkspace({ setup }: { setup: Setup }) {
             <input type="date" className="input" value={auditDate} max={shiftDate(todayDateString(), 1)} onChange={(e) => e.target.value && void changeContext({ date: e.target.value })} />
           </Field>
           <Field label="Store">
-            <select className="input" value={locationId} disabled={setup.employeeOnly} onChange={(e) => void changeContext({ locationId: e.target.value })}>
+            <select className="input" value={locationId} onChange={(e) => void changeContext({ locationId: e.target.value, floorId: floorIn(setup, e.target.value) })}>
               {setup.locations.length === 0 && <option value="">No store assigned</option>}
               {setup.locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </select>
@@ -662,14 +668,14 @@ function ChecklistWorkspace({ setup }: { setup: Setup }) {
                 <p className="text-xs text-ink-500">
                   {audit.auditDateFormatted} · Shift {audit.shiftLabel.short} ·{' '}
                   {audit.status === 'submitted'
-                    ? <>Submitted {formatDateTime(audit.submittedAt)}{audit.verifiedAt ? ` · Verified by ${audit.verifiedByName}` : ' · Awaiting verification'}</>
+                    ? <>Submitted {formatDateTime(audit.submittedAt)}{audit.verifiedAt ? ` · Verified by ${audit.verifiedByName} ${formatDateTime(audit.verifiedAt)}` : audit.submittedByMe && setup.canVerify ? ' · Another manager must verify it, because you submitted it' : ' · Awaiting verification'}</>
                     : audit.status === 'draft' ? 'Draft in progress' : 'Not started'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {saveBadge}
-                {audit.status === 'submitted' && audit.canManage && !audit.verifiedAt && <button type="button" className="btn-primary btn-sm" onClick={() => void verify()}>Verify audit</button>}
-                {audit.status === 'submitted' && audit.canManage && <button type="button" className="btn-secondary btn-sm" onClick={() => setReopenOpen(true)}>Reopen</button>}
+                {audit.canVerify && <button type="button" className="btn-primary btn-sm" onClick={() => void verify()}>Verify audit</button>}
+                {audit.canReopen && <button type="button" className="btn-secondary btn-sm" onClick={() => setReopenOpen(true)}>Reopen</button>}
                 {editable && <button type="button" className="btn-primary btn-sm" disabled={tasks.length === 0} onClick={() => { void flush(); setSubmitOpen(true); }}>Submit audit</button>}
               </div>
             </div>
@@ -730,7 +736,7 @@ function ChecklistWorkspace({ setup }: { setup: Setup }) {
               Only unanswered / need action
             </label>
             {editable && (
-              <div className="ml-auto flex gap-2 pb-0.5">
+              <div className="flex flex-wrap gap-2 pb-0.5 sm:ml-auto">
                 <button type="button" className="btn-secondary btn-sm" onClick={fillRest}>Mark rest Compliant</button>
                 <button type="button" className="btn-secondary btn-sm" onClick={resetAnswers}>Reset answers</button>
               </div>
@@ -750,7 +756,7 @@ function ChecklistWorkspace({ setup }: { setup: Setup }) {
                       <p className="mt-0.5 text-sm font-semibold text-ink-900">{t.tag && <span className="text-ink-500">[{t.tag}] </span>}{t.title}</p>
                       {t.description && <p className="mt-1 text-sm leading-relaxed text-ink-600">{t.description}</p>}
                     </div>
-                    <div className="flex shrink-0 gap-1.5" role="radiogroup" aria-label={`Result for task ${t.sl}`}>
+                    <div className="flex shrink-0 flex-wrap gap-1.5" role="radiogroup" aria-label={`Result for task ${t.sl}`}>
                       {(['compliant', 'need_action', 'na'] as ItemStatus[]).map((s) => (
                         <button key={s} type="button" role="radio" aria-checked={a.status === s} disabled={!editable}
                           onClick={() => update(key, { status: a.status === s ? 'unanswered' : s })}
@@ -833,7 +839,7 @@ function ChecklistWorkspace({ setup }: { setup: Setup }) {
         </>
       )}
 
-      <Modal open={submitOpen} onClose={() => setSubmitOpen(false)} title="Submit audit" size="lg"
+      <Modal className="touch" open={submitOpen} onClose={() => setSubmitOpen(false)} title="Submit audit" size="lg"
         footer={
           <>
             <button type="button" className="btn-secondary" onClick={() => setSubmitOpen(false)}>Cancel</button>
@@ -859,7 +865,7 @@ function ChecklistWorkspace({ setup }: { setup: Setup }) {
         </div>
       </Modal>
 
-      <Modal open={reopenOpen} onClose={() => setReopenOpen(false)} title="Reopen submitted audit"
+      <Modal className="touch" open={reopenOpen} onClose={() => setReopenOpen(false)} title="Reopen submitted audit"
         footer={
           <>
             <button type="button" className="btn-secondary" onClick={() => setReopenOpen(false)}>Cancel</button>
@@ -989,7 +995,7 @@ function AuditHistory({ setup }: { setup: Setup }) {
         </Card>
       )}
 
-      <Modal open={Boolean(detail)} onClose={() => setDetail(null)} size="xl"
+      <Modal className="touch" open={Boolean(detail)} onClose={() => setDetail(null)} size="xl"
         title={detail ? `${detail.shift === 'morning' ? 'Morning Opening' : 'Night Closing'} SOP — ${detail.floorName}, ${detail.locationName}` : ''}
         description={detail ? `${detail.auditDateFormatted} · Conducted by ${detail.conductedByName}${detail.inChargeName ? ` · In-charge ${detail.inChargeName}` : ''}` : undefined}>
         {detail && (
@@ -1147,7 +1153,7 @@ function SopMaster({ setup }: { setup: Setup }) {
         </Card>
       )}
 
-      <Modal open={Boolean(editing)} onClose={() => setEditing(null)} title={editing?.id ? 'Edit SOP task' : 'Add SOP task'} size="lg"
+      <Modal className="touch" open={Boolean(editing)} onClose={() => setEditing(null)} title={editing?.id ? 'Edit SOP task' : 'Add SOP task'} size="lg"
         footer={
           <>
             <button type="button" className="btn-secondary" onClick={() => setEditing(null)}>Cancel</button>
@@ -1187,113 +1193,56 @@ function SopMaster({ setup }: { setup: Setup }) {
   );
 }
 
-// ------------------------------------------------ Authorised Managers (3 Slots)
+// ----------------------------------------------------------- Who can audit
 
-interface ManagerSlotResponse {
-  maxManagers: number;
-  isCurrentUserAuthorisedManager: boolean;
-  canConfigure: boolean;
-  envOverrideCodes: string[];
-  managers: {
-    slotNumber: number;
-    employeeId: number;
-    employeeCode: string;
-    fullName: string;
-    email: string | null;
-    designation: string | null;
-    locationName: string | null;
-  }[];
+interface Auditor { id: number; name: string; code: string; roleName: string; canConduct: boolean; canVerify: boolean }
+interface AuditorsResponse { allStores: Auditor[]; stores: { id: number; name: string; people: Auditor[]; missingRoles: string[] }[] }
+
+function AuditorList({ people }: { people: Auditor[] }) {
+  return (
+    <ul className="divide-y divide-ink-100">
+      {people.map((p) => (
+        <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 py-3">
+          <div className="min-w-0">
+            <p className="break-words text-sm font-medium text-ink-900">{p.name} <span className="font-normal text-ink-500">{p.code}</span></p>
+            <p className="text-xs text-ink-600">{p.roleName}</p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {p.canConduct && <Badge tone="info">Conducts audits</Badge>}
+            {p.canVerify && <Badge tone="success">Verifies audits</Badge>}
+            {!p.canConduct && !p.canVerify && <Badge tone="danger">No audit access. Check their User Access.</Badge>}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
-function AuthorisedManagersPanel() {
-  const toast = useToast();
-  const [assignees, setAssignees] = useState<Assignee[]>([]);
-  const [slots, setSlots] = useState<[string, string, string]>(['', '', '']);
-  const [envCodes, setEnvCodes] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [mgrRes, empRes] = await Promise.all([
-        api.get<ManagerSlotResponse>('/mall/audit/managers'),
-        api.get<{ assignees: Assignee[] }>('/mall/audit/assignees'),
-      ]);
-      const next: [string, string, string] = ['', '', ''];
-      mgrRes.managers.forEach((m, idx) => {
-        if (idx < 3) next[idx] = String(m.employeeId);
-      });
-      setSlots(next);
-      setEnvCodes(mgrRes.envOverrideCodes ?? []);
-      setAssignees(empRes.assignees ?? []);
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [toast]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const save = async () => {
-    setSaving(true);
-    try {
-      const employeeIds = slots.map((s) => Number(s)).filter((n) => Number.isInteger(n) && n > 0);
-      await api.put('/mall/audit/managers', { employeeIds });
-      toast.success('Authorised audit managers updated (max 3 accounts).');
-      await load();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  if (loading) return <Card className="card-pad"><Skeleton lines={4} /></Card>;
-
+/** Read-only: audit access comes from a person's role. */
+function WhoCanAudit() {
+  const [data, setData] = useState<AuditorsResponse | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => { api.get<AuditorsResponse>('/mall/audit/people').then(setData).catch((e) => setError(errorMessage(e))); }, []);
+  if (error) return <Card className="card-pad text-sm text-red-700">{error}</Card>;
+  if (!data) return <Card className="card-pad"><Skeleton lines={6} /></Card>;
   return (
-    <Card className="card-pad space-y-4">
-      <div>
-        <h2 className="text-base font-semibold text-ink-900">Authorised Audit Managers (3 Slots)</h2>
-        <p className="mt-1 text-xs text-ink-500">
-          Only the 3 configured manager accounts below can view the consolidated section-wise audit dashboard, inspect other employees&apos; submitted reports, and verify/reopen audits. Enforced on both backend APIs and the UI.
-        </p>
-        {envCodes.length > 0 && (
-          <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-            Environment override active (`SOP_AUDIT_MANAGER_CODES`): <strong>{envCodes.join(', ')}</strong>
-          </p>
-        )}
-      </div>
-      <div className="grid gap-3 md:grid-cols-3">
-        {[0, 1, 2].map((idx) => (
-          <Field key={idx} label={`Authorised Manager ${idx + 1}`}>
-            <select
-              className="input"
-              value={slots[idx]}
-              onChange={(e) => {
-                const copy: [string, string, string] = [...slots] as [string, string, string];
-                copy[idx] = e.target.value;
-                setSlots(copy);
-              }}
-            >
-              <option value="">— Empty slot —</option>
-              {assignees.map((emp) => (
-                <option key={emp.id} value={String(emp.id)}>
-                  {emp.name} ({emp.code}){emp.designation ? ` · ${emp.designation}` : ''}
-                </option>
-              ))}
-            </select>
-          </Field>
-        ))}
-      </div>
-      <div className="flex items-center justify-end gap-2">
-        <button type="button" className="btn-primary btn-sm" disabled={saving} onClick={save}>
-          {saving ? 'Saving…' : 'Save Authorised Managers'}
-        </button>
-      </div>
-    </Card>
+    <div className="space-y-4">
+      <p className="text-sm text-ink-600">Audit access comes from a person&apos;s role. To change it, change their role under Employees.</p>
+      {data.stores.map((s) => (
+        <Card key={s.id}>
+          <div className="border-b border-ink-100 px-4 py-3">
+            <h2 className="text-sm font-semibold text-ink-900">{s.name}</h2>
+            {s.missingRoles.length > 0 && <p className="mt-1.5 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">This store has no {s.missingRoles.join(' and no ')} who can audit.</p>}
+          </div>
+          {s.people.length > 0 ? <AuditorList people={s.people} /> : <EmptyState compact title="Nobody in this store can audit yet" />}
+        </Card>
+      ))}
+      {data.allStores.length > 0 && (
+        <Card>
+          <h2 className="border-b border-ink-100 px-4 py-3 text-sm font-semibold text-ink-900">All stores</h2>
+          <AuditorList people={data.allStores} />
+        </Card>
+      )}
+    </div>
   );
 }

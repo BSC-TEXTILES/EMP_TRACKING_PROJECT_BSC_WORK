@@ -75,6 +75,7 @@ function formatINR(value: number): string {
 
 export default function MallOverview() {
   const { has, canAny, user } = useAuth();
+  const canAudit = canAny('*', 'audit.conduct', 'audit.verify');
   const { selectedLocationId: locationId, setSelectedLocationId: setLocationId } = useLocationScope();
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [error, setError] = useState('');
@@ -189,7 +190,7 @@ export default function MallOverview() {
       sub: `${cards.groomingCompliantEmployees ?? 0}/${cards.groomingEmployees ?? 0} fully compliant · ${cards.groomingPendingItems ?? 0} item(s) pending`,
       icon: 'check' as const,
       tone: 'text-emerald-700 bg-emerald-50',
-      to: '/mall/checklist?tab=grooming',
+      to: canAudit ? '/mall/checklist?tab=grooming' : '/mall/grooming',
     },
     {
       title: "Today's Sales",
@@ -207,7 +208,7 @@ export default function MallOverview() {
       tone: cards.lowStockCount > 0 ? 'text-amber-700 bg-amber-50' : 'text-brand-700 bg-brand-50',
       to: '/mall/stock',
     },
-    {
+    ...(canAudit ? [{
       title: 'Checklist Completion',
       value: `${cards.checklistCompletionPercent}%`,
       sub: `${cards.checklistReportsToday} audit(s) submitted today`,
@@ -224,7 +225,7 @@ export default function MallOverview() {
       icon: 'shield' as const,
       tone: 'text-brand-700 bg-brand-50',
       to: '/mall/audit-issues',
-    },
+    }] : []),
   ];
 
   const operationalModules = [
@@ -247,7 +248,7 @@ export default function MallOverview() {
       label: 'Daily Checklist',
       desc: 'Morning & Night Floor SOP audit',
       icon: 'tasks' as const,
-      visible: true,
+      visible: canAudit,
     },
     {
       to: '/mall/stock',
@@ -394,10 +395,12 @@ export default function MallOverview() {
             <h2 className="text-sm font-semibold text-ink-900">Operational Modules</h2>
             <p className="text-xs text-ink-500">Direct access to active store workflows</p>
           </div>
-          <span className="text-xs tabular-nums text-ink-500">
-            {cards.checklistReportsToday} audit(s) today
-            {cards.avgComplianceToday != null ? ` · Avg ${cards.avgComplianceToday}%` : ''}
-          </span>
+          {canAudit && (
+            <span className="text-xs tabular-nums text-ink-500">
+              {cards.checklistReportsToday} audit(s) today
+              {cards.avgComplianceToday != null ? ` · Avg ${cards.avgComplianceToday}%` : ''}
+            </span>
+          )}
         </div>
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           {operationalModules.map((action) => (

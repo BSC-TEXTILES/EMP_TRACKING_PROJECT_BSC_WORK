@@ -276,6 +276,8 @@ export function AppShell() {
     )
   );
 
+  const canAudit = canAny('*', 'audit.conduct', 'audit.verify');
+
   /** Section / department heads below store-manager level work mostly from the phone. */
   const isHead = Boolean(user?.isSectionHead);
   const headFirst = isHead && (user?.roleLevel ?? 0) < 40;
@@ -301,7 +303,8 @@ export function AppShell() {
             items: [
               { to: '/my/details', label: 'My Employee Details', icon: 'users', show: true },
               { to: '/my/attendance', label: 'My Attendance', icon: 'clock', show: true },
-              { to: '/my/checklist', label: 'My Daily Checklist', icon: 'tasks', show: true },
+              { to: '/role-sop', label: 'My Daily SOPs', icon: 'tasks', show: !isHead },
+              { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: canAudit },
               { to: '/mall/audit-issues', label: 'My Audit Issues', icon: 'report', show: true },
             ],
           },
@@ -322,7 +325,8 @@ export function AppShell() {
             },
             { to: '/mall/attendance', label: 'Attendance', icon: 'clock', show: true },
             { to: '/department-attendance', label: 'Dept. Attendance', icon: 'clock', show: canAny('attendance.view.team', 'attendance.view.all', 'attendance.manage') },
-            { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: true },
+            { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: canAudit },
+            { to: '/mall/grooming', label: 'Staff Grooming', icon: 'userCheck', show: !canAudit },
             { to: '/role-sop', label: 'Role SOPs', icon: 'tasks', show: true },
             { to: '/mall/audit-issues', label: 'Audit Issues', icon: 'report', show: true },
             { to: '/mall/stock', label: 'Stock', icon: 'project', show: canAny('stock.view', 'stock.manage', 'admin.dashboard') || isAdministrative },

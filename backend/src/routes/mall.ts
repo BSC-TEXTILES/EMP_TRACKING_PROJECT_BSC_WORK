@@ -314,7 +314,7 @@ mallRouter.get(
   '/audit/assignees',
   asyncHandler(async (req: AuthedRequest, res) => {
     const q = req.query as Record<string, string | undefined>;
-    res.json({ assignees: await StoreAuditService.listAssignees(currentUser(req), optNum(q.locationId) ?? null, optNum(q.floorId) ?? null) });
+    res.json({ assignees: await StoreAuditService.listAssignees(currentUser(req), optNum(q.locationId) ?? null) });
   }),
 );
 
@@ -327,22 +327,9 @@ mallRouter.get(
 );
 
 mallRouter.get(
-  '/audit/managers',
+  '/audit/people',
   asyncHandler(async (req: AuthedRequest, res) => {
-    res.json(await StoreAuditService.getAuthorisedManagers(currentUser(req)));
-  }),
-);
-
-mallRouter.put(
-  '/audit/managers',
-  asyncHandler(async (req: AuthedRequest, res) => {
-    const body = parseBody(
-      z.object({
-        employeeIds: z.array(z.coerce.number().int().positive()).max(3),
-      }),
-      req.body,
-    );
-    res.json(await StoreAuditService.setAuthorisedManagers(currentUser(req), body.employeeIds, clientIp(req)));
+    res.json(await StoreAuditService.whoCanAudit(currentUser(req)));
   }),
 );
 
