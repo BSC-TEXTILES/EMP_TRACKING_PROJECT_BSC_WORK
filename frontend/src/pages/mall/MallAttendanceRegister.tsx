@@ -127,7 +127,11 @@ export default function MallAttendanceRegister() {
   const [date, setDate] = useState(() => todayDateString());
   const [searchInput, setSearchInput] = useState('');
   const search = useDebounced(searchInput.trim(), 350);
-  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  // The dashboard opens this page with the store, department or status already chosen.
+  const [filters, setFilters] = useState<Filters>(() => {
+    const url = new URLSearchParams(window.location.search);
+    return Object.fromEntries(Object.keys(EMPTY_FILTERS).map((k) => [k, url.get(k) ?? ''])) as Filters;
+  });
   const [moreOpen, setMoreOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);

@@ -300,7 +300,7 @@ export function ImportTab({ options, onImported, onOptionsChanged, onOpenUnfille
                       const raw = r.values[f.key];
                       return (
                         <td key={f.key} className={missing ? 'text-amber-700' : undefined}>
-                          {raw || (!missing && !AUTO_FILLED.includes(f.key) ? <span className="text-ink-400">—</span> : missing ? <span className="text-amber-700">Missing</span> : <span className="text-ink-500" title="Filled from the default location, or the section's floor">auto</span>)}
+                          {raw || (!missing && !AUTO_FILLED.includes(f.key) ? <span className="text-ink-400">—</span> : missing ? <span className="text-ink-300" title="Not in the file">—</span> : <span className="text-ink-500" title="Filled from the default location, or the section's floor">auto</span>)}
                           {raw && (missing || r.hints[f.key]) && <span className="block text-[10px] text-amber-700">not used</span>}
                         </td>
                       );

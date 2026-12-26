@@ -28,6 +28,9 @@ const HEAD_ROLE_SLUGS = [
     'ground_floor_supervisor',
     'first_floor_supervisor',
 ];
+/** Kept on the reporting history, so removing a head can undo exactly what assigning them did. */
+const REPORTING_REASON = 'Placed under section / department head';
+const TEAM_REASON = 'Allocated to section / department head';
 function assertHeadAdmin(user) {
     const perms = user.permissions ?? [];
     if (user.roleSlug === 'super_admin' || ['*', 'org.manage', 'employees.manage', 'hierarchy.manage'].some((p) => perms.includes(p)))
@@ -93,11 +96,28 @@ export class SectionHeadService {
             teamCount: Number(r.team_count),
             sopCount: Number(r.sop_count),
             ready: readiness(await AuthService.permissionsFor(Number(r.employee_id), Number(r.role_id)), Number(r.role_level)),
+            /** People of this unit who report to nobody in particular and could report to this head. */
+            toPlace: (await this.waitingForHead(this.toHeadRow(r))).length,
         })));
         return { heads, roles: await this.roles() };
     }
     static async assign(user, input, ip) {
         assertHeadAdmin(user);
+        await assertLocationAccess(user, input.locationId);
+        const single = input.scopeType === 'department' ? input.departmentId : input.sectionId;
+        const unitIds = [...new Set([...(input.unitIds ?? []), ...(single ? [single] : [])])];
+        if (unitIds.length === 0)
+            throw ApiError.badRequest(`Choose at least one ${input.scopeType}.`);
+        // Everything is checked before the first one is saved, so nobody ends up head of only half the list.
+        const table = input.scopeType === 'department' ? 'departments' : 'mall_sections';
+        const units = await query(`SELECT id, name, location_id, is_active FROM ${table} WHERE id IN (${unitIds.map(() => '?').join(',')})`, unitIds);
+        if (units.length !== unitIds.length)
+            throw ApiError.badRequest(`A chosen ${input.scopeType} no longer exists. Refresh the page.`);
+        const wrong = units.find((u) => !u.is_active || (u.location_id !== null && Number(u.location_id) !== input.locationId));
+        if (wrong)
+            throw ApiError.badRequest(`${wrong.name} is inactive or belongs to another store.`);
+        if (input.roleId)
+            await this.checkRole(user, input.employeeId, input.roleId);
         // Department and section access narrow each other, so a person holding both kinds
         // would see nobody. Several of the same kind is fine.
         const mixed = await queryOne("SELECT id FROM supervisor_assignments WHERE employee_id = ? AND is_active = 1 AND scope_type <> ? AND scope_type IN ('department','section') LIMIT 1", [input.employeeId, input.scopeType]);
@@ -105,21 +125,111 @@ export class SectionHeadService {
             const other = input.scopeType === 'section' ? 'department' : 'section';
             throw ApiError.conflict(`This person is already a ${other} head. Remove that first, or choose someone else.`);
         }
-        const { id } = await StoreOrgService.assignSupervisor(user, {
-            employeeId: input.employeeId,
-            locationId: input.locationId,
-            scopeType: input.scopeType,
-            departmentId: input.scopeType === 'department' ? input.departmentId : null,
-            sectionId: input.scopeType === 'section' ? input.sectionId : null,
-            isPrimary: true,
-        }, ip);
-        await this.placeInUnit(input.employeeId, id);
+        const column = input.scopeType === 'department' ? 'department_id' : 'section_id';
+        const held = new Set((await query(`SELECT ${column} AS unit FROM supervisor_assignments WHERE employee_id = ? AND location_id = ? AND scope_type = ? AND is_active = 1`, [input.employeeId, input.locationId, input.scopeType])).map((r) => Number(r.unit)));
+        const fresh = unitIds.filter((unitId) => !held.has(unitId));
+        if (fresh.length === 0)
+            throw ApiError.conflict(`This person is already head of ${unitIds.length === 1 ? `this ${input.scopeType}` : `these ${input.scopeType}s`}.`);
+        const ids = [];
+        for (const unitId of fresh) {
+            const { id } = await StoreOrgService.assignSupervisor(user, {
+                employeeId: input.employeeId,
+                locationId: input.locationId,
+                scopeType: input.scopeType,
+                departmentId: input.scopeType === 'department' ? unitId : null,
+                sectionId: input.scopeType === 'section' ? unitId : null,
+                isPrimary: true,
+            }, ip);
+            ids.push(id);
+        }
+        await this.placeInUnit(input.employeeId, ids[0]);
         if (input.roleId)
-            await this.setRole(user, id, input.roleId, ip);
+            await this.setRole(user, ids[0], input.roleId, ip);
         else
             emitToEmployee(input.employeeId, 'permissions:updated', { employeeId: input.employeeId });
+        let placed = 0;
+        if (input.placeTeam)
+            for (const id of ids)
+                placed += (await this.placeTeam(user, id, ip)).placed;
+        this.structureChanged(ids[0]);
+        return { id: ids[0], ids, placed };
+    }
+    /** Every open Organisation, Heads and Employees page refreshes itself. */
+    static structureChanged(id) {
         broadcastEvent('org:structure-updated', { kind: 'head', id });
-        return { id };
+        broadcastEvent('hierarchy:updated', { kind: 'head', id });
+    }
+    /**
+     * People of the unit who can be put under its head: they report to nobody, to the Super Admin,
+     * or to someone who left. For a section, also those reporting to the head of its department.
+     * A reporting manager somebody chose is never replaced.
+     */
+    static async waitingForHead(head) {
+        const section = head.scope_type === 'section';
+        const [rows, above] = await Promise.all([
+            query(`SELECT e.id FROM employees e
+         JOIN roles r ON r.id = e.role_id
+         JOIN employees h ON h.id = ? AND h.status = 'active'
+         JOIN roles hr ON hr.id = h.role_id
+         LEFT JOIN employees m ON m.id = e.manager_id
+         LEFT JOIN roles mr ON mr.id = m.role_id
+         WHERE e.status = 'active' AND e.id <> h.id AND e.location_id = ? AND e.${section ? 'section_id' : 'department_id'} = ?
+           AND r.level < 40 AND r.level <= hr.level
+           AND (m.id IS NULL OR m.status <> 'active' OR mr.slug = 'super_admin'
+             ${section ? `OR EXISTS (SELECT 1 FROM supervisor_assignments dh JOIN mall_sections s ON s.department_id = dh.department_id
+                 WHERE s.id = e.section_id AND dh.employee_id = m.id AND dh.location_id = e.location_id AND dh.scope_type = 'department' AND dh.is_active = 1)` : ''})
+           AND (e.assigned_supervisor_id IS NULL OR e.assigned_supervisor_id = h.id
+             OR NOT EXISTS (SELECT 1 FROM supervisor_assignments o WHERE o.employee_id = e.assigned_supervisor_id AND o.is_active = 1))
+           AND NOT EXISTS (SELECT 1 FROM supervisor_assignments own WHERE own.employee_id = e.id AND own.is_active = 1
+             AND own.scope_type IN (${section ? "'department','section'" : "'department'"}))`, [head.employee_id, head.location_id, section ? head.section_id : head.department_id]),
+            query(`WITH RECURSIVE up AS (SELECT id, manager_id FROM employees WHERE id = ? UNION SELECT e.id, e.manager_id FROM employees e JOIN up ON e.id = up.manager_id)
+         SELECT id FROM up`, [head.employee_id]),
+        ]);
+        const chain = new Set(above.map((r) => Number(r.id)));
+        return rows.map((r) => Number(r.id)).filter((id) => !chain.has(id));
+    }
+    /** Puts the unit's people under this head in the organisation. */
+    static async placeTeam(user, assignmentId, ip) {
+        assertHeadAdmin(user);
+        const head = await this.load(user, assignmentId);
+        const employeeIds = await this.waitingForHead(head);
+        if (employeeIds.length > 0) {
+            await OrgAssignmentService.executeAssignment(user, { match: { employeeIds }, target: { managerId: head.employee_id }, reason: REPORTING_REASON }, ip);
+        }
+        return { placed: employeeIds.length };
+    }
+    /** People this screen put under the head go to the unit's other head, or one step up. */
+    static async releaseTeam(user, head, ip) {
+        const section = head.scope_type === 'section';
+        const employeeIds = (await query(`SELECT DISTINCT e.id FROM employees e
+       JOIN reporting_assignments ra ON ra.employee_id = e.id AND ra.effective_to IS NULL AND ra.manager_id = e.manager_id AND ra.reason IN (?, ?)
+       WHERE e.manager_id = ? AND e.location_id = ? AND e.${section ? 'section_id' : 'department_id'} = ?
+         AND NOT EXISTS (SELECT 1 FROM supervisor_assignments sa WHERE sa.employee_id = e.manager_id AND sa.is_active = 1 AND sa.location_id = e.location_id
+           AND ((sa.scope_type = 'section' AND sa.section_id = e.section_id) OR (sa.scope_type = 'department' AND sa.department_id = e.department_id)))`, [REPORTING_REASON, TEAM_REASON, head.employee_id, head.location_id, section ? head.section_id : head.department_id])).map((r) => Number(r.id));
+        if (employeeIds.length === 0)
+            return 0;
+        const next = await queryOne(`SELECT sa.employee_id AS id FROM supervisor_assignments sa JOIN employees h ON h.id = sa.employee_id AND h.status = 'active'
+       LEFT JOIN mall_sections s ON s.id = ?
+       WHERE sa.is_active = 1 AND sa.location_id = ? AND sa.employee_id <> ?
+         AND ((sa.scope_type = 'section' AND sa.section_id = ?) OR (sa.scope_type = 'department' AND sa.department_id = COALESCE(?, s.department_id)))
+       ORDER BY sa.scope_type = 'section' DESC, sa.id LIMIT 1`, [head.section_id, head.location_id, head.employee_id, head.section_id, head.department_id]);
+        const up = await queryOne('SELECT manager_id FROM employees WHERE id = ?', [head.employee_id]);
+        const above = up?.manager_id ? Number(up.manager_id) : null;
+        const target = next ? Number(next.id) : above;
+        // The other head may be one of these people, or report to one of them; those go one step up.
+        const blocked = new Set();
+        if (next) {
+            const chain = await query(`WITH RECURSIVE up AS (SELECT id, manager_id FROM employees WHERE id = ? UNION SELECT e.id, e.manager_id FROM employees e JOIN up ON e.id = up.manager_id)
+         SELECT id FROM up`, [target]);
+            chain.forEach((r) => blocked.add(Number(r.id)));
+        }
+        const move = async (ids, managerId) => {
+            if (ids.length > 0)
+                await OrgAssignmentService.executeAssignment(user, { match: { employeeIds: ids }, target: { managerId }, reason: 'Head of the section / department removed' }, ip);
+        };
+        await move(employeeIds.filter((id) => blocked.has(id)), above);
+        await move(employeeIds.filter((id) => !blocked.has(id)), target);
+        return employeeIds.length;
     }
     /** Fills in the head's own section / department only where it is still empty (section SOPs depend on it). */
     static async placeInUnit(employeeId, assignmentId) {
@@ -133,21 +243,9 @@ export class SectionHeadService {
     static async setRole(user, assignmentId, roleId, ip) {
         assertHeadAdmin(user);
         const head = await this.load(user, assignmentId);
-        const [role, current] = await Promise.all([
-            queryOne('SELECT id, slug, name FROM roles WHERE id = ?', [roleId]),
-            queryOne('SELECT e.role_id, r.level, r.slug, r.name FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.id = ?', [head.employee_id]),
-        ]);
-        if (!role || !HEAD_ROLE_SLUGS.includes(role.slug))
-            throw ApiError.badRequest('Choose one of the listed head roles.');
-        if (!current)
-            throw ApiError.notFound('Employee not found.');
+        const { role, current } = await this.checkRole(user, head.employee_id, roleId);
         if (Number(current.role_id) === roleId)
             return { ok: true };
-        if (head.employee_id === user.id)
-            throw ApiError.badRequest('You cannot change your own role.');
-        if (Number(current.level) >= 40) {
-            throw ApiError.badRequest(`${current.name} is already a higher role. Keep it as it is, or change it under Roles & Access.`);
-        }
         // Keep the first "before" role when the head role is changed more than once.
         const before = await queryOne('SELECT previous_role_id FROM supervisor_assignments WHERE employee_id = ? AND is_active = 1 AND previous_role_id IS NOT NULL ORDER BY id LIMIT 1', [head.employee_id]);
         await execute('UPDATE supervisor_assignments SET previous_role_id = ? WHERE id = ?', [before?.previous_role_id ?? current.role_id, assignmentId]);
@@ -159,6 +257,25 @@ export class SectionHeadService {
         });
         emitToEmployee(head.employee_id, 'permissions:updated', { employeeId: head.employee_id });
         return { ok: true };
+    }
+    /** Whether this person can be given this head role. */
+    static async checkRole(user, employeeId, roleId) {
+        const [role, current] = await Promise.all([
+            queryOne('SELECT id, slug, name FROM roles WHERE id = ?', [roleId]),
+            queryOne('SELECT e.role_id, r.level, r.slug, r.name FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.id = ?', [employeeId]),
+        ]);
+        if (!role || !HEAD_ROLE_SLUGS.includes(role.slug))
+            throw ApiError.badRequest('Choose one of the listed head roles.');
+        if (!current)
+            throw ApiError.notFound('Employee not found.');
+        if (Number(current.role_id) !== roleId) {
+            if (employeeId === user.id)
+                throw ApiError.badRequest('You cannot change your own role.');
+            if (Number(current.level) >= 40) {
+                throw ApiError.badRequest(`${current.name} is already a higher role. Keep it as it is, or change it under Roles & Access.`);
+            }
+        }
+        return { role, current };
     }
     static async remove(user, assignmentId, ip) {
         assertHeadAdmin(user);
@@ -186,9 +303,10 @@ export class SectionHeadService {
                 });
             }
         }
+        const released = await this.releaseTeam(user, head, ip);
         emitToEmployee(head.employee_id, 'permissions:updated', { employeeId: head.employee_id });
-        broadcastEvent('org:structure-updated', { kind: 'head', id: assignmentId });
-        return { ok: true, roleRestored };
+        this.structureChanged(assignmentId);
+        return { ok: true, roleRestored, released };
     }
     /** Everyone active in the head's store, marked with whether they are in this head's team. */
     static async team(user, assignmentId) {
@@ -231,7 +349,7 @@ export class SectionHeadService {
         const manager = input.makeManager ? { managerId: head.employee_id } : {};
         const move = async (employeeIds, target) => {
             if (employeeIds.length > 0) {
-                await OrgAssignmentService.executeAssignment(user, { match: { employeeIds }, target, reason: 'Allocated to section / department head' }, ip);
+                await OrgAssignmentService.executeAssignment(user, { match: { employeeIds }, target, reason: TEAM_REASON }, ip);
             }
         };
         if (head.scope_type === 'section') {
@@ -325,6 +443,9 @@ export class SectionHeadService {
         if (!row)
             throw ApiError.notFound('This head assignment no longer exists. Refresh the page.');
         await assertLocationAccess(user, Number(row.location_id));
+        return this.toHeadRow(row);
+    }
+    static toHeadRow(row) {
         const num = (v) => (v === null ? null : Number(v));
         return {
             ...row, id: Number(row.id), employee_id: Number(row.employee_id), location_id: Number(row.location_id),

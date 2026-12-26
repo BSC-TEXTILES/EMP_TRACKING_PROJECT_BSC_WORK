@@ -309,7 +309,7 @@ export function ImportDepartmentsModal({
               </label>
             </div>
             <div className="max-h-72 overflow-auto rounded-md border border-ink-200">
-              <table className="table min-w-[860px] text-xs">
+              <table className="table-base min-w-[860px] text-xs">
                 <thead className="sticky top-0 bg-white">
                   <tr><th>Row</th><th>Department Name</th><th>Code</th><th>Store</th><th>Floor</th><th>Description</th><th>Import Status</th>{editable && <th />}</tr>
                 </thead>

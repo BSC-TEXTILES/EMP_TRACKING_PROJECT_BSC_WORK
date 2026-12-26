@@ -30,6 +30,7 @@ interface Head {
   teamCount: number;
   sopCount: number;
   ready: { attendance: boolean; stock: boolean };
+  toPlace: number;
 }
 
 interface Unit { key: string; scopeType: HeadScope; id: number; name: string; detail: string; employees: number; heads: Head[] }
@@ -73,7 +74,8 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
   const [roles, setRoles] = useState<HeadRole[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [assigning, setAssigning] = useState<Unit | null>(null);
+  const [assigning, setAssigning] = useState<{ unit?: Unit; head?: Head } | null>(null);
+  const [placing, setPlacing] = useState<number | null>(null);
   const [teamOf, setTeamOf] = useState<Head | null>(null);
   const [roleOf, setRoleOf] = useState<Head | null>(null);
   const [removing, setRemoving] = useState<Head | null>(null);
@@ -98,7 +100,7 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
   useSocketEvent('org:structure-updated', () => void load());
   useSocketEvent('employees:updated', () => void load());
 
-  const units: Unit[] = useMemo(() => {
+  const allUnits: Unit[] = useMemo(() => {
     const at = Number(locationId);
     const list: Unit[] = scope === 'section'
       ? data.sections.filter((s) => s.isActive && s.locationId === at).map((s) => ({
@@ -111,11 +113,27 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
           detail: `${d.sectionCount} section${d.sectionCount === 1 ? '' : 's'}`,
           heads: heads.filter((h) => h.scopeType === 'department' && h.departmentId === d.id),
         }));
+    return list;
+  }, [data.sections, data.departments, heads, locationId, scope]);
+  const units = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return q ? list.filter((u) => u.name.toLowerCase().includes(q) || u.heads.some((h) => h.fullName.toLowerCase().includes(q))) : list;
-  }, [data.sections, data.departments, heads, locationId, scope, search]);
+    return q ? allUnits.filter((u) => u.name.toLowerCase().includes(q) || u.heads.some((h) => h.fullName.toLowerCase().includes(q) || h.employeeCode.toLowerCase().includes(q))) : allUnits;
+  }, [allUnits, search]);
 
   const withoutHead = units.filter((u) => u.heads.length === 0).length;
+
+  const placeTeam = async (h: Head) => {
+    setPlacing(h.id);
+    try {
+      const { placed } = await api.post<{ placed: number }>(`/store-org/heads/${h.id}/place-team`, {});
+      toast(`${placed} ${placed === 1 ? 'person now reports' : 'people now report'} to ${h.fullName}.`, 'success');
+      await load();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setPlacing(null);
+    }
+  };
 
   const remove = async () => {
     if (!removing) return;
@@ -131,6 +149,15 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Old shared tasks can be handed over one department at a time. */
+  const firstOffer = async (chosen: Unit[]): Promise<OldHeadOffer | null> => {
+    for (const unit of chosen) {
+      const found = await findOldHeadTasks(Number(locationId), unit.id, unit.name);
+      if (found) return found;
+    }
+    return null;
   };
 
   if (!perms.assign) {
@@ -160,6 +187,9 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
           A head sees only the employees in their own {scope}, and marks their attendance, stock and daily SOPs from the phone.
           {!loading && units.length > 0 && <span className="font-medium text-ink-800"> {withoutHead === 0 ? 'Every one has a head.' : `${withoutHead} of ${units.length} still need a head.`}</span>}
         </p>
+        {allUnits.length > 1 && (
+          <button type="button" className="btn-primary max-sm:min-h-11 max-sm:w-full" disabled={loading} onClick={() => setAssigning({})}>Assign one head to several {scope}s</button>
+        )}
       </Card>
 
       {error && (
@@ -182,11 +212,12 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
                   <h3 className="truncate text-sm font-semibold text-ink-900">{unit.name}</h3>
                   <p className="text-xs text-ink-500">{unit.detail || 'No floor or department set'} · {unit.employees} employee{unit.employees === 1 ? '' : 's'}</p>
                 </div>
-                <button type="button" className={unit.heads.length ? 'btn-secondary btn-sm max-sm:min-h-10' : 'btn-primary btn-sm max-sm:min-h-10'} onClick={() => setAssigning(unit)}>
+                <button type="button" className={unit.heads.length ? 'btn-secondary btn-sm max-sm:min-h-10' : 'btn-primary btn-sm max-sm:min-h-10'} onClick={() => setAssigning({ unit })}>
                   {unit.heads.length ? 'Add another' : 'Assign head'}
                 </button>
               </div>
               {unit.heads.map((h) => {
+                const also = heads.filter((o) => o.employeeId === h.employeeId && o.scopeType === h.scopeType && o.id !== h.id).map((o) => o.unitName);
                 const blocked = !h.ready.attendance || !h.ready.stock;
                 return (
                   <div key={h.id} className="mt-3 border-t border-ink-100 pt-3">
@@ -198,6 +229,13 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
                       </div>
                       {!h.isActive ? <Badge tone="danger">Inactive</Badge> : <Badge tone={blocked ? 'warning' : 'success'}>{blocked ? 'Needs a role' : 'Ready'}</Badge>}
                     </div>
+                    {also.length > 0 && <p className="mt-2 text-xs text-ink-600">Also head of {also.join(', ')}</p>}
+                    {h.toPlace > 0 && (
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md bg-ink-50 px-3 py-2 text-xs text-ink-700">
+                        <span>{h.toPlace} {h.toPlace === 1 ? 'person here has' : 'people here have'} no manager of their own yet.</span>
+                        <button type="button" className="btn-secondary btn-sm max-sm:min-h-10" disabled={placing !== null} onClick={() => void placeTeam(h)}>{placing === h.id ? 'Saving…' : 'Make them report to this head'}</button>
+                      </div>
+                    )}
                     {blocked && (
                       <p className="mt-2 text-xs text-amber-800">
                         The role "{h.roleName}" cannot {[!h.ready.attendance && 'mark attendance', !h.ready.stock && 'enter stock'].filter(Boolean).join(' or ')}. Give them a head role.
@@ -208,6 +246,7 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
                     <div className="mt-3 flex flex-wrap gap-2">
                       <button type="button" className="btn-primary btn-sm max-sm:min-h-10" onClick={() => setTeamOf(h)}>Team ({h.teamCount})</button>
                       <button type="button" className="btn-secondary btn-sm max-sm:min-h-10" onClick={() => setRoleOf(h)}>Change role</button>
+                      {allUnits.length > 1 && <button type="button" className="btn-secondary btn-sm max-sm:min-h-10" onClick={() => setAssigning({ head: h })}>More {scope}s</button>}
                       <button type="button" className="btn-ghost btn-sm max-sm:min-h-10 text-red-700" onClick={() => setRemoving(h)}>Remove</button>
                     </div>
                   </div>
@@ -218,12 +257,11 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
         </div>
       )}
 
-      {assigning && <AssignModal unit={assigning} locationId={Number(locationId)} roles={roles} onClose={() => setAssigning(null)}
-        onDone={() => {
-          const unit = assigning;
+      {assigning && <AssignModal start={assigning} scope={scope} units={allUnits} locationId={Number(locationId)} roles={roles} heads={heads} onClose={() => setAssigning(null)}
+        onDone={(chosen) => {
           setAssigning(null);
           void load();
-          if (unit.scopeType === 'department') void findOldHeadTasks(Number(locationId), unit.id, unit.name).then(setOffer);
+          if (scope === 'department') void firstOffer(chosen).then(setOffer);
         }} />}
       {offer && <OldHeadTasksModal offer={offer} onClose={() => setOffer(null)} />}
       {roleOf && <RoleModal head={roleOf} roles={roles} onClose={() => setRoleOf(null)} onDone={() => { setRoleOf(null); void load(); }} />}
@@ -233,7 +271,7 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
         onClose={() => setRemoving(null)}
         onConfirm={() => void remove()}
         title={`Remove ${removing?.fullName ?? ''} as head?`}
-        description={`They will stop seeing the employees of ${removing?.unitName ?? ''}. The employees stay in the ${removing?.scopeType ?? 'section'}, and anyone reporting to this person for leave keeps doing so until you change it.`}
+        description={`They will stop seeing the employees of ${removing?.unitName ?? ''}. The employees stay in the ${removing?.scopeType ?? 'section'}, and those placed under this head move to the other head, or to this person's own manager.`}
         confirmLabel="Remove head"
         busy={busy}
       />
@@ -241,17 +279,25 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
   );
 }
 
-function AssignModal({ unit, locationId, roles, onClose, onDone }: { unit: Unit; locationId: number; roles: HeadRole[]; onClose: () => void; onDone: () => void }) {
+function AssignModal({ start, scope, units, locationId, roles, heads, onClose, onDone }: {
+  start: { unit?: Unit; head?: Head }; scope: HeadScope; units: Unit[]; locationId: number; roles: HeadRole[]; heads: Head[];
+  onClose: () => void; onDone: (chosen: Unit[]) => void;
+}) {
   const { toast } = useToast();
+  const fixed = start.head;
   const [search, setSearch] = useState('');
   const [people, setPeople] = useState<Person[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [person, setPerson] = useState<Person | null>(null);
-  const [roleId, setRoleId] = useState(() => suggestRole(roles, unit.name, unit.scopeType));
+  const [loading, setLoading] = useState(!fixed);
+  const [person, setPerson] = useState<Person | null>(fixed ? { id: fixed.employeeId, fullName: fixed.fullName, employeeCode: fixed.employeeCode, designationTitle: null, roleName: fixed.roleName } : null);
+  const [picked, setPicked] = useState<number[]>(start.unit ? [start.unit.id] : []);
+  const [unitSearch, setUnitSearch] = useState('');
+  const [roleId, setRoleId] = useState(() => (fixed ? 'keep' : suggestRole(roles, start.unit?.name ?? '', scope)));
+  const [placeTeam, setPlaceTeam] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (fixed) return undefined;
     let live = true;
     setLoading(true);
     const t = window.setTimeout(async () => {
@@ -259,7 +305,7 @@ function AssignModal({ unit, locationId, roles, onClose, onDone }: { unit: Unit;
         const qs = new URLSearchParams({ locationId: String(locationId), status: 'active', pageSize: '20', page: '1', sortBy: 'name_asc' });
         if (search.trim()) qs.set('search', search.trim());
         const res = await api.get<{ items: Person[] }>(`/employees?${qs.toString()}`);
-        if (live) setPeople(res.items.filter((p) => !unit.heads.some((h) => h.employeeId === p.id)));
+        if (live) setPeople(res.items);
       } catch (err) {
         if (live) setError(errorMessage(err));
       } finally {
@@ -267,20 +313,32 @@ function AssignModal({ unit, locationId, roles, onClose, onDone }: { unit: Unit;
       }
     }, 250);
     return () => { live = false; window.clearTimeout(t); };
-  }, [search, locationId, unit.heads]);
+  }, [search, locationId, fixed]);
+
+  const headOf = (employeeId: number) => heads.filter((h) => h.employeeId === employeeId && h.scopeType === scope);
+  const held = new Set(person ? headOf(person.id).map((h) => (scope === 'section' ? h.sectionId : h.departmentId)) : []);
+  const chosen = units.filter((u) => picked.includes(u.id) && !held.has(u.id));
+  const q = unitSearch.trim().toLowerCase();
+  // The one the screen was opened from comes first.
+  const shownUnits = [...units].sort((a, b) => Number(b.id === start.unit?.id) - Number(a.id === start.unit?.id)).filter((u) => !q || u.name.toLowerCase().includes(q));
+
+  const choose = (p: Person) => {
+    setPerson(p);
+    // Someone who is a head already has a working role; leave it alone unless it is changed here.
+    if (headOf(p.id).length > 0) setRoleId('keep');
+  };
 
   const save = async () => {
-    if (!person) return;
+    if (!person || chosen.length === 0) return;
     setBusy(true);
     setError('');
     try {
-      await api.post('/store-org/heads', {
-        employeeId: person.id, locationId, scopeType: unit.scopeType,
-        [unit.scopeType === 'section' ? 'sectionId' : 'departmentId']: unit.id,
-        roleId: roleId === 'keep' ? null : Number(roleId),
+      const res = await api.post<{ placed: number }>('/store-org/heads', {
+        employeeId: person.id, locationId, scopeType: scope, unitIds: chosen.map((u) => u.id),
+        roleId: roleId === 'keep' ? null : Number(roleId), placeTeam,
       });
-      toast(`${person.fullName} is now head of ${unit.name}.`, 'success');
-      onDone();
+      toast(`${person.fullName} is now head of ${chosen.length === 1 ? chosen[0].name : `${chosen.length} ${scope}s`}.${res.placed ? ` ${res.placed} ${res.placed === 1 ? 'person reports' : 'people report'} to them.` : ''}`, 'success');
+      onDone(chosen);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -289,30 +347,64 @@ function AssignModal({ unit, locationId, roles, onClose, onDone }: { unit: Unit;
   };
 
   return (
-    <Modal open onClose={onClose} title={`Assign a head to ${unit.name}`} description="Choose the person, then the role that decides their daily SOPs."
-      footer={<><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button type="button" className="btn-primary" disabled={!person || busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Assign head'}</button></>}>
+    <Modal open onClose={onClose} size="lg"
+      title={fixed ? `More ${scope}s for ${fixed.fullName}` : start.unit ? `Assign a head to ${start.unit.name}` : `Assign one head to several ${scope}s`}
+      description={fixed ? `Tick the other ${scope}s this person should look after.` : `Choose the person, then tick every ${scope} they look after.`}
+      footer={<><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button type="button" className="btn-primary" disabled={!person || chosen.length === 0 || busy} onClick={() => void save()}>{busy ? 'Saving…' : chosen.length > 1 ? `Assign to ${chosen.length} ${scope}s` : 'Assign head'}</button></>}>
       <div className="space-y-4">
         {error && <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-        <Field label="Find employee">
-          <input className="input" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name or employee ID" />
-        </Field>
-        <div className="max-h-60 overflow-y-auto rounded-md border border-ink-200" role="radiogroup" aria-label="Employees in this store">
-          {loading ? <div className="p-3"><Skeleton lines={3} /></div> : people.length === 0 ? <p className="p-3 text-sm text-ink-500">No active employee in this store matches.</p> : people.map((p) => (
-            <label key={p.id} className={`flex min-h-12 cursor-pointer items-center gap-3 border-b border-ink-100 px-3 py-2 last:border-0 ${person?.id === p.id ? 'bg-brand-50' : 'hover:bg-ink-50'}`}>
-              <input type="radio" name="head" checked={person?.id === p.id} onChange={() => setPerson(p)} />
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-medium text-ink-900">{p.fullName}</span>
-                <span className="block truncate text-xs text-ink-500">{p.employeeCode} · {p.designationTitle ?? p.roleName}</span>
-              </span>
-            </label>
-          ))}
+        <div className={fixed ? '' : 'grid grid-cols-1 gap-4 md:grid-cols-2'}>
+          {!fixed && (
+            <div className="min-w-0 space-y-2">
+              <Field label="Employee">
+                <input className="input max-sm:min-h-11" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name or employee ID" />
+              </Field>
+              <div className="max-h-64 overflow-y-auto rounded-md border border-ink-200" role="radiogroup" aria-label="Employees in this store">
+                {loading ? <div className="p-3"><Skeleton lines={3} /></div> : people.length === 0 ? <p className="p-3 text-sm text-ink-500">No active employee in this store matches.</p> : people.map((p) => {
+                  const already = headOf(p.id).map((h) => h.unitName);
+                  return (
+                    <label key={p.id} className={`flex min-h-12 cursor-pointer items-center gap-3 border-b border-ink-100 px-3 py-2 last:border-0 ${person?.id === p.id ? 'bg-brand-50' : 'hover:bg-ink-50'}`}>
+                      <input type="radio" name="head" checked={person?.id === p.id} onChange={() => choose(p)} />
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium text-ink-900">{p.fullName}</span>
+                        <span className="block truncate text-xs text-ink-500">{p.employeeCode} · {already.length ? `Head of ${already.join(', ')}` : p.designationTitle ?? p.roleName}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          <div className="space-y-2">
+            <Field label={`${scope === 'section' ? 'Sections' : 'Departments'} (${chosen.length} chosen)`}>
+              <input className="input max-sm:min-h-11" type="search" value={unitSearch} onChange={(e) => setUnitSearch(e.target.value)} placeholder={`Find a ${scope}`} />
+            </Field>
+            <div className="max-h-64 overflow-y-auto rounded-md border border-ink-200" role="group" aria-label={`${scope}s to look after`}>
+              {shownUnits.length === 0 ? <p className="p-3 text-sm text-ink-500">Nothing matches.</p> : shownUnits.map((u) => (
+                <label key={u.key} className={`flex min-h-12 items-center gap-3 border-b border-ink-100 px-3 py-2 last:border-0 ${held.has(u.id) ? 'opacity-60' : 'cursor-pointer hover:bg-ink-50'}`}>
+                  <input type="checkbox" disabled={held.has(u.id)} checked={held.has(u.id) || picked.includes(u.id)}
+                    onChange={() => setPicked((prev) => (prev.includes(u.id) ? prev.filter((x) => x !== u.id) : [...prev, u.id]))} />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium text-ink-900">{u.name}</span>
+                    <span className="block truncate text-xs text-ink-500">
+                      {u.employees} employee{u.employees === 1 ? '' : 's'} · {held.has(u.id) ? 'Already looks after this' : u.heads.length ? `Head: ${u.heads.map((h) => h.fullName).join(', ')}` : 'No head yet'}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
         </div>
         <Field label="Role" hint="Lets them mark attendance and stock, and sets which daily SOPs they get. Choose Keep for store managers and other higher roles.">
-          <select className="input" value={roleId} onChange={(e) => setRoleId(e.target.value)}>
+          <select className="input max-sm:min-h-11" value={roleId} onChange={(e) => setRoleId(e.target.value)}>
             {roles.map((r) => <option key={r.id} value={r.id}>{roleLabel(r)}</option>)}
             <option value="keep">Keep their current role{person ? ` (${person.roleName})` : ''}</option>
           </select>
         </Field>
+        <label className="flex items-start gap-2 text-sm text-ink-700">
+          <input type="checkbox" className="mt-0.5" checked={placeTeam} onChange={(e) => setPlaceTeam(e.target.checked)} />
+          <span>Show their people under them in the Organisation. These employees will report to this head, and their leave requests go to them. Anyone who already has another manager stays with that manager.</span>
+        </label>
       </div>
     </Modal>
   );

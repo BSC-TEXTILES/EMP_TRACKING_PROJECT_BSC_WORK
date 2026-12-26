@@ -6,9 +6,10 @@ import { allowedLocationIds, assertLocationAccess, assertReportAccess, rawAllowe
 import { tasksOfDayParams, tasksOfDaySql } from './DepartmentEodService.js';
 import type { AuthUser } from './AuthService.js';
 
-function assertConsolidatedAccess(user: AuthUser): void {
+/** Managers and everyone who reviews reports. */
+export function canSeeConsolidated(user: AuthUser): boolean {
   const perms = user.permissions ?? [];
-  if (
+  return (
     user.roleSlug === 'super_admin' ||
     perms.includes('*') ||
     perms.includes('admin.dashboard') ||
@@ -17,9 +18,11 @@ function assertConsolidatedAccess(user: AuthUser): void {
       user.roleSlug,
     ) ||
     (user.roleLevel ?? 0) >= 45
-  ) {
-    return;
-  }
+  );
+}
+
+function assertConsolidatedAccess(user: AuthUser): void {
+  if (canSeeConsolidated(user)) return;
   throw ApiError.forbidden('You do not have permission to access the Consolidated Store EOD Dashboard.');
 }
 
@@ -96,13 +99,13 @@ export class ConsolidatedEodService {
     const attRows = await query<Record<string, unknown>>(
       `SELECT e.department_id,
               COUNT(e.id) AS total,
-              SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) AS present_cnt,
+              SUM(CASE WHEN a.status IN ('present','late','remote','half_day','on_duty') THEN 1 ELSE 0 END) AS present_cnt,
               SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END) AS absent_cnt,
-              SUM(CASE WHEN a.status = 'leave' THEN 1 ELSE 0 END) AS leave_cnt,
+              SUM(CASE WHEN a.status IN ('leave','on_leave') THEN 1 ELSE 0 END) AS leave_cnt,
               SUM(CASE WHEN a.status IS NULL THEN 1 ELSE 0 END) AS not_marked_cnt
        FROM employees e
        JOIN locations l ON l.id = e.location_id
-       LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ?
+       LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ? AND a.session_number = 1
        WHERE e.status = 'active' AND e.department_id IS NOT NULL AND ${locFilter}
        GROUP BY e.department_id`,
       [businessDate, ...locParams],

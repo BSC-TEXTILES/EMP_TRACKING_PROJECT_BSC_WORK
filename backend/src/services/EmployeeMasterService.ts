@@ -397,6 +397,9 @@ const SORTS: Record<string, string> = {
   email: 'e.email', employmentStatus: 'e.status', updatedAt: 'e.updated_at',
 };
 SORTS.missing = MISSING_COUNT_SQL;
+/** Emp IDs in counting order (2, 10, 100), whether or not they have a letter prefix. */
+const CODE_ORDER = (dir: string) =>
+  `REGEXP_REPLACE(e.employee_code, '[0-9].*$', '') ${dir}, CAST(COALESCE(REGEXP_SUBSTR(e.employee_code, '[0-9]+'), '0') AS DECIMAL(30,0)) ${dir}, e.employee_code ${dir}`;
 
 function buildWhere(filters: RecordFilters, scope: { clause: string; params: unknown[] }) {
   const where: string[] = [ACTIVE_RECORD_SQL, scope.clause];
@@ -752,9 +755,11 @@ export class EmployeeMasterService {
     const page = Math.max(Number(filters.page) || 1, 1);
     const sortCol = SORTS[filters.sortBy ?? ''] ?? 'e.employee_code';
     const dir = filters.sortDir === 'desc' ? 'DESC' : 'ASC';
+    // Same name, department and so on: by Emp ID, so pages never repeat or skip a person.
+    const order = sortCol === 'e.employee_code' ? CODE_ORDER(dir) : `${sortCol} IS NULL, ${sortCol} ${dir}, ${CODE_ORDER('ASC')}`;
     const [countRow] = await query<{ n: number }>(`SELECT COUNT(*) AS n FROM employees e LEFT JOIN locations l ON l.id = e.location_id WHERE ${sql}`, params);
     const rows = await query<RecordRow>(
-      `${RECORD_SELECT} WHERE ${sql} ORDER BY ${sortCol} IS NULL, ${sortCol} ${dir}, e.id ${dir} LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+      `${RECORD_SELECT} WHERE ${sql} ORDER BY ${order}, e.id LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
       params,
     );
     return { items: rows.map((r) => toRecord(r, canManage(user))), total: Number(countRow?.n ?? 0), page, pageSize };

@@ -491,6 +491,16 @@ export class AttendanceRegisterService {
             }),
         };
     }
+    /** How many people have each status, per store and department, for the same people as the register. */
+    static async countsByDepartment(user, date) {
+        const derived = registerDerivedSql(await employeeScope(user, {}, { from: date, to: date }), date);
+        const rows = await query(`SELECT t.location_id, t.location_name, t.department_id, t.eff_status, COUNT(*) AS n FROM (${derived.sql}) t
+       GROUP BY t.location_id, t.location_name, t.department_id, t.eff_status`, derived.params);
+        return rows.map((r) => ({
+            locationId: r.location_id === null ? null : Number(r.location_id), locationName: r.location_name,
+            departmentId: r.department_id === null ? null : Number(r.department_id), status: r.eff_status, count: Number(r.n),
+        }));
+    }
     /** Holidays on a date for the caller's permitted locations (banner on the register). */
     static async holidaysOnDate(user, date, locationId) {
         const allowed = await allowedLocationIds(user);

@@ -138,7 +138,7 @@ export class OrgAssignmentService {
       ),
       query<Record<string, unknown>>(
         `SELECT id, name, code, sort_order FROM mall_floors
-         WHERE is_active = 1 AND location_id = ?
+         WHERE is_active = 1 AND (location_id = ? OR location_id IS NULL)
          ORDER BY sort_order ASC, name ASC`,
         [locationId],
       ),
@@ -146,7 +146,7 @@ export class OrgAssignmentService {
         `SELECT s.id, s.name, s.code, s.floor_id, s.department_id
          FROM mall_sections s
          LEFT JOIN mall_floors f ON f.id = s.floor_id
-         WHERE s.is_active = 1 AND COALESCE(s.location_id, f.location_id) = ?
+         WHERE s.is_active = 1 AND (COALESCE(s.location_id, f.location_id) = ? OR COALESCE(s.location_id, f.location_id) IS NULL)
          ORDER BY s.name ASC`,
         [locationId],
       ),
@@ -468,6 +468,12 @@ export class OrgAssignmentService {
     }
     if (labels.sec && labels.sec.location_id !== null && effectiveLocId !== null && Number(labels.sec.location_id) !== Number(effectiveLocId)) {
       return `Section "${labels.sec.name}" belongs to a different store location.`;
+    }
+    if (labels.sec?.floor_id && labels.floor && Number(labels.sec.floor_id) !== Number(labels.floor.id)) {
+      return `Section "${labels.sec.name}" is on a different floor.`;
+    }
+    if (labels.sec?.department_id && labels.dept && Number(labels.sec.department_id) !== Number(labels.dept.id)) {
+      return `Section "${labels.sec.name}" belongs to a different department.`;
     }
     if (target.managerId && Number(target.managerId) === Number(emp.id)) {
       return 'An employee cannot report to themselves.';

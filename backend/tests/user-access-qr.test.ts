@@ -175,7 +175,7 @@ describe('User Access location hierarchy, trigger rules and QR management', () =
 
     const manager = await queryOne<{ id: number; email: string }>(
       `SELECT e.id, e.email FROM employees e JOIN roles r ON r.id = e.role_id
-       WHERE e.status = 'active' AND r.level >= 50 AND r.level < 80 AND r.slug <> 'super_admin' LIMIT 1`,
+       WHERE e.status = 'active' AND r.level >= 50 AND r.level < 80 AND r.slug <> 'super_admin' ORDER BY e.id LIMIT 1`,
     );
     expect(manager).toBeDefined();
     const target = await queryOne<{ id: number; email: string; location_id: number | null; floor_id: number | null; section_id: number | null }>(
