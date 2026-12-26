@@ -1,5 +1,5 @@
 import React from 'react';
-import { Avatar } from '../../components/ui';
+import { Avatar, PageHeader, StatCard } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import { cx, formatDateTime } from '../../lib/format';
 import type { PickerEmployee } from '../../lib/types';
@@ -73,22 +73,40 @@ export function ActivityOverview({
   return (
     <div className="space-y-5">
       {/* ------------------------------------------------------------ Enterprise Header */}
-      <header className="card p-4 sm:p-5 shadow-sm border-ink-200/90">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded bg-brand-50 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-brand-700 dark:bg-brand-950/40 dark:text-brand-300">
-                Workforce Enterprise Suite · Activity & Productivity
-              </span>
-            </div>
-            <h1 className="mt-1.5 text-xl font-bold tracking-tight text-ink-900 sm:text-2xl">
-              Employee Activity & Work Session Monitoring
-            </h1>
-            <p className="mt-1 text-xs text-ink-500 max-w-3xl">
-              Real-time application telemetry, store activity timelines, transparent weekly performance scores, and forensic audit dossiers.
-            </p>
+      <PageHeader title="Employee Activity & Work Session Monitoring" description="Work sessions, app use, the day's timeline and the weekly performance score." actions={
+          <>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={onRefresh}
+              disabled={loading || busy}
+              title="Refresh activity logs and metrics"
+            >
+              <Icon name="refresh" size={14} className={loading ? 'animate-spin' : ''} />
+              <span>Refresh</span>
+            </button>
 
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs sm:text-sm text-ink-600">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={onExport}
+              title="Export employee activity report as CSV"
+            >
+              <Icon name="download" size={14} />
+              <span>Export CSV</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={onOpenForensic}
+              title="Generate forensic workstation audit dossier"
+            >
+              <Icon name="shield" size={14} />
+              <span>Forensic Audit Dossier</span>
+            </button>
+          </>
+        }>
               {/* Employee display: strictly their own user name */}
               <span className="inline-flex items-center gap-1.5 font-semibold text-ink-900">
                 <Icon name="user" size={15} className="text-brand-600" />
@@ -145,48 +163,11 @@ export function ActivityOverview({
                 </span>
                 {connected ? 'Live Sync' : 'Reconnecting…'}
               </span>
-            </div>
-          </div>
-
-          {/* Action Buttons */}
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className="btn-secondary h-9 px-3 text-xs"
-              onClick={onRefresh}
-              disabled={loading || busy}
-              title="Refresh activity logs and metrics"
-            >
-              <Icon name="refresh" size={14} className={loading ? 'animate-spin' : ''} />
-              <span>Refresh</span>
-            </button>
-
-            <button
-              type="button"
-              className="btn-secondary h-9 px-3 text-xs"
-              onClick={onExport}
-              title="Export employee activity report as CSV"
-            >
-              <Icon name="download" size={14} />
-              <span>Export CSV</span>
-            </button>
-
-            <button
-              type="button"
-              className="btn-primary h-9 px-3.5 text-xs inline-flex items-center gap-1.5 !bg-brand-700 hover:!bg-brand-800 text-white shadow-sm"
-              onClick={onOpenForensic}
-              title="Generate forensic workstation audit dossier"
-            >
-              <Icon name="shield" size={14} />
-              <span>Forensic Audit Dossier</span>
-            </button>
-          </div>
-        </div>
-      </header>
+      </PageHeader>
 
       {/* ------------------------------------------------------------ Monitoring Status Card */}
       {self && (
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="card p-4">
           {!self.consent.acknowledged && (
             <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50/80 p-3.5 text-amber-900 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-start gap-2.5">
@@ -332,151 +313,12 @@ export function ActivityOverview({
 
       {/* ------------------------------------------------------------ 6 Metric Summary Cards */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-        {/* 1. Active Time */}
-        <button
-          type="button"
-          onClick={() => onSummaryCardClick?.('today')}
-          className="group relative flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-brand-400 shadow-xs"
-        >
-          <div className="flex items-center justify-between">
-            <span className="rounded bg-brand-50 p-2 text-brand-700">
-              <Icon name="activity" size={18} strokeWidth={2.2} />
-            </span>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 group-hover:text-brand-600">
-              Foreground
-            </span>
-          </div>
-          <div className="mt-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Active Time</p>
-            <p className="mt-0.5 text-2xl font-black text-slate-900 tabular-nums">
-              {formatMinutes(activeMinutes)}
-            </p>
-            <p className="mt-1 text-xs text-slate-500 leading-tight break-words">Active application work</p>
-          </div>
-        </button>
-
-        {/* 2. Attendance Duration */}
-        <button
-          type="button"
-          onClick={() => onSummaryCardClick?.('timeline')}
-          className="group relative flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-emerald-400 shadow-xs"
-        >
-          <div className="flex items-center justify-between">
-            <span className="rounded bg-emerald-50 p-2 text-emerald-700">
-              <Icon name="clock" size={18} strokeWidth={2.2} />
-            </span>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-              On Duty
-            </span>
-          </div>
-          <div className="mt-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Attendance</p>
-            <p className="mt-0.5 text-2xl font-black text-slate-900 tabular-nums">
-              {formatMinutes(attendanceMinutes)}
-            </p>
-            <p className="mt-1 text-xs text-slate-500 leading-tight break-words">
-              Break: {self?.daily?.breakMinutes ?? 0}m
-            </p>
-          </div>
-        </button>
-
-        {/* 3. Tasks Completed */}
-        <button
-          type="button"
-          onClick={() => onSummaryCardClick?.('today')}
-          className="group relative flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-sky-400 shadow-xs"
-        >
-          <div className="flex items-center justify-between">
-            <span className="rounded bg-sky-50 p-2 text-sky-700">
-              <Icon name="checkCircle" size={18} strokeWidth={2.2} />
-            </span>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-sky-700">
-              Verified
-            </span>
-          </div>
-          <div className="mt-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Tasks Completed</p>
-            <p className="mt-0.5 text-2xl font-black text-slate-900 tabular-nums">
-              {tasksCompleted}
-            </p>
-            <p className="mt-1 text-xs text-slate-500 leading-tight break-words">Store SOP milestones done</p>
-          </div>
-        </button>
-
-        {/* 4. Pending Tasks */}
-        <button
-          type="button"
-          onClick={() => onSummaryCardClick?.('today')}
-          className="group relative flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-amber-400 shadow-xs"
-        >
-          <div className="flex items-center justify-between">
-            <span className="rounded bg-amber-50 p-2 text-amber-700">
-              <Icon name="tasks" size={18} strokeWidth={2.2} />
-            </span>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
-              Action Req.
-            </span>
-          </div>
-          <div className="mt-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Pending Tasks</p>
-            <p className="mt-0.5 text-2xl font-black text-slate-900 tabular-nums">
-              {tasksPending}
-            </p>
-            <p className="mt-1 text-xs text-slate-500 leading-tight break-words">Scheduled for completion</p>
-          </div>
-        </button>
-
-        {/* 5. Technical Issues */}
-        <button
-          type="button"
-          onClick={() => onSummaryCardClick?.('today')}
-          className="group relative flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-rose-400 shadow-xs"
-        >
-          <div className="flex items-center justify-between">
-            <span className="rounded bg-rose-50 p-2 text-rose-700">
-              <Icon name="ticket" size={18} strokeWidth={2.2} />
-            </span>
-            <span className={cx('text-[10px] font-bold uppercase tracking-wider', issuesCount > 0 ? 'text-rose-700' : 'text-slate-400')}>
-              {issuesCount > 0 ? 'Incident' : 'Optimal'}
-            </span>
-          </div>
-          <div className="mt-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Technical Issues</p>
-            <p className="mt-0.5 text-2xl font-black text-slate-900 tabular-nums">
-              {issuesCount}
-            </p>
-            <p className="mt-1 text-xs text-slate-500 leading-tight break-words">
-              {self?.daily?.tickets?.length ?? 0} tickets raised
-            </p>
-          </div>
-        </button>
-
-        {/* 6. Weekly Performance */}
-        <button
-          type="button"
-          onClick={() => onSummaryCardClick?.('weekly')}
-          className="group relative flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-indigo-400 shadow-xs"
-        >
-          <div className="flex items-center justify-between">
-            <span className="rounded bg-indigo-50 p-2 text-indigo-700">
-              <Icon name="kpi" size={18} strokeWidth={2.2} />
-            </span>
-            {weeklyGrade && (
-              <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800">
-                Grade {weeklyGrade}
-              </span>
-            )}
-          </div>
-          <div className="mt-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Weekly Score</p>
-            <p className="mt-0.5 text-2xl font-black text-slate-900 tabular-nums">
-              {weeklyScore !== null ? `${weeklyScore}/100` : '—'}
-            </p>
-            <p className="mt-1 text-xs text-slate-500 leading-tight break-words">
-              {self?.weekly?.[0] ? 'Preliminary calculation' : 'Not calculated yet'}
-            </p>
-          </div>
-        </button>
+        <StatCard label="Active time" value={formatMinutes(activeMinutes)} hint="Active application work" icon={<Icon name="activity" size={18} />} onClick={() => onSummaryCardClick?.('today')} />
+        <StatCard label="Attendance" value={formatMinutes(attendanceMinutes)} hint={`Break: ${self?.daily?.breakMinutes ?? 0}m`} tone="success" icon={<Icon name="clock" size={18} />} onClick={() => onSummaryCardClick?.('timeline')} />
+        <StatCard label="Tasks completed" value={tasksCompleted} hint="Store SOP tasks done" tone="success" icon={<Icon name="checkCircle" size={18} />} onClick={() => onSummaryCardClick?.('today')} />
+        <StatCard label="Pending tasks" value={tasksPending} hint="Still to be done" tone="warning" icon={<Icon name="tasks" size={18} />} onClick={() => onSummaryCardClick?.('today')} />
+        <StatCard label="Technical issues" value={issuesCount} hint={`${self?.daily?.tickets?.length ?? 0} tickets raised`} tone={issuesCount > 0 ? 'danger' : 'neutral'} icon={<Icon name="ticket" size={18} />} onClick={() => onSummaryCardClick?.('today')} />
+        <StatCard label="Weekly score" value={weeklyScore !== null ? `${weeklyScore}/100` : '—'} hint={weeklyGrade ? `Grade ${weeklyGrade}` : self?.weekly?.[0] ? 'Preliminary calculation' : 'Not calculated yet'} icon={<Icon name="kpi" size={18} />} onClick={() => onSummaryCardClick?.('weekly')} />
       </div>
     </div>
   );

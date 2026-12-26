@@ -8,7 +8,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useAttendance } from '../lib/useAttendance';
 import { AttendanceTimer } from '../components/AttendanceTimer';
 import { WeeklyOffPanel } from '../components/WeeklyOffPanel';
-import { Avatar, Badge, Card, EmptyState, PriorityBadge, ProgressBar, SectionHeader, Skeleton, StatCard, StatusBadge } from '../components/ui';
+import { Avatar, Badge, Card, EmptyState, PriorityBadge, ProgressBar, SectionHeader, Skeleton, StatCard, StatusBadge, PageHeader } from '../components/ui';
 import { BarChart, Donut } from '../components/Charts';
 import { Icon } from '../components/icons';
 import { cx, formatDate, formatTime, minutesToHours, titleize, weekday } from '../lib/format';
@@ -162,24 +162,11 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <Avatar name={data.employee.name} src={data.employee.photoUrl} size={52} />
-          <div>
-            <h1 className="text-xl font-semibold text-ink-900 sm:text-2xl">
-              {greeting}, {data.employee.name.split(' ')[0]}
-            </h1>
-            <p className="text-sm text-ink-500">
-              {data.employee.designation} · {data.employee.department} · {formatDate(new Date().toISOString())}
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader title={`${greeting}, ${data.employee.name.split(' ')[0]}`} description={`${data.employee.designation} · ${data.employee.department} · ${formatDate(new Date().toISOString())}`} actions={
+          <>
           {user?.allowedLocations && user.allowedLocations.length > 1 && (
-            <div className="flex items-center gap-1.5 rounded-lg border border-ink-200 bg-white px-2.5 py-1 text-xs shadow-2xs">
-              <Icon name="building" size={13} className="text-blue-600" />
-              <select
-                className="bg-transparent font-semibold text-ink-800 outline-none cursor-pointer"
+            <select aria-label="Store"
+                className="input"
                 value={dashboardLocationId ?? ''}
                 onChange={(e) => setDashboardLocationId(e.target.value ? Number(e.target.value) : null)}
               >
@@ -190,21 +177,17 @@ export default function Dashboard() {
                   </option>
                 ))}
               </select>
-            </div>
           )}
           {user?.locationCode && (
-            <span className="inline-flex items-center gap-1 rounded bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-700 border border-blue-200">
-              <Icon name="building" size={12} />
-              {user.locationCode}
-            </span>
+            <Badge tone="neutral">{user.locationCode}</Badge>
           )}
           {data.employee.manager && <Badge tone="neutral">Reports to {data.employee.manager}</Badge>}
           <Badge tone="brand">{titleize(data.employee.employmentType)}</Badge>
           <Link to="/profile" className="btn-secondary btn-sm">
             My profile
           </Link>
-        </div>
-      </div>
+          </>
+        } />
 
       {data.today.isHoliday && (
         <div className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-800">
@@ -261,7 +244,7 @@ export default function Dashboard() {
       ) : null}
 
       {/* Dedicated Daily Performance Section */}
-      <Card className="card-pad border-brand-300/80 bg-gradient-to-br from-white via-brand-50/20 to-ink-50/40 shadow-xs">
+      <Card className="card-pad">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-ink-100">
           <div className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 text-white shadow-2xs">
@@ -410,30 +393,12 @@ export default function Dashboard() {
 
         {/* Task Workflow Metrics Grid */}
         <div className="mt-3 grid gap-2.5 grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
-          <div className="rounded-lg border border-ink-200/80 bg-white p-2.5 text-center shadow-2xs">
-            <span className="text-[11px] font-bold uppercase text-ink-400">Assigned</span>
-            <p className="text-xl font-black text-ink-900 mt-0.5">{data.dailyPerformance?.tasks?.assigned ?? 0}</p>
-          </div>
-          <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-2.5 text-center shadow-2xs">
-            <span className="text-[11px] font-bold uppercase text-blue-800">In Progress</span>
-            <p className="text-xl font-black text-blue-900 mt-0.5">{data.dailyPerformance?.tasks?.inProgress ?? 0}</p>
-          </div>
-          <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-2.5 text-center shadow-2xs">
-            <span className="text-[11px] font-bold uppercase text-amber-800">Pending</span>
-            <p className="text-xl font-black text-amber-900 mt-0.5">{data.dailyPerformance?.tasks?.pending ?? 0}</p>
-          </div>
-          <div className="rounded-lg border border-purple-200 bg-purple-50/50 p-2.5 text-center shadow-2xs">
-            <span className="text-[11px] font-bold uppercase text-purple-800">Under Review</span>
-            <p className="text-xl font-black text-purple-900 mt-0.5">{data.dailyPerformance?.tasks?.underReview ?? 0}</p>
-          </div>
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-2.5 text-center shadow-2xs">
-            <span className="text-[11px] font-bold uppercase text-emerald-800">Completed</span>
-            <p className="text-xl font-black text-emerald-900 mt-0.5">{data.dailyPerformance?.tasks?.completed ?? 0}</p>
-          </div>
-          <div className="rounded-lg border border-rose-200 bg-rose-50/50 p-2.5 text-center shadow-2xs">
-            <span className="text-[11px] font-bold uppercase text-rose-800">Overdue</span>
-            <p className="text-xl font-black text-rose-900 mt-0.5">{data.dailyPerformance?.tasks?.overdue ?? 0}</p>
-          </div>
+          <StatCard label="Assigned" value={data.dailyPerformance?.tasks?.assigned ?? 0} />
+          <StatCard label="In Progress" value={data.dailyPerformance?.tasks?.inProgress ?? 0} />
+          <StatCard label="Pending" value={data.dailyPerformance?.tasks?.pending ?? 0} tone="warning" />
+          <StatCard label="Under Review" value={data.dailyPerformance?.tasks?.underReview ?? 0} />
+          <StatCard label="Completed" value={data.dailyPerformance?.tasks?.completed ?? 0} tone="success" />
+          <StatCard label="Overdue" value={data.dailyPerformance?.tasks?.overdue ?? 0} tone="danger" />
         </div>
 
         {/* 100-Point Score Breakdown (When Available) */}

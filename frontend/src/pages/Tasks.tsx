@@ -5,7 +5,7 @@ import { useApi, useDebounced, useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useRealtime, useSocketEvent } from '../contexts/RealtimeContext';
 import { useToast } from '../contexts/ToastContext';
-import { Avatar, Card, EmptyState, Field, Modal, Pagination, PriorityBadge, Skeleton, StatusBadge } from '../components/ui';
+import { Avatar, Card, EmptyState, Field, Modal, Pagination, PriorityBadge, Skeleton, StatusBadge, PageHeader, Tabs } from '../components/ui';
 import { Icon } from '../components/icons';
 import { AssignTodayModal } from './store-tasks/AssignTodayModal';
 import { cx, formatDate, formatDateTime, minutesToHours, relativeTime, titleize } from '../lib/format';
@@ -411,53 +411,12 @@ export default function Tasks() {
           onDone={() => { setTodayOpen(false); void reload(); }} />
       )}
       {/* ------------------------------------------------------------ header */}
-      <header className="card p-4 sm:p-5">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-wide text-brand-700">Tasks & SOP management</p>
-            <h1 className="mt-1 text-xl font-semibold text-ink-900 sm:text-2xl">Store SOP & Daily Task Tracking</h1>
-            <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-ink-600">
-              <span className="inline-flex items-center gap-1.5">
-                <Icon name="calendar" size={15} className="text-ink-400" />
-                {todayLabel}
-              </span>
-              {locations.length > 1 ? (
-                <label className="inline-flex items-center gap-1.5">
-                  <Icon name="building" size={15} className="text-ink-400" />
-                  <span className="sr-only">Store</span>
-                  <select
-                    className="h-8 rounded-md border border-slate-300 bg-surface px-2 text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500/30 shadow-2xs"
-                    value={locationId}
-                    onChange={(event) => updateParams((next) => (event.target.value ? next.set('location', event.target.value) : next.delete('location')))}
-                  >
-                    <option value="">🌐 All Stores (BEL, DAV, SHI & HQ)</option>
-                    {locations.filter((loc) => loc.code !== 'ALL').map((location) => (
-                      <option key={location.id} value={location.id}>
-                        {location.code} · {location.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <span className="inline-flex items-center gap-1.5">
-                  <Icon name="building" size={15} className="text-ink-400" />
-                  {storeLabel}
-                </span>
-              )}
-              <span className={cx('inline-flex items-center gap-1.5 font-medium', connected ? 'text-emerald-700' : 'text-amber-700')} title={connected ? 'Changes appear instantly' : 'Trying to reconnect; data refreshes when the connection returns'}>
-                <span className="relative flex h-2 w-2">
-                  {connected && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />}
-                  <span className={cx('relative inline-flex h-2 w-2 rounded-full', connected ? 'bg-emerald-500' : 'bg-amber-500')} />
-                </span>
-                {connected ? 'Live' : 'Reconnecting…'}
-              </span>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+      <PageHeader title="Store SOP & Daily Task Tracking" description="Daily tasks, the SOP timeline and the performance score of your stores." actions={
+          <>
             {(user?.roleSlug === 'super_admin' || user?.roleSlug === 'admin' || (user?.roleLevel ?? 0) >= 40) && (
               <button
                 type="button"
-                className="btn-secondary h-10 text-rose-600 hover:bg-rose-50 border-rose-200 inline-flex items-center gap-1.5"
+                className="btn-secondary text-red-700"
                 onClick={() => setPurgeAllOpen(true)}
                 title="Remove all task records and reset to zero"
               >
@@ -485,34 +444,47 @@ export default function Tasks() {
                 Allocate task
               </button>
             )}
-          </div>
-        </div>
-      </header>
+          </>
+        }>
+              <span className="inline-flex items-center gap-1.5">
+                <Icon name="calendar" size={15} className="text-ink-400" />
+                {todayLabel}
+              </span>
+              {locations.length > 1 ? (
+                <label className="inline-flex items-center gap-1.5">
+                  <Icon name="building" size={15} className="text-ink-400" />
+                  <span className="sr-only">Store</span>
+                  <select
+                    className="input w-auto"
+                    value={locationId}
+                    onChange={(event) => updateParams((next) => (event.target.value ? next.set('location', event.target.value) : next.delete('location')))}
+                  >
+                    <option value="">All Stores (BEL, DAV, SHI & HQ)</option>
+                    {locations.filter((loc) => loc.code !== 'ALL').map((location) => (
+                      <option key={location.id} value={location.id}>
+                        {location.code} · {location.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <span className="inline-flex items-center gap-1.5">
+                  <Icon name="building" size={15} className="text-ink-400" />
+                  {storeLabel}
+                </span>
+              )}
+              <span className={cx('inline-flex items-center gap-1.5 font-medium', connected ? 'text-emerald-700' : 'text-amber-700')} title={connected ? 'Changes appear instantly' : 'Trying to reconnect; data refreshes when the connection returns'}>
+                <span className="relative flex h-2 w-2">
+                  {connected && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />}
+                  <span className={cx('relative inline-flex h-2 w-2 rounded-full', connected ? 'bg-emerald-500' : 'bg-amber-500')} />
+                </span>
+                {connected ? 'Live' : 'Reconnecting…'}
+              </span>
+      </PageHeader>
 
       {/* ------------------------------------------------------------ section tabs */}
-      <nav className="flex gap-1 overflow-x-auto rounded-lg border border-ink-200 bg-surface p-1 sm:inline-flex" aria-label="Tasks sections">
-        {(
-          [
-            ['tasks', 'tasks', 'Daily tasks & SOP'],
-            ['timeline', 'clock', 'Activity timeline · 7 checkpoints'],
-            ['performance', 'kpi', '100-point performance'],
-          ] as const
-        ).map(([id, icon, label]) => (
-          <button
-            key={id}
-            type="button"
-            aria-current={mainTab === id ? 'page' : undefined}
-            onClick={() => setMainTab(id)}
-            className={cx(
-              'inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3.5 py-2 text-sm font-medium transition-colors',
-              mainTab === id ? 'bg-brand-700 text-white shadow-sm' : 'text-ink-600 hover:bg-ink-100 hover:text-ink-900',
-            )}
-          >
-            <Icon name={icon} size={16} />
-            {label}
-          </button>
-        ))}
-      </nav>
+      <Tabs ariaLabel="Tasks sections" value={mainTab} onChange={(id) => setMainTab(id as typeof mainTab)}
+        tabs={[{ value: 'tasks', label: 'Daily tasks & SOP' }, { value: 'timeline', label: 'Activity timeline · 7 checkpoints' }, { value: 'performance', label: '100-point performance' }]} />
 
       {mainTab === 'timeline' && <TimelinePanel employees={canSeeTeam ? assignees : []} />}
       {mainTab === 'performance' && <PerformancePanel employees={canSeeTeam ? assignees : []} />}

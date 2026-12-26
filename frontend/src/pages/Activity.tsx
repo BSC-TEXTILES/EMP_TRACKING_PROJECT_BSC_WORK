@@ -4,7 +4,7 @@ import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useRealtime, useSocketEvent } from '../contexts/RealtimeContext';
 import { useToast } from '../contexts/ToastContext';
-import { Badge, Card, EmptyState, Field, Modal, ProgressBar, SectionHeader, Skeleton, Tabs } from '../components/ui';
+import { Badge, Card, EmptyState, Field, Modal, ProgressBar, SectionHeader, Skeleton, Tabs, StatCard } from '../components/ui';
 import { Icon } from '../components/icons';
 import { cx, formatDate, formatDateTime, formatWorkingDuration, titleize } from '../lib/format';
 import type { PickerEmployee } from '../lib/types';
@@ -642,24 +642,10 @@ export default function Activity() {
           <div className="space-y-5">
             {/* KPI Cards */}
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Total Logins Recorded</p>
-                <p className="mt-1 text-2xl font-bold text-ink-900">{loginHistory?.summary?.total ?? 0}</p>
-              </div>
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-600">Currently Active</p>
-                <p className="mt-1 text-2xl font-bold text-emerald-700">{loginHistory?.summary?.active ?? 0}</p>
-              </div>
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Sessions Logged Out</p>
-                <p className="mt-1 text-2xl font-bold text-ink-700">{loginHistory?.summary?.ended ?? 0}</p>
-              </div>
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-brand-600">Average Duration</p>
-                <p className="mt-1 text-2xl font-bold text-brand-700">
-                  {loginHistory?.summary?.avgDurationMinutes ?? 0} mins
-                </p>
-              </div>
+              <StatCard label="Total Logins Recorded" value={loginHistory?.summary?.total ?? 0} />
+              <StatCard label="Currently Active" value={loginHistory?.summary?.active ?? 0} tone="success" />
+              <StatCard label="Sessions Logged Out" value={loginHistory?.summary?.ended ?? 0} />
+              <StatCard label="Average Duration" value={<>{loginHistory?.summary?.avgDurationMinutes ?? 0} mins</>} />
             </div>
 
             {/* Filter Bar */}
@@ -1123,45 +1109,11 @@ export default function Activity() {
             </Card>
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Active Time</p>
-                <p className="mt-1 text-2xl font-bold text-ink-900">
-                  {formatMinutes(monthly.self.totals.activeMinutes)}
-                </p>
-                <p className="mt-0.5 text-xs text-ink-500">{monthly.self.totals.daysMonitored} monitored days</p>
-              </div>
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-600">Attendance</p>
-                <p className="mt-1 text-2xl font-bold text-emerald-700">
-                  {monthly.self.totals.attendanceDays} days
-                </p>
-                <p className="mt-0.5 text-xs text-ink-500">
-                  {formatMinutes(monthly.self.totals.attendanceMinutes)}
-                </p>
-              </div>
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-brand-600">Tasks Completed</p>
-                <p className="mt-1 text-2xl font-bold text-brand-700">
-                  {monthly.self.totals.tasksCompleted}
-                </p>
-                <p className="mt-0.5 text-xs text-ink-500">{monthly.self.totals.tasksAssigned} assigned</p>
-              </div>
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Summaries Submitted</p>
-                <p className="mt-1 text-2xl font-bold text-ink-800">
-                  {monthly.self.totals.daysSubmitted}/{monthly.self.totals.daysMonitored}
-                </p>
-                <p className="mt-0.5 text-xs text-ink-500">{monthly.self.totals.daysApproved} approved</p>
-              </div>
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-indigo-600">Avg Weekly Score</p>
-                <p className="mt-1 text-2xl font-bold text-indigo-700">
-                  {monthly.self.totals.averageWeeklyScore ?? '—'}
-                </p>
-                <p className="mt-0.5 text-xs text-ink-500">
-                  {monthly.self.totals.incidents} issues · {monthly.self.totals.tickets} tickets
-                </p>
-              </div>
+              <StatCard label="Active Time" value={formatMinutes(monthly.self.totals.activeMinutes)} hint={<>{monthly.self.totals.daysMonitored} monitored days</>} />
+              <StatCard label="Attendance" value={<>{monthly.self.totals.attendanceDays} days</>} hint={formatMinutes(monthly.self.totals.attendanceMinutes)} tone="success" />
+              <StatCard label="Tasks Completed" value={monthly.self.totals.tasksCompleted} hint={<>{monthly.self.totals.tasksAssigned} assigned</>} />
+              <StatCard label="Summaries Submitted" value={<>{monthly.self.totals.daysSubmitted}/{monthly.self.totals.daysMonitored}</>} hint={<>{monthly.self.totals.daysApproved} approved</>} />
+              <StatCard label="Avg Weekly Score" value={monthly.self.totals.averageWeeklyScore ?? '—'} hint={<>{monthly.self.totals.incidents} issues · {monthly.self.totals.tickets} tickets</>} />
             </div>
 
             <div className="grid gap-5 lg:grid-cols-2">
@@ -1269,28 +1221,11 @@ export default function Activity() {
         ) : (
           <div className="space-y-5">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Team Members</p>
-                <p className="mt-1 text-2xl font-bold text-ink-900">{team.totals.employees ?? 0}</p>
-              </div>
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-600">Monitoring Now</p>
-                <p className="mt-1 text-2xl font-bold text-emerald-700">{team.totals.activeNow ?? 0}</p>
-              </div>
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-brand-600">Active Minutes Today</p>
-                <p className="mt-1 text-2xl font-bold text-brand-700">
-                  {formatMinutes(team.totals.activeMinutes ?? 0)}
-                </p>
-              </div>
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Tasks Completed</p>
-                <p className="mt-1 text-2xl font-bold text-ink-800">{team.totals.tasksCompleted ?? 0}</p>
-              </div>
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-amber-600">Summaries to Review</p>
-                <p className="mt-1 text-2xl font-bold text-amber-700">{team.totals.pendingReviews ?? 0}</p>
-              </div>
+              <StatCard label="Team Members" value={team.totals.employees ?? 0} />
+              <StatCard label="Monitoring Now" value={team.totals.activeNow ?? 0} tone="success" />
+              <StatCard label="Active Minutes Today" value={formatMinutes(team.totals.activeMinutes ?? 0)} />
+              <StatCard label="Tasks Completed" value={team.totals.tasksCompleted ?? 0} />
+              <StatCard label="Summaries to Review" value={team.totals.pendingReviews ?? 0} tone="warning" />
             </div>
 
             {/* Location Filters & Live Search */}
@@ -1564,22 +1499,10 @@ export default function Activity() {
         ) : (
           <div className="space-y-5">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Registered Devices</p>
-                <p className="mt-1 text-2xl font-bold text-ink-900">{team.totals.devices ?? 0}</p>
-              </div>
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-600">Active Sessions</p>
-                <p className="mt-1 text-2xl font-bold text-emerald-700">{team.totals.activeSessions ?? 0}</p>
-              </div>
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-brand-600">Sessions Today</p>
-                <p className="mt-1 text-2xl font-bold text-brand-700">{team.totals.sessionsToday ?? 0}</p>
-              </div>
-              <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs">
-                <p className="text-xs font-semibold uppercase tracking-wider text-rose-600">Open Incidents</p>
-                <p className="mt-1 text-2xl font-bold text-rose-700">{team.totals.openIncidents ?? 0}</p>
-              </div>
+              <StatCard label="Registered Devices" value={team.totals.devices ?? 0} />
+              <StatCard label="Active Sessions" value={team.totals.activeSessions ?? 0} tone="success" />
+              <StatCard label="Sessions Today" value={team.totals.sessionsToday ?? 0} />
+              <StatCard label="Open Incidents" value={team.totals.openIncidents ?? 0} tone="danger" />
             </div>
 
             {/* Live Store Location Filtering */}

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, errorMessage } from '../lib/api';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
-import { Badge, Modal } from './ui';
+import { Badge, Modal, StatCard } from './ui';
 import { Icon } from './icons';
 
 export interface SingleEmployeePreset {
@@ -879,22 +879,10 @@ export default function BulkOrgAssignmentModal({
       ) : step === 'preview' && preview ? (
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <div className="rounded-lg border border-ink-200 bg-ink-50 p-2.5">
-              <p className="text-[11px] text-ink-500">Matched Employees</p>
-              <p className="text-lg font-bold text-ink-900">{preview.totalMatched}</p>
-            </div>
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5">
-              <p className="text-[11px] text-emerald-700">Ready to Update</p>
-              <p className="text-lg font-bold text-emerald-800">{preview.validCount - preview.unchangedCount}</p>
-            </div>
-            <div className="rounded-lg border border-ink-200 bg-white p-2.5">
-              <p className="text-[11px] text-ink-500">Unchanged (Skipped)</p>
-              <p className="text-lg font-bold text-ink-700">{preview.unchangedCount}</p>
-            </div>
-            <div className="rounded-lg border border-rose-200 bg-rose-50 p-2.5">
-              <p className="text-[11px] text-rose-700">Validation Errors</p>
-              <p className="text-lg font-bold text-rose-800">{preview.invalidCount}</p>
-            </div>
+            <StatCard label="Matched Employees" value={preview.totalMatched} />
+            <StatCard label="Ready to Update" value={preview.validCount - preview.unchangedCount} tone="success" />
+            <StatCard label="Unchanged (Skipped)" value={preview.unchangedCount} />
+            <StatCard label="Validation Errors" value={preview.invalidCount} tone="danger" />
           </div>
 
           <div className="max-h-80 overflow-y-auto rounded-xl border border-ink-200">

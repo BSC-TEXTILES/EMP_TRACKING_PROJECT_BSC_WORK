@@ -295,7 +295,7 @@ export default function OfficeTimesAdmin() {
 
       {/* Live Store & Shift Status Header Banner */}
       {data && (
-        <Card className="card-pad bg-gradient-to-r from-blue-50/70 via-indigo-50/50 to-white border-blue-200/80">
+        <Card className="card-pad">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">

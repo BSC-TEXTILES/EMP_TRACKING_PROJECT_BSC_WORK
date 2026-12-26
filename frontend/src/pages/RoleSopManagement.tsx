@@ -4,7 +4,7 @@ import { todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { Badge, Card, EmptyState, Field, Modal, PageHeader, Skeleton, Tabs } from '../components/ui';
+import { Badge, Card, EmptyState, Field, Modal, PageHeader, Skeleton, Tabs, StatCard } from '../components/ui';
 import SopTemplatesTab from './role-sop/SopTemplatesTab';
 
 type ExecStatus = 'pending' | 'completed' | 'not_completed' | 'not_applicable';
@@ -194,26 +194,11 @@ export default function RoleSopManagement() {
       {/* SOP Dashboard KPI Cards */}
       {s && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-          <Card className="card-pad text-center">
-            <div className="text-xs text-ink-500">Total Assigned</div>
-            <div className="text-xl font-bold text-ink-900">{s.totalAssigned}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-emerald-700">Completed</div>
-            <div className="text-xl font-bold text-emerald-700">{s.completed}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-amber-700">Pending</div>
-            <div className="text-xl font-bold text-amber-700">{s.pending + s.notCompleted}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-red-700">Overdue</div>
-            <div className="text-xl font-bold text-red-700">{s.overdue}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-brand-700">Completion %</div>
-            <div className="text-xl font-bold text-brand-700">{s.completionPercent}%</div>
-          </Card>
+          <StatCard label="Total Assigned" value={s.totalAssigned} />
+          <StatCard label="Completed" value={s.completed} tone="success" />
+          <StatCard label="Pending" value={s.pending + s.notCompleted} tone="warning" />
+          <StatCard label="Overdue" value={s.overdue} tone="danger" />
+          <StatCard label="Completion %" value={<>{s.completionPercent}%</>} />
         </div>
       )}
 

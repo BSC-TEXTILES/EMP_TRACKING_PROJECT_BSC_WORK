@@ -332,7 +332,6 @@ export function AppShell() {
             { to: '/mall/audit-issues', label: 'Audit Issues', icon: 'report', show: true },
             { to: '/mall/stock', label: 'Stock', icon: 'project', show: canAny('stock.view', 'stock.manage', 'admin.dashboard') || isAdministrative },
             { to: '/department-stock', label: 'Dept. Stock', icon: 'project', show: canAny('stock.view', 'stock.manage', 'stock.verify') || (user?.roleLevel ?? 0) >= 80 },
-            { to: '/mall/sales', label: 'Sales', icon: 'wallet', show: canAny('sales.view', 'sales.manage', 'admin.dashboard') || (isAdministrative && !headFirst) },
             { to: '/mall/reports', label: 'Reports', icon: 'report', show: canAny('mall.reports.view', 'reports.view.all', 'admin.dashboard') || isAdministrative },
             { to: '/mall/employee-records', label: 'Employee Records', icon: 'file', show: canAny('employees.manage', 'employees.view.team', 'employees.view.all') || isAdministrative },
             { to: '/mall/store-directory', label: 'Store Directory', icon: 'building', show: canAny('mall.overview.view', 'checklist.view.all', 'checklist.view.own') || isAdministrative },
@@ -1031,7 +1030,7 @@ export function AppShell() {
 
         <NotificationPermissionBanner />
 
-        <main className={cx('mx-auto w-full flex-1 px-4 py-4 sm:px-5 sm:py-5', location.pathname.startsWith('/tasks') ? 'max-w-[1920px]' : 'max-w-[1680px]', isNative ? 'pb-[calc(5rem+env(safe-area-inset-bottom))]' : headFirst && 'max-lg:pb-[calc(5rem+env(safe-area-inset-bottom))]')}>
+        <main className={cx('mx-auto w-full flex-1 px-4 py-4 sm:px-5 sm:py-5', 'max-w-[1680px]', isNative ? 'pb-[calc(5rem+env(safe-area-inset-bottom))]' : headFirst && 'max-lg:pb-[calc(5rem+env(safe-area-inset-bottom))]')}>
           {isNative ? (
             <PullToRefresh onRefresh={pullRefresh}>
               <ErrorBoundary key={`${refreshKey}-${locationVersion}`}>

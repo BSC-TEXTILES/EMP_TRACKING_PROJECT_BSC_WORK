@@ -3,7 +3,7 @@ import { api, errorMessage } from '../../lib/api';
 import { trackError } from '../../lib/errorTracking';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { Badge, Card, EmptyState, Skeleton } from '../../components/ui';
+import { Badge, Card, EmptyState, Skeleton, StatCard } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import { formatDateTime } from '../../lib/format';
 
@@ -187,49 +187,10 @@ export function ActivityErrorTracking() {
     <div className="space-y-5">
       {/* 1. Header & Summary Stats */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Card className="p-4 border border-ink-200 bg-white shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-ink-500">Total Errors</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-ink-100 text-ink-700">
-              <Icon name="alertTriangle" size={16} />
-            </span>
-          </div>
-          <div className="mt-2 text-2xl font-bold text-ink-900">{loading ? '…' : metrics.total}</div>
-          <p className="mt-1 text-xs text-ink-500">Tracked telemetry events</p>
-        </Card>
-
-        <Card className="p-4 border border-amber-200 bg-amber-50/40 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-amber-700">Open Incidents</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 text-amber-800">
-              <Icon name="shield" size={16} />
-            </span>
-          </div>
-          <div className="mt-2 text-2xl font-bold text-amber-900">{loading ? '…' : metrics.openIncidents}</div>
-          <p className="mt-1 text-xs text-amber-600">Pending review or ticket</p>
-        </Card>
-
-        <Card className="p-4 border border-rose-200 bg-rose-50/40 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-rose-700">High / Critical</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-100 text-rose-800">
-              <Icon name="alertTriangle" size={16} />
-            </span>
-          </div>
-          <div className="mt-2 text-2xl font-bold text-rose-900">{loading ? '…' : metrics.criticalOrHigh}</div>
-          <p className="mt-1 text-xs text-rose-600">Priority crashes & exceptions</p>
-        </Card>
-
-        <Card className="p-4 border border-blue-200 bg-blue-50/40 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-blue-700">IT Tickets Linked</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-100 text-blue-800">
-              <Icon name="ticket" size={16} />
-            </span>
-          </div>
-          <div className="mt-2 text-2xl font-bold text-blue-900">{loading ? '…' : metrics.withTickets}</div>
-          <p className="mt-1 text-xs text-blue-600">Automated helpdesk tickets</p>
-        </Card>
+        <StatCard label="Total errors" value={loading ? '…' : metrics.total} hint="Tracked telemetry events" />
+        <StatCard label="Open incidents" value={loading ? '…' : metrics.openIncidents} hint="Pending review or ticket" tone="warning" />
+        <StatCard label="High / critical" value={loading ? '…' : metrics.criticalOrHigh} hint="Priority crashes and exceptions" tone="danger" />
+        <StatCard label="IT tickets linked" value={loading ? '…' : metrics.withTickets} hint="Automated helpdesk tickets" />
       </div>
 
       {/* 2. Controls & Filter Bar */}
