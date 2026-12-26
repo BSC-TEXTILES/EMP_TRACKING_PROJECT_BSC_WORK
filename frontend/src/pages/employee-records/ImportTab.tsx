@@ -3,6 +3,7 @@ import { api, downloadFile, errorMessage } from '../../lib/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Badge, Card, ConfirmDialog, EmptyState, Field } from '../../components/ui';
 import { FIELDS, LABEL, type FieldKey, type Options } from './types';
+import { ValueMatchPanel, type Matches, type UnmatchedValue } from './ValueMatchPanel';
 
 /**
  * Excel / CSV import of the 18 fields. Every employee row with an Emp ID and a
@@ -11,7 +12,7 @@ import { FIELDS, LABEL, type FieldKey, type Options } from './types';
  * every row again then.
  */
 
-type RowStatus = 'new' | 'update' | 'exists' | 'duplicate' | 'error' | 'created' | 'updated';
+type RowStatus = 'restore' | 'restored' | 'new' | 'update' | 'exists' | 'duplicate' | 'error' | 'created' | 'updated';
 interface ParsedFile {
   fileName: string; hasHeader: boolean; headerRow: number; headers: string[];
   rows: { rowNumber: number; cells: string[] }[]; rowCount: number; mapping: Record<FieldKey, number>;
@@ -21,16 +22,18 @@ interface PreviewRow {
   complete: boolean; missingFields: FieldKey[]; fillFields: FieldKey[]; warnings: string[]; hints: Partial<Record<FieldKey, string>>; reason: string | null;
 }
 interface ImportSummary {
-  totalRows: number; newRecords: number; newComplete: number; newIncomplete: number; updates: number;
+  totalRows: number; newRecords: number; newComplete: number; newIncomplete: number; updates: number; restores: number; removedSkipped: number;
   alreadyExisting: number; duplicatesInFile: number; errors: number; readyToImport: number; withWarnings: number;
 }
-interface PreviewResponse { rows: PreviewRow[]; summary: ImportSummary }
-interface ImportResponse extends PreviewResponse { importId: number; message: string }
+interface PreviewResponse { rows: PreviewRow[]; summary: ImportSummary; unmatched: UnmatchedValue[]; canCreate: boolean }
+interface ImportResponse extends Omit<PreviewResponse, 'unmatched' | 'canCreate'> { importId: number; message: string }
 interface HistoryRow { id: number; fileName: string | null; totalRows: number; created: number; updated: number; incomplete: number; duplicates: number; skipped: number; errors: number; createdAt: string; createdByName: string | null }
 
 const STATUS: Record<RowStatus, { label: string; tone: string }> = {
   new: { label: 'Will be added', tone: 'success' },
   created: { label: 'Added', tone: 'success' },
+  restore: { label: 'Will be brought back', tone: 'success' },
+  restored: { label: 'Brought back', tone: 'success' },
   update: { label: 'Will fill missing', tone: 'brand' },
   updated: { label: 'Completed', tone: 'brand' },
   exists: { label: 'Already exists', tone: 'neutral' },
@@ -41,12 +44,14 @@ const STATUS: Record<RowStatus, { label: string; tone: string }> = {
 const AUTO_FILLED: FieldKey[] = ['location', 'floor'];
 const PAGE = 100;
 
-export function ImportTab({ options, onImported, onOpenUnfilled }: { options: Options; onImported: () => void; onOpenUnfilled: () => void }) {
+export function ImportTab({ options, onImported, onOptionsChanged, onOpenUnfilled }: { options: Options; onImported: () => void; onOptionsChanged: () => Promise<void>; onOpenUnfilled: () => void }) {
   const toast = useToast();
   const [parsed, setParsed] = useState<ParsedFile | null>(null);
   const [mapping, setMapping] = useState<Record<FieldKey, number> | null>(null);
   const [defaultLocationId, setDefaultLocationId] = useState('');
   const [mode, setMode] = useState<'skip' | 'fill'>('skip');
+  const [matches, setMatches] = useState<Matches>({});
+  const [restoreRemoved, setRestoreRemoved] = useState(false);
   const [reading, setReading] = useState(false);
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -74,7 +79,7 @@ export function ImportTab({ options, onImported, onOpenUnfilled }: { options: Op
     });
   }, [parsed, mapping]);
 
-  const body = useMemo(() => ({ rows, mode, defaultLocationId: defaultLocationId ? Number(defaultLocationId) : null }), [rows, mode, defaultLocationId]);
+  const body = useMemo(() => ({ rows, mode, matches, restoreRemoved, defaultLocationId: defaultLocationId ? Number(defaultLocationId) : null }), [rows, mode, matches, restoreRemoved, defaultLocationId]);
 
   useEffect(() => {
     if (result || rows.length === 0) { if (!result) setPreview(null); return; }
@@ -94,7 +99,7 @@ export function ImportTab({ options, onImported, onOpenUnfilled }: { options: Op
   }, [body, rows.length, result]);
 
   const onFile = async (file: File | null) => {
-    setParsed(null); setMapping(null); setPreview(null); setResult(null); setError('');
+    setParsed(null); setMapping(null); setPreview(null); setResult(null); setError(''); setMatches({}); setRestoreRemoved(false);
     if (!file) return;
     if (/\.xls$/i.test(file.name)) {
       setError('Old Excel 97-2003 (.xls) files cannot be read. Open the file in Excel and use File → Save As → Excel Workbook (.xlsx) or CSV, then upload it again.');
@@ -135,13 +140,23 @@ export function ImportTab({ options, onImported, onOpenUnfilled }: { options: Op
   };
 
   const reset = () => {
-    setParsed(null); setMapping(null); setPreview(null); setResult(null); setError(''); setShow('all');
+    setParsed(null); setMapping(null); setPreview(null); setResult(null); setError(''); setShow('all'); setMatches({}); setRestoreRemoved(false);
     if (fileInput.current) fileInput.current.value = '';
   };
 
   const download = async (path: string, name: string) => {
     try { await downloadFile(path, name); } catch (e) { toast.error(errorMessage(e)); }
   };
+
+  const choose = (choices: { field: UnmatchedValue['field']; key: string; id: number | null }[]) => setMatches((prev) => {
+    const next: Matches = { ...prev };
+    for (const c of choices) {
+      const field = { ...next[c.field] };
+      if (c.id === null) delete field[c.key]; else field[c.key] = c.id;
+      next[c.field] = field;
+    }
+    return next;
+  });
 
   const shown = result ?? preview;
   const s = shown?.summary;
@@ -217,17 +232,33 @@ export function ImportTab({ options, onImported, onOpenUnfilled }: { options: Op
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="btn-secondary btn-sm" onClick={() => void download(`/employee-master/imports/${result.importId}/report?format=xlsx`, 'employee-import-report.xlsx')}>Download report (Excel)</button>
                 <button type="button" className="btn-secondary btn-sm" onClick={() => void download(`/employee-master/imports/${result.importId}/report?format=csv`, 'employee-import-report.csv')}>CSV</button>
-                {result.summary.newIncomplete + result.summary.updates > 0 && <button type="button" className="btn-primary btn-sm" onClick={onOpenUnfilled}>Open Unfilled Data</button>}
+                {result.summary.newIncomplete + result.summary.updates + result.summary.restores > 0 && <button type="button" className="btn-primary btn-sm" onClick={onOpenUnfilled}>Open Unfilled Data</button>}
               </div>
             </div>
           )}
-          <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4 lg:grid-cols-8">
+          {!result && (s.removedSkipped > 0 || restoreRemoved) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3">
+              <p className="max-w-2xl text-sm text-ink-800">
+                {restoreRemoved
+                  ? <><strong>{s.restores} removed employee{s.restores === 1 ? '' : 's'} will be brought back</strong> with the details in this file, as ordinary employees with the first password. Their old attendance and history stay.</>
+                  : <><strong>{s.removedSkipped} Emp ID{s.removedSkipped === 1 ? ' belongs' : 's belong'} to employees who were removed earlier.</strong> They are left out unless you bring them back.</>}
+              </p>
+              <button type="button" className={restoreRemoved ? 'btn-secondary btn-sm' : 'btn-primary btn-sm'} onClick={() => setRestoreRemoved(!restoreRemoved)}>
+                {restoreRemoved ? 'Leave them out' : 'Bring back removed employees'}
+              </button>
+            </div>
+          )}
+          {!result && preview && preview.unmatched.length > 0 && (
+            <ValueMatchPanel values={preview.unmatched} options={options} canCreate={preview.canCreate} onChoose={choose} onCreated={onOptionsChanged} />
+          )}
+          <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4 lg:grid-cols-9">
             {([
               ['Rows in file', s.totalRows, ''],
               [result ? 'Added' : 'To add', s.newRecords, 'text-emerald-700'],
               ['Complete', s.newComplete, ''],
               ['Incomplete', s.newIncomplete, 'text-amber-700'],
               [result ? 'Existing completed' : 'Existing to fill', s.updates, ''],
+              [result ? 'Brought back' : 'To bring back', s.restores, 'text-emerald-700'],
               ['Already exist (skipped)', s.alreadyExisting, 'text-ink-500'],
               ['Duplicates in file', s.duplicatesInFile, 'text-amber-700'],
               ['Need correction', s.errors, 'text-red-700'],
@@ -248,13 +279,22 @@ export function ImportTab({ options, onImported, onOpenUnfilled }: { options: Op
             {previewing && !result && <span className="text-xs text-ink-500">Checking rows…</span>}
           </div>
           <div className="overflow-x-auto rounded-md border border-ink-200">
-            <table className="table min-w-[2000px] text-xs">
-              <thead><tr><th>Row</th>{FIELDS.map((f) => <th key={f.key}>{f.label}</th>)}<th>Result</th></tr></thead>
+            <table className="table-base min-w-[2300px]">
+              <thead><tr><th>Row</th><th>Result</th>{FIELDS.map((f) => <th key={f.key}>{f.label}</th>)}</tr></thead>
               <tbody>
                 {pageRows.length === 0 && <tr><td colSpan={FIELDS.length + 2}><EmptyState compact title="No rows in this view" /></td></tr>}
                 {pageRows.map((r) => (
                   <tr key={r.rowNumber} className={r.status === 'error' ? 'bg-red-50/50' : undefined}>
                     <td className="text-ink-500">{r.rowNumber}</td>
+                    <td className="w-[300px] min-w-[300px]">
+                      <Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge>
+                      {['new', 'created', 'restore', 'restored'].includes(r.status) && <Badge tone={r.complete ? 'success' : 'warning'} className="ml-1">{r.complete ? 'Complete' : 'Incomplete'}</Badge>}
+                      {r.reason && <p className="mt-0.5 text-xs text-ink-600">{r.reason}</p>}
+                      {r.warnings.map((w, i) => <p key={i} className="mt-0.5 text-xs text-amber-700">{w}</p>)}
+                      {r.missingFields.length > 0 && !['error', 'duplicate'].includes(r.status) && (
+                        <p className="mt-0.5 text-xs text-ink-500">Missing: {r.missingFields.map((k) => LABEL[k]).join(', ')}</p>
+                      )}
+                    </td>
                     {FIELDS.map((f) => {
                       const missing = r.missingFields.includes(f.key);
                       const raw = r.values[f.key];
@@ -265,15 +305,6 @@ export function ImportTab({ options, onImported, onOpenUnfilled }: { options: Op
                         </td>
                       );
                     })}
-                    <td className="min-w-[220px]">
-                      <Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge>
-                      {['new', 'created'].includes(r.status) && <Badge tone={r.complete ? 'success' : 'warning'} className="ml-1">{r.complete ? 'Complete' : 'Incomplete'}</Badge>}
-                      {r.reason && <p className="mt-0.5 text-[10px] text-ink-600">{r.reason}</p>}
-                      {r.warnings.map((w, i) => <p key={i} className="mt-0.5 text-[10px] text-amber-700">{w}</p>)}
-                      {r.missingFields.length > 0 && !['error', 'duplicate'].includes(r.status) && (
-                        <p className="mt-0.5 text-[10px] text-ink-500">Missing: {r.missingFields.map((k) => LABEL[k]).join(', ')}</p>
-                      )}
-                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -310,7 +341,7 @@ export function ImportTab({ options, onImported, onOpenUnfilled }: { options: Op
           <EmptyState compact title="No employee imports yet" />
         ) : (
           <div className="overflow-x-auto">
-            <table className="table min-w-[760px] text-xs">
+            <table className="table-base min-w-[760px]">
               <thead><tr><th>When</th><th>By</th><th>File</th><th className="text-right">Rows</th><th className="text-right">Added</th><th className="text-right">Incomplete</th><th className="text-right">Completed</th><th className="text-right">Duplicates</th><th className="text-right">Skipped</th><th className="text-right">Errors</th><th>Report</th></tr></thead>
               <tbody>
                 {history.map((h) => (
@@ -330,7 +361,7 @@ export function ImportTab({ options, onImported, onOpenUnfilled }: { options: Op
       <ConfirmDialog
         open={confirmOpen}
         title="Import employees?"
-        description={preview ? `${preview.summary.newRecords} employee(s) will be added (${preview.summary.newIncomplete} with missing details)${preview.summary.updates ? ` and ${preview.summary.updates} existing employee(s) will have empty fields filled` : ''}. Existing values are never overwritten.` : undefined}
+        description={preview ? `${preview.summary.newRecords} employee(s) will be added (${preview.summary.newIncomplete} with missing details)${preview.summary.updates ? ` and ${preview.summary.updates} existing employee(s) will have empty fields filled` : ''}${preview.summary.restores ? `, and ${preview.summary.restores} removed employee(s) will be brought back` : ''}. Existing values are never overwritten.` : undefined}
         confirmLabel="Import"
         tone="brand"
         busy={importing}

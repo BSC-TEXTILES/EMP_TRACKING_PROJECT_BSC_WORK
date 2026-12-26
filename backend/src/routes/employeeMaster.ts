@@ -3,7 +3,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser, type AuthedRequest } from '../middleware/auth.js';
-import { EmployeeMasterService, type RecordFilters } from '../services/EmployeeMasterService.js';
+import { EmployeeMasterService, MATCH_FIELDS, type MatchField, type RecordFilters } from '../services/EmployeeMasterService.js';
 import { MAX_IMPORT_ROWS } from '../services/SectionImportService.js';
 
 /**
@@ -115,7 +115,20 @@ const importScope = {
   rows: z.array(importRow).min(1, 'The file has no employee rows.').max(MAX_IMPORT_ROWS),
   defaultLocationId: z.coerce.number().int().positive().nullable().optional(),
   mode: z.enum(['skip', 'fill']).default('skip'),
+  restoreRemoved: z.boolean().default(false),
+  matches: z.object(Object.fromEntries(MATCH_FIELDS.map((f) => [f, z.record(z.string().max(300), z.coerce.number().int().positive()).optional()])) as Record<MatchField, z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodCoercedNumber>>>).partial().optional(),
 };
+
+/** New floors, sections, departments, designations or stores for values the file has and the masters do not. */
+employeeMasterRouter.post('/import/create-values', asyncHandler(async (req: AuthedRequest, res) => {
+  const body = parseBody(z.object({
+    items: z.array(z.object({
+      field: z.enum(MATCH_FIELDS), key: z.string().max(300), name: z.string().trim().max(120), code: z.string().trim().max(24).nullable().optional(),
+      locationId: z.coerce.number().int().positive().nullable().optional(), floorId: z.coerce.number().int().positive().nullable().optional(),
+    })).min(1).max(200),
+  }), req.body);
+  res.json(await EmployeeMasterService.createImportValues(currentUser(req), body.items, clientIp(req)));
+}));
 
 employeeMasterRouter.post('/import/preview', asyncHandler(async (req: AuthedRequest, res) => {
   const body = parseBody(z.object(importScope), req.body);
