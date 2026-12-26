@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ApiError, asyncHandler, parseBody } from '../lib/http.js';
 import { authenticate, currentUser } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/security.js';
+import { StoreDashboardService } from '../services/StoreDashboardService.js';
 import { DashboardService } from '../services/DashboardService.js';
 import { AnalyticsService } from '../services/AnalyticsService.js';
 import { ProfilePhotoService } from '../services/ProfilePhotoService.js';
@@ -15,6 +16,10 @@ meRouter.get('/dashboard', asyncHandler(async (req, res) => {
     const user = currentUser(req);
     const data = await DashboardService.personal(user);
     res.json(data);
+}));
+/** Managers: what waits for them and how the stores are doing today. */
+meRouter.get('/store-dashboard', asyncHandler(async (req, res) => {
+    res.json(await StoreDashboardService.get(currentUser(req)));
 }));
 meRouter.post('/photo', rateLimit({ windowMs: 60000, max: 10, keyPrefix: 'profile-photo' }), (req, res, next) => {
     avatarUpload.single('file')(req, res, (error) => {
