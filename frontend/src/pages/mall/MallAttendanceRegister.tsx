@@ -3,7 +3,7 @@ import { ApiError, api, errorMessage } from '../../lib/api';
 import { todayDateString } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
-import { Avatar, Badge, Card, EmptyState, Modal, Skeleton } from '../../components/ui';
+import { Avatar, Badge, Card, EmptyState, Modal, Skeleton, PageHeader, StatCard, Tabs } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import { MonthlyAttendanceMatrix } from '../../components/MonthlyAttendanceMatrix';
 import { HolidayCalendar } from '../../components/attendance/HolidayCalendar';
@@ -149,56 +149,6 @@ function pageList(page: number, totalPages: number): (number | '…')[] {
   if (end < totalPages - 1) out.push('…');
   out.push(totalPages);
   return out;
-}
-
-function SummaryCard({
-  label,
-  value,
-  hint,
-  tone,
-  icon,
-  active,
-  onClick,
-}: {
-  label: string;
-  value: number | string;
-  hint: string;
-  tone: string;
-  icon: 'users' | 'user' | 'clock' | 'leave' | 'calendar' | 'activity' | 'check';
-  active?: boolean;
-  onClick?: () => void;
-}) {
-  const tones: Record<string, { border: string; text: string; bg: string }> = {
-    emerald: { border: 'border-l-emerald-600', text: 'text-emerald-700', bg: 'bg-emerald-50 text-emerald-700' },
-    sky: { border: 'border-l-sky-500', text: 'text-sky-700', bg: 'bg-sky-50 text-sky-700' },
-    red: { border: 'border-l-red-500', text: 'text-red-600', bg: 'bg-red-50 text-red-600' },
-    violet: { border: 'border-l-violet-500', text: 'text-violet-700', bg: 'bg-violet-50 text-violet-700' },
-    teal: { border: 'border-l-teal-500', text: 'text-teal-700', bg: 'bg-teal-50 text-teal-700' },
-    amber: { border: 'border-l-amber-500', text: 'text-amber-700', bg: 'bg-amber-50 text-amber-700' },
-    slate: { border: 'border-l-ink-400', text: 'text-ink-700', bg: 'bg-ink-100 text-ink-600' },
-  };
-  const t = tones[tone] ?? tones.slate;
-  const card = (
-    <Card
-      className={`border-l-4 p-4 transition ${t.border} ${onClick ? 'cursor-pointer hover:shadow-sm' : ''} ${active ? 'ring-2 ring-brand-500 bg-brand-50/40' : ''}`}
-    >
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="truncate text-[11px] font-semibold uppercase tracking-wider text-ink-500">{label}</p>
-          <p className={`mt-1.5 text-2xl font-bold tabular-nums ${t.text}`}>{value}</p>
-          <p className="mt-0.5 truncate text-xs text-ink-500">{hint}</p>
-        </div>
-        <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${t.bg}`}>
-          <Icon name={icon} size={18} />
-        </div>
-      </div>
-    </Card>
-  );
-  return onClick ? (
-    <button type="button" className="text-left w-full" onClick={onClick}>
-      {card}
-    </button>
-  ) : card;
 }
 
 export default function MallAttendanceRegister() {
@@ -535,53 +485,15 @@ export default function MallAttendanceRegister() {
   return (
     <div className="w-full space-y-4">
       {/* Header */}
-      <Card className="px-5 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-700 text-white">
-              <Icon name="clock" size={19} />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-lg font-semibold tracking-tight text-ink-900">
-                {viewMode === 'monthly' ? 'Monthly Attendance Sheet' : viewMode === 'holidays' ? 'Holiday Calendar' : 'Daily Attendance Register'}
-              </h1>
-              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-ink-500">
-                <span>
-                  {viewMode === 'monthly'
-                    ? 'Full day, half day, leave, on duty, holidays and weekly offs for the month.'
-                    : viewMode === 'holidays'
-                      ? 'Government and company holidays per location (BEL, DAV, SHI).'
-                      : 'Mark full-day, half-day, leave and on-duty attendance for your permitted locations.'}
-                </span>
-                {viewMode === 'daily' && data && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-ink-200 bg-ink-50 px-2 py-0.5 font-medium tabular-nums text-ink-700">
-                    Date: {data.dateFormatted}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border border-ink-200 bg-ink-50 p-0.5">
-              {([
-                ['daily', 'check', 'Daily Register'],
-                ['monthly', 'calendar', 'Monthly Sheet'],
-                ['holidays', 'star', 'Holidays'],
-              ] as const).map(([mode, icon, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => (mode === viewMode ? undefined : guarded(() => setViewMode(mode)))}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                    viewMode === mode ? 'bg-brand-700 text-white shadow-xs' : 'text-ink-600 hover:text-ink-900'
-                  }`}
-                >
-                  <Icon name={icon} size={13} />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
+      <PageHeader
+        title={viewMode === 'monthly' ? 'Monthly Attendance Sheet' : viewMode === 'holidays' ? 'Holiday Calendar' : 'Daily Attendance Register'}
+        description={viewMode === 'monthly'
+          ? 'Full day, half day, leave, on duty, holidays and weekly offs for the month.'
+          : viewMode === 'holidays'
+            ? 'Government and company holidays per location (BEL, DAV, SHI).'
+            : `Mark full-day, half-day, leave and on-duty attendance for your permitted locations.${data ? ` Date: ${data.dateFormatted}` : ''}`}
+        actions={
+          <>
             {viewMode === 'daily' && data?.canEdit && (
               <button
                 type="button"
@@ -610,9 +522,11 @@ export default function MallAttendanceRegister() {
                 <span>{saving ? 'Saving…' : dirtyCount > 0 ? `Save All Attendance (${dirtyCount})` : 'Save All Attendance'}</span>
               </button>
             )}
-          </div>
-        </div>
-      </Card>
+          </>
+        }
+      />
+      <Tabs ariaLabel="Attendance views" value={viewMode} onChange={(mode) => (mode === viewMode ? undefined : guarded(() => setViewMode(mode as typeof viewMode)))}
+        tabs={[{ value: 'daily', label: 'Daily Register' }, { value: 'monthly', label: 'Monthly Sheet' }, { value: 'holidays', label: 'Holidays' }]} />
 
       {viewMode === 'monthly' && <MonthlyAttendanceMatrix options={options} />}
       {viewMode === 'holidays' && <HolidayCalendar locations={options?.locations ?? []} />}
@@ -641,73 +555,73 @@ export default function MallAttendanceRegister() {
 
           {/* Summary cards (follow every filter except status/type; click to filter) */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <SummaryCard
+            <StatCard
               label="Total Scheduled Employees"
               value={s?.total ?? '—'}
               hint={s ? `Holiday ${s.holidayCount} · Weekly off ${s.weeklyOffCount}` : 'Active scheduled'}
-              tone="slate"
-              icon="users"
+              tone="neutral"
+              icon={<Icon name="users" size={18} />}
               active={!statusFilter && !lateOnly}
               onClick={() => guarded(() => { setStatusFilter(''); setLateOnly(false); setPage(1); })}
             />
-            <SummaryCard
+            <StatCard
               label="Present Employees"
               value={s?.presentCount ?? '—'}
               hint="Full-day present"
-              tone="emerald"
-              icon="check"
+              tone="success"
+              icon={<Icon name="check" size={18} />}
               active={statusFilter === 'present' && !lateOnly}
               onClick={() => guarded(() => { setStatusFilter(statusFilter === 'present' ? '' : 'present'); setLateOnly(false); setPage(1); })}
             />
-            <SummaryCard
+            <StatCard
               label="Absent Employees"
               value={s?.absentCount ?? '—'}
               hint="Marked absent"
-              tone="red"
-              icon="user"
+              tone="danger"
+              icon={<Icon name="user" size={18} />}
               active={statusFilter === 'absent'}
               onClick={() => guarded(() => { setStatusFilter(statusFilter === 'absent' ? '' : 'absent'); setLateOnly(false); setPage(1); })}
             />
-            <SummaryCard
+            <StatCard
               label="Half-Day Employees"
               value={s?.halfDayCount ?? '—'}
               hint={s ? `Morning ${s.morningHalfCount} · Afternoon ${s.afternoonHalfCount}` : 'Morning / afternoon'}
-              tone="sky"
-              icon="clock"
+              tone="brand"
+              icon={<Icon name="clock" size={18} />}
               active={statusFilter === 'half_day'}
               onClick={() => guarded(() => { setStatusFilter(statusFilter === 'half_day' ? '' : 'half_day'); setLateOnly(false); setPage(1); })}
             />
-            <SummaryCard
+            <StatCard
               label="Late Arrivals"
               value={s?.lateArrivalsCount ?? '—'}
               hint="Past shift start + grace"
-              tone="amber"
-              icon="clock"
+              tone="warning"
+              icon={<Icon name="clock" size={18} />}
               active={lateOnly}
               onClick={() => guarded(() => { setLateOnly(!lateOnly); setStatusFilter(''); setPage(1); })}
             />
-            <SummaryCard
+            <StatCard
               label="Not Marked"
               value={s?.notMarkedCount ?? '—'}
               hint="Pending attendance entry"
-              tone="violet"
-              icon="activity"
+              tone="neutral"
+              icon={<Icon name="activity" size={18} />}
               active={statusFilter === 'not_marked'}
               onClick={() => guarded(() => { setStatusFilter(statusFilter === 'not_marked' ? '' : 'not_marked'); setLateOnly(false); setPage(1); })}
             />
-            <SummaryCard
+            <StatCard
               label="Grooming Completed"
               value={s?.groomingCompletedCount ?? '—'}
               hint="Checklist passed"
-              tone="teal"
-              icon="check"
+              tone="success"
+              icon={<Icon name="check" size={18} />}
             />
-            <SummaryCard
+            <StatCard
               label="Grooming Pending"
               value={s?.groomingPendingCount ?? '—'}
               hint="Checklist incomplete"
-              tone="amber"
-              icon="calendar"
+              tone="warning"
+              icon={<Icon name="calendar" size={18} />}
             />
           </div>
 

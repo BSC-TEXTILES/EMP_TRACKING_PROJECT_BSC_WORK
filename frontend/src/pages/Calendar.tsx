@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
 import { useDocumentTitle } from '../lib/hooks';
 import { useToast } from '../contexts/ToastContext';
-import { Avatar, Badge, Card, EmptyState, Modal, PageHeader, PriorityBadge, ProgressBar, SectionHeader, Skeleton, StatusBadge, Tabs } from '../components/ui';
+import { Avatar, Badge, Card, EmptyState, Modal, PageHeader, PriorityBadge, ProgressBar, SectionHeader, Skeleton, StatusBadge, Tabs, StatCard } from '../components/ui';
 import { Icon } from '../components/icons';
 import { cx, formatDate, formatTime } from '../lib/format';
 import type { LeaveItem, MeetingSummary, TaskSummary } from '../lib/types';
@@ -658,22 +658,10 @@ export default function Calendar() {
 
           {/* Quick Metrics Bar */}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <div className="rounded-xl border border-ink-200 bg-white p-3 text-center shadow-2xs">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-ink-400">Total Tasks</p>
-              <p className="text-xl font-bold text-ink-900 mt-0.5">{selectedEvents.dayTasks.length}</p>
-            </div>
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 text-center shadow-2xs">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Completed</p>
-              <p className="text-xl font-bold text-emerald-900 mt-0.5">{completedCount}</p>
-            </div>
-            <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3 text-center shadow-2xs">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-blue-700">In Progress</p>
-              <p className="text-xl font-bold text-blue-900 mt-0.5">{inProgressCount}</p>
-            </div>
-            <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 text-center shadow-2xs">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700">Pending</p>
-              <p className="text-xl font-bold text-amber-900 mt-0.5">{pendingCount}</p>
-            </div>
+            <StatCard label="Total Tasks" value={selectedEvents.dayTasks.length} />
+            <StatCard label="Completed" value={completedCount} tone="success" />
+            <StatCard label="In Progress" value={inProgressCount} />
+            <StatCard label="Pending" value={pendingCount} tone="warning" />
           </div>
 
           {/* Search & Filter Controls */}

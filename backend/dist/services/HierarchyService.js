@@ -235,7 +235,7 @@ export class HierarchyService {
               (SELECT MAX(la.logout_at) FROM employee_login_audit la WHERE la.employee_id = e.id) AS last_logout_at,
               (SELECT COUNT(*) FROM employees c WHERE c.manager_id = e.id AND c.status = 'active') AS direct_reports,
               (SELECT COUNT(*) FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-                WHERE ta.employee_id = e.id AND t.status IN ('assigned','accepted','in_progress','on_hold','pending_approval')) AS open_tasks,
+                WHERE ta.employee_id = e.id AND t.archived_at IS NULL AND t.status IN ('assigned','accepted','in_progress','on_hold','pending_approval')) AS open_tasks,
               (SELECT GROUP_CONCAT(ml.code ORDER BY ml.code) FROM employee_locations el JOIN locations ml ON ml.id = el.location_id WHERE el.employee_id = e.id) AS managed_locations,
               (SELECT GROUP_CONCAT(hd.name ORDER BY hd.name) FROM departments hd WHERE hd.head_employee_id = e.id) AS heads_departments,
               (SELECT COUNT(*) FROM leave_requests lr WHERE lr.employee_id = e.id AND lr.status = 'approved' AND lr.start_date <= ? AND lr.end_date >= ?) AS on_leave_today

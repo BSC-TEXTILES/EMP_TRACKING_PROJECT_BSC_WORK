@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { cx, initials, priorityTone, statusTone, titleize } from '../lib/format';
@@ -295,7 +296,7 @@ export function Modal({
             <h3 id={titleId} className="text-base font-semibold text-ink-900">{title}</h3>
             {description && <p id={descriptionId} className="mt-0.5 text-sm text-ink-500">{description}</p>}
           </div>
-          <button type="button" className="btn-ghost btn-sm -mr-2 shrink-0" onClick={onClose} aria-label="Close dialog">
+          <button type="button" className="btn-ghost btn-sm -mr-2 min-h-11 min-w-11 shrink-0 sm:min-h-0 sm:min-w-0" onClick={onClose} aria-label="Close dialog">
             <Icon name="x" size={18} />
           </button>
         </div>
@@ -504,47 +505,43 @@ export function ProgressBar({ value, tone = 'brand', label }: { value: number; t
   );
 }
 
+/** The one number card of the website. With a tone and no icon the number itself carries the colour. */
 export function StatCard({
   label,
   value,
   hint,
-  tone = 'brand',
+  tone,
   icon,
   onClick,
+  to,
+  active,
 }: {
   label: string;
   value: ReactNode;
-  hint?: string;
+  hint?: ReactNode;
   tone?: 'brand' | 'success' | 'warning' | 'danger' | 'neutral';
   icon?: ReactNode;
   onClick?: () => void;
+  to?: string;
+  /** Set on cards that filter the page: true for the chosen one. */
+  active?: boolean;
 }) {
-  const tones: Record<string, string> = {
-    brand: 'bg-brand-50 text-brand-700',
-    success: 'bg-emerald-50 text-emerald-700',
-    warning: 'bg-amber-50 text-amber-700',
-    danger: 'bg-red-50 text-red-700',
-    neutral: 'bg-ink-100 text-ink-600',
-  };
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={!onClick}
-      className={cx(
-        'card flex w-full items-start gap-3 p-4 text-left transition',
-        onClick && 'hover:border-brand-300 hover:shadow-md cursor-pointer',
-        !onClick && 'cursor-default',
-      )}
-    >
-      {icon && <span className={cx('flex h-9 w-9 shrink-0 items-center justify-center rounded-lg', tones[tone])}>{icon}</span>}
+  const badge = { brand: 'bg-brand-50 text-brand-700', success: 'bg-emerald-50 text-emerald-700', warning: 'bg-amber-50 text-amber-700', danger: 'bg-red-50 text-red-700', neutral: 'bg-ink-100 text-ink-600' };
+  const number = { brand: 'text-ink-900', success: 'text-emerald-700', warning: 'text-amber-700', danger: 'text-red-700', neutral: 'text-ink-900' };
+  const body = (
+    <>
       <span className="min-w-0">
-        <span className="block text-xs font-medium text-ink-500">{label}</span>
-        <span className="mt-1 block text-2xl font-semibold tabular-nums text-ink-900">{value}</span>
-        {hint && <span className="mt-0.5 block text-xs text-ink-500">{hint}</span>}
+        <span className="block text-xs font-medium text-ink-600">{label}</span>
+        <span className={cx('mt-1 block text-xl font-semibold tabular-nums [overflow-wrap:anywhere] sm:text-2xl', icon || !tone ? 'text-ink-900' : number[tone])}>{value}</span>
+        {hint && <span className="mt-0.5 block text-xs text-ink-600">{hint}</span>}
       </span>
-    </button>
+      {icon && <span className={cx('flex h-9 w-9 shrink-0 items-center justify-center rounded-lg', badge[tone ?? 'brand'])}>{icon}</span>}
+    </>
   );
+  const box = cx('card flex w-full items-start justify-between gap-3 p-4 text-left transition', (onClick || to) && 'hover:border-brand-600 hover:shadow-sm', active && 'border-brand-600 bg-brand-50 ring-1 ring-brand-600');
+  if (to) return <Link to={to} className={box}>{body}</Link>;
+  if (onClick) return <button type="button" onClick={onClick} aria-pressed={active} className={cx(box, 'cursor-pointer')}>{body}</button>;
+  return <div className={box}>{body}</div>;
 }
 
 export function Pagination({
@@ -638,22 +635,27 @@ export function KeyValue({ label, value }: { label: string; value: ReactNode }) 
   );
 }
 
+/** The one page heading of the website: title and one line of text on the left, buttons and filters on the right. */
 export function PageHeader({
   title,
   description,
   actions,
+  children,
 }: {
   title: string;
-  description?: string;
+  description?: ReactNode;
   actions?: ReactNode;
+  /** A line of details below the text, such as the date or live status. */
+  children?: ReactNode;
 }) {
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-ink-200 pb-3.5">
-      <div>
+      <div className="min-w-0">
         <h1 className="text-lg font-semibold tracking-tight text-ink-900 sm:text-xl">{title}</h1>
-        {description && <p className="mt-0.5 text-xs text-ink-500">{description}</p>}
+        {description && <p className="mt-0.5 text-xs text-ink-600">{description}</p>}
+        {children && <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-ink-600">{children}</div>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="page-actions flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }

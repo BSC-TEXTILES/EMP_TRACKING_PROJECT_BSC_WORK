@@ -5,7 +5,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { api, errorMessage } from '../../lib/api';
 import { formatDate } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/hooks';
-import { Badge, Card, EmptyState, Modal, PageHeader, Skeleton } from '../../components/ui';
+import { Badge, Card, EmptyState, Modal, PageHeader, Skeleton, StatCard } from '../../components/ui';
 import { Icon } from '../../components/icons';
 
 interface TravelSummary {
@@ -380,10 +380,10 @@ export function TravelBookingDashboard() {
       />
 
       {/* Screen & Print Header Banner */}
-      <div className="rounded-xl border border-indigo-100 bg-gradient-to-r from-indigo-50/70 via-sky-50/50 to-white p-4 shadow-xs">
+      <div className="card p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
               <Icon name="ticket" className="h-6 w-6" />
             </div>
             <div>
@@ -418,43 +418,17 @@ export function TravelBookingDashboard() {
         </div>
       ) : summary ? (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <Card className="card-pad border-l-4 border-l-brand-600 bg-white">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-ink-500">Today Net Total</span>
-            <p className="mt-1 text-2xl font-black text-brand-700">{summary.today.totalTickets}</p>
-            <span className="text-xs text-ink-500">net tickets today</span>
-          </Card>
+          <StatCard label="Today Net Total" value={summary.today.totalTickets} hint="net tickets today" />
 
-          <Card className="card-pad border-l-4 border-l-blue-600 bg-white">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700">Today Bus</span>
-            <p className="mt-1 text-2xl font-black text-blue-800">{summary.today.busTickets}</p>
-            <span className="text-xs text-ink-500">bus tickets booked</span>
-          </Card>
+          <StatCard label="Today Bus" value={summary.today.busTickets} hint="bus tickets booked" />
 
-          <Card className="card-pad border-l-4 border-l-emerald-600 bg-white">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Today Train</span>
-            <p className="mt-1 text-2xl font-black text-emerald-800">{summary.today.trainTickets}</p>
-            <span className="text-xs text-ink-500">train tickets booked</span>
-          </Card>
+          <StatCard label="Today Train" value={summary.today.trainTickets} hint="train tickets booked" tone="success" />
 
-          <Card className="card-pad border-l-4 border-l-rose-500 bg-white">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-rose-700">Today Cancelled</span>
-            <p className="mt-1 text-2xl font-black text-rose-600">{summary.today.cancelledTickets}</p>
-            <span className="text-xs text-ink-500">cancelled tickets</span>
-          </Card>
+          <StatCard label="Today Cancelled" value={summary.today.cancelledTickets} hint="cancelled tickets" tone="danger" />
 
-          <Card className="card-pad border-l-4 border-l-purple-600 bg-white">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-purple-700">This Month</span>
-            <p className="mt-1 text-2xl font-black text-purple-800">{summary.thisMonth.totalTickets}</p>
-            <span className="text-xs text-ink-500">
-              Bus: {summary.thisMonth.busTickets} | Train: {summary.thisMonth.trainTickets}
-            </span>
-          </Card>
+          <StatCard label="This Month" value={summary.thisMonth.totalTickets} hint={<>Bus: {summary.thisMonth.busTickets} | Train: {summary.thisMonth.trainTickets}</>} />
 
-          <Card className="card-pad border-l-4 border-l-amber-600 bg-white">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700">Overall Total</span>
-            <p className="mt-1 text-2xl font-black text-amber-800">{summary.overall.totalTickets}</p>
-            <span className="text-xs text-ink-500">all-time net tickets</span>
-          </Card>
+          <StatCard label="Overall Total" value={summary.overall.totalTickets} hint="all-time net tickets" tone="warning" />
         </div>
       ) : null}
 

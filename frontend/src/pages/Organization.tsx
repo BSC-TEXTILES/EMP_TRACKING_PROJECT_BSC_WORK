@@ -716,7 +716,7 @@ export default function Organization() {
       ) : (
         /* Office Times & Shifts Tab */
         <div className="space-y-5">
-          <Card className="card-pad bg-gradient-to-r from-blue-50/60 to-indigo-50/40 border-blue-200">
+          <Card className="card-pad">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">

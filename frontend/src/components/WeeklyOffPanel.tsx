@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
 import { useSocketEvent } from '../contexts/RealtimeContext';
-import { Badge, Card, Skeleton } from './ui';
+import { Badge, Card, Skeleton, StatCard } from './ui';
 import { Icon } from './icons';
 import { cx, minutesToHours } from '../lib/format';
 
@@ -172,16 +172,6 @@ export function MonthPicker({ year, month, onChange }: { year: number; month: nu
   );
 }
 
-function Stat({ label, value, hint, tone }: { label: string; value: number | string; hint?: string; tone: string }) {
-  return (
-    <div className={cx('rounded-xl border p-3', tone)}>
-      <p className="text-[11px] font-semibold uppercase tracking-wide opacity-80">{label}</p>
-      <p className="mt-1 text-2xl font-bold leading-none">{value}</p>
-      {hint && <p className="mt-1 text-[11px] opacity-75">{hint}</p>}
-    </div>
-  );
-}
-
 function dayClasses(day: WeeklyOffDay): string {
   // Half day: MUST BE ORANGE
   if (day.isHalfDay || day.attendanceStatus === 'half_day' || (day.leave && (day.leave as any).isHalfDay) || day.leave?.code === 'HDL') {
@@ -332,27 +322,26 @@ export function WeeklyOffPanel({
       {header}
 
       <div className={cx('grid gap-2', compact ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6')}>
-        <Stat
+        <StatCard
           label="Weekly offs allocated"
           value={w.allocated}
           hint={w.notEligible ? `${w.notEligible} before joining (not counted)` : `Eligible ${data.weeklyOffDayName ?? 'Sunday'}s this month`}
-          tone="border-blue-200 bg-blue-50 text-blue-800"
         />
-        <Stat label="Weekly offs taken" value={w.taken} hint="Approved weekly offs" tone="border-emerald-200 bg-emerald-50 text-emerald-800" />
-        <Stat
+        <StatCard label="Weekly offs taken" value={w.taken} hint="Approved weekly offs" tone="success" />
+        <StatCard
           label="Remaining weekly offs"
           value={w.remaining}
           hint={w.pending > 0 ? `${w.pending} reserved by pending request${w.pending === 1 ? '' : 's'}` : 'Allocated minus taken'}
-          tone="border-emerald-200 bg-emerald-50 text-emerald-800"
+          tone="success"
         />
-        <Stat label="Half days taken" value={data.halfDays.taken} hint="Approved half days" tone="border-orange-200 bg-orange-50 text-orange-800" />
-        <Stat
+        <StatCard label="Half days taken" value={data.halfDays.taken} hint="Approved half days" tone="warning" />
+        <StatCard
           label="Half-day leave deducted"
           value={`${data.halfDays.deducted} day${data.halfDays.deducted === 1 ? '' : 's'}`}
           hint="Total approved deductions"
-          tone="border-orange-200 bg-orange-50 text-orange-800"
+          tone="warning"
         />
-        <Stat label="Pending requests" value={data.pendingRequests} hint="Awaiting manager / HR approval" tone="border-amber-200 bg-amber-50 text-amber-800" />
+        <StatCard label="Pending requests" value={data.pendingRequests} hint="Awaiting manager / HR approval" tone="warning" />
       </div>
 
       {!compact && (

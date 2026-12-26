@@ -3,7 +3,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api, errorMessage } from '../lib/api';
 import { cx, formatDateTime } from '../lib/format';
-import { Avatar, Badge, Card, EmptyState, Field, Modal, StatCard } from '../components/ui';
+import { Avatar, Badge, Card, EmptyState, Field, Modal, StatCard, PageHeader } from '../components/ui';
 import { Icon } from '../components/icons';
 import type { EmployeeRow } from '../lib/types';
 
@@ -374,20 +374,8 @@ export default function Groups() {
   return (
     <div className="space-y-6">
       {/* Page Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-ink-900">Workforce Groups & Teams</h1>
-            <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-semibold text-blue-800">
-              Location-Based
-            </span>
-          </div>
-          <p className="mt-1 text-sm text-ink-500">
-            Strict location-controlled team hierarchy for Belagavi, Davanagere, Shivamogga, and Head Office.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader title="Workforce Groups & Teams" description="Teams of each store, with their manager and team leader." actions={
+          <>
           <button
             type="button"
             className="btn-secondary btn-sm inline-flex items-center gap-1.5 cursor-pointer"
@@ -418,8 +406,8 @@ export default function Groups() {
               <span>Create Group</span>
             </button>
           )}
-        </div>
-      </div>
+          </>
+        } />
 
       {/* Location Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-ink-200 pb-3">
@@ -432,7 +420,7 @@ export default function Groups() {
           className={cx(
             'flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer',
             selectedLocationId === null
-              ? 'bg-blue-600 text-white shadow-xs'
+              ? 'bg-brand-700 text-white'
               : 'border border-ink-200 bg-white text-ink-700 hover:bg-ink-100',
           )}
         >
@@ -447,7 +435,7 @@ export default function Groups() {
             className={cx(
               'flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer',
               selectedLocationId === loc.id
-                ? 'bg-blue-600 text-white shadow-xs'
+                ? 'bg-brand-700 text-white'
                 : 'border border-ink-200 bg-white text-ink-700 hover:bg-ink-100',
             )}
           >

@@ -5,7 +5,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { Card, EmptyState, PageHeader, Skeleton } from '../../components/ui';
 
-type ReportType = 'employee' | 'attendance' | 'checklist' | 'stock' | 'sales' | 'stock_vs_sales';
+type ReportType = 'employee' | 'attendance' | 'checklist' | 'stock';
 
 interface ReportPreview {
   title: string;
@@ -117,8 +117,6 @@ export default function MallReports() {
               <option value="attendance">Attendance</option>
               {canAny('*', 'audit.conduct', 'audit.verify') && <option value="checklist">Daily Checklist</option>}
               {!isUnitHead && <option value="stock">Stock</option>}
-              {(!isUnitHead || canAny('sales.view', 'sales.manage')) && <option value="sales">Sales</option>}
-              {!isUnitHead && <option value="stock_vs_sales">Stock vs Sales</option>}
             </select>
           </div>
           <div>

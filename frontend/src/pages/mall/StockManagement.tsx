@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { Badge, Card, EmptyState, Field, Modal, PageHeader, Skeleton } from '../../components/ui';
+import { Badge, Card, EmptyState, Field, Modal, PageHeader, Skeleton, StatCard } from '../../components/ui';
 import ExcelImportModal from '../../components/ExcelImportModal';
 import AddStockGrid, { type StockStructure } from './stock/AddStockGrid';
 
@@ -160,22 +160,10 @@ export default function StockManagement() {
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Card className="card-pad border-l-4 border-l-brand-700">
-          <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Total SKUs</p>
-          <p className="mt-1 text-lg font-bold [overflow-wrap:anywhere] sm:text-2xl text-brand-900">{summary.totalItems}</p>
-        </Card>
-        <Card className="card-pad border-l-4 border-l-emerald-600">
-          <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Total Quantity</p>
-          <p className="mt-1 text-lg font-bold [overflow-wrap:anywhere] sm:text-2xl text-emerald-700">{summary.totalQty}</p>
-        </Card>
-        <Card className="card-pad border-l-4 border-l-[#c9a227]">
-          <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Stock Valuation</p>
-          <p className="mt-1 text-lg font-bold [overflow-wrap:anywhere] sm:text-2xl text-brand-900">{formatINR(summary.totalValue)}</p>
-        </Card>
-        <Card className="card-pad border-l-4 border-l-red-500">
-          <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Low-Stock Alerts</p>
-          <p className="mt-1 text-lg font-bold [overflow-wrap:anywhere] sm:text-2xl text-red-600">{summary.lowStockCount}</p>
-        </Card>
+        <StatCard label="Total SKUs" value={summary.totalItems} />
+        <StatCard label="Total Quantity" value={summary.totalQty} tone="success" />
+        <StatCard label="Stock Valuation" value={formatINR(summary.totalValue)} />
+        <StatCard label="Low-Stock Alerts" value={summary.lowStockCount} tone="danger" />
       </div>
 
       {tab === 'items' ? (

@@ -187,7 +187,7 @@ export default function HrDashboard() {
       ) : data ? (
         <>
           {/* Quick Operations Strip */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
             <Link
               to="/admin/employees"
               className="card-pad flex flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white p-3 text-center transition hover:border-brand-500 hover:shadow-sm"
@@ -264,83 +264,24 @@ export default function HrDashboard() {
 
           {/* Primary Live Metric Cards */}
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-            <Card className="card-pad border-l-4 border-l-brand-600">
-              <span className="text-xs font-medium uppercase tracking-wider text-ink-500">Total Staff</span>
-              <p className="mt-1 text-2xl font-bold text-ink-900">{data.totalEmployees}</p>
-              <span className="text-xs text-ink-500">Across stores</span>
-            </Card>
+            <StatCard label="Total Staff" value={data.totalEmployees} hint="Across stores" />
 
-            <Card className="card-pad border-l-4 border-l-emerald-600">
-              <span className="text-xs font-medium uppercase tracking-wider text-emerald-700">Active</span>
-              <p className="mt-1 text-2xl font-bold text-emerald-700">{data.activeEmployees}</p>
-              <span className="text-xs text-ink-500">On active roster</span>
-            </Card>
+            <StatCard label="Active" value={data.activeEmployees} hint="On active roster" tone="success" />
 
-            <Card className="card-pad border-l-4 border-l-teal-600">
-              <span className="text-xs font-medium uppercase tracking-wider text-teal-700">Present Today</span>
-              <p className="mt-1 text-2xl font-bold text-teal-700">{data.presentToday}</p>
-              <span className="text-xs text-ink-500">Checked in</span>
-            </Card>
+            <StatCard label="Present Today" value={data.presentToday} hint="Checked in" tone="success" />
 
-            <Card className="card-pad border-l-4 border-l-rose-500">
-              <span className="text-xs font-medium uppercase tracking-wider text-rose-700">Absent Today</span>
-              <p className="mt-1 text-2xl font-bold text-rose-700">{data.absentToday}</p>
-              <span className="text-xs text-ink-500">Not checked in</span>
-            </Card>
+            <StatCard label="Absent Today" value={data.absentToday} hint="Not checked in" tone="danger" />
 
-            <Card className="card-pad border-l-4 border-l-amber-500">
-              <span className="text-xs font-medium uppercase tracking-wider text-amber-700">On Leave Today</span>
-              <p className="mt-1 text-2xl font-bold text-amber-700">{data.onLeaveToday}</p>
-              <span className="text-xs text-ink-500">Approved leaves</span>
-            </Card>
+            <StatCard label="On Leave Today" value={data.onLeaveToday} hint="Approved leaves" tone="warning" />
 
-            <Card className="card-pad border-l-4 border-l-indigo-600">
-              <span className="text-xs font-medium uppercase tracking-wider text-indigo-700">New Joinings</span>
-              <p className="mt-1 text-2xl font-bold text-indigo-700">{data.newJoiningsThisMonth}</p>
-              <span className="text-xs text-ink-500">This month</span>
-            </Card>
+            <StatCard label="New Joinings" value={data.newJoiningsThisMonth} hint="This month" />
           </div>
 
           {/* Actionable Pending Counts */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <Card className="card-pad flex items-center justify-between border-amber-200 bg-amber-50/60">
-              <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-amber-800">Pending Leave Approvals</span>
-                <p className="text-2xl font-extrabold text-amber-900">{data.pendingLeaveApprovals}</p>
-                <Link to="/leave" className="text-xs font-medium text-amber-800 underline hover:text-amber-950">
-                  Review leave applications &rarr;
-                </Link>
-              </div>
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-amber-200 text-amber-800">
-                <Icon name="leave" className="h-6 w-6" />
-              </div>
-            </Card>
-
-            <Card className="card-pad flex items-center justify-between border-blue-200 bg-blue-50/60">
-              <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-blue-800">Pending HR Tasks</span>
-                <p className="text-2xl font-extrabold text-blue-900">{data.pendingHrTasks}</p>
-                <Link to="/tasks" className="text-xs font-medium text-blue-800 underline hover:text-blue-950">
-                  Manage open tasks &rarr;
-                </Link>
-              </div>
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-200 text-blue-800">
-                <Icon name="tasks" className="h-6 w-6" />
-              </div>
-            </Card>
-
-            <Card className="card-pad flex items-center justify-between border-purple-200 bg-purple-50/60">
-              <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-purple-800">Pending Document Verifications</span>
-                <p className="text-2xl font-extrabold text-purple-900">{data.pendingDocumentVerifications}</p>
-                <Link to="/hr/documents" className="text-xs font-medium text-purple-800 underline hover:text-purple-950">
-                  Verify employee KYC docs &rarr;
-                </Link>
-              </div>
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-purple-200 text-purple-800">
-                <Icon name="file" className="h-6 w-6" />
-              </div>
-            </Card>
+            <StatCard label="Pending leave approvals" value={data.pendingLeaveApprovals} hint="Review leave applications" tone="warning" icon={<Icon name="leave" size={18} />} to="/leave" />
+            <StatCard label="Pending HR tasks" value={data.pendingHrTasks} hint="Manage open tasks" icon={<Icon name="tasks" size={18} />} to="/tasks" />
+            <StatCard label="Pending document checks" value={data.pendingDocumentVerifications} hint="Verify employee documents" tone="warning" icon={<Icon name="file" size={18} />} to="/hr/documents" />
           </div>
 
           {/* Travel & Ticket Booking Section */}
@@ -371,41 +312,17 @@ export default function HrDashboard() {
 
               {/* Live Metric Cards Grid */}
               <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3 text-center">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-800">Total Today</span>
-                  <p className="mt-1 text-2xl font-black text-indigo-900">{data.travelSummary.today.totalTickets}</p>
-                  <span className="text-[11px] text-indigo-700">tickets booked today</span>
-                </div>
+                <StatCard label="Total Today" value={data.travelSummary.today.totalTickets} hint="tickets booked today" />
 
-                <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-3 text-center">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-800">Bus Tickets</span>
-                  <p className="mt-1 text-2xl font-black text-blue-900">{data.travelSummary.today.busTickets}</p>
-                  <span className="text-[11px] text-blue-700">bus tickets today</span>
-                </div>
+                <StatCard label="Bus Tickets" value={data.travelSummary.today.busTickets} hint="bus tickets today" />
 
-                <div className="rounded-xl border border-emerald-100 bg-emerald-50/50 p-3 text-center">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-800">Train Tickets</span>
-                  <p className="mt-1 text-2xl font-black text-emerald-900">{data.travelSummary.today.trainTickets}</p>
-                  <span className="text-[11px] text-emerald-700">train tickets today</span>
-                </div>
+                <StatCard label="Train Tickets" value={data.travelSummary.today.trainTickets} hint="train tickets today" tone="success" />
 
-                <div className="rounded-xl border border-teal-100 bg-teal-50/50 p-3 text-center">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-teal-800">This Week</span>
-                  <p className="mt-1 text-2xl font-black text-teal-900">{data.travelSummary.thisWeek.totalTickets}</p>
-                  <span className="text-[11px] text-teal-700">week-to-date tickets</span>
-                </div>
+                <StatCard label="This Week" value={data.travelSummary.thisWeek.totalTickets} hint="week-to-date tickets" tone="success" />
 
-                <div className="rounded-xl border border-purple-100 bg-purple-50/50 p-3 text-center">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-purple-800">This Month</span>
-                  <p className="mt-1 text-2xl font-black text-purple-900">{data.travelSummary.thisMonth.totalTickets}</p>
-                  <span className="text-[11px] text-purple-700">month-to-date tickets</span>
-                </div>
+                <StatCard label="This Month" value={data.travelSummary.thisMonth.totalTickets} hint="month-to-date tickets" />
 
-                <div className="rounded-xl border border-amber-100 bg-amber-50/50 p-3 text-center">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-800">Overall Total</span>
-                  <p className="mt-1 text-2xl font-black text-amber-900">{data.travelSummary.overall?.totalTickets ?? data.travelSummary.today.totalTickets}</p>
-                  <span className="text-[11px] text-amber-700">all-time tickets</span>
-                </div>
+                <StatCard label="Overall Total" value={data.travelSummary.overall?.totalTickets ?? data.travelSummary.today.totalTickets} hint="all-time tickets" tone="warning" />
               </div>
 
               {/* Summary Table & Store Comparison */}

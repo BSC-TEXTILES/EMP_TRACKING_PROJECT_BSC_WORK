@@ -4,19 +4,7 @@ import { api, errorMessage } from '../lib/api';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import {
-  Badge,
-  Card,
-  EmptyState,
-  Field,
-  Modal,
-  PageHeader,
-  Pagination,
-  SectionHeader,
-  Skeleton,
-  StatusBadge,
-  Tabs,
-} from '../components/ui';
+import { Badge, Card, EmptyState, Field, Modal, PageHeader, Pagination, SectionHeader, Skeleton, StatusBadge, Tabs, StatCard } from '../components/ui';
 import { Icon } from '../components/icons';
 import { InstallAppButton } from '../components/InstallAppButton';
 import { cx, formatDate, formatDateTime, formatTime, minutesToHours, todayDateString } from '../lib/format';
@@ -460,22 +448,22 @@ export default function DailyReports() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <PageHeader
-          title="End-of-Day Work Reports"
-          description="Live daily submission, task verification, manager review workflow, and Android application."
-        />
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="btn-secondary btn-sm inline-flex items-center gap-1.5 font-bold"
-            onClick={() => setParams({ tab: 'apk' })}
-          >
-            <Icon name="smartphone" size={15} className="text-emerald-600" />
-            <span>Download Android APK</span>
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="End-of-Day Work Reports"
+        description="Live daily submission, task verification, manager review workflow, and Android application."
+        actions={
+          <>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setParams({ tab: 'apk' })}
+              >
+                <Icon name="smartphone" size={15} className="text-emerald-600" />
+                <span>Download Android APK</span>
+              </button>
+          </>
+        }
+      />
 
       <Tabs
         tabs={[
@@ -528,7 +516,7 @@ export default function DailyReports() {
 
           {/* Today's Existing Submission Card */}
           {todayReport && todayReport.status !== 'changes_requested' && (
-            <Card className="card-pad border-brand-200/80 bg-gradient-to-r from-brand-50/40 to-white">
+            <Card className="card-pad">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">
@@ -607,61 +595,17 @@ export default function DailyReports() {
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-emerald-800">Tasks Completed</span>
-                      <Icon name="check" size={16} className="text-emerald-600" />
-                    </div>
-                    <p className="mt-1 text-2xl font-black text-emerald-900">{form.tasksCompleted}</p>
-                    <p className="text-[11px] text-emerald-700">Finished in database today</p>
-                  </div>
+                  <StatCard label="Tasks Completed" value={form.tasksCompleted} hint="Finished in database today" tone="success" />
 
-                  <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-blue-800">In Progress</span>
-                      <Icon name="clock" size={16} className="text-blue-600" />
-                    </div>
-                    <p className="mt-1 text-2xl font-black text-blue-900">{form.tasksInProgress}</p>
-                    <p className="text-[11px] text-blue-700">Currently active</p>
-                  </div>
+                  <StatCard label="In Progress" value={form.tasksInProgress} hint="Currently active" />
 
-                  <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-amber-800">Tasks Pending</span>
-                      <Icon name="alertTriangle" size={16} className="text-amber-600" />
-                    </div>
-                    <p className="mt-1 text-2xl font-black text-amber-900">{form.tasksPending}</p>
-                    <p className="text-[11px] text-amber-700">Awaiting action</p>
-                  </div>
+                  <StatCard label="Tasks Pending" value={form.tasksPending} hint="Awaiting action" tone="warning" />
 
-                  <div className="rounded-xl border border-purple-200 bg-purple-50/60 p-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-purple-800">Under Review</span>
-                      <Icon name="help" size={16} className="text-purple-600" />
-                    </div>
-                    <p className="mt-1 text-2xl font-black text-purple-900">{suggestions?.tasksUnderReview ?? 0}</p>
-                    <p className="text-[11px] text-purple-700">Submitted for review</p>
-                  </div>
+                  <StatCard label="Under Review" value={suggestions?.tasksUnderReview ?? 0} hint="Submitted for review" />
 
-                  <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-teal-800">Approved</span>
-                      <Icon name="check" size={16} className="text-teal-600" />
-                    </div>
-                    <p className="mt-1 text-2xl font-black text-teal-900">{suggestions?.tasksApproved ?? form.tasksCompleted}</p>
-                    <p className="text-[11px] text-teal-700">Verified & signed off</p>
-                  </div>
+                  <StatCard label="Approved" value={suggestions?.tasksApproved ?? form.tasksCompleted} hint="Verified & signed off" tone="success" />
 
-                  <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-indigo-800">Time Spent</span>
-                      <Icon name="clock" size={16} className="text-indigo-600" />
-                    </div>
-                    <p className="mt-1 text-xl font-black text-indigo-900">
-                      {suggestions?.timeSpentMinutes ? minutesToHours(suggestions.timeSpentMinutes) : '0m'}
-                    </p>
-                    <p className="text-[11px] text-indigo-700">Logged on tasks</p>
-                  </div>
+                  <StatCard label="Time Spent" value={suggestions?.timeSpentMinutes ? minutesToHours(suggestions.timeSpentMinutes) : '0m'} hint="Logged on tasks" />
                 </div>
 
                 {/* Assigned Tasks Drawer */}
@@ -979,22 +923,10 @@ export default function DailyReports() {
           {/* Missing Summary Cards */}
           {compliance && (
             <div className="grid gap-3 sm:grid-cols-4">
-              <div className="rounded-xl border border-ink-200 bg-white p-3.5 shadow-2xs">
-                <p className="text-xs text-ink-500">Checked In Today</p>
-                <p className="mt-1 text-2xl font-bold text-ink-900">{compliance.summary.checkedInCount}</p>
-              </div>
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 shadow-2xs">
-                <p className="text-xs text-emerald-800">EOD Reports Submitted</p>
-                <p className="mt-1 text-2xl font-bold text-emerald-900">{compliance.summary.submittedCount}</p>
-              </div>
-              <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3.5 shadow-2xs">
-                <p className="text-xs text-rose-800">Missing Submissions</p>
-                <p className="mt-1 text-2xl font-bold text-rose-900">{compliance.summary.missingCount}</p>
-              </div>
-              <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3.5 shadow-2xs">
-                <p className="text-xs text-blue-800">Compliance Rate</p>
-                <p className="mt-1 text-2xl font-bold text-blue-900">{compliance.summary.complianceRate}%</p>
-              </div>
+              <StatCard label="Checked In Today" value={compliance.summary.checkedInCount} />
+              <StatCard label="EOD Reports Submitted" value={compliance.summary.submittedCount} tone="success" />
+              <StatCard label="Missing Submissions" value={compliance.summary.missingCount} tone="danger" />
+              <StatCard label="Compliance Rate" value={<>{compliance.summary.complianceRate}%</>} />
             </div>
           )}
 
@@ -1150,7 +1082,7 @@ export default function DailyReports() {
       {/* TAB 5: ANDROID MOBILE APK DOWNLOAD */}
       {tab === 'apk' && (
         <div className="space-y-5">
-          <Card className="card-pad border-brand-200/80 bg-gradient-to-r from-brand-50/30 to-white">
+          <Card className="card-pad">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <span className="inline-flex items-center gap-1 rounded bg-brand-100 px-2.5 py-0.5 text-xs font-bold text-brand-800 mb-2">

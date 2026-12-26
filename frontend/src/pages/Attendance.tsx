@@ -7,7 +7,7 @@ import { useSocketEvent } from '../contexts/RealtimeContext';
 import { useToast } from '../contexts/ToastContext';
 import { useAttendance } from '../lib/useAttendance';
 import { AttendanceTimer } from '../components/AttendanceTimer';
-import { Badge, Card, EmptyState, Field, Modal, PageHeader, SectionHeader, Skeleton, StatusBadge, Tabs } from '../components/ui';
+import { Badge, Card, EmptyState, Field, Modal, PageHeader, SectionHeader, Skeleton, StatCard, StatusBadge, Tabs } from '../components/ui';
 import { formatTime, minutesToHours } from '../lib/format';
 import type { AttendanceState } from '../lib/types';
 import { WeeklyOffPanel } from '../components/WeeklyOffPanel';
@@ -190,17 +190,14 @@ export default function Attendance() {
 
       <AttendanceTimer state={state} loading={attendance.loading} pending={attendance.pending} onAction={attendance.act} />
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
           { label: 'Present days', value: summary?.presentDays ?? '—' },
           { label: 'Late arrivals', value: summary?.lateDays ?? '—' },
           { label: 'Total hours', value: summary ? minutesToHours(summary.totalMinutes) : '—' },
           { label: 'Attendance %', value: summary ? `${summary.attendancePercent}%` : '—' },
         ].map((item) => (
-          <Card key={item.label} className="p-4">
-            <p className="text-xs font-medium uppercase tracking-wide text-ink-500">{item.label}</p>
-            <p className="mt-1 text-xl font-semibold text-ink-900">{item.value}</p>
-          </Card>
+          <StatCard key={item.label} label={item.label} value={item.value} />
         ))}
       </div>
 

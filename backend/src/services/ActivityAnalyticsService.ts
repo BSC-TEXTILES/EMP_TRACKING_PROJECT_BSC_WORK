@@ -94,7 +94,7 @@ export class ActivityAnalyticsService {
                 SUM(t.status NOT IN ('completed','cancelled','rejected')) AS pending,
                 COALESCE(SUM(ta.time_spent_minutes),0) AS minutes
          FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-         WHERE ta.employee_id = ? AND DATE(ta.assigned_at) <= ?`,
+         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND DATE(ta.assigned_at) <= ?`,
         [employeeId, date],
       ),
       query<Record<string, unknown>>(
@@ -517,7 +517,7 @@ export class ActivityAnalyticsService {
       // Tasks due in the week, or assigned in the week without a due date.
       queryOne<Record<string, unknown>>(
         `SELECT COUNT(*) AS assigned FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-         WHERE ta.employee_id = ? AND t.status NOT IN ('cancelled')
+         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status NOT IN ('cancelled')
            AND (t.due_date BETWEEN ? AND ? OR (t.due_date IS NULL AND DATE(ta.assigned_at) BETWEEN ? AND ?))`,
         [employeeId, start, end, start, end],
       ),
@@ -533,12 +533,12 @@ export class ActivityAnalyticsService {
       ),
       queryOne<Record<string, unknown>>(
         `SELECT COUNT(*) AS total FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-         WHERE ta.employee_id = ? AND t.status NOT IN ('completed','approved','cancelled','rejected') AND t.due_date < LEAST(?, ?)`,
+         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status NOT IN ('completed','approved','cancelled','rejected') AND t.due_date < LEAST(?, ?)`,
         [employeeId, end, today()],
       ),
       query<Record<string, unknown>>(
         `SELECT t.id, t.task_no, t.title, t.due_date, t.priority FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-         WHERE ta.employee_id = ? AND t.status NOT IN ('completed','approved','cancelled','rejected') ORDER BY t.due_date IS NULL, t.due_date LIMIT 10`,
+         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status NOT IN ('completed','approved','cancelled','rejected') ORDER BY t.due_date IS NULL, t.due_date LIMIT 10`,
         [employeeId],
       ),
       queryOne<Record<string, unknown>>(
@@ -869,7 +869,7 @@ export class ActivityAnalyticsService {
     const [overdueRows, issueRows, loginRows, leaveRows, meetingRows, attendanceRows] = await Promise.all([
       query<Record<string, unknown>>(
         `SELECT ta.employee_id, COUNT(*) AS total FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-         WHERE t.status NOT IN ('completed','approved','cancelled','rejected') AND t.due_date < ? AND ta.employee_id IN (${placeholders}) GROUP BY ta.employee_id`,
+         WHERE t.archived_at IS NULL AND t.status NOT IN ('completed','approved','cancelled','rejected') AND t.due_date < ? AND ta.employee_id IN (${placeholders}) GROUP BY ta.employee_id`,
         [date, ...ids],
       ),
       query<Record<string, unknown>>(
@@ -1360,7 +1360,7 @@ export class ActivityAnalyticsService {
         [employeeId, start, end],
       ),
       queryOne<Record<string, unknown>>(
-        `SELECT COUNT(*) AS assigned FROM task_assignments WHERE employee_id = ? AND DATE(assigned_at) BETWEEN ? AND ?`,
+        `SELECT COUNT(*) AS assigned FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id WHERE ta.employee_id = ? AND t.archived_at IS NULL AND DATE(ta.assigned_at) BETWEEN ? AND ?`,
         [employeeId, start, end],
       ),
       query<Record<string, unknown>>(
@@ -1386,7 +1386,7 @@ export class ActivityAnalyticsService {
       query<Record<string, unknown>>(
         `SELECT t.id, t.task_no, t.title, t.due_date, t.priority, p.name AS project_name
          FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id LEFT JOIN projects p ON p.id = t.project_id
-         WHERE ta.employee_id = ? AND t.status NOT IN ('completed','cancelled','rejected') ORDER BY t.due_date LIMIT 10`,
+         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status NOT IN ('completed','cancelled','rejected') ORDER BY t.due_date LIMIT 10`,
         [employeeId],
       ),
     ]);
