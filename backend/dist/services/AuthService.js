@@ -153,7 +153,10 @@ export class AuthService {
     }
     static async permissionsFor(employeeId, roleId) {
         const profile = await queryOne('SELECT permission_mode, full_project_access FROM user_access_profiles WHERE employee_id = ?', [employeeId]).catch(() => null);
-        if (profile?.full_project_access || profile?.permission_mode === 'full_access') {
+        // "Full access" is the same as being Super Admin, and only one person is. A profile saved for
+        // anyone else before that rule gives the normal permissions of their role.
+        const isSuper = (await queryOne('SELECT slug FROM roles WHERE id = ?', [roleId]))?.slug === 'super_admin';
+        if (isSuper && (profile?.full_project_access || profile?.permission_mode === 'full_access')) {
             const all = await query('SELECT code FROM permissions');
             return ['*', ...all.map((r) => r.code).sort()];
         }
