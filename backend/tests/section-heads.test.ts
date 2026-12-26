@@ -101,10 +101,13 @@ describe('Section and department heads', () => {
   });
 
   it('the head enters parcels for their own department and no other', async () => {
+    // Other test files also post to this section, so only the increase is checked.
+    const received = async () => (await head.get(`/api/department-stock/daily?date=${today()}&locationId=${store}`)).body.records
+      .find((r: { sectionId: number }) => r.sectionId === saree.id)?.cartonsReceived ?? 0;
+    const before = await received();
     expect((await parcels(head, saree.department_id, saree.id, 7)).status).toBe(201);
     expect((await parcels(head, kids.department_id, null, 3)).status).toBe(403);
-    const day = (await head.get(`/api/department-stock/daily?date=${today()}&locationId=${store}`)).body.records.find((r: { sectionId: number }) => r.sectionId === saree.id);
-    expect(day.cartonsReceived).toBe(7);
+    expect(await received() - before).toBe(7);
   });
 
   it('daily SOPs follow the role instead of showing every role\'s list', async () => {

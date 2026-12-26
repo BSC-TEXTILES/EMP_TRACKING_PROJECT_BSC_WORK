@@ -75,6 +75,8 @@ function formatINR(value: number): string {
 
 export default function MallOverview() {
   const { has, canAny, user } = useAuth();
+  // Section and department heads work with their own unit, not with store sales.
+  const seesSales = !(user?.isSectionHead && (user.roleLevel ?? 0) < 40) || canAny('sales.view', 'sales.manage');
   const canAudit = canAny('*', 'audit.conduct', 'audit.verify');
   const { selectedLocationId: locationId, setSelectedLocationId: setLocationId } = useLocationScope();
   const [data, setData] = useState<OverviewResponse | null>(null);
@@ -192,14 +194,14 @@ export default function MallOverview() {
       tone: 'text-emerald-700 bg-emerald-50',
       to: canAudit ? '/mall/checklist?tab=grooming' : '/mall/grooming',
     },
-    {
+    ...(seesSales ? [{
       title: "Today's Sales",
       value: formatINR(cards.todaySales),
       sub: `${cards.todaySalesBills} bill(s) recorded today`,
       icon: 'wallet' as const,
       tone: 'text-brand-700 bg-brand-50',
       to: '/mall/sales',
-    },
+    }] : []),
     {
       title: "Today's Stock Value",
       value: formatINR(cards.todayStockValue),
@@ -262,7 +264,7 @@ export default function MallOverview() {
       label: 'Sales',
       desc: 'Daily bills & store sales summary',
       icon: 'wallet' as const,
-      visible: isAdminLevel || canAny('sales.view', 'sales.manage', 'admin.dashboard'),
+      visible: seesSales && (isAdminLevel || canAny('sales.view', 'sales.manage', 'admin.dashboard')),
     },
     {
       to: '/mall/reports',

@@ -59,7 +59,7 @@ const CHUNKED_UPLOAD_THRESHOLD = 10 * 1024 * 1024;
 const clientFailureReports = new Map<string, number>();
 
 /** Reports sanitized failed platform operations while a monitored session is active. */
-function reportClientFailure(path: string, status: number): void {
+function reportClientFailure(path: string, status: number, code?: string): void {
   // Only report real server 500s for active sessions; ignore transient 502/503/504 deploy/gateway blips.
   if (status !== 500 || path.startsWith('/activity/client-error')) return;
   if (!isNative && !localStorage.getItem('wfm_session_known')) return;
@@ -73,7 +73,7 @@ function reportClientFailure(path: string, status: number): void {
     credentials: CREDENTIALS,
     keepalive: true,
     headers: authHeaders(new Headers({ 'Content-Type': 'application/json' })),
-    body: JSON.stringify({ path: normalized, status, module }),
+    body: JSON.stringify({ path: normalized, status, module, code }),
   }).catch(() => undefined);
 }
 
@@ -256,9 +256,9 @@ async function request<T>(path: string, options: RequestInit = {}, retried = fal
   if (response.status === 401 && !publicAuth) window.dispatchEvent(new CustomEvent('auth:expired'));
 
   if (!response.ok) {
-    reportClientFailure(path, response.status);
     const contentType = response.headers.get('content-type') ?? '';
     if (!contentType.includes('application/json')) {
+      reportClientFailure(path, response.status);
       // A gateway or proxy error page. Never claim the whole application is
       // down based on a single response; surface a neutral, actionable message.
       const message = response.status >= 502
@@ -272,6 +272,7 @@ async function request<T>(path: string, options: RequestInit = {}, retried = fal
     } catch {
       /* non-JSON error */
     }
+    reportClientFailure(path, response.status, payload.code);
     throw new ApiError(response.status, payload.error ?? `Request failed (${response.status})`, payload.code ?? 'error', payload.details);
   }
 

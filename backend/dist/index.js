@@ -16,6 +16,11 @@ import { closePool, query, queryOne } from './db/index.js';
 import { FileService } from './services/FileService.js';
 import { logEnvironmentReport, validateEnvironment } from './lib/envValidation.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
+/** The database is unreachable or full. Nothing is wrong with the request, so the person can simply try again. */
+const DATABASE_BUSY = new Set([
+    'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'PROTOCOL_CONNECTION_LOST',
+    'ER_CON_COUNT_ERROR', 'ER_TOO_MANY_USER_CONNECTIONS', 'ER_USER_LIMIT_REACHED',
+]);
 export function createApp() {
     const app = express();
     app.set('trust proxy', 1);
@@ -88,7 +93,8 @@ export function createApp() {
             res.status(409).json({ error: 'This record is referenced by other data and cannot be removed', code: 'conflict' });
             return;
         }
-        const status = typeof err?.status === 'number' ? err.status : 500;
+        const busy = typeof err?.status !== 'number' && DATABASE_BUSY.has(err?.code ?? '');
+        const status = busy ? 503 : typeof err?.status === 'number' ? err.status : 500;
         if (status >= 500) {
             console.error('[api] unhandled error', {
                 path: req.path,
@@ -97,6 +103,10 @@ export function createApp() {
                 sqlMessage: err?.sqlMessage,
                 sql: process.env.NODE_ENV === 'production' ? undefined : err?.sql,
             });
+        }
+        if (busy) {
+            res.status(503).set('Retry-After', '5').json({ error: 'The service is busy. Please try again.', code: 'service_busy' });
+            return;
         }
         res.status(status).json({
             error: status >= 500 ? 'Something went wrong. Please try again.' : (err?.message ?? 'Request failed'),

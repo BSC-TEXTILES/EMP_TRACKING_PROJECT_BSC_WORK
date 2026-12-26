@@ -3,7 +3,7 @@ import { execute, pool, query, queryOne, transaction, txExecute, txQuery } from 
 import { recordAudit } from '../lib/audit.js';
 import { hashPassword } from '../lib/crypto.js';
 import { ApiError } from '../lib/http.js';
-import { allowedLocationIds, assertEmployeeAccess, canViewAll, locationEmployeeClause, visibleEmployeeIds } from '../lib/scope.js';
+import { allowedLocationIds, assertEmployeeAccess, canViewAll, headUnitEmployeeIds, locationEmployeeClause, visibleEmployeeIds } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
 import { departmentNameKey } from './DepartmentImportService.js';
 import { MAX_IMPORT_ROWS, readSpreadsheetTable } from './SectionImportService.js';
@@ -173,6 +173,12 @@ async function scopeClause(user) {
         throw ApiError.forbidden('You do not have permission to view employee records.');
     if (canViewAll(user, 'employees'))
         return locationEmployeeClause(user, 'e.id');
+    // A section or department head sees the active people of that unit.
+    if ((user.permissions ?? []).includes('employees.view.team')) {
+        const unit = await headUnitEmployeeIds(user);
+        if (unit !== null)
+            return { clause: `e.id IN (${unit.map(() => '?').join(',')})`, params: unit };
+    }
     // Managers (team view) assigned to particular stores, floors or sections see the
     // employees there. Without such an assignment they keep their reporting tree only.
     if ((user.permissions ?? []).includes('employees.view.team') && (await allowedLocationIds(user)) !== null) {

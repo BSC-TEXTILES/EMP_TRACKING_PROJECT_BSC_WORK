@@ -25,6 +25,32 @@ async function safeExec(sql: string, params: unknown[] = []): Promise<void> {
  * Idempotent and non-destructive: safe to run on every boot.
  */
 export async function ensureStoreOpsSchema(): Promise<void> {
+  // ---- 013, 031, 045, 052: older columns and tables that staff access, attendance and audits read.
+  // A database whose early migrations stopped part-way would answer those pages with HTTP 500.
+  await safeExec(`CREATE TABLE IF NOT EXISTS employee_locations (
+    employee_id BIGINT UNSIGNED NOT NULL,
+    location_id BIGINT UNSIGNED NOT NULL,
+    granted_by BIGINT UNSIGNED NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (employee_id, location_id),
+    KEY idx_employee_locations_location (location_id),
+    CONSTRAINT fk_employee_locations_employee FOREIGN KEY (employee_id) REFERENCES employees (id) ON DELETE CASCADE,
+    CONSTRAINT fk_employee_locations_location FOREIGN KEY (location_id) REFERENCES locations (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await safeExec(`CREATE TABLE IF NOT EXISTS location_hr_assignments (
+    location_id BIGINT UNSIGNED NOT NULL,
+    employee_id BIGINT UNSIGNED NOT NULL,
+    assigned_by BIGINT UNSIGNED NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (location_id, employee_id),
+    KEY idx_location_hr_employee (employee_id),
+    CONSTRAINT fk_location_hr_location FOREIGN KEY (location_id) REFERENCES locations (id) ON DELETE CASCADE,
+    CONSTRAINT fk_location_hr_employee FOREIGN KEY (employee_id) REFERENCES employees (id) ON DELETE CASCADE,
+    CONSTRAINT fk_location_hr_actor FOREIGN KEY (assigned_by) REFERENCES employees (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await safeAlter('ALTER TABLE employees ADD COLUMN weekly_off_day TINYINT UNSIGNED NOT NULL DEFAULT 0');
+  await safeAlter('ALTER TABLE attendance ADD COLUMN session_number TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER work_date');
+
   // ---- 074: Store Org Structure & Role Mapping ----
   await safeAlter('ALTER TABLE departments ADD COLUMN location_id BIGINT UNSIGNED NULL AFTER code');
   await safeAlter('ALTER TABLE departments ADD COLUMN floor_id BIGINT UNSIGNED NULL AFTER location_id');
@@ -270,6 +296,43 @@ export async function ensureStoreOpsSchema(): Promise<void> {
     KEY idx_dst_dept_date (department_id, stock_date),
     KEY idx_dst_ref (location_id, tx_type, reference_no)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+  // ---- 091: Store-to-store parcels ----
+  await safeExec(`CREATE TABLE IF NOT EXISTS department_stock_transfers (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    transfer_no VARCHAR(48) NOT NULL,
+    from_location_id BIGINT UNSIGNED NOT NULL,
+    from_department_id BIGINT UNSIGNED NOT NULL,
+    from_section_id BIGINT UNSIGNED NULL,
+    to_location_id BIGINT UNSIGNED NOT NULL,
+    to_department_id BIGINT UNSIGNED NOT NULL,
+    to_section_id BIGINT UNSIGNED NULL,
+    received_section_id BIGINT UNSIGNED NULL,
+    parcels_sent INT NOT NULL,
+    pieces_sent DECIMAL(12,2) NOT NULL,
+    unit VARCHAR(24) NOT NULL DEFAULT 'pcs',
+    lr_number VARCHAR(80) NULL,
+    remarks VARCHAR(500) NULL,
+    status ENUM('in_transit','received','received_with_difference','cancelled') NOT NULL DEFAULT 'in_transit',
+    sent_by BIGINT UNSIGNED NOT NULL,
+    sent_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    parcels_received INT NULL,
+    pieces_received DECIMAL(12,2) NULL,
+    pieces_damaged DECIMAL(12,2) NULL,
+    pieces_missing DECIMAL(12,2) NULL,
+    received_by BIGINT UNSIGNED NULL,
+    received_at DATETIME(3) NULL,
+    difference_note VARCHAR(500) NULL,
+    cancelled_by BIGINT UNSIGNED NULL,
+    cancelled_at DATETIME(3) NULL,
+    cancel_reason VARCHAR(255) NULL,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_dstf_no (transfer_no),
+    KEY idx_dstf_from (from_location_id, from_department_id, sent_at),
+    KEY idx_dstf_to (to_location_id, to_department_id, status),
+    KEY idx_dstf_status (status, sent_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await safeAlter('ALTER TABLE department_stock_transactions ADD COLUMN transfer_id BIGINT UNSIGNED NULL AFTER reference_no, ADD KEY idx_dst_transfer (transfer_id)');
 
   // ---- 077: Role-Wise SOP Management ----
   await safeExec(`CREATE TABLE IF NOT EXISTS role_sop_templates (

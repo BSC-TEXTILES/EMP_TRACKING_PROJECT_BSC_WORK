@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, downloadFile, errorMessage } from '../lib/api';
 import { todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Badge, Card, Field, Modal, PageHeader, Skeleton, Tabs } from '../components/ui';
+import TransitTab from './stock/TransitTab';
+import { SendForm } from './stock/transfers';
 
-type TabKey = 'ledger' | 'transactions' | 'reports';
+type TabKey = 'ledger' | 'transactions' | 'transit' | 'reports';
 type EntryModalType = 'opening' | 'inward' | 'opened' | 'outward' | 'damaged' | null;
 
 interface DailyStockRecord {
@@ -104,6 +107,8 @@ interface OrgOption {
   departmentId?: number | null;
 }
 
+interface HeadUnit { sectionId: number | null; departmentId: number | null; locationId: number }
+
 export default function DepartmentStock() {
   useDocumentTitle('Department Stock Management');
   const { user, has } = useAuth();
@@ -117,6 +122,10 @@ export default function DepartmentStock() {
     (user?.roleLevel ?? 0) >= 48;
 
   const [tab, setTab] = useState<TabKey>('ledger');
+  const [params] = useSearchParams();
+  // Notifications open the Transit tab directly, also when this page is already open.
+  const wanted = params.get('tab');
+  useEffect(() => { if (wanted === 'transit') setTab('transit'); }, [wanted]);
   const [date, setDate] = useState(() => todayDateString());
   const [locationId, setLocationId] = useState('');
   const [departmentId, setDepartmentId] = useState('');
@@ -144,6 +153,19 @@ export default function DepartmentStock() {
   const [formDeptId, setFormDeptId] = useState('');
   const [formSecId, setFormSecId] = useState('');
   const [formUnit, setFormUnit] = useState('pcs');
+
+  // A section head records stock for a section of their own, never for the whole department.
+  const [mySections, setMySections] = useState<HeadUnit[] | null>(null);
+  const isHead = Boolean(user?.isSectionHead);
+  useEffect(() => {
+    if (!isHead) return;
+    api.get<{ units: HeadUnit[] }>('/store-org/my-section').then(({ units }) => {
+      if (units.length === 0 || units.some((u) => !u.sectionId)) return;
+      setMySections(units);
+      setFormDeptId(String(units[0].departmentId ?? ''));
+      setFormSecId(String(units[0].sectionId));
+    }).catch(() => {});
+  }, [isHead]);
 
   useEffect(() => {
     Promise.all([
@@ -285,8 +307,123 @@ export default function DepartmentStock() {
 
   const s = dashboard?.summary;
 
+  const placeFields = (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label="Store Location" required>
+        <select className="input" value={formLocId} onChange={(e) => { setFormLocId(e.target.value); setFormDeptId(''); setFormSecId(''); }} required>
+          <option value="" disabled>Select store</option>
+          {locations.map((l) => (
+            <option key={l.id} value={l.id}>{l.name}</option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Department" required>
+        <select className="input" value={formDeptId} onChange={(e) => { setFormDeptId(e.target.value); setFormSecId(''); }} required>
+          <option value="" disabled>Select department</option>
+          {departments.filter((d) => !formLocId || !d.locationId || String(d.locationId) === formLocId).map((d) => (
+            <option key={d.id} value={d.id}>{d.name}</option>
+          ))}
+        </select>
+      </Field>
+      <Field label={mySections ? 'Section' : 'Section (optional)'} required={Boolean(mySections)}>
+        <select className="input" value={formSecId} onChange={(e) => setFormSecId(e.target.value)} required={Boolean(mySections)}>
+          <option value="">{mySections ? 'Choose your section' : 'All sections'}</option>
+          {sections.filter((s) => !mySections || mySections.some((m) => m.sectionId === s.id)).filter((s) => !formDeptId || String(s.departmentId) === formDeptId).map((s) => (
+            <option key={s.id} value={s.id}>{s.name}</option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Unit" required>
+        <input className="input" value={formUnit} onChange={(e) => setFormUnit(e.target.value)} required />
+      </Field>
+    </div>
+  );
+  const entryForm = (
+    <form onSubmit={handleEntrySubmit} className="space-y-3">
+      {modalType !== 'outward' && placeFields}
+
+      {modalType === 'opening' && (
+        <Field label="Opening Quantity Available" required>
+          <input name="openingQuantity" type="number" step="0.01" min="0" className="input" required />
+        </Field>
+      )}
+
+      {modalType === 'inward' && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Items Received" required>
+            <input name="itemsReceived" type="number" step="0.01" min="0" className="input" required />
+          </Field>
+          <Field label="Cartons Received" required>
+            <input name="cartonsReceived" type="number" min="0" className="input" required />
+          </Field>
+          <Field label="Supplier Name" required>
+            <input name="supplierName" className="input" required minLength={2} />
+          </Field>
+          <Field label="Invoice / Reference No." required>
+            <input name="referenceNo" className="input" required minLength={2} />
+          </Field>
+          <Field label="Invoice Document URL (optional)">
+            <input name="evidenceUrl" className="input" placeholder="https://..." />
+          </Field>
+        </div>
+      )}
+
+      {modalType === 'opened' && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Cartons / Packages Opened" required>
+            <input name="cartonsOpened" type="number" min="0" className="input" required />
+          </Field>
+          <Field label="Items Taken Out of Cartons">
+            <input name="itemsTakenOut" type="number" step="0.01" min="0" defaultValue="0" className="input" />
+          </Field>
+        </div>
+      )}
+
+      {modalType === 'outward' && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Quantity Transferred Out" required>
+            <input name="quantity" type="number" step="0.01" min="0.01" className="input" required />
+          </Field>
+          <Field label="Transfer Reference No." required>
+            <input name="referenceNo" className="input" required minLength={2} />
+          </Field>
+          <Field label="Destination Department / Warehouse" required>
+            <input name="destinationName" className="input" required />
+          </Field>
+        </div>
+      )}
+
+      {modalType === 'damaged' && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Damaged Quantity" required>
+            <input name="quantity" type="number" step="0.01" min="0.01" className="input" required />
+          </Field>
+          <Field label="Damage Reason" required>
+            <input name="damageReason" className="input" required minLength={2} />
+          </Field>
+          <Field label="Photo Evidence URL (optional)">
+            <input name="evidenceUrl" className="input" placeholder="https://..." />
+          </Field>
+        </div>
+      )}
+
+      <Field label="Remarks">
+        <input name="remarks" className="input" placeholder="Optional remarks..." />
+      </Field>
+
+      <div className="flex justify-end gap-2 pt-2">
+        <button type="button" className="btn-secondary" onClick={() => setModalType(null)}>
+          Cancel
+        </button>
+        <button type="submit" className="btn-primary" disabled={busy}>
+          {busy ? 'Saving…' : 'Save Entry'}
+        </button>
+      </div>
+    </form>
+  );
+
   return (
-    <div className="space-y-5">
+    <div className="touch space-y-5">
       <PageHeader
         title="Department-Wise Daily Stock"
         description="Track Opening Stock Balance, Stock Inward, Stock Opened (cartons opened tracked separately), Outward, Damaged, and Closing Stock."
@@ -387,6 +524,7 @@ export default function DepartmentStock() {
         tabs={[
           { value: 'ledger', label: 'Daily Ledger', count: dashboard?.records.length },
           { value: 'transactions', label: 'Transaction History' },
+          { value: 'transit', label: 'Transit' },
           { value: 'reports', label: 'Reports & Export' },
         ]}
         value={tab}
@@ -547,6 +685,8 @@ export default function DepartmentStock() {
         </div>
       )}
 
+      {tab === 'transit' && <TransitTab sections={sections} />}
+
       {tab === 'reports' && (
         <div className="space-y-4">
           <Card className="card-pad flex flex-wrap items-end justify-between gap-3">
@@ -608,6 +748,7 @@ export default function DepartmentStock() {
 
       {/* Entry Modal */}
       <Modal
+        className="touch"
         open={modalType !== null}
         onClose={() => setModalType(null)}
         title={
@@ -622,115 +763,20 @@ export default function DepartmentStock() {
                   : 'Record Damaged Stock'
         }
       >
-        <form onSubmit={handleEntrySubmit} className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Store Location" required>
-              <select className="input" value={formLocId} onChange={(e) => { setFormLocId(e.target.value); setFormDeptId(''); setFormSecId(''); }} required>
-                <option value="" disabled>Select store</option>
-                {locations.map((l) => (
-                  <option key={l.id} value={l.id}>{l.name}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Department" required>
-              <select className="input" value={formDeptId} onChange={(e) => { setFormDeptId(e.target.value); setFormSecId(''); }} required>
-                <option value="" disabled>Select department</option>
-                {departments.filter((d) => !formLocId || !d.locationId || String(d.locationId) === formLocId).map((d) => (
-                  <option key={d.id} value={d.id}>{d.name}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Section (optional)">
-              <select className="input" value={formSecId} onChange={(e) => setFormSecId(e.target.value)}>
-                <option value="">All sections</option>
-                {sections.filter((s) => !formDeptId || String(s.departmentId) === formDeptId).map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Unit" required>
-              <input className="input" value={formUnit} onChange={(e) => setFormUnit(e.target.value)} required />
-            </Field>
+        {modalType === 'outward' && (
+          <div className="space-y-4">
+            {placeFields}
+            <SendForm
+              origin={formLocId && formDeptId ? { locationId: Number(formLocId), departmentId: Number(formDeptId), sectionId: Number(formSecId) || null } : null}
+              unit={formUnit || 'pcs'}
+              notToday={date !== todayDateString()}
+              onCancel={() => setModalType(null)}
+              onSent={(message) => { toast(message, 'success'); setModalType(null); setTab('transit'); void loadDashboard(); }}
+              outside={entryForm}
+            />
           </div>
-
-          {modalType === 'opening' && (
-            <Field label="Opening Quantity Available" required>
-              <input name="openingQuantity" type="number" step="0.01" min="0" className="input" required />
-            </Field>
-          )}
-
-          {modalType === 'inward' && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Items Received" required>
-                <input name="itemsReceived" type="number" step="0.01" min="0" className="input" required />
-              </Field>
-              <Field label="Cartons Received" required>
-                <input name="cartonsReceived" type="number" min="0" className="input" required />
-              </Field>
-              <Field label="Supplier Name" required>
-                <input name="supplierName" className="input" required minLength={2} />
-              </Field>
-              <Field label="Invoice / Reference No." required>
-                <input name="referenceNo" className="input" required minLength={2} />
-              </Field>
-              <Field label="Invoice Document URL (optional)">
-                <input name="evidenceUrl" className="input" placeholder="https://..." />
-              </Field>
-            </div>
-          )}
-
-          {modalType === 'opened' && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Cartons / Packages Opened" required>
-                <input name="cartonsOpened" type="number" min="0" className="input" required />
-              </Field>
-              <Field label="Items Taken Out of Cartons">
-                <input name="itemsTakenOut" type="number" step="0.01" min="0" defaultValue="0" className="input" />
-              </Field>
-            </div>
-          )}
-
-          {modalType === 'outward' && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Quantity Transferred Out" required>
-                <input name="quantity" type="number" step="0.01" min="0.01" className="input" required />
-              </Field>
-              <Field label="Transfer Reference No." required>
-                <input name="referenceNo" className="input" required minLength={2} />
-              </Field>
-              <Field label="Destination Department / Warehouse" required>
-                <input name="destinationName" className="input" required />
-              </Field>
-            </div>
-          )}
-
-          {modalType === 'damaged' && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Damaged Quantity" required>
-                <input name="quantity" type="number" step="0.01" min="0.01" className="input" required />
-              </Field>
-              <Field label="Damage Reason" required>
-                <input name="damageReason" className="input" required minLength={2} />
-              </Field>
-              <Field label="Photo Evidence URL (optional)">
-                <input name="evidenceUrl" className="input" placeholder="https://..." />
-              </Field>
-            </div>
-          )}
-
-          <Field label="Remarks">
-            <input name="remarks" className="input" placeholder="Optional remarks..." />
-          </Field>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" className="btn-secondary" onClick={() => setModalType(null)}>
-              Cancel
-            </button>
-            <button type="submit" className="btn-primary" disabled={busy}>
-              {busy ? 'Saving…' : 'Save Entry'}
-            </button>
-          </div>
-        </form>
+        )}
+        {modalType !== null && modalType !== 'outward' && entryForm}
       </Modal>
     </div>
   );

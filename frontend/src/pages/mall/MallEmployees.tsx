@@ -78,6 +78,10 @@ export default function MallEmployees() {
     has('org.manage') ||
     has('employees.manage') ||
     has('hierarchy.manage');
+  // The same rule as the server: seeing a team does not let you change its access.
+  const canManageAccess =
+    has('employees.manage') || has('roles.manage') || has('admin.dashboard') || (user?.roleLevel ?? 0) >= 80 ||
+    ['super_admin', 'store_manager', 'location_manager', 'hr_manager', 'hr'].includes(user?.roleSlug ?? '');
   const canDelete =
     user?.roleSlug === 'super_admin' ||
     (user?.roleLevel ?? 0) >= 90 ||
@@ -634,13 +638,15 @@ export default function MallEmployees() {
                             Assign
                           </button>
                         )}
-                        <button
-                          type="button"
-                          className="btn-secondary btn-sm"
-                          onClick={() => setManageAccessId(emp.id)}
-                        >
-                          Manage Access
-                        </button>
+                        {canManageAccess && (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            onClick={() => setManageAccessId(emp.id)}
+                          >
+                            Manage Access
+                          </button>
+                        )}
                         {canDelete && (
                           <button
                             type="button"

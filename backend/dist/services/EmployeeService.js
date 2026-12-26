@@ -4,7 +4,7 @@ import { recordAudit } from '../lib/audit.js';
 import { hashPassword, passwordIssues } from '../lib/crypto.js';
 import { toIso } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
-import { allowedLocationIds, assertEmployeeAccess, assertLocationAccess, locationEmployeeClause, rawAllowedLocationIds, requestedLocation, restrictEmployeeIds, subtreeIds } from '../lib/scope.js';
+import { allowedLocationIds, assertCanViewEmployee, assertEmployeeAccess, assertLocationAccess, locationEmployeeClause, rawAllowedLocationIds, requestedLocation, subtreeIds, visibleEmployeeIds } from '../lib/scope.js';
 import { NotificationService } from './NotificationService.js';
 import { ChatService } from './ChatService.js';
 import { GroupService } from './GroupService.js';
@@ -14,7 +14,7 @@ async function employeeScope(user) {
     if (user.permissions.includes('employees.view.all') || user.roleLevel >= 90)
         return locationEmployeeClause(user, 'e.id');
     if (user.permissions.includes('employees.view.team')) {
-        const ids = await restrictEmployeeIds(user, await subtreeIds(user.id));
+        const ids = (await visibleEmployeeIds(user, 'employees')) ?? [];
         if (ids.length === 0)
             return { clause: '1 = 0', params: [] };
         return { clause: `e.id IN (${ids.map(() => '?').join(',')})`, params: ids };
@@ -241,7 +241,7 @@ export class EmployeeService {
         };
     }
     static async detail(employeeId, user) {
-        await assertEmployeeAccess(user, employeeId, 'employees');
+        await assertCanViewEmployee(user, employeeId, 'employees');
         const scope = await employeeScope(user);
         const row = await queryOne(`SELECT e.*, d.name AS department_name, dg.title AS designation_title, r.name AS role_name, r.slug AS role_slug,
               m.full_name AS manager_name, hr_rep.full_name AS hr_representative_name,

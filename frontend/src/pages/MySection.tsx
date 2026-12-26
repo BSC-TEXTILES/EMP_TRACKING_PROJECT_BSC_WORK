@@ -8,6 +8,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useSocketEvent } from '../contexts/RealtimeContext';
 import { Avatar, EmptyState, Field, Modal, Skeleton } from '../components/ui';
 import { Icon } from '../components/icons';
+import { CancelModal, ReceiveModal, SendForm, TransferCard, parcelText, type Transfer } from './stock/transfers';
 
 /** The daily round of a section / department head, laid out for a phone. */
 
@@ -25,7 +26,7 @@ interface Register {
   records: Member[];
 }
 interface StockDay { id: number; departmentId: number; sectionId: number | null; unit: string; openingStockBalance: number; inwardQty: number; cartonsReceived: number; cartonsOpened: number; outwardQty: number; damagedQty: number; closingStock: number }
-interface StockEntry { id: number; txType: string; quantity: number; cartonsCount: number; unit: string; supplierName: string | null; referenceNo: string | null; destinationName: string | null; damageReason: string | null; createdAt: string }
+interface StockEntry { id: number; txType: string; quantity: number; cartonsCount: number; unit: string; supplierName: string | null; referenceNo: string | null; destinationName: string | null; damageReason: string | null; transferId: number | null; createdAt: string }
 type SopStatus = 'pending' | 'completed' | 'not_completed' | 'not_applicable';
 interface Sop { templateId: number; title: string; description: string | null; timeSlot: string | null; deadlineTime: string | null; status: SopStatus; isOverdue: boolean; remarks: string | null; verificationStatus: string; verificationNote: string | null }
 interface SopDay { summary: { totalAssigned: number; completed: number; pending: number; notCompleted: number; notApplicable: number; overdue: number }; sops: Sop[] }
@@ -38,6 +39,11 @@ function stockTotals(rows: StockDay[], u: Unit) {
   const sum = (k: 'cartonsReceived' | 'cartonsOpened' | 'inwardQty' | 'outwardQty' | 'damagedQty' | 'closingStock') => own.reduce((n, r) => n + r[k], 0);
   return { entries: own.length, received: sum('cartonsReceived'), opened: sum('cartonsOpened'), inward: sum('inwardQty'), outward: sum('outwardQty'), damaged: sum('damagedQty'), closing: sum('closingStock') };
 }
+
+/** Parcels this unit can take in: named for it, or for its department without a section. */
+const isForUnit = (t: Transfer, u: Unit) => t.to.locationId === u.locationId && t.to.departmentId === u.departmentId && (u.scopeType === 'department' || t.to.sectionId === null || t.to.sectionId === u.sectionId);
+const isFromUnit = (t: Transfer, u: Unit) => t.from.locationId === u.locationId && t.from.departmentId === u.departmentId && (u.scopeType === 'department' || t.from.sectionId === u.sectionId);
+const comingPath = '/department-stock/transfers?direction=in&status=in_transit';
 
 export default function MySection() {
   const { step } = useParams();
@@ -112,16 +118,18 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
   const [att, setAtt] = useState<Register | null>(null);
   const [stock, setStock] = useState<StockDay[] | null>(null);
   const [sop, setSop] = useState<SopDay | null>(null);
+  const [coming, setComing] = useState<Transfer[]>([]);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
     try {
-      const [a, s, p] = await Promise.all([
+      const [a, s, p, c] = await Promise.all([
         api.get<Register>(registerPath(unit, date)),
         unit.departmentId ? api.get<{ records: StockDay[] }>(`/department-stock/daily?date=${date}&locationId=${unit.locationId}`) : Promise.resolve({ records: [] }),
         api.get<SopDay>(`/role-sop/dashboard?date=${date}`),
+        unit.departmentId ? api.get<{ transfers: Transfer[] }>(comingPath) : Promise.resolve({ transfers: [] }),
       ]);
-      setAtt(a); setStock(s.records); setSop(p); setError('');
+      setAtt(a); setStock(s.records); setSop(p); setComing(c.transfers.filter((t) => isForUnit(t, unit))); setError('');
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -133,6 +141,7 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
   if (!att || !stock || !sop) return <div className="card p-4"><Skeleton lines={7} /></div>;
 
   const t = stockTotals(stock, unit);
+  const comingParcels = coming.reduce((n, c) => n + c.parcelsSent, 0);
   const sopTotal = sop.summary.totalAssigned - sop.summary.notApplicable;
   const sopOpen = sop.summary.pending + sop.summary.notCompleted;
   return (
@@ -141,7 +150,8 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
         <StepLink to="attendance" icon="userCheck" title="Attendance" done={Boolean(att.submission)}
           status={att.submission ? `Submitted at ${formatTime(att.submission.submittedAt)}` : att.summary.total === 0 ? 'No employees allocated yet' : att.summary.notMarked > 0 ? `${att.summary.notMarked} of ${att.summary.total} still to mark` : 'All marked. Submit to finish'}
           detail={att.summary.total > 0 ? `${att.summary.present} present, ${att.summary.absent} absent${att.summary.halfDay ? `, ${att.summary.halfDay} half day` : ''}` : undefined} />
-        <StepLink to="stock" icon="inbox" title="Stock and parcels" done={t.entries > 0}
+        <StepLink to="stock" icon="inbox" title="Stock and parcels" done={t.entries > 0 && coming.length === 0}
+          detail={coming.length > 0 ? `${parcelText(comingParcels)} coming to you${coming.some((c) => c.isLate) ? ', some late' : ''}` : undefined} urgent={coming.length > 0}
           status={!unit.departmentId ? 'This section has no department set' : t.entries === 0 ? 'Nothing entered yet' : `${t.received} parcel${t.received === 1 ? '' : 's'} received, ${t.opened} opened`} />
         <StepLink to="sop" icon="tasks" title="Daily SOPs" done={sop.summary.totalAssigned > 0 && sopOpen === 0}
           status={sop.summary.totalAssigned === 0 ? 'None set for your role' : `${sop.summary.completed} of ${sopTotal} done`}
@@ -322,6 +332,11 @@ const ENTRY: Record<Entry, { button: string; title: string; icon: string }> = {
 };
 
 function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit: boolean }) {
+  const { toast } = useToast();
+  const [coming, setComing] = useState<Transfer[]>([]);
+  const [sent, setSent] = useState<Transfer[]>([]);
+  const [receiving, setReceiving] = useState<Transfer | null>(null);
+  const [cancelling, setCancelling] = useState<Transfer | null>(null);
   const [days, setDays] = useState<StockDay[] | null>(null);
   const [entries, setEntries] = useState<StockEntry[]>([]);
   const [error, setError] = useState('');
@@ -330,16 +345,21 @@ function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit:
   const load = useCallback(async () => {
     if (!unit.departmentId) return;
     try {
-      const [d, t] = await Promise.all([
+      const [d, t, c, s] = await Promise.all([
         api.get<{ records: StockDay[] }>(`/department-stock/daily?date=${date}&locationId=${unit.locationId}`),
         api.get<{ transactions: StockEntry[] }>(`/department-stock/transactions?from=${date}&to=${date}&${unitQuery(unit)}`),
+        api.get<{ transfers: Transfer[] }>(comingPath),
+        api.get<{ transfers: Transfer[] }>(`/department-stock/transfers?direction=out&includeOpen=true&from=${date}&to=${date}`),
       ]);
       setDays(d.records); setEntries(t.transactions); setError('');
+      setComing(c.transfers.filter((x) => isForUnit(x, unit))); setSent(s.transfers.filter((x) => isFromUnit(x, unit)));
     } catch (err) {
       setError(errorMessage(err));
     }
   }, [unit, date]);
   useEffect(() => { void load(); }, [load]);
+  useSocketEvent('mall:updated', (p) => { if ((p as { module?: string } | undefined)?.module === 'stock_transfer') void load(); });
+  const done = (message: string) => { toast(message, 'success'); setReceiving(null); setCancelling(null); void load(); };
 
   if (!unit.departmentId) return <div className="card"><EmptyState title="Stock is not ready for this section" description="The section has no department. Ask your administrator to set one in Floors & Sections." /></div>;
   if (error && !days) return <LoadError message={error} onRetry={() => void load()} />;
@@ -349,6 +369,18 @@ function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit:
   const figures: [string, number][] = [['Pieces in', t.inward], ['Pieces out', t.outward], ['Damaged', t.damaged], ['Closing stock', t.closing]];
   return (
     <>
+      {coming.length > 0 && (
+        <section>
+          <h2 className="mb-2 text-sm font-semibold text-ink-900">Coming to you ({coming.length})</h2>
+          <ul className="card divide-y divide-ink-100">
+            {coming.map((c) => (
+              <TransferCard key={c.id} transfer={c} side="in">
+                {c.canReceive && <button type="button" className="btn-primary min-h-12 w-full text-base" onClick={() => setReceiving(c)}>Receive</button>}
+              </TransferCard>
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="card">
         <div className="grid grid-cols-2 divide-x divide-ink-100">
           {([['Parcels received', t.received], ['Parcels opened', t.opened]] as const).map(([label, value]) => (
@@ -368,6 +400,18 @@ function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit:
           ))}
         </div>
       )}
+      {sent.length > 0 && (
+        <section>
+          <h2 className="mb-2 text-sm font-semibold text-ink-900">You sent</h2>
+          <ul className="card divide-y divide-ink-100">
+            {sent.map((c) => (
+              <TransferCard key={c.id} transfer={c} side="out">
+                {c.canCancel && <button type="button" className="btn-secondary min-h-11" onClick={() => setCancelling(c)}>Cancel sending</button>}
+              </TransferCard>
+            ))}
+          </ul>
+        </section>
+      )}
       <section>
         <h2 className="mb-2 text-sm font-semibold text-ink-900">Entries on {formatDate(date)}</h2>
         {entries.length === 0 ? <p className="card p-4 text-sm text-ink-600">Nothing entered yet. Start with Parcels received.</p> : (
@@ -376,7 +420,7 @@ function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit:
               <li key={e.id} className="flex items-start justify-between gap-3 px-4 py-3">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-ink-900">{ENTRY[e.txType as Entry]?.title ?? 'Correction'}</p>
-                  <p className="break-words text-xs text-ink-600">{[e.supplierName, e.destinationName, e.damageReason, e.referenceNo && `Bill ${e.referenceNo}`].filter(Boolean).join(' · ') || 'No details'}</p>
+                  <p className="break-words text-xs text-ink-600">{[e.supplierName, e.destinationName, e.damageReason, e.referenceNo && (e.txType === 'inward' && !e.transferId ? `Bill ${e.referenceNo}` : e.referenceNo)].filter(Boolean).join(' · ') || 'No details'}</p>
                 </div>
                 <p className="shrink-0 text-right text-sm tabular-nums text-ink-900">
                   {e.cartonsCount > 0 && <span className="block font-semibold">{e.cartonsCount} parcel{e.cartonsCount === 1 ? '' : 's'}</span>}
@@ -387,6 +431,8 @@ function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit:
           </ul>
         )}
       </section>
+      {receiving && <ReceiveModal transfer={receiving} intoSectionId={unit.sectionId} onClose={() => setReceiving(null)} onDone={done} />}
+      {cancelling && <CancelModal transfer={cancelling} onClose={() => setCancelling(null)} onDone={done} />}
       {open && <StockModal kind={open} unit={unit} date={date} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); void load(); }} />}
     </>
   );
@@ -423,26 +469,32 @@ function StockModal({ kind, unit, date, onClose, onSaved }: { kind: Entry; unit:
   };
   const parcels = kind === 'inward' || kind === 'opened';
   const cls = 'input h-11 text-base';
+  const form = (
+    <form onSubmit={submit} className="space-y-4">
+      {error && <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      <div className={cx('grid gap-3', parcels && 'grid-cols-2')}>
+        {parcels && <Field label="Parcels" required><input name="parcels" className={cls} type="number" inputMode="numeric" min="1" step="1" required /></Field>}
+        <Field label={parcels ? 'Pieces' : 'Number of pieces'} required={!parcels} hint={parcels ? 'If counted' : undefined}>
+          <input name="pieces" className={cls} type="number" inputMode="decimal" min={kind === 'outward' || kind === 'damaged' ? '0.01' : '0'} step="0.01" required={!parcels} />
+        </Field>
+      </div>
+      {kind === 'inward' && <Field label="Supplier" required><input name="supplier" className={cls} minLength={2} maxLength={160} required /></Field>}
+      {kind === 'outward' && <Field label="Sent to" required><input name="destination" className={cls} maxLength={160} required placeholder="Supplier or other place" /></Field>}
+      {(kind === 'inward' || kind === 'outward') && <Field label={kind === 'inward' ? 'Bill or LR number' : 'Transfer number'} required><input name="reference" className={cls} minLength={2} maxLength={80} required autoCapitalize="characters" /></Field>}
+      {kind === 'damaged' && <Field label="What is damaged?" required><input name="reason" className={cls} minLength={2} maxLength={200} required /></Field>}
+      <Field label="Remarks"><input name="remarks" className={cls} maxLength={500} /></Field>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" className="btn-secondary min-h-12 text-base" onClick={onClose}>Cancel</button>
+        <button type="submit" className="btn-primary min-h-12 text-base" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>
+    </form>
+  );
   return (
-    <Modal open onClose={onClose} title={ENTRY[kind].title} description={`${unit.name}, ${formatDate(date)}`}>
-      <form onSubmit={submit} className="space-y-4">
-        {error && <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-        <div className={cx('grid gap-3', parcels && 'grid-cols-2')}>
-          {parcels && <Field label="Parcels" required><input name="parcels" className={cls} type="number" inputMode="numeric" min="1" step="1" required /></Field>}
-          <Field label={parcels ? 'Pieces' : 'Number of pieces'} required={!parcels} hint={parcels ? 'If counted' : undefined}>
-            <input name="pieces" className={cls} type="number" inputMode="decimal" min={kind === 'outward' || kind === 'damaged' ? '0.01' : '0'} step="0.01" required={!parcels} />
-          </Field>
-        </div>
-        {kind === 'inward' && <Field label="Supplier" required><input name="supplier" className={cls} minLength={2} maxLength={160} required /></Field>}
-        {kind === 'outward' && <Field label="Sent to" required><input name="destination" className={cls} maxLength={160} required placeholder="Department, store or warehouse" /></Field>}
-        {(kind === 'inward' || kind === 'outward') && <Field label={kind === 'inward' ? 'Bill or LR number' : 'Transfer number'} required><input name="reference" className={cls} minLength={2} maxLength={80} required autoCapitalize="characters" /></Field>}
-        {kind === 'damaged' && <Field label="What is damaged?" required><input name="reason" className={cls} minLength={2} maxLength={200} required /></Field>}
-        <Field label="Remarks"><input name="remarks" className={cls} maxLength={500} /></Field>
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" className="btn-secondary min-h-12 text-base" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn-primary min-h-12 text-base" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
-        </div>
-      </form>
+    <Modal className="touch" open onClose={onClose} title={ENTRY[kind].title} description={`${unit.name}, ${formatDate(date)}`}>
+      {kind !== 'outward' ? form : (
+        <SendForm origin={unit.departmentId ? { locationId: unit.locationId, departmentId: unit.departmentId, sectionId: unit.sectionId } : null} unit="pcs" notToday={date !== todayDateString()}
+          onCancel={onClose} onSent={(message) => { toast(message, 'success'); onSaved(); }} outside={form} />
+      )}
     </Modal>
   );
 }
@@ -517,7 +569,7 @@ function SopStep({ date }: { date: string }) {
                 </p>
                 {s.remarks && <p className="mt-1 break-words text-sm text-ink-700">{s.remarks}</p>}
                 {s.verificationStatus === 'rejected' && <p className="mt-1 text-sm font-medium text-red-700">Sent back by your manager{s.verificationNote ? `: ${s.verificationNote}` : ''}</p>}
-                {!done && <button type="button" className="-ml-2 mt-1 min-h-10 rounded-md px-2 text-sm font-medium text-brand-700 active:bg-brand-50" onClick={() => setExplain(s)}>{s.status === 'pending' ? 'Could not do this' : 'Change reason'}</button>}
+                {!done && <button type="button" className="-ml-2 mt-1 min-h-11 rounded-md px-2 text-sm font-medium text-brand-700 active:bg-brand-50" onClick={() => setExplain(s)}>{s.status === 'pending' ? 'Could not do this' : 'Change reason'}</button>}
               </div>
             </li>
           );
@@ -532,7 +584,7 @@ function ExplainModal({ sop, busy, onClose, onSave }: { sop: Sop; busy: boolean;
   const [remarks, setRemarks] = useState(sop.remarks ?? '');
   const ok = remarks.trim().length >= 2;
   return (
-    <Modal open onClose={onClose} title={sop.title} description="Tell your manager why.">
+    <Modal className="touch" open onClose={onClose} title={sop.title} description="Tell your manager why.">
       <div className="space-y-4">
         <Field label="Reason" required><textarea className="input min-h-24 text-base" maxLength={500} value={remarks} onChange={(e) => setRemarks(e.target.value)} /></Field>
         <div className="grid gap-2">

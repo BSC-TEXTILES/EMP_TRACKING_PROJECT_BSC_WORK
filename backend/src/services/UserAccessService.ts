@@ -394,14 +394,15 @@ function boundedInt(value: unknown, fallback: number, min: number, max: number):
 const VALID_ACCESS_MODES: readonly PermissionMode[] = ['role_default', 'custom', 'full_access'];
 const VALID_ID_CARD_MODES: readonly IdCardMode[] = ['none', 'view_only', 'custom', 'full'];
 
+/** Store Managers and HR manage access by role; everyone else needs the permission. Seeing a team is not enough. */
+const ACCESS_MANAGER_ROLES = ['store_manager', 'location_manager', 'hr_manager', 'hr'];
+
 function assertCanManageAccess(actor: AuthUser, targetEmployeeId: number): void {
-  const isManagerOrAdmin =
-    isFullAccessAdmin(actor) ||
+  const allowed =
+    isFullAccessAdmin(actor) || // includes roles.manage
     actor.permissions.includes('employees.manage') ||
-    actor.permissions.includes('employees.view.team') ||
-    ['store_manager', 'hr_manager', 'location_manager', 'department_manager', 'manager'].includes(actor.roleSlug) ||
-    (actor.roleLevel ?? 0) >= 50;
-  if (!isManagerOrAdmin) {
+    ACCESS_MANAGER_ROLES.includes(actor.roleSlug);
+  if (!allowed) {
     throw ApiError.forbidden('Only authorized administrators or managers can manage employee access.');
   }
   if (actor.id === targetEmployeeId && actor.roleSlug !== 'super_admin') {

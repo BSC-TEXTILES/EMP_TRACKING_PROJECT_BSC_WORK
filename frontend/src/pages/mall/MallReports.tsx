@@ -20,7 +20,8 @@ interface StructureData {
 
 export default function MallReports() {
   const toast = useToast();
-  const { canAny } = useAuth();
+  const { canAny, user } = useAuth();
+  const isUnitHead = Boolean(user?.isSectionHead) && (user?.roleLevel ?? 0) < 40;
   const [structure, setStructure] = useState<StructureData | null>(null);
   const [reportType, setReportType] = useState<ReportType>('attendance');
   const [fromDate, setFromDate] = useState(() => todayDateString());
@@ -115,9 +116,9 @@ export default function MallReports() {
               <option value="employee">Employee</option>
               <option value="attendance">Attendance</option>
               {canAny('*', 'audit.conduct', 'audit.verify') && <option value="checklist">Daily Checklist</option>}
-              <option value="stock">Stock</option>
-              <option value="sales">Sales</option>
-              <option value="stock_vs_sales">Stock vs Sales</option>
+              {!isUnitHead && <option value="stock">Stock</option>}
+              {(!isUnitHead || canAny('sales.view', 'sales.manage')) && <option value="sales">Sales</option>}
+              {!isUnitHead && <option value="stock_vs_sales">Stock vs Sales</option>}
             </select>
           </div>
           <div>

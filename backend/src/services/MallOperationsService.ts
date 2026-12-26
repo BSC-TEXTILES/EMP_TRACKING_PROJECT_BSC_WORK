@@ -8,7 +8,7 @@ import { hashPassword } from '../lib/crypto.js';
 import { addDays, daysBetween, formatDateDDMMYYYY, formatTime24, toIso, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { AUDIT_CONDUCT, AUDIT_VERIFY } from '../lib/rbac.js';
-import { allowedLocationIds, assertLocationAccess, idsFilterSql, rawAllowedLocationIds, visibleEmployeeIds } from '../lib/scope.js';
+import { allowedLocationIds, assertLocationAccess, idsFilterSql, rawAllowedLocationIds, structuralScope, visibleEmployeeIds } from '../lib/scope.js';
 import { applicableItems, buildItems, computeCompliance, loadGroomingPolicies, loadSavedItems, type GroomEmployee } from './GroomingService.js';
 import { broadcastEvent } from '../realtime/io.js';
 import type { AuthUser } from './AuthService.js';
@@ -42,6 +42,39 @@ export function isEmployeeOnlyUser(user: AuthUser): boolean {
 export function canSeeStoreAudits(user: AuthUser): boolean {
   const perms = user.permissions ?? [];
   return user.roleSlug === 'super_admin' || perms.includes('*') || perms.includes(AUDIT_CONDUCT) || perms.includes(AUDIT_VERIFY);
+}
+
+/**
+ * Section and department heads below store management. Store-wide figures are not theirs to see:
+ * the stock list is narrowed to their own unit and sales stay with the people who hold a sales permission.
+ */
+function isUnitHead(user: AuthUser): boolean {
+  return Boolean(user.isSectionHead) && (user.roleLevel ?? 0) < 40;
+}
+
+function canSeeSales(user: AuthUser): boolean {
+  return !isUnitHead(user) || user.permissions.includes('sales.view') || user.permissions.includes('sales.manage');
+}
+
+/** Limits stock_items to a head's own unit. Empty for everyone else. */
+async function headStockSql(user: AuthUser, alias = ''): Promise<{ clause: string; params: unknown[] }> {
+  if (!isUnitHead(user)) return { clause: '', params: [] };
+  const { departmentIds, sectionIds } = await structuralScope(user);
+  if (sectionIds) {
+    return {
+      clause: ` AND (${alias}section_id IN (?) OR (${alias}section_id IS NULL AND ${alias}department_id IN (SELECT department_id FROM mall_sections WHERE id IN (?))))`,
+      params: [sectionIds, sectionIds],
+    };
+  }
+  return departmentIds ? { clause: ` AND ${alias}department_id IN (?)`, params: [departmentIds] } : { clause: ' AND 1 = 0', params: [] };
+}
+
+/** A head adds items only to the section or department they lead. */
+async function assertHeadStockPlace(user: AuthUser, place: { departmentId?: number | null; sectionId?: number | null }): Promise<void> {
+  if (!isUnitHead(user)) return;
+  const { departmentIds, sectionIds } = await structuralScope(user);
+  if (sectionIds && !(place.sectionId && sectionIds.includes(place.sectionId))) throw ApiError.forbidden('Choose your own section for these items.');
+  if (!sectionIds && !(place.departmentId && departmentIds?.includes(place.departmentId))) throw ApiError.forbidden('Choose your own department for these items.');
 }
 
 function locationScopeSql(allowedLocs: number[] | null, column: string): { clause: string; params: unknown[] } {
@@ -189,7 +222,7 @@ export class MallOperationsService {
     let todayStockValue = 0;
     let lowStockCount = 0;
 
-    if (!empOnly) {
+    if (!empOnly && canSeeSales(user)) {
       const salesRow = await safeQueryOne<{ total_net: number; bill_cnt: number }>(
         `SELECT COALESCE(SUM(net_amount), 0) AS total_net, COUNT(*) AS bill_cnt
          FROM sales_entries
@@ -198,13 +231,16 @@ export class MallOperationsService {
       );
       todaySales = Number(salesRow?.total_net ?? 0);
       todaySalesBills = Number(salesRow?.bill_cnt ?? 0);
+    }
+    if (!empOnly) {
+      const own = await headStockSql(user);
 
       const stockRow = await safeQueryOne<{ total_val: number; low_cnt: number }>(
         `SELECT COALESCE(SUM(current_qty * unit_price), 0) AS total_val,
                 SUM(CASE WHEN current_qty <= reorder_level THEN 1 ELSE 0 END) AS low_cnt
          FROM stock_items
-         WHERE is_active = 1 ${locScope.clause}`,
-        locScope.params,
+         WHERE is_active = 1 ${locScope.clause}${own.clause}`,
+        [...locScope.params, ...own.params],
       );
       todayStockValue = Number(stockRow?.total_val ?? 0);
       lowStockCount = Number(stockRow?.low_cnt ?? 0);
@@ -764,8 +800,9 @@ export class MallOperationsService {
       throw ApiError.forbidden('Stock management is restricted to authorized staff and administrators.');
     }
     const allowedLocs = await allowedLocationIds(user);
-    const clauses: string[] = ['s.is_active = 1'];
-    const params: unknown[] = [];
+    const own = await headStockSql(user, 's.');
+    const clauses: string[] = [`s.is_active = 1${own.clause}`];
+    const params: unknown[] = [...own.params];
 
     const locScope = locationScopeSql(allowedLocs, 's.location_id');
     if (locScope.clause) {
@@ -877,6 +914,7 @@ export class MallOperationsService {
     const locationId = input.locationId ?? user.locationId;
     if (!locationId) throw ApiError.badRequest('Location is required for stock item.');
     assertValidLocationAccess(allowedLocs, locationId);
+    await assertHeadStockPlace(user, {});
 
     const id = await transaction((conn) => this.insertStockItem(conn, user, { locationId, floorId: input.floorId ?? null }, input));
 
@@ -934,9 +972,10 @@ export class MallOperationsService {
   static async listStockCategories(user: AuthUser): Promise<string[]> {
     if (isEmployeeOnlyUser(user)) throw ApiError.forbidden('Stock management is restricted to authorized staff and administrators.');
     const scope = locationScopeSql(await allowedLocationIds(user), 'location_id');
+    const own = await headStockSql(user);
     const rows = await query<{ category: string }>(
-      `SELECT DISTINCT category FROM stock_items WHERE is_active = 1 ${scope.clause} ORDER BY category`,
-      scope.params,
+      `SELECT DISTINCT category FROM stock_items WHERE is_active = 1 ${scope.clause}${own.clause} ORDER BY category`,
+      [...scope.params, ...own.params],
     );
     return rows.map((r) => r.category);
   }
@@ -975,6 +1014,7 @@ export class MallOperationsService {
     }
     assertValidLocationAccess(await allowedLocationIds(user), place.locationId);
     await this.assertStockPlace(place);
+    await assertHeadStockPlace(user, place);
 
     const refuse = (details: { path: string; message: string }[]) => ApiError.conflict(
       details.length === 1 ? details[0].message : `${details.length} SKUs are duplicates. Nothing was saved.`, details);
@@ -1043,6 +1083,11 @@ export class MallOperationsService {
       if (rows.length === 0) throw ApiError.notFound('Stock item not found.');
       const item = rows[0];
       assertValidLocationAccess(allowedLocs, Number(item.location_id));
+      const own = await headStockSql(user);
+      if (own.clause) {
+        const [mine] = await conn.query<any[]>(`SELECT id FROM stock_items WHERE id = ?${own.clause}`, [itemId, ...own.params]);
+        if (mine.length === 0) throw ApiError.forbidden('This item belongs to another section or department.');
+      }
 
       const current = Number(item.current_qty);
       let nextQty = current;
@@ -1099,8 +1144,9 @@ export class MallOperationsService {
       throw ApiError.forbidden('Stock movements are restricted to authorized staff.');
     }
     const allowedLocs = await allowedLocationIds(user);
-    const clauses: string[] = ['1=1'];
-    const params: unknown[] = [];
+    const own = await headStockSql(user, 'i.');
+    const clauses: string[] = [`1=1${own.clause}`];
+    const params: unknown[] = [...own.params];
 
     const locScope = locationScopeSql(allowedLocs, 'm.location_id');
     if (locScope.clause) {
@@ -1154,6 +1200,7 @@ export class MallOperationsService {
     if (isEmployeeOnlyUser(user)) {
       throw ApiError.forbidden('Sales administration is restricted to authorized staff and administrators.');
     }
+    if (!canSeeSales(user)) throw ApiError.forbidden('You do not have permission to view store sales.');
     const allowedLocs = await allowedLocationIds(user);
     const clauses: string[] = ['1=1'];
     const params: unknown[] = [];
@@ -1327,6 +1374,9 @@ export class MallOperationsService {
     }
     if (isEmployeeOnlyUser(user)) {
       throw ApiError.forbidden('Organization-wide reports are restricted to authorized administrators and managers.');
+    }
+    if (isUnitHead(user) && (['stock', 'stock_vs_sales'].includes(params.reportType) || (params.reportType === 'sales' && !canSeeSales(user)))) {
+      throw ApiError.forbidden('This report covers the whole store. Use the Dept. Stock reports for your own section or department.');
     }
     const allowedLocs = await allowedLocationIds(user);
     if (params.locationId) assertValidLocationAccess(allowedLocs, params.locationId);

@@ -38,3 +38,11 @@ export const storeId = async (code: string) => Number((await queryOne<{ id: numb
 export const sectionOf = async (store: number, like: string) => (await queryOne<Unit>(
   `SELECT s.id, s.department_id, s.floor_id FROM mall_sections s JOIN departments d ON d.id = s.department_id
    WHERE d.location_id = ? AND d.name LIKE ? AND s.is_active = 1 LIMIT 1`, [store, `${like}%`]))!;
+
+/** Makes an employee the head of a section or a whole department, as the Heads screen does. */
+export async function makeHead(employeeId: number, store: number, unit: { section?: number; department?: number }) {
+  await execute(
+    'INSERT INTO supervisor_assignments (employee_id, location_id, scope_type, department_id, section_id) VALUES (?, ?, ?, ?, ?)',
+    [employeeId, store, unit.section ? 'section' : 'department', unit.department ?? null, unit.section ?? null],
+  );
+}

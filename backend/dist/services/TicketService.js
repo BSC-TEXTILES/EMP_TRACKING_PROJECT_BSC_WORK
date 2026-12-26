@@ -44,6 +44,9 @@ export const TEAM_BY_CATEGORY = {
     'Infrastructure Issues': 'Facilities',
     'General Requests': 'Operations',
 };
+/** Ticket `t` was opened by the error monitor, not by a person. */
+const AUTOMATIC_TICKET_SQL = `(EXISTS (SELECT 1 FROM error_incidents ei WHERE ei.ticket_id = t.id)
+  OR EXISTS (SELECT 1 FROM automatic_ticket_links al WHERE al.ticket_id = t.id))`;
 const ALLOWED_TRANSITIONS = {
     new: ['assigned', 'acknowledged', 'in_progress', 'cancelled'],
     assigned: ['acknowledged', 'in_progress', 'waiting_information', 'cancelled'],
@@ -533,10 +536,12 @@ export class TicketService {
         };
     }
     /** Flags SLA breaches and escalates them to the assignee's manager. */
+    /** People are alerted about tickets that people raised. Automatic error tickets go into one daily summary for IT. */
     static async escalateBreaches() {
         const rows = await query(`SELECT t.id, t.ticket_no, t.subject, t.requester_id, t.assignee_id, mgr.manager_id
        FROM tickets t LEFT JOIN employees mgr ON mgr.id = t.assignee_id
        WHERE t.sla_due_at < NOW(3) AND t.status NOT IN ('resolved','closed','cancelled')
+         AND NOT ${AUTOMATIC_TICKET_SQL}
        LIMIT 200`);
         for (const row of rows) {
             const recipients = new Set([Number(row.requester_id)]);
@@ -555,6 +560,54 @@ export class TicketService {
             });
         }
         return rows.length;
+    }
+    /**
+     * Once a day: closes automatic error tickets whose error has not come back for 7 days, then
+     * tells IT and the Super Admin in one normal message how many are still open.
+     */
+    static async automaticErrorDaily() {
+        const quiet = await query(`SELECT t.id AS ticket_id, i.id AS incident_id, i.last_seen_at
+       FROM error_incidents i JOIN tickets t ON t.id = i.ticket_id
+       WHERE i.last_seen_at < DATE_SUB(NOW(3), INTERVAL 7 DAY) AND t.status NOT IN ('resolved','closed','cancelled')
+       LIMIT 1000`);
+        const author = await queryOne("SELECT e.id FROM employees e JOIN roles r ON r.id = e.role_id WHERE r.slug = 'super_admin' ORDER BY e.id LIMIT 1");
+        const reason = 'Resolved automatically: this error has not happened again for 7 days. A new ticket opens if it returns.';
+        let resolved = 0;
+        for (const row of quiet) {
+            const done = await transaction(async (conn) => {
+                // Both conditions again: the error may have come back, or IT may have acted, since the list was read.
+                const [incident] = await conn.query(`UPDATE error_incidents SET status = 'resolved', resolved_at = NOW(3)
+           WHERE id = ? AND ticket_id = ? AND last_seen_at < DATE_SUB(NOW(3), INTERVAL 7 DAY)`, [row.incident_id, row.ticket_id]);
+                if (!incident.affectedRows)
+                    return false;
+                const [ticket] = await conn.query(`UPDATE tickets SET status = 'resolved', resolved_at = NOW(3), resolution = COALESCE(resolution, ?)
+           WHERE id = ? AND status NOT IN ('resolved','closed','cancelled')`, [reason, row.ticket_id]);
+                if (ticket.affectedRows && author) {
+                    await conn.query('INSERT INTO ticket_comments (ticket_id, author_id, body, is_internal) VALUES (?, ?, ?, 0)', [row.ticket_id, author.id, reason]);
+                }
+                return true;
+            });
+            if (!done)
+                continue;
+            resolved += 1;
+            await recordAudit({ actorId: null, action: 'ticket.resolved', entityType: 'ticket', entityId: Number(row.ticket_id), after: { status: 'resolved', reason: 'no repeat for 7 days' } });
+        }
+        const left = await queryOne(`SELECT COUNT(*) AS total, COALESCE(SUM(t.sla_due_at < NOW(3)), 0) AS late FROM tickets t
+       WHERE t.status NOT IN ('resolved','closed','cancelled') AND ${AUTOMATIC_TICKET_SQL}`);
+        const open = Number(left?.total ?? 0);
+        if (open > 0) {
+            const team = await query("SELECT e.id FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.status = 'active' AND r.slug IN ('super_admin', 'it_admin')");
+            await NotificationService.notify({
+                employeeIds: team.map((row) => Number(row.id)),
+                type: 'ticket_auto_summary',
+                title: 'Automatic error tickets',
+                body: `${open} open, ${Number(left?.late ?? 0)} past the target time. ${resolved} closed today after 7 quiet days.`,
+                link: '/tickets',
+                priority: 'normal',
+                dedupeKey: `auto_errors:${today()}`,
+            });
+        }
+        return { resolved, open };
     }
     static async update(ticketId, actor, input, context = {}) {
         const existing = await queryOne('SELECT * FROM tickets WHERE id = ?', [ticketId]);
