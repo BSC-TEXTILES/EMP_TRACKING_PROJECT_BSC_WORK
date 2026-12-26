@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closePool, execute, queryOne } from '../src/db/index.js';
 import { assertNonDestructive } from '../src/db/migrate.js';
 import { createApp } from '../src/index.js';
-import { normalizeBloodGroup, normalizePhone } from '../src/services/EmployeeMasterService.js';
+import { normalizeBloodGroup, normalizeDate, normalizeEmploymentStatus, normalizePan, normalizePhone, normalizeUan } from '../src/services/EmployeeMasterService.js';
 
 /** Employee Records: 11 fields, Unfilled Data, import, export and location limits (spec tests 1–11). */
 
@@ -73,7 +73,7 @@ afterAll(async () => {
   await closePool();
 });
 
-describe('Employee Records (11 fields)', () => {
+describe('Employee Records', () => {
   it('migration 087 passes the non-destructive guard', async () => {
     const sql = await fs.readFile(path.resolve(process.cwd(), '../database/migrations/087_employee_master_fields.sql'), 'utf8');
     expect(() => assertNonDestructive('087_employee_master_fields.sql', sql)).not.toThrow();
@@ -241,7 +241,7 @@ describe('Employee Records (11 fields)', () => {
     expect(csv.status).toBe(200);
     expect(csv.headers['content-disposition']).toMatch(/bsc-employees-incomplete\.csv/);
     const lines = csv.text.replace(/^\ufeff/, '').split('\r\n');
-    expect(lines[0]).toBe('Emp ID,Emp Name,Phone No,Blood Group,Section,Location,Division,Designation,Floor,Department,Shift,Status,Missing Fields');
+    expect(lines[0]).toBe('Emp ID,Emp Name,DOJ,Gender,DOB,Email ID,Phone No,Blood Group,Employment Status,PAN No,UAN No,Section,Location,Division,Designation,Floor,Department,Shift,Record Status,Missing Fields');
     const i3 = lines.find((l) => l.startsWith(ID('I3')))!;
     expect(i3).toContain(',Incomplete,');
     expect(i3).not.toMatch(/0000000000|Missing,|N\/A/);
@@ -265,6 +265,77 @@ describe('Employee Records (11 fields)', () => {
     const rep = await admin.get(`/api/employee-master/imports/${id}/report`).query({ format: 'csv' });
     expect(rep.status).toBe(200);
     expect(rep.text).toContain('Excel Row,Emp ID');
+  });
+
+  it('12: reads dates day first, and never guesses', () => {
+    for (const d of ['31-12-2021', '31/12/21', '2021-12-31', '31 Dec 2021', '31-Dec-21', '44561', '2021-12-31 00:00:00']) expect(normalizeDate(d), d).toBe('2021-12-31');
+    expect(normalizeDate('05/06/98')).toBe('1998-06-05');
+    for (const d of ['12/31/2021', '31-02-2021', 'soon', '2021', '']) expect(normalizeDate(d), d).toBeNull();
+    expect(normalizePan(' abcde1234f ')).toBe('ABCDE1234F');
+    expect(normalizePan('ABC1234')).toBeNull();
+    expect(normalizeUan('1001 2345 6789')).toBe('100123456789');
+    expect(normalizeUan('1.00123E+11')).toBeNull();
+    expect(normalizeEmploymentStatus('Resigned')).toBe('inactive');
+    expect(normalizeEmploymentStatus('Purple')).toBeNull();
+  });
+
+  const FULL = ['Emp ID', 'Emp Name', 'DOJ', 'Gender', 'DOB', 'Email ID', 'Phone No', 'Blood Group', 'Employment Status', 'PAN No', 'UAN No', 'Section', 'Location', 'Division', 'Designation', 'Floor', 'Department', 'Shift'];
+  const saved = (code: string) => queryOne<Record<string, unknown>>('SELECT email, joining_date, gender, date_of_birth, pan_number, uan_number, status, deactivated_at FROM employees WHERE employee_code = ?', [code]);
+  const mail = (n: string) => `real.${n}.${sfx}@example.com`;
+
+  it('13: imports the full 18-column sheet', async () => {
+    const org = [`EM Sarees ${sfx}`, 'BEL', 'Retail', `EM Sales Executive ${sfx}`, `EF${sfx}`, `EM Sales ${sfx}`, 'MEN2'];
+    const buf = await xlsx([
+      FULL,
+      [ID('F1'), 'Full One', new Date(Date.UTC(2021, 11, 31)) as unknown as string, 'M', '05/06/1998', mail('one').toUpperCase(), phone(), 'A+', 'Active', 'abcde1234f', 100123456789, ...org],
+      [ID('F2'), 'Full Two', '01-04-2020', 'Female', '', '', phone(), 'B+', 'Resigned', '', '', ...org],
+      [ID('F3'), 'Full Three', '13/13/2020', 'x', '01-01-2090', mail('one'), phone(), 'B+', '', 'BAD', '12', ...org],
+      [ID('F4'), 'Full Four', '', '', '', '', phone(), 'B+', 'Purple', '', '', ...org],
+    ]);
+    const { parsed, result } = await importFile(admin, buf);
+    expect(Object.values(parsed.mapping)).toEqual(FULL.map((_, i) => i));
+    expect(result.summary).toMatchObject({ newRecords: 3, newComplete: 3, errors: 1 });
+    expect(await saved(ID('F1'))).toMatchObject({ email: mail('one'), joining_date: '2021-12-31', gender: 'male', date_of_birth: '1998-06-05', pan_number: 'ABCDE1234F', uan_number: '100123456789', status: 'active', deactivated_at: null });
+    const f2 = await saved(ID('F2'));
+    expect(f2).toMatchObject({ gender: 'female', joining_date: '2020-04-01', status: 'inactive' });
+    expect(f2!.deactivated_at).toBeTruthy();
+    expect(await saved(ID('F3'))).toMatchObject({ joining_date: null, gender: null, date_of_birth: null, pan_number: null, uan_number: null, status: 'active' });
+    expect((await saved(ID('F3')))!.email).toMatch(/@bsctextiles\.in$/);
+    expect(result.rows[2].warnings).toHaveLength(6);
+    expect(result.rows[3].reason).toMatch(/Purple/);
+  });
+
+  it('14: fill mode adds the new details to existing employees without overwriting', async () => {
+    const line = (code: string, email: string, status = '') => [code, 'Any', '01-01-2019', 'F', '02-02-1990', email, '', '', status, 'ZZZZZ9999Z', '999999999999', '', '', '', '', '', '', ''];
+    const buf = await xlsx([FULL, line(ID('C1'), mail('c1'), 'Resigned'), line(ID('F1'), mail('other'))]);
+    const { result } = await importFile(admin, buf, { mode: 'fill' });
+    expect(result.summary).toMatchObject({ updates: 1, alreadyExisting: 1 });
+    expect(await saved(ID('C1'))).toMatchObject({ email: mail('c1'), joining_date: '2019-01-01', gender: 'female', date_of_birth: '1990-02-02', pan_number: 'ZZZZZ9999Z', status: 'active' });
+    expect(result.rows[0].warnings.join()).toMatch(/does not change/);
+    expect(await saved(ID('F1'))).toMatchObject({ email: mail('one'), joining_date: '2021-12-31', pan_number: 'ABCDE1234F' });
+  });
+
+  it('15: an import cannot redirect the e-mail of a privileged account', async () => {
+    const generated = `${ID('C2').toLowerCase().replace(/[^a-z0-9]/g, '')}@bsctextiles.in`;
+    await execute("UPDATE employees SET role_id = (SELECT id FROM roles WHERE slug = 'super_admin') WHERE employee_code = ?", [ID('C2')]);
+    const buf = await xlsx([['Emp ID', 'Emp Name', 'Email ID'], [ID('C2'), 'Any', mail('c2')]]);
+    const { result } = await importFile(admin, buf, { mode: 'fill' });
+    expect(result.summary).toMatchObject({ updates: 0, alreadyExisting: 1 });
+    expect((await saved(ID('C2')))!.email).toBe(generated);
+  });
+
+  it('16: PAN and UAN are hidden from users who cannot manage records', async () => {
+    const res = await admin.post('/api/employee-master/records').send({ employeeCode: ID('V2'), fullName: 'Dav Pan', locationId: m.dav, panNumber: 'PQRST1234K', uanNumber: '123412341234', joiningDate: '2022-01-01' });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body).toMatchObject({ panNumber: 'PQRST1234K', joiningDate: '2022-01-01' });
+    const mgr = await login(DAV_MANAGER);
+    const detail = await mgr.get(`/api/employee-master/records/${res.body.id}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.record.joiningDate).toBe('2022-01-01');
+    const exp = await mgr.get('/api/employee-master/export').query({ format: 'csv', search: ID('V2') });
+    expect(exp.text).toContain(ID('V2'));
+    for (const text of [JSON.stringify(detail.body), exp.text]) expect(text).not.toMatch(/PQRST1234K|123412341234/);
+    expect((await admin.patch(`/api/employee-master/records/${res.body.id}`).send({ panNumber: 'NOPE' })).status).toBe(400);
   });
 
   it('11: data persists across a new login', async () => {

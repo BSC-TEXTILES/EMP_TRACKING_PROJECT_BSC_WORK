@@ -3,13 +3,15 @@ import { api, errorMessage } from '../../lib/api';
 import { formatDate } from '../../lib/format';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Badge, Modal, Skeleton } from '../../components/ui';
-import { LABEL, valueOf, type EmployeeRecord, type FieldKey } from './types';
+import { LABEL, SENSITIVE_FIELDS, valueOf, type EmployeeRecord, type FieldKey } from './types';
 
 interface HistoryRow { id: number; field: string; fieldLabel: string; oldValue: string | null; newValue: string | null; source: string; changedAt: string; changedByName: string | null }
 
 const GROUPS: { title: string; keys: FieldKey[] }[] = [
-  { title: 'Basic details', keys: ['employeeCode', 'fullName'] },
-  { title: 'Contact & health', keys: ['phone', 'bloodGroup'] },
+  { title: 'Basic details', keys: ['employeeCode', 'fullName', 'gender', 'dateOfBirth'] },
+  { title: 'Employment', keys: ['employmentStatus', 'joiningDate'] },
+  { title: 'Contact & health', keys: ['email', 'phone', 'bloodGroup'] },
+  { title: 'Government IDs', keys: ['panNumber', 'uanNumber'] },
   { title: 'Location & floor', keys: ['location', 'floor'] },
   { title: 'Section & division', keys: ['section', 'division'] },
   { title: 'Designation & department', keys: ['designation', 'department'] },
@@ -82,7 +84,7 @@ export function RecordProfileModal({
             </p>
           )}
           <div className="grid gap-3 sm:grid-cols-2">
-            {GROUPS.map((g) => (
+            {GROUPS.filter((g) => canManage || !g.keys.some((k) => SENSITIVE_FIELDS.includes(k))).map((g) => (
               <div key={g.title} className="rounded-lg border border-ink-200 p-3">
                 <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-ink-500">{g.title}</p>
                 <dl className="space-y-1.5">

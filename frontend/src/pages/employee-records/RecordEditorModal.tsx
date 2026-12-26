@@ -6,12 +6,13 @@ import { LABEL, type EmployeeRecord, type FieldKey, type Options } from './types
 
 /**
  * Add Employee, Edit Employee and Complete Details (Unfilled Data) form for the
- * 11 fields. Emp ID and Emp Name are required; the other nine are needed for a
- * Complete record and may be left empty. Missing fields are highlighted.
+ * employee fields. Emp ID and Emp Name are required; the fields listed in
+ * COMPLETENESS_FIELDS are needed for a Complete record and may be left empty. Missing fields are highlighted.
  */
 
 interface Form {
   employeeCode: string; fullName: string; phone: string; bloodGroup: string; division: string; shift: string;
+  joiningDate: string; gender: string; dateOfBirth: string; panNumber: string; uanNumber: string;
   locationId: string; floorId: string; sectionId: string; departmentId: string; designationId: string;
 }
 
@@ -34,6 +35,8 @@ export function RecordEditorModal({
   const initial: Form = {
     employeeCode: record?.employeeCode ?? '', fullName: record?.fullName ?? '', phone: record?.phone ?? '',
     bloodGroup: record?.bloodGroup ?? '', division: record?.division ?? '', shift: record?.shift ?? '',
+    joiningDate: record?.joiningDate ?? '', gender: record?.gender ?? '', dateOfBirth: record?.dateOfBirth ?? '',
+    panNumber: record?.panNumber ?? '', uanNumber: record?.uanNumber ?? '',
     locationId: s(record?.locationId ?? (options.locations.length === 1 ? options.locations[0].id : '')),
     floorId: s(record?.floorId), sectionId: s(record?.sectionId), departmentId: s(record?.departmentId), designationId: s(record?.designationId),
   };
@@ -70,6 +73,9 @@ export function RecordEditorModal({
     if (form.fullName.trim().length < 2) e.fullName = 'Emp Name is required.';
     const digits = form.phone.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
     if (form.phone.trim() && !/^\d{10}$/.test(digits)) e.phone = 'Enter a 10-digit mobile number.';
+    if (form.panNumber.trim() && !/^[A-Z]{5}\d{4}[A-Z]$/i.test(form.panNumber.trim())) e.panNumber = '5 letters, 4 digits and 1 letter, e.g. ABCDE1234F.';
+    if (form.uanNumber.trim() && !/^\d{12}$/.test(form.uanNumber.replace(/\s/g, ''))) e.uanNumber = 'UAN No is 12 digits.';
+    if (form.dateOfBirth && form.joiningDate && form.dateOfBirth >= form.joiningDate) e.dateOfBirth = 'DOB must be before DOJ.';
     if (mode === 'add' && email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) e.form = 'Enter a valid e-mail address, or leave it empty.';
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -81,6 +87,8 @@ export function RecordEditorModal({
     const body: Record<string, unknown> = {
       employeeCode: form.employeeCode.trim(), fullName: form.fullName.trim(),
       phone: form.phone.trim() || null, bloodGroup: form.bloodGroup || null, division: form.division.trim() || null, shift: form.shift.trim() || null,
+      joiningDate: form.joiningDate || null, gender: form.gender || null, dateOfBirth: form.dateOfBirth || null,
+      panNumber: form.panNumber.trim().toUpperCase() || null, uanNumber: form.uanNumber.replace(/\s/g, '') || null,
       locationId: form.locationId || null, floorId: form.floorId || null, sectionId: form.sectionId || null,
       departmentId: form.departmentId || null, designationId: form.designationId || null,
     };
@@ -94,7 +102,9 @@ export function RecordEditorModal({
         const changed: Record<string, unknown> = {};
         const before: Record<string, unknown> = {
           employeeCode: initial.employeeCode, fullName: initial.fullName, phone: initial.phone || null, bloodGroup: initial.bloodGroup || null,
-          division: initial.division || null, shift: initial.shift || null, locationId: initial.locationId || null, floorId: initial.floorId || null,
+          division: initial.division || null, shift: initial.shift || null,
+          joiningDate: initial.joiningDate || null, gender: initial.gender || null, dateOfBirth: initial.dateOfBirth || null,
+          panNumber: initial.panNumber || null, uanNumber: initial.uanNumber || null, locationId: initial.locationId || null, floorId: initial.floorId || null,
           sectionId: initial.sectionId || null, departmentId: initial.departmentId || null, designationId: initial.designationId || null,
         };
         for (const [k, v] of Object.entries(body)) if (v !== before[k]) changed[k] = v;
@@ -121,7 +131,7 @@ export function RecordEditorModal({
       open
       onClose={() => !busy && onClose()}
       title={title}
-      description={mode === 'complete' && record ? `Missing: ${record.missingFields.map((k) => LABEL[k]).join(', ')}` : 'Fields marked * are required. The others are needed for a complete record.'}
+      description={mode === 'complete' && record ? `Missing: ${record.missingFields.map((k) => LABEL[k]).join(', ')}` : 'Fields marked * are required. DOJ, Gender, DOB, PAN No and UAN No are optional; the others are needed for a complete record.'}
       size="lg"
       footer={
         <>
@@ -136,6 +146,26 @@ export function RecordEditorModal({
         </Field>
         <Field label="Emp Name" required error={errors.fullName}>
           <input className="input" value={form.fullName} maxLength={160} onChange={(e) => set({ fullName: e.target.value })} />
+        </Field>
+        <Field label="DOJ" hint={hint('joiningDate')}>
+          <input className="input" type="date" value={form.joiningDate} onChange={(e) => set({ joiningDate: e.target.value })} />
+        </Field>
+        <Field label="Gender" hint={hint('gender')}>
+          <select className="input" value={form.gender} onChange={(e) => set({ gender: e.target.value })}>
+            <option value="">Not provided</option>
+            <option value="male">Male</option>
+            <option value="female">Female</option>
+            <option value="other">Other</option>
+          </select>
+        </Field>
+        <Field label="DOB" error={errors.dateOfBirth} hint={hint('dateOfBirth')}>
+          <input className="input" type="date" value={form.dateOfBirth} onChange={(e) => set({ dateOfBirth: e.target.value })} />
+        </Field>
+        <Field label="PAN No" error={errors.panNumber} hint={hint('panNumber')}>
+          <input className="input uppercase" value={form.panNumber} maxLength={10} onChange={(e) => set({ panNumber: e.target.value })} placeholder="ABCDE1234F" />
+        </Field>
+        <Field label="UAN No" error={errors.uanNumber} hint={hint('uanNumber')}>
+          <input className="input" inputMode="numeric" value={form.uanNumber} maxLength={15} onChange={(e) => set({ uanNumber: e.target.value })} placeholder="12 digits" />
         </Field>
         <Field label="Phone No" error={errors.phone} hint={hint('phone')}>
           <input className={`input ${ring('phone')}`} inputMode="tel" value={form.phone} maxLength={16} onChange={(e) => set({ phone: e.target.value })} placeholder="10-digit mobile" />

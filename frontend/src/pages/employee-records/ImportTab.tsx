@@ -5,7 +5,7 @@ import { Badge, Card, ConfirmDialog, EmptyState, Field } from '../../components/
 import { FIELDS, LABEL, type FieldKey, type Options } from './types';
 
 /**
- * Excel / CSV import of the 11 fields. Every employee row with an Emp ID and a
+ * Excel / CSV import of the 18 fields. Every employee row with an Emp ID and a
  * name is imported, even when other fields are missing; those employees appear in
  * Unfilled Data. Nothing is saved until Import is pressed, and the server checks
  * every row again then.
@@ -18,7 +18,7 @@ interface ParsedFile {
 }
 interface PreviewRow {
   rowNumber: number; employeeCode: string; fullName: string; values: Record<FieldKey, string>; status: RowStatus;
-  complete: boolean; missingFields: FieldKey[]; fillFields: FieldKey[]; warnings: string[]; reason: string | null;
+  complete: boolean; missingFields: FieldKey[]; fillFields: FieldKey[]; warnings: string[]; hints: Partial<Record<FieldKey, string>>; reason: string | null;
 }
 interface ImportSummary {
   totalRows: number; newRecords: number; newComplete: number; newIncomplete: number; updates: number;
@@ -37,6 +37,8 @@ const STATUS: Record<RowStatus, { label: string; tone: string }> = {
   duplicate: { label: 'Duplicate in file', tone: 'warning' },
   error: { label: 'Needs correction', tone: 'danger' },
 };
+/** Fields the server can fill when the cell is empty. */
+const AUTO_FILLED: FieldKey[] = ['location', 'floor'];
 const PAGE = 100;
 
 export function ImportTab({ options, onImported, onOpenUnfilled }: { options: Options; onImported: () => void; onOpenUnfilled: () => void }) {
@@ -156,7 +158,7 @@ export function ImportTab({ options, onImported, onOpenUnfilled }: { options: Op
           <div>
             <h2 className="text-base font-semibold text-ink-900">Import employees from Excel</h2>
             <p className="mt-0.5 max-w-2xl text-xs text-ink-500">
-              Upload an .xlsx or .csv file with the 11 columns. Column names are matched automatically, whatever their capitals or spacing.
+              Upload an .xlsx or .csv file with the {FIELDS.length} columns ({FIELDS.map((f) => f.label).join(', ')}). Column names are matched automatically, whatever their capitals or spacing.
               Employees with missing details are still imported and listed under Unfilled Data. Missing values are left empty, never guessed.
             </p>
           </div>
@@ -246,10 +248,10 @@ export function ImportTab({ options, onImported, onOpenUnfilled }: { options: Op
             {previewing && !result && <span className="text-xs text-ink-500">Checking rows…</span>}
           </div>
           <div className="overflow-x-auto rounded-md border border-ink-200">
-            <table className="table min-w-[1200px] text-xs">
+            <table className="table min-w-[2000px] text-xs">
               <thead><tr><th>Row</th>{FIELDS.map((f) => <th key={f.key}>{f.label}</th>)}<th>Result</th></tr></thead>
               <tbody>
-                {pageRows.length === 0 && <tr><td colSpan={13}><EmptyState compact title="No rows in this view" /></td></tr>}
+                {pageRows.length === 0 && <tr><td colSpan={FIELDS.length + 2}><EmptyState compact title="No rows in this view" /></td></tr>}
                 {pageRows.map((r) => (
                   <tr key={r.rowNumber} className={r.status === 'error' ? 'bg-red-50/50' : undefined}>
                     <td className="text-ink-500">{r.rowNumber}</td>
@@ -258,8 +260,8 @@ export function ImportTab({ options, onImported, onOpenUnfilled }: { options: Op
                       const raw = r.values[f.key];
                       return (
                         <td key={f.key} className={missing ? 'text-amber-700' : undefined}>
-                          {raw || (missing ? <span className="text-amber-700">Missing</span> : <span className="text-ink-500" title="Filled from the default location, or the section's floor">auto</span>)}
-                          {raw && missing && <span className="block text-[10px] text-amber-700">not matched</span>}
+                          {raw || (!missing && !AUTO_FILLED.includes(f.key) ? <span className="text-ink-400">—</span> : missing ? <span className="text-amber-700">Missing</span> : <span className="text-ink-500" title="Filled from the default location, or the section's floor">auto</span>)}
+                          {raw && (missing || r.hints[f.key]) && <span className="block text-[10px] text-amber-700">not used</span>}
                         </td>
                       );
                     })}
