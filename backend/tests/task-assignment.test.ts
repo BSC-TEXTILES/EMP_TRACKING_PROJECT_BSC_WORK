@@ -11,6 +11,7 @@ import { createApp } from '../src/index.js';
 import { DailyTaskService, MASTER_SOP_TEMPLATES } from '../src/services/DailyTaskService.js';
 import { TaskRuleService } from '../src/services/TaskRuleService.js';
 import { AuthService } from '../src/services/AuthService.js';
+import { TaskService } from '../src/services/TaskService.js';
 import { StoreTaskService } from '../src/services/StoreTaskService.js';
 import { addEmployee, makeHead, signIn, type Agent } from './helpers.js';
 
@@ -285,6 +286,7 @@ describe('Permissions', () => {
     const ok = await run(manager, north.id);
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect((await run(admin, null)).status).toBe(200);
+    await leave(head.id);
   });
 
   it('the preview names people, numbers and what is skipped, and creates nothing', async () => {
@@ -329,5 +331,151 @@ describe('Store Tasks list', () => {
     expect((await other.get('/api/store-tasks/list').query({ person: c2.name })).body.total).toBe(0);
     expect((await other.get('/api/store-tasks/list').query({ locationId: south.id })).status).toBe(403);
     await leave(c1.id, c2.id, crm.id);
+  });
+});
+
+describe('Who does what', () => {
+  const base = '/api/store-tasks';
+  const board = async (agent: Agent, store: Store) => {
+    const res = await agent.get(`${base}/who-does-what?locationId=${store.id}`);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body as {
+      canChangeAllStores: boolean; needsPerson: { taskSet: string }[]; setTasks: { id: number; title: string; taskSet: string; isActive: boolean; locationId: number | null }[];
+      departments: { id: number; name: string; sets: { ruleId: number; taskSet: string; designations: string[]; people: { employeeId: number }[]; taskCount: number; storeOnly: boolean; isActive: boolean }[] }[];
+    };
+  };
+  let manager: Agent;
+  beforeAll(async () => { manager = await signIn(app, (await person(north, null, null, 'store_manager')).email); });
+
+  it('shows Store Managers their own store only, and nothing to others', async () => {
+    const view = await board(manager, north);
+    expect(view.canChangeAllStores).toBe(false);
+    expect(view.departments.find((d) => d.name === 'SECURITY')!.sets, 'no invented tasks').toEqual([]);
+    expect(view.departments.find((d) => d.name === 'CASHIERS')!.sets.map((s) => s.taskSet)).toEqual(['Cashier Supervisor', 'Cashier']);
+    expect(view.needsPerson.length).toBeGreaterThan(0);
+    expect((await manager.get(`${base}/who-does-what?locationId=${south.id}`)).status).toBe(403);
+    const employee = await signIn(app, (await person(north, null, null)).email);
+    expect((await employee.get(`${base}/who-does-what?locationId=${north.id}`)).status).toBe(403);
+  });
+
+  it('a change for one store leaves the others as they were; all stores needs all-store access', async () => {
+    const helper = await person(north, 'Cash Helper', 'CASHIERS');
+    const rule = (await board(manager, north)).departments.find((d) => d.name === 'CASHIERS')!.sets.find((s) => s.taskSet === 'Cashier')!;
+    expect((await manager.put(`${base}/rules/${rule.ruleId}`).send({ locationId: null, designations: ['Cash Helper'] })).status).toBe(403);
+    expect((await manager.put(`${base}/rules/${rule.ruleId}`).send({ locationId: south.id, designations: ['Cash Helper'] })).status).toBe(403);
+    const saved = await manager.put(`${base}/rules/${rule.ruleId}`).send({ locationId: north.id, designations: ['Cash Helper'] });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const sets = async (store: Store) => (await board(admin, store)).departments.find((d) => d.name === 'CASHIERS')!.sets.find((s) => s.taskSet === 'Cashier')!;
+    expect(await sets(north)).toMatchObject({ designations: ['Cash Helper'], storeOnly: true, people: [{ employeeId: helper.id }] });
+    expect(await sets(south)).toMatchObject({ designations: ['Cashier'], storeOnly: false });
+    await generate(north);
+    await expectSets(helper.id, 'Cashier');
+    // Back to normal, and a second save updates the same store version.
+    expect((await manager.put(`${base}/rules/${saved.body.id}`).send({ locationId: north.id, designations: ['Cashier'] })).body.id).toBe(saved.body.id);
+    expect((await admin.put(`${base}/rules/${rule.ruleId}`).send({ locationId: null, departmentName: 'NO SUCH DEPARTMENT' })).status).toBe(400);
+    await leave(helper.id);
+  });
+
+  it('adds a first task to a department, and switches a task off for one store without deleting it', async () => {
+    const guard = await person(north, null, 'SECURITY');
+    const body = { locationId: north.id, departmentName: 'SECURITY', recipient: 'staff', title: `Check the back gate ${tag}`, priority: 'high', timeSlot: 'morning', requiresEvidence: true };
+    const added = await manager.post(`${base}/set-tasks`).send(body);
+    expect(added.status, JSON.stringify(added.body)).toBe(201);
+    expect((await manager.post(`${base}/set-tasks`).send(body)).status, 'the same name twice').toBe(409);
+    await generate(north);
+    expect((await taskRows(guard.id)).map((t) => t.title)).toEqual([body.title]);
+    expect((await board(admin, south)).departments.find((d) => d.name === 'SECURITY')!.sets).toEqual([]);
+
+    const cashier = await person(north, 'Cashier', 'CASHIERS');
+    const other = await person(south, 'Cashier', 'CASHIERS');
+    const task = (await board(manager, north)).setTasks.find((t) => t.taskSet === 'Cashier' && t.isActive)!;
+    expect((await manager.put(`${base}/set-tasks/${task.id}`).send({ locationId: null, isActive: false })).status).toBe(403);
+    expect((await manager.put(`${base}/set-tasks/${task.id}`).send({ locationId: north.id, isActive: false })).status).toBe(200);
+    await generate(north);
+    await generate(south);
+    expect((await taskRows(cashier.id)).map((t) => t.title)).not.toContain(task.title);
+    expect(await taskRows(cashier.id)).toHaveLength(8);
+    expect(await taskRows(other.id)).toHaveLength(9);
+    await leave(guard.id, cashier.id, other.id);
+  });
+});
+
+describe('Assigning by hand', () => {
+  const form = () => ({ title: `Festival display ${tag}`, dueDate: today(), locationId: north.id });
+
+  it('names the receivers first, and sends to several heads, to staff or to a designation', async () => {
+    const [h1, h2, s1, s2] = [await person(north, null, 'BILLERS'), await person(north, null, 'BRAND MENS'), await person(north, 'Window Dresser', 'BILLERS'), await person(south, 'Window Dresser', 'BILLERS')];
+    await makeHead(h1.id, north.id, { department: north.dept.BILLERS });
+    await makeHead(h2.id, north.id, { department: north.dept['BRAND MENS'] });
+    const both = [north.dept.BILLERS, north.dept['BRAND MENS']];
+    const preview = async (more: Record<string, unknown>) => admin.post('/api/store-tasks/recipients').send({ locationId: north.id, ...more });
+    const ids = async (more: Record<string, unknown>) => (await preview(more)).body.people.map((p: { id: number }) => p.id).sort();
+    expect(await ids({ targetType: 'department_heads', departmentIds: both })).toEqual([h1.id, h2.id].sort());
+    expect(await ids({ targetType: 'department', departmentIds: both })).toEqual(expect.arrayContaining([h1.id, h2.id, s1.id]));
+    expect(await ids({ targetType: 'designation', designation: 'Window Dresser' }), 'this store only').toEqual([s1.id]);
+    const none = await preview({ targetType: 'department_heads', departmentIds: [north.dept.SECURITY] });
+    expect(none.status).toBe(400);
+    expect(JSON.stringify(none.body)).toContain('SECURITY has no head');
+
+    const res = await admin.post('/api/store-tasks/assign').send({ ...form(), targetType: 'department_heads', departmentIds: both });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body).toMatchObject({ taskCount: 2, recipientCount: 2 });
+    expect((await taskRows(h1.id)).map((t) => t.department_id), 'each head has their own copy').toEqual([north.dept.BILLERS]);
+    expect((await taskRows(h2.id)).map((t) => t.department_id)).toEqual([north.dept['BRAND MENS']]);
+    await leave(h1.id, h2.id, s1.id, s2.id);
+  });
+});
+
+describe('Department heads', () => {
+  it('see their day, start and finish tasks with a photo or number, and see their staff', async () => {
+    const [head, cashier, stranger] = [await person(north, null, 'CASHIERS', 'cashier_supervisor'), await person(north, 'Cashier', 'CASHIERS'), await person(north, 'CRM', 'CRM TEAM')];
+    await makeHead(head.id, north.id, { department: north.dept.CASHIERS });
+    await generate(north);
+    const agent = await signIn(app, head.email);
+    const day = async () => (await agent.get('/api/store-tasks/my-day')).body.tasks as { id: number; done: boolean; overdue: boolean; needsPhoto: boolean; needsNumber: boolean; status: string }[];
+    const tasks = await day();
+    expect(tasks).toHaveLength(10);
+    expect(tasks.every((t) => !t.done && !t.overdue)).toBe(true);
+    const act = (id: number, body: Record<string, unknown>) => agent.post(`/api/tasks/${id}/action`).send(body);
+    const plain = tasks.find((t) => !t.needsPhoto && !t.needsNumber) ?? null;
+    if (plain) {
+      expect((await act(plain.id, { action: 'start' })).status).toBe(200);
+      expect((await act(plain.id, { action: 'submit', completionNote: 'Completed' })).status).toBe(200);
+      expect((await day()).find((t) => t.id === plain.id)!.done).toBe(true);
+    }
+    const strict = tasks.find((t) => t.needsPhoto || t.needsNumber)!;
+    expect((await act(strict.id, { action: 'start' })).status).toBe(200);
+    expect((await act(strict.id, { action: 'submit', completionNote: 'Completed' })).status).toBe(400);
+    expect((await agent.post(`/api/store-tasks/${strict.id}/update`).send({ status: 'completed' })).status, 'no way around the photo or number').toBe(400);
+    // Yesterday's carried-forward task can still be started.
+    await execute("UPDATE tasks SET status = 'delayed' WHERE id = ?", [tasks[1].id]);
+    expect((await act(tasks[1].id, { action: 'start' })).status).toBe(200);
+
+    const team = (await agent.get('/api/store-tasks/team-progress')).body.people as { id: number; total: number; done: number }[];
+    expect(team.find((p) => p.id === cashier.id)).toMatchObject({ total: 8, done: 0 }); // one of the nine was switched off for this store above
+    expect(team.some((p) => p.id === stranger.id)).toBe(false);
+    expect((await (await signIn(app, cashier.email)).get('/api/store-tasks/team-progress')).status).toBe(403);
+    await leave(head.id, cashier.id, stranger.id);
+  });
+
+  it("offers the old head's unfinished tasks of today and moves them to the new head", async () => {
+    const [before, after] = [await person(north, null, 'BILLERS'), await person(north, null, 'BILLERS')];
+    await makeHead(before.id, north.id, { department: north.dept.BILLERS });
+    await generate(north);
+    const rows = await taskRows(before.id);
+    await execute("UPDATE tasks SET status = 'pending_approval', submitted_at = NOW(3) WHERE id = ?", [rows[0].id]);
+    await execute('UPDATE supervisor_assignments SET is_active = 0 WHERE employee_id = ?', [before.id]);
+    await makeHead(after.id, north.id, { department: north.dept.BILLERS });
+    const place = { locationId: north.id, departmentId: north.dept.BILLERS };
+    const offer = await admin.get('/api/store-tasks/old-head-tasks').query(place);
+    expect(offer.body.from).toContainEqual({ id: before.id, name: before.name, count: 10 });
+    const move = await admin.post('/api/store-tasks/old-head-tasks/move').send({ ...place, fromEmployeeId: before.id, toEmployeeId: after.id });
+    expect(move.status, JSON.stringify(move.body)).toBe(200);
+    expect(move.body).toEqual({ moved: 10, alreadyThere: 0 });
+    expect((await taskRows(before.id)).map((t) => t.id), 'finished work stays with the person who did it').toEqual([rows[0].id]);
+    await generate(north);
+    await expectSets(after.id, 'Billing Supervisor');
+    expect((await admin.get('/api/store-tasks/old-head-tasks').query(place)).body.from.some((p: { id: number }) => p.id === before.id)).toBe(false);
+    await leave(before.id, after.id);
   });
 });

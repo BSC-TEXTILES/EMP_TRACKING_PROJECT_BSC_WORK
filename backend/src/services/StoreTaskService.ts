@@ -9,6 +9,7 @@ import {
   assertDepartmentAccess,
   assertLocationAccess,
   assertSectionAccess,
+  locationEmployeeIds,
   structuralScope,
 } from '../lib/scope.js';
 import { NotificationService } from './NotificationService.js';
@@ -20,7 +21,23 @@ export type TaskTargetType =
   | 'section_supervisors'
   | 'department_heads'
   | 'floor_supervisors'
-  | 'operational_managers';
+  | 'operational_managers'
+  | 'designation';
+
+/** One task is created per group; everyone in the group shares it. */
+interface RecipientGroup { departmentId: number | null; employeeIds: number[] }
+
+interface TargetInput {
+  targetType: TaskTargetType;
+  assigneeIds?: number[];
+  locationId: number;
+  departmentId?: number | null;
+  /** Several departments at once: their heads, all their staff, or people with a designation. */
+  departmentIds?: number[];
+  designation?: string | null;
+  sectionId?: number | null;
+  floorId?: number | null;
+}
 
 export type StoreTaskStatus =
   | 'assigned'
@@ -71,6 +88,57 @@ function isManagerRole(user: AuthUser): boolean {
 }
 
 export class StoreTaskService {
+  private static async resolveGroups(actor: AuthUser, input: TargetInput): Promise<RecipientGroup[]> {
+    const departmentIds = [...new Set(input.departmentIds ?? [])];
+    if (input.targetType === 'designation') {
+      const title = input.designation?.trim();
+      if (!title) throw ApiError.badRequest('Choose a designation.');
+      await assertLocationAccess(actor, input.locationId);
+      for (const id of departmentIds) await assertDepartmentAccess(actor, id);
+      const rows = await query<{ id: number }>(
+        `SELECT e.id FROM employees e JOIN designations d ON d.id = e.designation_id
+         WHERE e.location_id = ? AND e.status = 'active' AND d.title = ? ${departmentIds.length ? 'AND e.department_id IN (?)' : ''} ORDER BY e.full_name`,
+        departmentIds.length ? [input.locationId, title, departmentIds] : [input.locationId, title],
+      );
+      // A head who may only see one department cannot reach the rest of the store this way.
+      const visible = await locationEmployeeIds(actor);
+      const employeeIds = rows.map((r) => Number(r.id)).filter((id) => visible === null || visible.includes(id));
+      if (employeeIds.length === 0) throw ApiError.badRequest(`Nobody with the designation ${title} was found for this choice.`);
+      return [{ departmentId: departmentIds.length === 1 ? departmentIds[0] : null, employeeIds }];
+    }
+    if (departmentIds.length > 0 && (input.targetType === 'department' || input.targetType === 'department_heads')) {
+      const groups: RecipientGroup[] = [];
+      for (const departmentId of departmentIds) {
+        try {
+          groups.push({ departmentId, employeeIds: await this.resolveTargetEmployees(actor, { ...input, departmentId, sectionId: null }) });
+        } catch (err) {
+          if (!(err instanceof ApiError) || err.status !== 400) throw err;
+          const dept = await queryOne<{ name: string }>('SELECT name FROM departments WHERE id = ?', [departmentId]);
+          throw ApiError.badRequest(input.targetType === 'department_heads'
+            ? `${dept?.name ?? 'A department'} has no head. Set a head first, or leave this department out.`
+            : `Nobody works in ${dept?.name ?? 'one of the departments'}. Leave this department out.`);
+        }
+      }
+      return groups;
+    }
+    return [{ departmentId: input.departmentId ?? null, employeeIds: await this.resolveTargetEmployees(actor, input) }];
+  }
+
+  /** Who would receive a task, by name, before it is saved. */
+  static async previewRecipients(actor: AuthUser, input: TargetInput) {
+    assertTaskAssigner(actor);
+    const groups = await this.resolveGroups(actor, input);
+    const ids = [...new Set(groups.flatMap((g) => g.employeeIds))];
+    const rows = await query<{ id: number; full_name: string; employee_code: string; designation: string | null; department: string | null }>(
+      `SELECT e.id, e.full_name, e.employee_code, dg.title AS designation, d.name AS department FROM employees e
+       LEFT JOIN designations dg ON dg.id = e.designation_id LEFT JOIN departments d ON d.id = e.department_id WHERE e.id IN (?) ORDER BY e.full_name`, [ids]);
+    return {
+      total: ids.length,
+      tasks: groups.length,
+      people: rows.map((r) => ({ id: Number(r.id), name: String(r.full_name), code: String(r.employee_code), designation: r.designation, department: r.department })),
+    };
+  }
+
   private static async resolveTargetEmployees(
     actor: AuthUser,
     input: {
@@ -165,15 +233,9 @@ export class StoreTaskService {
   // ------------------------------------------------------------------ Assign Task
   static async assignTask(
     actor: AuthUser,
-    input: {
-      targetType: TaskTargetType;
-      assigneeIds?: number[];
+    input: TargetInput & {
       title: string;
       description?: string | null;
-      locationId: number;
-      departmentId?: number | null;
-      sectionId?: number | null;
-      floorId?: number | null;
       priority?: 'low' | 'medium' | 'high' | 'critical';
       assignedDate?: string;
       startDate?: string;
@@ -191,57 +253,55 @@ export class StoreTaskService {
       throw ApiError.badRequest('Deadline date cannot be before start date.');
     }
 
-    const recipients = await this.resolveTargetEmployees(actor, {
-      targetType: input.targetType,
-      assigneeIds: input.assigneeIds,
-      locationId: input.locationId,
-      departmentId: input.departmentId,
-      sectionId: input.sectionId,
-      floorId: input.floorId,
-    });
+    const groups = await this.resolveGroups(actor, input);
+    const recipients = [...new Set(groups.flatMap((g) => g.employeeIds))];
 
     const created = await transaction(async (conn) => {
-      const seq = await nextSequence(conn, 'task_no_seq');
-      const taskNo = `TSK-${String(seq).padStart(5, '0')}`;
-      const [res] = await conn.execute<ResultSetHeader>(
-        `INSERT INTO tasks
-         (task_no, title, description, location_id, department_id, section_id, priority, status,
-          created_by, manager_id, assigned_date, start_date, due_date, due_time, remarks, photo_evidence_url, progress)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'assigned', ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-        [
-          taskNo,
-          input.title.trim(),
-          input.description?.trim() || null,
-          input.locationId,
-          input.departmentId ?? null,
-          input.sectionId ?? null,
-          input.priority ?? 'medium',
-          actor.id,
-          actor.id,
-          assignedDate,
-          startDate,
-          input.dueDate,
-          input.dueTime ?? null,
-          input.remarks ?? null,
-          input.photoEvidenceUrl ?? null,
-        ],
-      );
-      const taskId = Number(res.insertId);
-
-      for (const empId of recipients) {
-        await conn.execute(
-          "INSERT INTO task_assignments (task_id, employee_id, assigned_by, status) VALUES (?, ?, ?, 'assigned')",
-          [taskId, empId, actor.id],
+      const tasks: { id: number; taskNo: string }[] = [];
+      for (const group of groups) {
+        const seq = await nextSequence(conn, 'task_no_seq');
+        const taskNo = `TSK-${String(seq).padStart(5, '0')}`;
+        const [res] = await conn.execute<ResultSetHeader>(
+          `INSERT INTO tasks
+           (task_no, title, description, location_id, department_id, section_id, priority, status,
+            created_by, manager_id, assigned_date, start_date, due_date, due_time, remarks, photo_evidence_url, progress)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'assigned', ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+          [
+            taskNo,
+            input.title.trim(),
+            input.description?.trim() || null,
+            input.locationId,
+            group.departmentId,
+            input.sectionId ?? null,
+            input.priority ?? 'medium',
+            actor.id,
+            actor.id,
+            assignedDate,
+            startDate,
+            input.dueDate,
+            input.dueTime ?? null,
+            input.remarks ?? null,
+            input.photoEvidenceUrl ?? null,
+          ],
         );
+        const taskId = Number(res.insertId);
+
+        for (const empId of group.employeeIds) {
+          await conn.execute(
+            "INSERT INTO task_assignments (task_id, employee_id, assigned_by, status) VALUES (?, ?, ?, 'assigned')",
+            [taskId, empId, actor.id],
+          );
+        }
+
+        await conn.execute(
+          `INSERT INTO task_history (task_id, actor_id, event_type, to_status, new_due_date, progress, notes)
+           VALUES (?, ?, 'assigned', 'assigned', ?, 0, ?)`,
+          [taskId, actor.id, input.dueDate, `Assigned to ${group.employeeIds.length} recipient(s) (${input.targetType})`],
+        );
+
+        tasks.push({ id: taskId, taskNo });
       }
-
-      await conn.execute(
-        `INSERT INTO task_history (task_id, actor_id, event_type, to_status, new_due_date, progress, notes)
-         VALUES (?, ?, 'assigned', 'assigned', ?, 0, ?)`,
-        [taskId, actor.id, input.dueDate, `Assigned to ${recipients.length} recipient(s) (${input.targetType})`],
-      );
-
-      return { id: taskId, taskNo };
+      return tasks;
     });
 
     await NotificationService.notify({
@@ -258,12 +318,12 @@ export class StoreTaskService {
       actorId: actor.id,
       action: 'store_task.assigned',
       entityType: 'task',
-      entityId: created.id,
-      after: { ...input, taskNo: created.taskNo, recipients },
+      entityId: created[0].id,
+      after: { ...input, taskNo: created[0].taskNo, taskIds: created.map((t) => t.id), recipients },
       ip,
     });
 
-    return { ...created, recipientCount: recipients.length };
+    return { ...created[0], taskCount: created.length, recipientCount: recipients.length };
   }
 
   static async designations(): Promise<string[]> {

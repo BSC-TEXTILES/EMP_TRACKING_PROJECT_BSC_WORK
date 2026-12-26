@@ -291,6 +291,7 @@ export function AppShell() {
               { to: '/my-section', label: 'Today', icon: 'home', show: true },
               { to: '/my-section/attendance', label: 'Team Attendance', icon: 'userCheck', show: true },
               { to: '/my-section/stock', label: 'Stock and Parcels', icon: 'inbox', show: true },
+              { to: '/my-section/tasks', label: 'Tasks', icon: 'list', show: true },
               { to: '/my-section/sop', label: 'Daily SOPs', icon: 'tasks', show: true },
             ],
           }]
@@ -532,6 +533,7 @@ export function AppShell() {
     { to: '/my-section', label: 'Today', icon: 'home' },
     { to: '/my-section/attendance', label: 'Attendance', icon: 'userCheck' },
     { to: '/my-section/stock', label: 'Stock', icon: 'inbox' },
+    { to: '/my-section/tasks', label: 'Tasks', icon: 'list' },
     { to: '/my-section/sop', label: 'SOPs', icon: 'tasks' },
   ];
   const tabs = headFirst ? headTabs : tabCandidates.filter((t) => t.show).slice(0, 4);

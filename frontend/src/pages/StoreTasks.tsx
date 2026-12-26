@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
 import { todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { Badge, Card, Field, Modal, PageHeader, Pagination, Skeleton } from '../components/ui';
+import { Badge, Card, Field, Modal, PageHeader, Pagination, Skeleton, Tabs } from '../components/ui';
+import { AssignTaskModal } from './store-tasks/AssignTaskModal';
+import { AssignTodayModal } from './store-tasks/AssignTodayModal';
+import { WhoDoesWhatTab } from './store-tasks/WhoDoesWhatTab';
+import type { OrgOption } from './store-tasks/types';
 
 interface StoreTaskItem {
   id: number;
@@ -58,13 +63,6 @@ interface HistoryPayload {
   }>;
 }
 
-interface OrgOption {
-  id: number;
-  name: string;
-  locationId?: number | null;
-  departmentId?: number | null;
-}
-
 interface EmployeeOption {
   id: number;
   fullName: string;
@@ -83,6 +81,18 @@ export default function StoreTasks() {
     has('tasks.assign') ||
     has('tasks.create') ||
     (user?.roleLevel ?? 0) >= 30;
+
+  const isAdmin = user?.roleSlug === 'super_admin' || has('*') || (user?.roleLevel ?? 0) >= 80;
+  const isStoreManager = user?.roleSlug === 'store_manager' || user?.roleSlug === 'location_manager';
+  /** The day's tasks of a whole store: not for a head, who looks after one part of it. */
+  const canGiveDaily = isAdmin || isStoreManager || (has('tasks.assign') && !user?.isSectionHead);
+  const tabs = [
+    { value: 'tasks', label: 'Tasks' },
+    ...(isAdmin || isStoreManager ? [{ value: 'who', label: 'Who does what' }] : []),
+  ];
+  const [params, setParams] = useSearchParams();
+  const tab = tabs.find((t) => t.value === params.get('tab'))?.value ?? 'tasks';
+  const [todayOpen, setTodayOpen] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -107,9 +117,6 @@ export default function StoreTasks() {
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
 
   const [assignOpen, setAssignOpen] = useState(false);
-  const [targetType, setTargetType] = useState<'employee' | 'department' | 'section_supervisors' | 'department_heads' | 'floor_supervisors' | 'operational_managers'>('employee');
-  const [formLocId, setFormLocId] = useState('');
-  const [formDeptId, setFormDeptId] = useState('');
 
   const [updateTarget, setUpdateTarget] = useState<StoreTaskItem | null>(null);
   const [updStatus, setUpdStatus] = useState<'acknowledged' | 'in_progress' | 'pending' | 'completed'>('in_progress');
@@ -136,7 +143,6 @@ export default function StoreTasks() {
         setDepartments(d.departments);
         setSections(s.sections);
         setEmployees(e.employees);
-        if (l.locations.length > 0) setFormLocId(String(l.locations[0].id));
       })
       .catch(() => {});
     api.get<{ designations: string[] }>('/store-tasks/designations').then((res) => setDesignations(res.designations)).catch(() => {});
@@ -186,36 +192,8 @@ export default function StoreTasks() {
     void load();
   }, [load]);
 
-  const handleAssign = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    const empIds = fd.get('assigneeId') ? [Number(fd.get('assigneeId'))] : [];
-    setBusy(true);
-    try {
-      await api.post('/store-tasks/assign', {
-        targetType,
-        assigneeIds: targetType === 'employee' ? empIds : undefined,
-        title: String(fd.get('title')),
-        description: String(fd.get('description') || '') || null,
-        locationId: Number(formLocId),
-        departmentId: formDeptId ? Number(formDeptId) : null,
-        sectionId: fd.get('sectionId') ? Number(fd.get('sectionId')) : null,
-        priority: String(fd.get('priority') || 'medium'),
-        startDate: String(fd.get('startDate') || todayDateString()),
-        dueDate: String(fd.get('dueDate')),
-        dueTime: String(fd.get('dueTime') || '') || null,
-        remarks: String(fd.get('remarks') || '') || null,
-        photoEvidenceUrl: String(fd.get('photoEvidenceUrl') || '') || null,
-      });
-      toast('Task assigned and notifications sent.', 'success');
-      setAssignOpen(false);
-      await load();
-    } catch (err) {
-      toast(errorMessage(err), 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
+  // One store: the chosen one, else the only one. People with several stores and none chosen get all of them.
+  const todayStore = locationId ? Number(locationId) : locations.length === 1 ? locations[0].id : null;
 
   const openHistory = async (t: StoreTaskItem) => {
     setHistoryTarget(t);
@@ -234,7 +212,8 @@ export default function StoreTasks() {
         title="Store Tasks & Deadlines"
         description="Assign tasks to employees, supervisors, or entire departments with deadline tracking, extension approvals, and EOD integration."
         actions={
-          <div className="flex flex-wrap gap-2">
+          <div className="touch flex flex-wrap gap-2">
+            {canGiveDaily && <button type="button" className="btn-secondary" onClick={() => setTodayOpen(true)}>Assign today's tasks</button>}
             {canAssign && (
               <>
                 <button
@@ -265,6 +244,9 @@ export default function StoreTasks() {
         }
       />
 
+      {tabs.length > 1 && <Tabs tabs={tabs} value={tab} onChange={(value) => setParams(value === 'tasks' ? {} : { tab: value }, { replace: true })} ariaLabel="Store tasks" />}
+      {tab === 'who' && (locations.length > 0 ? <WhoDoesWhatTab locations={locations} /> : <Card className="card-pad"><Skeleton lines={6} /></Card>)}
+      {tab === 'tasks' && <>
       {error && (
         <div role="alert">
           <Card className="card-pad border-red-300 bg-red-50 text-sm text-red-700">{error}</Card>
@@ -443,90 +425,14 @@ export default function StoreTasks() {
         {!loading && tasks.length === 0 && <p className="p-5 text-sm text-ink-500">No tasks found.</p>}
         {!loading && <Pagination page={page} pageSize={PAGE_SIZE} total={total} onPage={setPage} />}
       </Card>
+      </>}
 
-      {/* Assign Modal */}
-      <Modal open={assignOpen} onClose={() => setAssignOpen(false)} title="Assign Store Task">
-        <form onSubmit={handleAssign} className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Assign To" required>
-              <select className="input" value={targetType} onChange={(e) => setTargetType(e.target.value as typeof targetType)}>
-                <option value="employee">Individual Employee</option>
-                <option value="department">Entire Department</option>
-                <option value="section_supervisors">Section Supervisors</option>
-                <option value="department_heads">Department Heads</option>
-                <option value="floor_supervisors">Floor Supervisors</option>
-                <option value="operational_managers">Operational Managers</option>
-              </select>
-            </Field>
-            <Field label="Store Location" required>
-              <select className="input" value={formLocId} onChange={(e) => { setFormLocId(e.target.value); setFormDeptId(''); }} required>
-                {locations.map((l) => (
-                  <option key={l.id} value={l.id}>{l.name}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Department">
-              <select className="input" value={formDeptId} onChange={(e) => setFormDeptId(e.target.value)} required={targetType === 'department'}>
-                <option value="">Optional</option>
-                {departments.filter((d) => !formLocId || !d.locationId || String(d.locationId) === formLocId).map((d) => (
-                  <option key={d.id} value={d.id}>{d.name}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Section">
-              <select name="sectionId" className="input" defaultValue="">
-                <option value="">Optional</option>
-                {sections.filter((s) => !formDeptId || String(s.departmentId) === formDeptId).map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
-            </Field>
-            {targetType === 'employee' && (
-              <Field label="Employee" required>
-                <select name="assigneeId" className="input" required defaultValue="">
-                  <option value="" disabled>Select employee</option>
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>{e.fullName} ({e.employeeCode})</option>
-                  ))}
-                </select>
-              </Field>
-            )}
-            <Field label="Priority" required>
-              <select name="priority" className="input" defaultValue="medium">
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-                <option value="critical">Critical</option>
-              </select>
-            </Field>
-            <Field label="Start Date" required>
-              <input name="startDate" type="date" className="input" defaultValue={todayDateString()} required />
-            </Field>
-            <Field label="Deadline Date" required>
-              <input name="dueDate" type="date" className="input" defaultValue={todayDateString()} required />
-            </Field>
-            <Field label="Deadline Time">
-              <input name="dueTime" type="time" className="input" />
-            </Field>
-          </div>
-          <Field label="Task Title" required>
-            <input name="title" className="input" required minLength={2} placeholder="e.g. Festival Saree Display Setup" />
-          </Field>
-          <Field label="Detailed Description">
-            <textarea name="description" className="input min-h-16" />
-          </Field>
-          <Field label="Supporting Attachment URL">
-            <input name="photoEvidenceUrl" className="input" placeholder="https://..." />
-          </Field>
-          <Field label="Remarks">
-            <input name="remarks" className="input" />
-          </Field>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" className="btn-secondary" onClick={() => setAssignOpen(false)}>Cancel</button>
-            <button type="submit" className="btn-primary" disabled={busy}>Assign Task</button>
-          </div>
-        </form>
-      </Modal>
+      {todayOpen && <AssignTodayModal locationId={todayStore} onClose={() => setTodayOpen(false)} onDone={() => { setTodayOpen(false); void load(); }} />}
+
+      {assignOpen && (
+        <AssignTaskModal locations={locations} departments={departments} sections={sections} employees={employees} designations={designations}
+          onClose={() => setAssignOpen(false)} onDone={() => { setAssignOpen(false); void load(); }} />
+      )}
 
       {/* Update Modal */}
       <Modal open={Boolean(updateTarget)} onClose={() => setUpdateTarget(null)} title={updateTarget ? `Update: ${updateTarget.title}` : ''}>

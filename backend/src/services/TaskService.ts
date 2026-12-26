@@ -643,10 +643,10 @@ export class TaskService {
     const before = { status: task.status, progress: Number(task.progress) };
     const transitions: Record<string, string[]> = {
       accept: ['assigned', 'not_started', 'rejected', 'overdue', 'delayed'],
-      start: ['assigned', 'not_started', 'accepted', 'overdue', 'delayed'],
+      start: ['assigned', 'not_started', 'acknowledged', 'pending', 'accepted', 'overdue', 'delayed'],
       hold: ['accepted', 'in_progress', 'overdue', 'delayed'],
       resume: ['on_hold'],
-      submit: ['accepted', 'in_progress', 'on_hold', 'overdue', 'delayed'],
+      submit: ['accepted', 'acknowledged', 'pending', 'in_progress', 'on_hold', 'overdue', 'delayed'],
       approve: ['pending_approval'], verify: ['pending_approval'],
       reject: ['assigned', 'not_started', 'accepted', 'in_progress', 'overdue', 'delayed', 'pending_approval'],
       progress: ['assigned', 'not_started', 'accepted', 'in_progress', 'overdue', 'delayed'],

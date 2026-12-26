@@ -11,7 +11,7 @@ export interface BottomNavItem {
 }
 
 /**
- * Mobile app tab bar: four main screens plus "More", which opens the full
+ * Mobile app tab bar: four or five main screens plus "More", which opens the full
  * navigation drawer. Sits above the home indicator (safe area).
  */
 export function BottomNav({ items, onMore, moreBadge, hideOnDesktop }: { items: BottomNavItem[]; hideOnDesktop?: boolean; onMore: () => void; moreBadge?: number }) {

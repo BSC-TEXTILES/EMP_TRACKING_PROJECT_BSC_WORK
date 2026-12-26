@@ -9,7 +9,7 @@ import { assertCanGenerate, TaskRuleService, type PlannedPerson, type PlannedTas
 
 export const DAILY_TASK_CATEGORY = 'Retail Store Ops';
 
-const DUE_TIMES: Record<string, string> = { morning: '11:00:00', operations: '17:00:00', evening: '20:00:00', closing: '21:30:00' };
+export const DUE_TIMES: Record<string, string> = { morning: '11:00:00', operations: '17:00:00', evening: '20:00:00', closing: '21:30:00' };
 
 const titleKey = (title: string) => title.trim().toLowerCase();
 
@@ -1805,12 +1805,13 @@ export class DailyTaskService {
         result.created += created;
         result.existing += missing.length - created;
         if (created > 0) {
+          const isHead = [...plan.headsByDepartment.values()].some((heads) => heads.some((h) => h.id === person.employeeId));
           await NotificationService.notify({
             employeeIds: [person.employeeId],
             type: 'task_assigned',
             title: `Your tasks for today (${created})`,
             body: `You have ${created} daily task(s) to do today: ${person.taskSets.join(', ')}.`,
-            link: '/tasks',
+            link: isHead ? '/my-section/tasks' : '/tasks',
             dedupeKey: `daily_tasks:${person.employeeId}:${date}`,
           }).catch((err) => console.warn('[sop] daily task notice not sent:', (err as Error).message));
         }

@@ -7,6 +7,7 @@ import { useRealtime, useSocketEvent } from '../contexts/RealtimeContext';
 import { useToast } from '../contexts/ToastContext';
 import { Avatar, Card, EmptyState, Field, Modal, Pagination, PriorityBadge, Skeleton, StatusBadge } from '../components/ui';
 import { Icon } from '../components/icons';
+import { AssignTodayModal } from './store-tasks/AssignTodayModal';
 import { cx, formatDate, formatDateTime, minutesToHours, relativeTime, titleize } from '../lib/format';
 import type { PickerEmployee, ProjectSummary, TaskSummary } from '../lib/types';
 import { ALL_STATUSES, SLOTS, displayName, slotLabel, taskRole, type QuickAction, type TaskListResponse } from './tasks/taskConfig';
@@ -67,6 +68,7 @@ export default function Tasks() {
 
   const canSeeTeam = canAny('tasks.view.team', 'tasks.view.all');
   const canAllocate = has('tasks.create');
+  const canGiveDaily = user?.roleSlug === 'store_manager' || (user?.roleLevel ?? 0) >= 80 || (has('tasks.assign') && !user?.isSectionHead);
   const canApprove = has('tasks.approve');
 
   const [mainTab, setMainTab] = useState<MainTab>(() => {
@@ -105,7 +107,7 @@ export default function Tasks() {
   const [createOpen, setCreateOpen] = useState(params.get('create') === '1');
   const [busy, setBusy] = useState(false);
   const [generatingDaily, setGeneratingDaily] = useState(false);
-  const [generatingStore, setGeneratingStore] = useState(false);
+  const [todayOpen, setTodayOpen] = useState(false);
 
   // Detail panel
   const [detail, setDetail] = useState<TaskSummary | null>(null);
@@ -310,32 +312,16 @@ export default function Tasks() {
   const handleGenerate = async () => {
     setGeneratingDaily(true);
     try {
-      // "force" only fills in SOP tasks the employee is missing today; the server never creates duplicates.
-      const res = await api.post<{ created: number; existing: number; error?: string }>('/tasks/daily/generate', { force: true });
+      // Only fills in daily tasks this person is missing today; the server never creates duplicates.
+      const res = await api.post<{ created: number; existing: number; error?: string }>('/tasks/daily/generate', {});
       if (res.error) toast.error(res.error);
       else if (res.created > 0) toast.success(`Added ${res.created} SOP task(s) for today.`);
-      else toast.info(res.existing > 0 ? `All of today's SOP tasks are already assigned (${res.existing}).` : 'No SOP templates apply to your role.');
+      else toast.info(res.existing > 0 ? `All of today's SOP tasks are already assigned (${res.existing}).` : 'No daily tasks are set for you. Your Store Manager decides this under Store Tasks, Who does what.');
       await reload();
     } catch (caught) {
       toast.error(errorMessage(caught));
     } finally {
       setGeneratingDaily(false);
-    }
-  };
-
-  const handleGenerateStore = async () => {
-    setGeneratingStore(true);
-    try {
-      const res = await api.post<{ employeesCount: number; createdTotal: number }>(
-        '/tasks/daily/generate-store',
-        { locationId: locationId ? Number(locationId) : null, force: true },
-      );
-      toast.success(`Generated SOP tasks for ${res.employeesCount} employee(s) (${res.createdTotal} new tasks created).`);
-      await reload();
-    } catch (caught) {
-      toast.error(errorMessage(caught));
-    } finally {
-      setGeneratingStore(false);
     }
   };
 
@@ -420,6 +406,10 @@ export default function Tasks() {
 
   return (
     <div className="space-y-5">
+      {todayOpen && (
+        <AssignTodayModal locationId={locationId ? Number(locationId) : locations.length === 1 ? locations[0].id : null} onClose={() => setTodayOpen(false)}
+          onDone={() => { setTodayOpen(false); void reload(); }} />
+      )}
       {/* ------------------------------------------------------------ header */}
       <header className="card p-4 sm:p-5">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
@@ -477,18 +467,12 @@ export default function Tasks() {
             )}
             <button type="button" className="btn-secondary h-10" disabled={generatingDaily} onClick={() => void handleGenerate()} title="Assign today's SOP tasks for your role (existing tasks are never duplicated)">
               <Icon name="refresh" size={16} className={generatingDaily ? 'animate-spin' : ''} />
-              {generatingDaily ? 'Generating…' : "Generate today's tasks"}
+              {generatingDaily ? 'Checking…' : 'Get my tasks for today'}
             </button>
-            {canSeeTeam && (
-              <button
-                type="button"
-                className="btn-secondary h-10 border-brand-300 text-brand-700 hover:bg-brand-50 inline-flex items-center gap-1.5"
-                disabled={generatingStore}
-                onClick={() => void handleGenerateStore()}
-                title="Generate today's SOP tasks for all employees across the selected store"
-              >
-                <Icon name="users" size={16} className={generatingStore ? 'animate-spin' : ''} />
-                {generatingStore ? 'Assigning Store SOPs…' : 'Generate Store SOPs'}
+            {canGiveDaily && (
+              <button type="button" className="btn-secondary h-10" onClick={() => setTodayOpen(true)}>
+                <Icon name="users" size={16} />
+                Assign today's tasks
               </button>
             )}
             <button type="button" className="btn-secondary h-10" onClick={() => downloadReport({ type: 'tasks', format: 'xlsx', locationId: locationId || undefined })}>
@@ -732,7 +716,7 @@ export default function Tasks() {
                         Clear filters
                       </button>
                     ) : (
-                      <button className="btn-secondary btn-sm" onClick={() => void handleGenerate()}>Generate today's tasks</button>
+                      <button className="btn-secondary btn-sm" onClick={() => void handleGenerate()}>Get my tasks for today</button>
                     )}
                     {canAllocate && <button className="btn-primary btn-sm" onClick={() => setCreateOpen(true)}>Allocate task</button>}
                   </div>
