@@ -4,8 +4,9 @@ import PDFDocument from 'pdfkit';
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { hashPassword } from '../lib/crypto.js';
-import { addDays, daysBetween, formatDateDDMMYYYY, formatTime24, today } from '../lib/dates.js';
+import { addDays, daysBetween, formatDateDDMMYYYY, formatTime24, toIso, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
+import { AUDIT_CONDUCT, AUDIT_VERIFY } from '../lib/rbac.js';
 import { allowedLocationIds, assertLocationAccess, idsFilterSql, rawAllowedLocationIds, visibleEmployeeIds } from '../lib/scope.js';
 import { applicableItems, buildItems, computeCompliance, loadGroomingPolicies, loadSavedItems } from './GroomingService.js';
 import { broadcastEvent } from '../realtime/io.js';
@@ -29,6 +30,11 @@ export function isEmployeeOnlyUser(user) {
         return false;
     }
     return true;
+}
+/** Store audit results are for the people who conduct or verify audits. */
+export function canSeeStoreAudits(user) {
+    const perms = user.permissions ?? [];
+    return user.roleSlug === 'super_admin' || perms.includes('*') || perms.includes(AUDIT_CONDUCT) || perms.includes(AUDIT_VERIFY);
 }
 function locationScopeSql(allowedLocs, column) {
     if (allowedLocs === null)
@@ -137,13 +143,14 @@ export class MallOperationsService {
             todayStockValue = Number(stockRow?.total_val ?? 0);
             lowStockCount = Number(stockRow?.low_cnt ?? 0);
         }
-        const checklistRow = await safeQueryOne(`SELECT COUNT(*) AS report_cnt, AVG(compliance_score) AS avg_score,
+        const seesAudits = canSeeStoreAudits(user);
+        const checklistRow = !seesAudits ? null : await safeQueryOne(`SELECT COUNT(*) AS report_cnt, AVG(compliance_score) AS avg_score,
               SUM(total_tasks) AS total_tasks_sum,
               SUM(compliant_count + need_action_count + na_count) AS answered_sum
        FROM floor_audit_reports
        WHERE audit_date = ? AND status = 'submitted' ${locScope.clause}`, [opDate, ...locScope.params]);
         const floorCountRow = await safeQueryOne('SELECT COUNT(*) AS cnt FROM mall_floors WHERE is_active = 1', []);
-        const latestInspection = await safeQueryOne(`SELECT r.id, r.shift, r.compliance_score, r.submitted_at, f.name AS floor_name, m.full_name AS manager_name
+        const latestInspection = !seesAudits ? null : await safeQueryOne(`SELECT r.id, r.shift, r.compliance_score, r.submitted_at, f.name AS floor_name, m.full_name AS manager_name
        FROM floor_audit_reports r
        JOIN mall_floors f ON f.id = r.floor_id
        LEFT JOIN employees m ON m.id = r.manager_id
@@ -268,6 +275,8 @@ export class MallOperationsService {
        LEFT JOIN locations sl ON sl.id = COALESCE(s.location_id, f.location_id)
        WHERE s.is_active = 1 AND (f.id IS NULL OR f.is_active = 1) AND (sl.id IS NULL OR sl.is_active = 1) ${sectionLocFilter}
        ORDER BY f.sort_order ASC, s.name ASC`, allowedLocs ?? []);
+        const departments = await query(`SELECT d.id, d.name, d.location_id, d.floor_id FROM departments d
+       WHERE d.is_active = 1 AND (d.location_id IS NULL ${allowedLocs === null ? 'OR 1 = 1' : allowedLocs.length > 0 ? `OR d.location_id IN (${allowedLocs.map(() => '?').join(',')})` : ''}) ORDER BY d.name`, allowedLocs ?? []);
         const designations = await query('SELECT id, title, department_id, level FROM designations WHERE is_active = 1 ORDER BY level DESC, title ASC');
         const locations = await query(`SELECT id, code, name FROM locations WHERE is_active = 1 ${allowedLocs === null ? '' : allowedLocs.length > 0 ? `AND id IN (${allowedLocs.map(() => '?').join(',')})` : 'AND 1 = 0'} ORDER BY name ASC`, allowedLocs ?? []);
         return {
@@ -291,6 +300,12 @@ export class MallOperationsService {
                 name: String(r.name),
                 code: String(r.code),
                 isActive: Boolean(r.is_active),
+            })),
+            departments: departments.map((r) => ({
+                id: Number(r.id),
+                locationId: r.location_id ? Number(r.location_id) : null,
+                floorId: r.floor_id ? Number(r.floor_id) : null,
+                name: r.name,
             })),
             designations: designations.map((r) => ({
                 id: Number(r.id),
@@ -361,6 +376,9 @@ export class MallOperationsService {
     // Daily Attendance Register lives in AttendanceRegisterService.
     // ------------------------------------------------ Daily Floor Audit Checklist
     static async listSopTasks(user, filters) {
+        if (!canSeeStoreAudits(user) && !user.permissions.includes('checklist.manage')) {
+            throw ApiError.forbidden('You do not have access to store audits.');
+        }
         const clauses = ['1=1'];
         const params = [];
         if (!filters.includeInactive) {
@@ -483,20 +501,15 @@ export class MallOperationsService {
         return { ok: true, versionBumped: contentChanged };
     }
     static async listSavedReports(user, filters) {
-        const empOnly = isEmployeeOnlyUser(user);
+        if (!canSeeStoreAudits(user))
+            throw ApiError.forbidden('You do not have access to store audits.');
         const allowedLocs = await allowedLocationIds(user);
         const clauses = ["r.status = 'submitted'"];
         const params = [];
-        if (empOnly) {
-            clauses.push('r.submitted_by = ?');
-            params.push(user.id);
-        }
-        else {
-            const locScope = locationScopeSql(allowedLocs, 'r.location_id');
-            if (locScope.clause) {
-                clauses.push(locScope.clause.replace(/^\s*AND\s+/i, ''));
-                params.push(...locScope.params);
-            }
+        const locScope = locationScopeSql(allowedLocs, 'r.location_id');
+        if (locScope.clause) {
+            clauses.push(locScope.clause.replace(/^\s*AND\s+/i, ''));
+            params.push(...locScope.params);
         }
         if (filters.fromDate) {
             clauses.push('r.audit_date >= ?');
@@ -514,11 +527,11 @@ export class MallOperationsService {
             clauses.push('r.shift = ?');
             params.push(filters.shift);
         }
-        if (filters.managerId && !empOnly) {
+        if (filters.managerId) {
             clauses.push('r.manager_id = ?');
             params.push(filters.managerId);
         }
-        if (filters.locationId && !empOnly) {
+        if (filters.locationId) {
             assertValidLocationAccess(allowedLocs, filters.locationId);
             clauses.push('r.location_id = ?');
             params.push(filters.locationId);
@@ -553,7 +566,7 @@ export class MallOperationsService {
             needActionCount: Number(r.need_action_count),
             naCount: Number(r.na_count),
             complianceScore: Number(r.compliance_score),
-            submittedAt: String(r.submitted_at),
+            submittedAt: toIso(String(r.submitted_at)),
         }));
     }
     // ----------------------------------------------------------- Stock Management
@@ -587,13 +600,16 @@ export class MallOperationsService {
         }
         if (filters.search?.trim()) {
             const term = `%${filters.search.trim()}%`;
-            clauses.push('(s.name LIKE ? OR s.sku LIKE ? OR s.category LIKE ?)');
-            params.push(term, term, term);
+            clauses.push('(s.name LIKE ? OR s.sku LIKE ? OR s.category LIKE ? OR s.brand LIKE ?)');
+            params.push(term, term, term, term);
         }
-        const rows = await query(`SELECT s.*, l.code AS location_code, l.name AS location_name, mf.name AS floor_name
+        const rows = await query(`SELECT s.*, l.code AS location_code, l.name AS location_name, mf.name AS floor_name,
+              d.name AS department_name, ms.name AS section_name
        FROM stock_items s
        JOIN locations l ON l.id = s.location_id
        LEFT JOIN mall_floors mf ON mf.id = s.floor_id
+       LEFT JOIN departments d ON d.id = s.department_id
+       LEFT JOIN mall_sections ms ON ms.id = s.section_id
        WHERE ${clauses.join(' AND ')}
        ORDER BY s.name ASC`, params);
         const items = rows.map((r) => {
@@ -607,9 +623,14 @@ export class MallOperationsService {
                 locationName: String(r.location_name),
                 floorId: r.floor_id ? Number(r.floor_id) : null,
                 floorName: r.floor_name ? String(r.floor_name) : 'All Floors',
+                departmentId: r.department_id ? Number(r.department_id) : null,
+                departmentName: r.department_name ? String(r.department_name) : null,
+                sectionId: r.section_id ? Number(r.section_id) : null,
+                sectionName: r.section_name ? String(r.section_name) : null,
                 sku: String(r.sku),
                 name: String(r.name),
                 category: String(r.category),
+                brand: r.brand ? String(r.brand) : null,
                 unit: String(r.unit),
                 openingQty: Number(r.opening_qty),
                 receivedQty: Number(r.received_qty),
@@ -645,29 +666,7 @@ export class MallOperationsService {
         if (!locationId)
             throw ApiError.badRequest('Location is required for stock item.');
         assertValidLocationAccess(allowedLocs, locationId);
-        const id = await transaction(async (conn) => {
-            const [res] = await conn.query(`INSERT INTO stock_items
-           (location_id, floor_id, sku, name, category, unit, opening_qty, current_qty, unit_price, reorder_level, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-                locationId,
-                input.floorId ?? null,
-                input.sku.trim().toUpperCase(),
-                input.name.trim(),
-                input.category.trim(),
-                input.unit?.trim() || 'pcs',
-                input.openingQty,
-                input.openingQty,
-                input.unitPrice,
-                input.reorderLevel ?? 5,
-                user.id,
-            ]);
-            const itemId = Number(res.insertId);
-            if (input.openingQty > 0) {
-                await conn.query(`INSERT INTO stock_movements (item_id, location_id, movement_type, quantity, unit_price, balance_after, notes, created_by)
-           VALUES (?, ?, 'opening', ?, ?, ?, 'Initial opening stock', ?)`, [itemId, locationId, input.openingQty, input.unitPrice, input.openingQty, user.id]);
-            }
-            return itemId;
-        });
+        const id = await transaction((conn) => this.insertStockItem(conn, user, { locationId, floorId: input.floorId ?? null }, input));
         await recordAudit({
             actorId: user.id,
             action: 'mall.stock.create',
@@ -678,6 +677,116 @@ export class MallOperationsService {
         });
         broadcastEvent('mall:updated', { module: 'stock', locationId });
         return { id };
+    }
+    /** Adds one item with its opening movement, inside the caller's transaction. */
+    static async insertStockItem(conn, user, place, item) {
+        const [res] = await conn.query(`INSERT INTO stock_items
+         (location_id, floor_id, department_id, section_id, sku, name, category, brand, unit, opening_qty, current_qty, unit_price, reorder_level, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+            place.locationId,
+            place.floorId ?? null,
+            place.departmentId ?? null,
+            place.sectionId ?? null,
+            item.sku.trim().toUpperCase(),
+            item.name.trim(),
+            item.category.trim(),
+            item.brand?.trim() || null,
+            item.unit?.trim() || 'pcs',
+            item.openingQty,
+            item.openingQty,
+            item.unitPrice,
+            item.reorderLevel ?? 5,
+            user.id,
+        ]);
+        if (item.openingQty > 0) {
+            await conn.query(`INSERT INTO stock_movements (item_id, location_id, movement_type, quantity, unit_price, balance_after, notes, created_by)
+         VALUES (?, ?, 'opening', ?, ?, ?, 'Initial opening stock', ?)`, [res.insertId, place.locationId, item.openingQty, item.unitPrice, item.openingQty, user.id]);
+        }
+        return Number(res.insertId);
+    }
+    /** Categories already in use, for the person to pick from. */
+    static async listStockCategories(user) {
+        if (isEmployeeOnlyUser(user))
+            throw ApiError.forbidden('Stock management is restricted to authorized staff and administrators.');
+        const scope = locationScopeSql(await allowedLocationIds(user), 'location_id');
+        const rows = await query(`SELECT DISTINCT category FROM stock_items WHERE is_active = 1 ${scope.clause} ORDER BY category`, scope.params);
+        return rows.map((r) => r.category);
+    }
+    /** Floor, department and section must each belong to the store, and to each other. */
+    static async assertStockPlace(place) {
+        const wrong = (path, message) => ApiError.badRequest(message, [{ path, message }]);
+        const { locationId, floorId, departmentId, sectionId } = place;
+        if (!(await queryOne('SELECT id FROM locations WHERE id = ? AND is_active = 1', [locationId])))
+            throw wrong('locationId', 'Choose an active store.');
+        if (floorId && !(await queryOne('SELECT id FROM mall_floors WHERE id = ? AND location_id = ? AND is_active = 1', [floorId, locationId]))) {
+            throw wrong('floorId', 'This floor does not belong to the chosen store.');
+        }
+        if (departmentId) {
+            const department = await queryOne('SELECT floor_id FROM departments WHERE id = ? AND location_id = ? AND is_active = 1', [departmentId, locationId]);
+            if (!department)
+                throw wrong('departmentId', 'This department does not belong to the chosen store.');
+            if (floorId && department.floor_id && Number(department.floor_id) !== floorId
+                && !(await queryOne('SELECT id FROM mall_sections WHERE department_id = ? AND floor_id = ? AND is_active = 1 LIMIT 1', [departmentId, floorId]))) {
+                throw wrong('departmentId', 'This department is not on the chosen floor.');
+            }
+        }
+        if (sectionId) {
+            const section = await queryOne(`SELECT s.floor_id, s.department_id FROM mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id
+         WHERE s.id = ? AND COALESCE(s.location_id, f.location_id) = ? AND s.is_active = 1`, [sectionId, locationId]);
+            if (!section)
+                throw wrong('sectionId', 'This section does not belong to the chosen store.');
+            if (floorId && Number(section.floor_id) !== floorId)
+                throw wrong('sectionId', 'This section is not on the chosen floor.');
+            if (departmentId && Number(section.department_id) !== departmentId)
+                throw wrong('sectionId', 'This section is not in the chosen department.');
+        }
+    }
+    /** Adds many items to one place: either every row is saved or none is. */
+    static async createStockItems(user, place, items, ip) {
+        if (isEmployeeOnlyUser(user) || (!user.permissions.includes('stock.manage') && user.roleSlug !== 'super_admin')) {
+            throw ApiError.forbidden('You do not have permission to add stock items.');
+        }
+        assertValidLocationAccess(await allowedLocationIds(user), place.locationId);
+        await this.assertStockPlace(place);
+        const refuse = (details) => ApiError.conflict(details.length === 1 ? details[0].message : `${details.length} SKUs are duplicates. Nothing was saved.`, details);
+        const skus = items.map((i) => i.sku.trim().toUpperCase());
+        const repeated = skus.flatMap((sku, i) => {
+            const first = skus.indexOf(sku);
+            return first === i ? [] : [{ path: `items.${i}.sku`, message: `SKU ${sku} is already in row ${first + 1}.` }];
+        });
+        if (repeated.length > 0)
+            throw refuse(repeated);
+        const existingIn = async (conn) => {
+            const [rows] = await conn.query('SELECT sku, name, is_active FROM stock_items WHERE location_id = ? AND sku IN (?)', [place.locationId, skus]);
+            const known = new Map(rows.map((r) => [String(r.sku).toUpperCase(), r]));
+            return skus.flatMap((sku, i) => {
+                const item = known.get(sku);
+                return item ? [{ path: `items.${i}.sku`, message: `SKU ${sku} already exists in this store (${item.name}${item.is_active ? '' : ', inactive'}).` }] : [];
+            });
+        };
+        let ids;
+        try {
+            ids = await transaction(async (conn) => {
+                const taken = await existingIn(conn);
+                if (taken.length > 0)
+                    throw refuse(taken);
+                const created = [];
+                for (const item of items)
+                    created.push(await this.insertStockItem(conn, user, place, item));
+                return created;
+            });
+        }
+        catch (error) {
+            // Someone else saved the same SKU at the same moment, or two SKUs differ only by an accent.
+            if (error.code === 'ER_DUP_ENTRY')
+                throw ApiError.conflict('One of these SKUs was just added to this store. Nothing was saved. Try again to see which one.');
+            throw error;
+        }
+        for (const [i, id] of ids.entries()) {
+            await recordAudit({ actorId: user.id, action: 'mall.stock.create', entityType: 'stock_item', entityId: id, after: { ...place, ...items[i] }, ip });
+        }
+        broadcastEvent('mall:updated', { module: 'stock', locationId: place.locationId });
+        return { ids, created: ids.length };
     }
     static async recordStockMovement(user, itemId, input, ip) {
         if (isEmployeeOnlyUser(user) || (!user.permissions.includes('stock.manage') && user.roleSlug !== 'super_admin')) {
