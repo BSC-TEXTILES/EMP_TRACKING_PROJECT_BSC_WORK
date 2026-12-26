@@ -1,3 +1,4 @@
+import { MapEmbed } from './MapEmbed';
 import { useEffect, useMemo, useState } from 'react';
 import { api, errorMessage } from '../lib/api';
 import { useToast } from '../contexts/ToastContext';
@@ -75,22 +76,6 @@ const uptime = (minutes: number | null | undefined) => {
 };
 
 /** OpenStreetMap embed: no API key, no extra library. */
-function MapEmbed({ latitude, longitude, accuracyM, title }: { latitude: number; longitude: number; accuracyM: number | null; title: string }) {
-  // Zoom the box to the reported accuracy so a coarse fix is not shown as a precise pin.
-  const span = Math.min(0.5, Math.max(0.004, ((accuracyM ?? 200) / 111_000) * 3));
-  const bbox = [longitude - span, latitude - span, longitude + span, latitude + span].map((v) => v.toFixed(5)).join(',');
-  const src = `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&marker=${latitude.toFixed(6)},${longitude.toFixed(6)}`;
-  return (
-    <iframe
-      title={title}
-      src={src}
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      className="h-72 w-full rounded-lg border border-ink-200"
-    />
-  );
-}
-
 export function LiveDevicesPanel() {
   const toast = useToast();
   const [data, setData] = useState<{ locationTrackingEnabled: boolean; devices: LiveDevice[] } | null>(null);

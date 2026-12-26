@@ -1,3 +1,5 @@
+import { useSendMyPlace } from '../lib/headLocation';
+import { isHeadView } from '../lib/headPages';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
@@ -280,7 +282,8 @@ export function AppShell() {
 
   /** Section / department heads below store-manager level work mostly from the phone. */
   const isHead = Boolean(user?.isSectionHead);
-  const headFirst = isHead && (user?.roleLevel ?? 0) < 40;
+  const headFirst = isHeadView(user);
+  useSendMyPlace(isHead);
 
   const nav: { label: string; items: NavItem[] }[] = useMemo(
     () => {
@@ -290,12 +293,34 @@ export function AppShell() {
             items: [
               { to: '/my-section', label: 'Today', icon: 'home', show: true },
               { to: '/my-section/attendance', label: 'Team Attendance', icon: 'userCheck', show: true },
+              { to: '/my-section/team', label: 'My Team and Requests', icon: 'users', show: true },
               { to: '/my-section/stock', label: 'Stock and Parcels', icon: 'inbox', show: true },
               { to: '/my-section/tasks', label: 'Tasks', icon: 'list', show: true },
               { to: '/my-section/sop', label: 'Daily SOPs', icon: 'tasks', show: true },
+              { to: '/mall/grooming', label: 'Staff Grooming', icon: 'userCheck', show: headFirst && !canAudit },
+              { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: headFirst && canAudit },
+              { to: '/department-issues', label: 'Issues and Queries', icon: 'report', show: headFirst },
+              { to: '/department-eod', label: 'End-of-day Report', icon: 'report', show: headFirst },
             ],
           }]
         : [];
+      const requests = { to: '/employee-requests', label: 'Employee Requests', icon: 'arrowRightLeft', show: Boolean(user?.decidesEmployeeRequests) };
+      // A head gets their own work and their own things, nothing else.
+      if (headFirst) {
+        return [
+          ...mySection,
+          {
+            label: 'Me',
+            items: [
+              { to: '/attendance', label: 'My Attendance', icon: 'clock', show: true },
+              { to: '/leave', label: 'Leave', icon: 'leave', show: has('leave.apply') },
+              { to: '/chat', label: 'Messages', icon: 'chat', show: has('chat.use') },
+              { to: '/my/details', label: 'My Details', icon: 'user', show: true },
+              requests,
+            ],
+          },
+        ];
+      }
       if (!isAdministrative && !isHrOrAdmin) {
         return [
           ...mySection,
@@ -307,6 +332,7 @@ export function AppShell() {
               { to: '/role-sop', label: 'My Daily SOPs', icon: 'tasks', show: !isHead },
               { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: canAudit },
               { to: '/mall/audit-issues', label: 'My Audit Issues', icon: 'report', show: true },
+              requests,
             ],
           },
         ];
@@ -322,10 +348,12 @@ export function AppShell() {
               to: '/mall/floor-sections',
               label: 'Floors & Sections',
               icon: 'building',
-              show: canAny('org.manage', 'locations.manage', 'hierarchy.manage', 'employees.manage') || (!headFirst && canAny('employees.view.team', 'employees.view.all')),
+              show: canAny('org.manage', 'locations.manage', 'hierarchy.manage', 'employees.manage') || canAny('employees.view.team', 'employees.view.all'),
             },
             { to: '/mall/attendance', label: 'Attendance', icon: 'clock', show: true },
             { to: '/department-attendance', label: 'Dept. Attendance', icon: 'clock', show: canAny('attendance.view.team', 'attendance.view.all', 'attendance.manage') },
+            requests,
+            { to: '/head-locations', label: 'Head Locations', icon: 'mapPin', show: Boolean(user?.seesHeadLocations) },
             { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: canAudit },
             { to: '/mall/grooming', label: 'Staff Grooming', icon: 'userCheck', show: !canAudit },
             { to: '/role-sop', label: 'Role SOPs', icon: 'tasks', show: true },
@@ -340,7 +368,7 @@ export function AppShell() {
         {
           label: 'Workspace',
           items: [
-            { to: headFirst ? '/dashboard' : '/', label: 'Dashboard', icon: 'dashboard', show: has('dashboard.view') },
+            { to: '/', label: 'Dashboard', icon: 'dashboard', show: has('dashboard.view') },
             { to: '/attendance', label: 'Attendance', icon: 'clock', show: true },
             { to: '/tasks', label: 'Tasks', icon: 'tasks', show: canAny('tasks.view.own', 'tasks.view.team', 'tasks.view.all') },
             { to: '/store-tasks', label: 'Store Tasks', icon: 'tasks', show: true },
@@ -383,7 +411,7 @@ export function AppShell() {
                 { to: '/hr/payroll', label: 'Salary & Payroll', icon: 'wallet', show: canAny('employees.manage', 'org.manage', 'admin.dashboard') },
                 { to: '/hr/documents', label: 'Employee Documents', icon: 'file', show: canAny('employees.manage', 'employees.view.all') },
                 { to: '/hr/travel', label: 'Travel & Ticket Booking', icon: 'ticket', show: true },
-                { to: '/hr/announcements', label: 'HR Announcements', icon: 'bell', show: !headFirst },
+                { to: '/hr/announcements', label: 'HR Announcements', icon: 'bell', show: true },
               ],
             },
           ]
@@ -720,7 +748,7 @@ export function AppShell() {
               </p>
             </div>
 
-            {canAny('employees.view.team', 'employees.view.all') && (
+            {!headFirst && canAny('employees.view.team', 'employees.view.all') && (
               <form onSubmit={submitSearch} className="ml-auto hidden max-w-xs flex-1 md:block">
                 <div className="relative">
                   <Icon name="search" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
@@ -736,7 +764,7 @@ export function AppShell() {
             )}
 
             <div className="ml-auto flex items-center gap-1.5 md:ml-0">
-              {canSwitchLocation ? (
+              {canSwitchLocation && !headFirst ? (
                 <select
                   aria-label="Active store location filter"
                   title="Filter all modules by store location"

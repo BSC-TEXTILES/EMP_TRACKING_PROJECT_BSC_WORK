@@ -5,6 +5,7 @@ import { AppShell } from './components/AppShell';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
 import { CallProvider } from './components/CallInterface';
 import { Skeleton } from './components/ui';
+import { headMayOpen, isHeadView } from './lib/headPages';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 
 const Setup = lazyWithRetry(() => import('./pages/Setup'), 'setup');
@@ -66,6 +67,8 @@ const DepartmentAttendance = lazyWithRetry(() => import('./pages/DepartmentAtten
 const DepartmentStock = lazyWithRetry(() => import('./pages/DepartmentStock'), 'department-stock');
 const RoleSopManagement = lazyWithRetry(() => import('./pages/RoleSopManagement'), 'role-sop');
 const MySection = lazyWithRetry(() => import('./pages/MySection'), 'my-section');
+const EmployeeRequests = lazyWithRetry(() => import('./pages/EmployeeRequests'), 'employee-requests');
+const HeadLocations = lazyWithRetry(() => import('./pages/HeadLocations'), 'head-locations');
 const StoreTasks = lazyWithRetry(() => import('./pages/StoreTasks'), 'store-tasks');
 const DepartmentIssues = lazyWithRetry(() => import('./pages/DepartmentIssues'), 'department-issues');
 const DepartmentEod = lazyWithRetry(() => import('./pages/DepartmentEod'), 'department-eod');
@@ -87,6 +90,8 @@ function Protected({ children }: { children: ReactNode }) {
   const location = useLocation();
   if (loading) return <FullPageLoader />;
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  // Section and department heads work with their own screens only.
+  if (isHeadView(user) && !headMayOpen(location.pathname)) return <Navigate to="/my-section" replace />;
   return <>{children}</>;
 }
 
@@ -104,6 +109,13 @@ function RequireAdmin({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/** The API decides as well; this only keeps the page away from people it refuses. */
+function RequireFlag({ flag, children }: { flag: 'decidesEmployeeRequests' | 'seesHeadLocations'; children: ReactNode }) {
+  const { loading, user } = useAuth();
+  if (loading) return <FullPageLoader />;
+  return user?.[flag] ? <>{children}</> : <Navigate to="/" replace />;
+}
+
 /** Store audits are for the roles that conduct or verify them; the API refuses everyone else. */
 function RequireAudit({ children }: { children: ReactNode }) {
   const { loading, canAny } = useAuth();
@@ -115,7 +127,7 @@ function RequireAudit({ children }: { children: ReactNode }) {
 /** Section and department heads land on their daily round; everyone else on the dashboard. */
 function Home() {
   const { user } = useAuth();
-  return user?.isSectionHead && user.roleLevel < 40 ? <Navigate to="/my-section" replace /> : <Dashboard />;
+  return isHeadView(user) ? <Navigate to="/my-section" replace /> : <Dashboard />;
 }
 
 function GuestOnly({ children }: { children: ReactNode }) {
@@ -184,6 +196,8 @@ export function App() {
           <Route index element={<Home />} />
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="my-section/:step?" element={<MySection />} />
+          <Route path="employee-requests" element={<RequireFlag flag="decidesEmployeeRequests"><EmployeeRequests /></RequireFlag>} />
+          <Route path="head-locations" element={<RequireFlag flag="seesHeadLocations"><HeadLocations /></RequireFlag>} />
           <Route path="mall/overview" element={<RequireAdmin><MallOverview /></RequireAdmin>} />
           <Route path="mall/employees" element={<RequireAdmin><MallEmployees /></RequireAdmin>} />
           <Route path="mall/floor-sections" element={<RequireAdmin><FloorSectionManagement /></RequireAdmin>} />

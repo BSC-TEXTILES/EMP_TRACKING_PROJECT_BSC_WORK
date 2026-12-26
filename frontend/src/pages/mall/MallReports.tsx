@@ -21,7 +21,7 @@ interface StructureData {
 export default function MallReports() {
   const toast = useToast();
   const { canAny, user } = useAuth();
-  const isUnitHead = Boolean(user?.isSectionHead) && (user?.roleLevel ?? 0) < 40;
+  const isUnitHead = Boolean(user?.headView);
   const [structure, setStructure] = useState<StructureData | null>(null);
   const [reportType, setReportType] = useState<ReportType>('attendance');
   const [fromDate, setFromDate] = useState(() => todayDateString());

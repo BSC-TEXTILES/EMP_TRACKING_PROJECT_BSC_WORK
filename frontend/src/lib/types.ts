@@ -30,6 +30,10 @@ export interface CurrentUser {
   permissions: string[];
   /** Looks after a section or department: gets the My Section screens. */
   isSectionHead?: boolean;
+  /** Sees only the head screens (lib/headPages.ts). */
+  headView?: boolean;
+  decidesEmployeeRequests?: boolean;
+  seesHeadLocations?: boolean;
   mustChangePassword: boolean;
   /** Temporary password issued by HR/an administrator: must be replaced before using the app. */
   temporaryPassword?: boolean;

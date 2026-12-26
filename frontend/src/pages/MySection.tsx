@@ -12,6 +12,8 @@ import { StatusButtons } from '../components/attendance/StatusControls';
 import { ShiftName, ShiftRequests, useShiftWaiting, type PendingShift, type ShiftMode } from '../components/attendance/ShiftChange';
 import type { AnyStatus, HalfSession } from '../components/attendance/attendanceShared';
 import { TasksStep, type DayTask } from './my-section/TasksStep';
+import { MyDuty } from './my-section/MyDuty';
+import { TeamStep } from './my-section/TeamStep';
 import { CancelModal, ReceiveModal, SendForm, TransferCard, parcelText, type Transfer } from './stock/transfers';
 
 /** The daily round of a section / department head, laid out for a phone. */
@@ -90,8 +92,8 @@ export default function MySection() {
     return <div className="card mx-auto max-w-2xl"><EmptyState title="No section is assigned to you" description="Ask your store administrator to make you head of a section or department." /></div>;
   }
 
-  const active = step === 'attendance' || step === 'stock' || step === 'sop' || step === 'tasks' ? step : 'home';
-  const titles = { home: unit.name, attendance: 'Attendance', stock: 'Stock and parcels', sop: 'Daily SOPs', tasks: 'Tasks' };
+  const active = step === 'attendance' || step === 'stock' || step === 'sop' || step === 'tasks' || step === 'team' ? step : 'home';
+  const titles = { home: unit.name, attendance: 'Attendance', stock: 'Stock and parcels', sop: 'Daily SOPs', tasks: 'Tasks', team: 'My team' };
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -100,7 +102,7 @@ export default function MySection() {
           <h1 className="text-xl font-semibold text-ink-900">{titles[active]}</h1>
           <p className="text-sm text-ink-600">{active === 'home' ? `${unit.locationName}${unit.departmentName && unit.departmentName !== unit.name ? ` · ${unit.departmentName}` : ''} · ${user?.fullName ?? ''}` : `${unit.name}, ${unit.locationName}`}</p>
         </div>
-        {active !== 'tasks' && <input type="date" className="input h-11 w-auto text-base" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />}
+        {active !== 'tasks' && active !== 'team' && <input type="date" className="input h-11 w-auto text-base" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />}
       </div>
       {mine.units.length > 1 && active !== 'tasks' && (
         <select className="input h-11 text-base" aria-label="Section" value={unit.id} onChange={(e) => { setUnitId(Number(e.target.value)); sessionStorage.setItem('my_section_unit', e.target.value); }}>
@@ -112,7 +114,8 @@ export default function MySection() {
           Your role cannot {[!mine.ready.attendance && 'mark attendance', !mine.ready.stock && 'enter stock'].filter(Boolean).join(' or ')} yet. Ask your administrator to give you a head role.
         </p>
       )}
-      {active === 'home' && <Today unit={unit} date={date} />}
+      {active === 'home' && <><MyDuty /><Today unit={unit} date={date} /></>}
+      {active === 'team' && <TeamStep key={unit.id} unit={unit} registerUrl={registerPath(unit, todayDateString())} />}
       {active === 'attendance' && <AttendanceStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.attendance} />}
       {active === 'stock' && <StockStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.stock} />}
       {active === 'sop' && <SopStep key={date} date={date} />}
@@ -138,6 +141,7 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
   const [sop, setSop] = useState<SopDay | null>(null);
   const [coming, setComing] = useState<Transfer[]>([]);
   const [tasks, setTasks] = useState<DayTask[]>([]);
+  const [leaveWaiting, setLeaveWaiting] = useState(0);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
@@ -155,6 +159,10 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
     }
   }, [unit, date]);
   useEffect(() => { void load(); }, [load]);
+  // Extra, so a problem here never hides the daily round.
+  useEffect(() => {
+    api.get<{ items: { canApproveManager?: boolean }[] }>('/leave?scope=team&pageSize=100').then((r) => setLeaveWaiting(r.items.filter((l) => l.canApproveManager).length)).catch(() => {});
+  }, []);
   useSocketEvent('mall:updated', () => void load());
   useSocketEvent('task:updated', () => void load());
 
@@ -171,6 +179,7 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
         <StepLink to="attendance" icon="userCheck" title="Attendance" done={Boolean(att.submission)}
           status={att.submission ? `Submitted at ${formatTime(att.submission.submittedAt)}` : att.summary.total === 0 ? 'No employees allocated yet' : att.summary.notMarked > 0 ? `${att.summary.notMarked} of ${att.summary.total} still to mark` : 'All marked. Submit to finish'}
           detail={att.summary.total > 0 ? `${att.summary.present + att.summary.holidayPresent} present, ${att.summary.absent} absent${att.summary.halfDay ? `, ${att.summary.halfDay} half day` : ''}` : undefined} />
+        <StepLink to="team" icon="users" title="My team" done={false} status={`${att.summary.total} ${att.summary.total === 1 ? 'person' : 'people'}`} detail="Ask for someone from another department" />
         <StepLink to="stock" icon="inbox" title="Stock and parcels" done={t.entries > 0 && coming.length === 0}
           detail={coming.length > 0 ? `${parcelText(comingParcels)} coming to you${coming.some((c) => c.isLate) ? ', some late' : ''}` : undefined} urgent={coming.length > 0}
           status={!unit.departmentId ? 'This section has no department set' : t.entries === 0 ? 'Nothing entered yet' : `${t.received} parcel${t.received === 1 ? '' : 's'} received, ${t.opened} opened`} />
@@ -181,6 +190,11 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
           status={sop.summary.totalAssigned === 0 ? 'None set for your role' : `${sop.summary.completed} of ${sopTotal} done`}
           detail={sop.summary.overdue > 0 ? `${sop.summary.overdue} overdue` : undefined} urgent={sop.summary.overdue > 0} />
       </div>
+      {leaveWaiting > 0 && (
+        <Link to="/leave?tab=team" className="card flex min-h-14 items-center gap-3 px-4 py-3 text-sm font-medium text-ink-800 active:bg-ink-50">
+          <Icon name="leave" size={20} className="text-ink-500" /><span className="flex-1">{leaveWaiting} leave request{leaveWaiting === 1 ? '' : 's'} to decide</span><Icon name="chevronRight" size={18} className="text-ink-400" />
+        </Link>
+      )}
       <Link to={`/department-eod?date=${date}${unit.departmentId ? `&${new URLSearchParams({ locationId: String(unit.locationId), departmentId: String(unit.departmentId), ...(unit.sectionId ? { sectionId: String(unit.sectionId) } : {}) })}` : ''}`} className="card flex min-h-14 items-center gap-3 px-4 py-3 text-sm font-medium text-ink-800 active:bg-ink-50">
         <Icon name="report" size={20} className="text-ink-500" /><span className="flex-1">End-of-day report</span><Icon name="chevronRight" size={18} className="text-ink-400" />
       </Link>
@@ -317,6 +331,7 @@ function AttendanceStep({ unit, date, canEdit }: { unit: Unit; date: string; can
         })}
         {shown.length === 0 && <li className="p-4 text-sm text-ink-600">Nobody in your team matches that.</li>}
       </ul>
+      <MoreLink to="/department-attendance">Past days and corrections</MoreLink>
       {canEdit && (
         <StickyBar>
           {left.length > 0 ? (
@@ -332,6 +347,10 @@ function AttendanceStep({ unit, date, canEdit }: { unit: Unit; date: string; can
       )}
     </>
   );
+}
+
+function MoreLink({ to, children }: { to: string; children: ReactNode }) {
+  return <Link to={to} className="flex min-h-11 items-center gap-1 text-sm font-medium text-brand-700">{children}<Icon name="chevronRight" size={16} /></Link>;
 }
 
 function StickyBar({ children }: { children: ReactNode }) {
@@ -410,6 +429,7 @@ function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit:
           {figures.map(([label, value]) => <div key={label} className="flex justify-between py-1.5 text-sm"><dt className="text-ink-600">{label}</dt><dd className="font-medium tabular-nums text-ink-900">{value.toLocaleString('en-IN')}</dd></div>)}
         </dl>
       </div>
+      <MoreLink to="/department-stock">Full stock register and reports</MoreLink>
       {canEdit && (
         <div className="grid grid-cols-2 gap-2">
           {(Object.keys(ENTRY) as Entry[]).map((k) => (

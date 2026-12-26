@@ -1,0 +1,139 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { api, errorMessage } from '../../lib/api';
+import { useToast } from '../../contexts/ToastContext';
+import { useSocketEvent } from '../../contexts/RealtimeContext';
+import { Avatar, EmptyState, Field, Modal, Skeleton, Tabs } from '../../components/ui';
+import { EmployeeRequestList, useEmployeeRequests } from '../../components/EmployeeRequestList';
+
+export interface TeamMemberRow { employeeId: number; employeeCode: string; fullName: string; photoUrl: string | null; designationTitle: string | null; shiftCode: string | null }
+interface Person { id: number; fullName: string; employeeCode: string; photoUrl: string | null; designation: string | null; place: string | null; asked: 'mine' | 'other' | null }
+
+/** The head's own people, and asking for somebody who works in another department or floor. */
+export function TeamStep({ unit, registerUrl }: { unit: { id: number; name: string }; registerUrl: string }) {
+  const [params, setParams] = useSearchParams();
+  const view = ['ask', 'requests'].includes(params.get('show') ?? '') ? params.get('show')! : 'team';
+  const { rows, error, load } = useEmployeeRequests();
+  const waiting = rows?.filter((r) => r.status === 'pending').length;
+  const show = (v: string) => setParams(v === 'team' ? {} : { show: v }, { replace: true });
+  return (
+    <>
+      <div className="touch">
+        <Tabs ariaLabel="My team" value={view} onChange={show} tabs={[{ value: 'team', label: 'My team' }, { value: 'ask', label: 'Ask for someone' }, { value: 'requests', label: 'Requests', count: waiting || undefined }]} />
+      </div>
+      {view === 'team' && <Team unit={unit} url={registerUrl} onAsk={() => show('ask')} />}
+      {view === 'ask' && <Ask unit={unit} onSent={() => { void load(); show('requests'); }} />}
+      {view === 'requests' && <EmployeeRequestList rows={rows} error={error} reload={load} empty={{ title: 'You have not asked for anyone', description: 'Use Ask for someone when an employee of another department should join your team.' }} />}
+    </>
+  );
+}
+
+function Team({ unit, url, onAsk }: { unit: { name: string }; url: string; onAsk: () => void }) {
+  const [team, setTeam] = useState<TeamMemberRow[] | null>(null);
+  const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const load = useCallback(async () => {
+    try { setTeam((await api.get<{ records: TeamMemberRow[] }>(url)).records); setError(''); } catch (err) { setError(errorMessage(err)); }
+  }, [url]);
+  useEffect(() => { void load(); }, [load]);
+  useSocketEvent('employees:updated', () => void load());
+  if (error && !team) return <p role="alert" className="card p-4 text-sm text-red-700">{error}</p>;
+  if (!team) return <div className="card p-4"><Skeleton lines={6} /></div>;
+  const q = search.trim().toLowerCase();
+  const shown = team.filter((m) => !q || m.fullName.toLowerCase().includes(q) || m.employeeCode.toLowerCase().includes(q));
+  return (
+    <>
+      <p className="text-sm text-ink-700"><strong className="font-semibold text-ink-900">{team.length} {team.length === 1 ? 'person works' : 'people work'}</strong> in {unit.name}.</p>
+      {team.length > 8 && <input type="search" className="input h-11 text-base" placeholder="Find by name or ID" aria-label="Find in my team" value={search} onChange={(e) => setSearch(e.target.value)} />}
+      {shown.length === 0
+        ? <div className="card"><EmptyState title={q ? 'Nobody matches that' : 'Nobody is in your team yet'} description={q ? 'Try another name or ID.' : 'Ask for an employee, or ask your administrator to add them.'} /></div>
+        : (
+          <ul className="card divide-y divide-ink-100">
+            {shown.map((m) => (
+              <li key={m.employeeId} className="flex items-center gap-3 px-4 py-3">
+                <Avatar name={m.fullName} src={m.photoUrl} size={38} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-base font-medium text-ink-900">{m.fullName}</p>
+                  <p className="truncate text-sm text-ink-600">{[m.employeeCode, m.designationTitle, m.shiftCode].filter(Boolean).join(' · ')}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      <button type="button" className="btn-secondary min-h-12 w-full text-base" onClick={onAsk}>Ask for someone from another department</button>
+    </>
+  );
+}
+
+function Ask({ unit, onSent }: { unit: { id: number; name: string }; onSent: () => void }) {
+  const { toast } = useToast();
+  const [search, setSearch] = useState('');
+  const [people, setPeople] = useState<Person[] | null>(null);
+  const [error, setError] = useState('');
+  const [chosen, setChosen] = useState<Person | null>(null);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    const t = window.setTimeout(async () => {
+      try {
+        const res = await api.get<{ people: Person[] }>(`/employee-requests/people?unitId=${unit.id}&search=${encodeURIComponent(search.trim())}`);
+        if (live) { setPeople(res.people); setError(''); }
+      } catch (err) { if (live) setError(errorMessage(err)); }
+    }, search ? 250 : 0);
+    return () => { live = false; window.clearTimeout(t); };
+  }, [search, unit.id]);
+
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!chosen) return;
+    setBusy(true);
+    try {
+      await api.post('/employee-requests', { unitId: unit.id, employeeId: chosen.id, reason: reason.trim() || null });
+      toast('Request sent. You are told when it is decided.', 'success');
+      onSent();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <p className="text-sm text-ink-700">Choose an employee of your store. The Data Analyst or the Super Admin decides, and after approval they move to {unit.name}.</p>
+      <input type="search" className="input h-11 text-base" placeholder="Name, ID, department or section" aria-label="Find an employee of the store" value={search} onChange={(e) => setSearch(e.target.value)} />
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {!people ? !error && <div className="card p-4"><Skeleton lines={6} /></div> : people.length === 0
+        ? <div className="card"><EmptyState title="Nobody found" description="Managers, other heads and people already in your team are not listed." /></div>
+        : (
+          <ul className="card divide-y divide-ink-100">
+            {people.map((p) => (
+              <li key={p.id} className="flex items-center gap-3 px-4 py-3">
+                <Avatar name={p.fullName} src={p.photoUrl} size={38} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-base font-medium text-ink-900">{p.fullName}</p>
+                  <p className="text-sm text-ink-600">{[p.employeeCode, p.designation].filter(Boolean).join(' · ')}</p>
+                  <p className="text-sm text-ink-600">{p.place ?? 'No department yet'}</p>
+                </div>
+                {p.asked ? <span className="shrink-0 text-sm text-amber-800">{p.asked === 'mine' ? 'Asked' : 'Asked by another head'}</span>
+                  : <button type="button" className="btn-primary min-h-11 shrink-0" aria-label={`Ask for ${p.fullName}`} onClick={() => { setChosen(p); setReason(''); }}>Ask</button>}
+              </li>
+            ))}
+          </ul>
+        )}
+      {people && people.length === 50 && <p className="text-sm text-ink-600">Only the first 50 are shown. Type a name to find others.</p>}
+      {chosen && (
+        <Modal open size="sm" onClose={() => setChosen(null)} title={`Ask for ${chosen.fullName}`} description={`From ${chosen.place ?? 'no department'} to ${unit.name}.`}>
+          <form className="touch space-y-4" onSubmit={(e) => void send(e)}>
+            <Field label="Why do you need them? (optional)"><textarea className="input min-h-24 text-base" maxLength={255} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn-secondary" onClick={() => setChosen(null)}>Back</button>
+              <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Sending…' : 'Send request'}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </>
+  );
+}

@@ -72,7 +72,7 @@ export default function DepartmentIssues() {
   const { user } = useAuth();
   const [params] = useSearchParams();
   // Heads raise for their own unit when they do not choose a department; the server fills it in.
-  const isHead = Boolean(user?.isSectionHead) && (user?.roleLevel ?? 0) < 40;
+  const isHead = Boolean(user?.headView);
   const noDepartment = isHead ? 'My department' : 'Whole store';
 
   // A notification or My Section can open a tab directly. Otherwise queries waiting for an answer open first.
