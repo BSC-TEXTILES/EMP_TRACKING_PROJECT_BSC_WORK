@@ -2,7 +2,13 @@ import { execute, nextSequence, query, queryOne, transaction } from '../db/index
 import { ApiError } from '../lib/http.js';
 import { NotificationService } from './NotificationService.js';
 import { recordAudit } from '../lib/audit.js';
-import { localTime, today } from '../lib/dates.js';
+import { localTime, today, zonedToUtc } from '../lib/dates.js';
+import { assertCanGenerate, TaskRuleService } from './TaskRuleService.js';
+export const DAILY_TASK_CATEGORY = 'Retail Store Ops';
+export const DUE_TIMES = { morning: '11:00:00', operations: '17:00:00', evening: '20:00:00', closing: '21:30:00' };
+const titleKey = (title) => title.trim().toLowerCase();
+/** Same person, same task, same day: one row, enforced by a unique index. */
+export const generatedTaskKey = (date, employeeId, taskBaseId) => `${date}:${employeeId}:${taskBaseId}`;
 /** "09:30 - 10:00" (24-hour) -> 570 (minutes after midnight of the window start). Legacy "09:30 AM" labels are still understood. */
 function slotStartMinutes(hours) {
     const match = /(\d{1,2}):(\d{2})(?:\s*(AM|PM))?/i.exec(hours);
@@ -1600,9 +1606,12 @@ export const MASTER_SOP_TEMPLATES = [
         metricUnit: null,
     },
 ];
+/** Set, time of day and position are unique in the list above, and stay the same when a title is edited. */
+const templateKey = (tpl) => `${tpl.designationTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_')}:${tpl.timeSlot}:${tpl.taskOrder}`;
 export class DailyTaskService {
     /**
-     * Ensures Master SOP task templates exist in the database.
+     * Ensures Master SOP task templates exist in the database. Only missing defaults are added: a task
+     * an administrator edited or switched off keeps its default_key and is left exactly as it is.
      */
     static async ensureTemplatesExist() {
         try {
@@ -1625,28 +1634,7 @@ export class DailyTaskService {
         PRIMARY KEY (id),
         KEY idx_task_templates_role_slot (designation_title, time_slot, is_active)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
-            const countRow = await queryOne('SELECT COUNT(*) AS count FROM task_templates WHERE is_active = 1');
-            if (Number(countRow?.count ?? 0) < 100) {
-                await execute('DELETE FROM task_templates WHERE id > 0');
-                for (const tpl of MASTER_SOP_TEMPLATES) {
-                    await execute(`INSERT INTO task_templates (
-              designation_title, role_level, time_slot, task_order, title, description,
-              priority, requires_evidence, evidence_type, requires_metric, metric_label, metric_unit, is_active
-            ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`, [
-                        tpl.designationTitle,
-                        tpl.timeSlot,
-                        tpl.taskOrder,
-                        tpl.title,
-                        tpl.description,
-                        tpl.priority,
-                        tpl.requiresEvidence,
-                        tpl.evidenceType,
-                        tpl.requiresMetric,
-                        tpl.metricLabel,
-                        tpl.metricUnit,
-                    ]);
-                }
-            }
+            await DailyTaskService.addMissingDefaults();
             // Ensure required daily SOP columns exist on tasks table
             const colsToAdd = [
                 ['time_slot', "VARCHAR(32) NULL DEFAULT 'operations'"],
@@ -1674,155 +1662,187 @@ export class DailyTaskService {
             console.warn('[sop] ensureTemplatesExist note:', err);
         }
     }
-    /**
-     * Generates SOP pre-assigned daily tasks for an employee based on their designation.
-     * If tasks for today have already been generated, returns the existing count.
-     */
-    static async generateDailyTasksForEmployee(employeeId, actor, options) {
-        await DailyTaskService.ensureTemplatesExist();
-        const employee = await queryOne(`SELECT e.id, e.full_name, d.title AS designation_title, e.manager_id, e.department_id, e.location_id
-       FROM employees e
-       LEFT JOIN designations d ON d.id = e.designation_id
-       WHERE e.id = ? AND e.status = 'active'`, [employeeId]);
-        if (!employee)
-            throw ApiError.notFound('Employee not found or inactive.');
-        const title = employee.designation_title ?? 'Store Manager';
-        let templates = await query(`SELECT * FROM task_templates 
-       WHERE is_active = 1 AND (designation_title = ? OR designation_title LIKE ?)
-       ORDER BY task_order ASC`, [title, `%${title}%`]);
-        if (templates.length === 0) {
-            // In-memory lookup for this specific role in MASTER_SOP_TEMPLATES
-            const matched = MASTER_SOP_TEMPLATES.filter((t) => t.designationTitle.toLowerCase() === title.toLowerCase() || title.toLowerCase().includes(t.designationTitle.toLowerCase()));
-            if (matched.length > 0) {
-                templates = matched.map((t, idx) => ({
-                    id: idx + 1,
-                    title: t.title,
-                    description: t.description,
-                    priority: t.priority,
-                    time_slot: t.timeSlot,
-                    requires_evidence: t.requiresEvidence,
-                    evidence_type: t.evidenceType,
-                    requires_metric: t.requiresMetric,
-                    metric_label: t.metricLabel,
-                    metric_unit: t.metricUnit,
-                    task_order: t.taskOrder,
-                }));
+    static async addMissingDefaults() {
+        const existing = await query('SELECT id, designation_title, title, default_key, is_active FROM task_templates WHERE location_id IS NULL ORDER BY is_active DESC, id');
+        const keys = new Set(existing.map((row) => row.default_key).filter(Boolean));
+        const firstRun = keys.size === 0;
+        const usedRows = new Set();
+        let added = 0;
+        for (const tpl of MASTER_SOP_TEMPLATES) {
+            const key = templateKey(tpl);
+            if (keys.has(key))
+                continue;
+            const row = existing.find((r) => !r.default_key && !usedRows.has(Number(r.id)) && r.designation_title === tpl.designationTitle && r.title === tpl.title);
+            if (row) {
+                usedRows.add(Number(row.id));
+                await execute('UPDATE IGNORE task_templates SET default_key = ? WHERE id = ? AND default_key IS NULL', [key, row.id]);
+                continue;
             }
-            else {
-                // If employee has no role-specific SOP checklist defined, do not assign unrelated store tasks
-                return { created: 0, existing: 0 };
-            }
+            const res = await execute(`INSERT IGNORE INTO task_templates (
+          default_key, designation_title, role_level, time_slot, task_order, title, description,
+          priority, requires_evidence, evidence_type, requires_metric, metric_label, metric_unit, is_active
+        ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`, [key, tpl.designationTitle, tpl.timeSlot, tpl.taskOrder, tpl.title, tpl.description, tpl.priority, tpl.requiresEvidence,
+                tpl.evidenceType, tpl.requiresMetric, tpl.metricLabel, tpl.metricUnit]);
+            added += res.affectedRows;
         }
-        const templatesToUse = templates;
-        const dateRow = await queryOne('SELECT CURDATE() AS cd');
-        const todayStr = dateRow?.cd ? String(dateRow.cd).slice(0, 10) : new Date().toISOString().slice(0, 10);
-        // Check if tasks were already generated today for this employee
-        const existing = await queryOne(`SELECT COUNT(*) AS count FROM tasks t
-       JOIN task_assignments ta ON ta.task_id = t.id
-       WHERE ta.employee_id = ? AND t.start_date = ?`, [employeeId, todayStr]);
-        const existingCount = Number(existing?.count ?? 0);
-        if (existingCount > 0 && !options?.force) {
-            return { created: 0, existing: existingCount };
+        // A new database starts with 28 early sample rows (migration 023). The old code deleted them; they are now
+        // only switched off, once, and never on a database that was already using the full list.
+        if (firstRun && added > 0 && existing.filter((row) => Number(row.is_active) === 1).length < 100) {
+            await execute("UPDATE task_templates SET is_active = 0 WHERE default_key IS NULL AND location_id IS NULL AND designation_title IN (?)", [
+                [...new Set(MASTER_SOP_TEMPLATES.map((tpl) => tpl.designationTitle))],
+            ]);
         }
-        const managerId = employee.manager_id ?? actor.id;
-        let createdCount = 0;
-        // Even when forced, never create a second copy of an SOP task the employee already has today.
-        const alreadyToday = new Set((await query(`SELECT t.title FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id
-           WHERE ta.employee_id = ? AND t.start_date = ? AND t.archived_at IS NULL`, [employeeId, todayStr])).map((row) => row.title));
-        await transaction(async (conn) => {
-            for (const tpl of templatesToUse) {
-                if (alreadyToday.has(tpl.title))
-                    continue;
-                let taskNo = `TSK-${Date.now().toString().slice(-6)}${String(createdCount + 1).padStart(2, '0')}${Math.floor(Math.random() * 90 + 10)}`;
-                try {
-                    const seq = await nextSequence(conn, 'task_no_seq');
-                    taskNo = `TSK-${String(seq).padStart(5, '0')}`;
-                }
-                catch {
-                    // safe fallback taskNo
-                }
-                const dueTimes = {
-                    morning: '11:00:00',
-                    operations: '17:00:00',
-                    evening: '20:00:00',
-                    closing: '21:30:00',
-                };
-                let inserted = false;
-                try {
-                    const [taskRes] = await conn.query(`INSERT INTO tasks (
-              task_no, title, description, category, department_id, priority, status, time_slot,
-              requires_evidence, evidence_type, requires_metric, metric_label, metric_unit,
-              created_by, manager_id, start_date, due_date, due_time, progress
-            ) VALUES (?, ?, ?, 'Retail Store Ops', ?, ?, 'assigned', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, [
-                        taskNo,
-                        tpl.title,
-                        tpl.description,
-                        employee.department_id,
-                        tpl.priority,
-                        tpl.time_slot,
-                        tpl.requires_evidence,
-                        tpl.evidence_type,
-                        tpl.requires_metric,
-                        tpl.metric_label,
-                        tpl.metric_unit,
-                        actor.id,
-                        managerId,
-                        todayStr,
-                        todayStr,
-                        dueTimes[tpl.time_slot] ?? '21:00:00',
-                    ]);
-                    const taskId = Number(taskRes.insertId);
-                    await conn.query("INSERT INTO task_assignments (task_id, employee_id, assigned_by, status) VALUES (?, ?, ?, 'assigned')", [taskId, employeeId, actor.id]);
-                    inserted = true;
-                }
-                catch {
-                    try {
-                        const [baseTaskRes] = await conn.query(`INSERT INTO tasks (
-                task_no, title, description, category, department_id, priority, status,
-                created_by, manager_id, start_date, due_date, due_time, progress
-              ) VALUES (?, ?, ?, 'Retail Store Ops', ?, ?, 'assigned', ?, ?, ?, ?, ?, 0)`, [
-                            taskNo,
-                            tpl.title,
-                            tpl.description,
-                            employee.department_id,
-                            tpl.priority,
-                            actor.id,
-                            managerId,
-                            todayStr,
-                            todayStr,
-                            dueTimes[tpl.time_slot] ?? '21:00:00',
-                        ]);
-                        const taskId = Number(baseTaskRes.insertId);
-                        await conn.query("INSERT INTO task_assignments (task_id, employee_id, assigned_by, status) VALUES (?, ?, ?, 'assigned')", [taskId, employeeId, actor.id]);
-                        inserted = true;
-                    }
-                    catch {
-                        // ignore
-                    }
-                }
-                if (inserted) {
-                    createdCount++;
-                }
-            }
-        });
-        await recordAudit({
-            actorId: actor.id,
-            action: 'tasks.auto_generated',
-            entityType: 'employee',
-            entityId: employeeId,
-            after: { createdCount, date: todayStr },
-        });
-        return { created: createdCount, existing: existingCount };
+    }
+    /** Daily tasks are created in the name of the system administrator, so nobody approves their own work. */
+    static async systemEmployeeId() {
+        const row = await queryOne(`SELECT e.id FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.status = 'active'
+       ORDER BY r.slug = 'super_admin' DESC, r.level DESC, e.id LIMIT 1`);
+        if (!row)
+            throw ApiError.badRequest('There is no active administrator account to create the daily tasks with.');
+        return Number(row.id);
+    }
+    /** Titles a person already has for the day, whoever created them. */
+    static async titlesToday(employeeIds, date) {
+        const titles = new Map();
+        if (employeeIds.length === 0)
+            return titles;
+        const rows = await query(`SELECT ta.employee_id, t.title FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
+       WHERE ta.employee_id IN (?) AND t.start_date = ? AND t.archived_at IS NULL`, [employeeIds, date]);
+        for (const row of rows)
+            titles.set(Number(row.employee_id), (titles.get(Number(row.employee_id)) ?? new Set()).add(titleKey(row.title)));
+        return titles;
     }
     /**
-     * Generates SOP pre-assigned daily tasks for all employees in a specific store location (or all stores).
+     * Creates the day's missing tasks for the people in a store plan and tells each of them once.
+     * Safe to run any number of times, also at the same moment: tasks.generated_key is unique.
      */
+    static async createFromPlan(plan, options) {
+        const date = today();
+        const people = [...plan.people.values()].filter((p) => p.tasks.length > 0 && (!options.onlyEmployeeId || p.employeeId === options.onlyEmployeeId));
+        const titles = await DailyTaskService.titlesToday(people.map((p) => p.employeeId), date);
+        const result = { created: 0, existing: 0, people: people.length, failed: 0 };
+        for (const person of people) {
+            try {
+                const have = titles.get(person.employeeId) ?? new Set();
+                const missing = person.tasks.filter((t) => !have.has(titleKey(t.task.title)));
+                result.existing += person.tasks.length - missing.length;
+                if (missing.length === 0)
+                    continue;
+                const managerId = person.managerId ?? (plan.storeManagerId !== person.employeeId ? plan.storeManagerId : null) ?? options.systemId;
+                const created = await transaction((conn) => DailyTaskService.insertTasks(conn, plan.locationId, person, missing, { date, managerId, systemId: options.systemId }), { retryDeadlocks: true });
+                result.created += created;
+                result.existing += missing.length - created;
+                if (created > 0) {
+                    const isHead = [...plan.headsByDepartment.values()].some((heads) => heads.some((h) => h.id === person.employeeId));
+                    await NotificationService.notify({
+                        employeeIds: [person.employeeId],
+                        type: 'task_assigned',
+                        title: `Your tasks for today (${created})`,
+                        body: `You have ${created} daily task(s) to do today: ${person.taskSets.join(', ')}.`,
+                        link: isHead ? '/my-section/tasks' : '/tasks',
+                        dedupeKey: `daily_tasks:${person.employeeId}:${date}`,
+                    }).catch((err) => console.warn('[sop] daily task notice not sent:', err.message));
+                }
+            }
+            catch (err) {
+                result.failed += 1;
+                console.error(`[sop] Daily tasks not created for employee ${person.employeeId}:`, err);
+            }
+        }
+        return result;
+    }
+    static async insertTasks(conn, locationId, person, tasks, options) {
+        let created = 0;
+        for (const { task, departmentId, sectionId } of tasks) {
+            const generatedKey = generatedTaskKey(options.date, person.employeeId, task.baseId);
+            const taken = await conn.query('SELECT id FROM tasks WHERE generated_key = ?', [generatedKey]);
+            if (taken[0].length > 0)
+                continue;
+            const taskNo = `TSK-${String(await nextSequence(conn, 'task_no_seq')).padStart(5, '0')}`;
+            try {
+                const [res] = await conn.query(`INSERT INTO tasks (
+            task_no, title, description, category, location_id, department_id, section_id, priority, status, time_slot,
+            requires_evidence, evidence_type, requires_metric, metric_label, metric_unit,
+            created_by, manager_id, assigned_date, start_date, due_date, due_time, progress, template_id, generated_key
+          ) VALUES (?, ?, ?, '${DAILY_TASK_CATEGORY}', ?, ?, ?, ?, 'assigned', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`, [
+                    taskNo, task.title, task.description, locationId, departmentId, sectionId, task.priority, task.timeSlot,
+                    task.requiresEvidence ? 1 : 0, task.evidenceType, task.requiresMetric ? 1 : 0, task.metricLabel, task.metricUnit,
+                    options.systemId, options.managerId, options.date, options.date, options.date, DUE_TIMES[task.timeSlot] ?? '21:00:00', task.id, generatedKey,
+                ]);
+                await conn.query("INSERT INTO task_assignments (task_id, employee_id, assigned_by, status) VALUES (?, ?, ?, 'assigned')", [
+                    res.insertId, person.employeeId, options.systemId,
+                ]);
+                created += 1;
+            }
+            catch (err) {
+                // Another run created this very task a moment ago.
+                if (err.code === 'ER_DUP_ENTRY' && String(err.message).includes('uq_tasks_generated'))
+                    continue;
+                throw err;
+            }
+        }
+        return created;
+    }
+    /** Creates today's missing tasks for one person, as the assignment rules say. */
+    static async generateDailyTasksForEmployee(employeeId, actor) {
+        await DailyTaskService.ensureTemplatesExist();
+        const employee = await queryOne("SELECT id, location_id FROM employees WHERE id = ? AND status = 'active'", [employeeId]);
+        if (!employee)
+            throw ApiError.notFound('Employee not found or inactive.');
+        const stores = await query(`SELECT location_id FROM supervisor_assignments WHERE employee_id = ? AND is_active = 1
+       UNION SELECT location_id FROM mall_floors WHERE supervisor_employee_id = ? AND location_id IS NOT NULL`, [employeeId, employeeId]);
+        const active = await TaskRuleService.storeIds();
+        const ids = [...new Set([Number(employee.location_id ?? 0), ...stores.map((s) => Number(s.location_id))])].filter((id) => active.includes(id));
+        const total = { created: 0, existing: 0 };
+        if (ids.length === 0)
+            return total;
+        const systemId = await DailyTaskService.systemEmployeeId();
+        for (const id of ids) {
+            const res = await DailyTaskService.createFromPlan(await TaskRuleService.plan(id), { onlyEmployeeId: employeeId, systemId });
+            if (res.failed > 0)
+                throw new Error('The daily tasks could not be created.');
+            total.created += res.created;
+            total.existing += res.existing;
+        }
+        if (total.created > 0) {
+            await recordAudit({ actorId: actor.id, action: 'tasks.auto_generated', entityType: 'employee', entityId: employeeId, after: { createdCount: total.created, date: today() } });
+        }
+        return total;
+    }
+    /** What "Assign today's tasks" would do now: who gets how many, and what is left out and why. Creates nothing. */
+    static async previewForStores(user, locationId) {
+        await assertCanGenerate(user, locationId);
+        await DailyTaskService.ensureTemplatesExist();
+        const date = today();
+        const stores = [];
+        for (const id of locationId === null ? await TaskRuleService.storeIds() : [locationId]) {
+            const plan = await TaskRuleService.plan(id);
+            const people = [...plan.people.values()].filter((p) => p.tasks.length > 0);
+            const titles = await DailyTaskService.titlesToday(people.map((p) => p.employeeId), date);
+            stores.push({
+                locationId: id,
+                locationName: plan.locationName,
+                people: people.map((p) => {
+                    const have = titles.get(p.employeeId) ?? new Set();
+                    const already = p.tasks.filter((t) => have.has(titleKey(t.task.title))).length;
+                    return {
+                        employeeId: p.employeeId, name: p.name, code: p.code, designation: p.designation, departments: p.departments, taskSets: p.taskSets,
+                        warnings: p.warnings, toCreate: p.tasks.length - already, already,
+                    };
+                }),
+                skipped: plan.entries.filter((e) => e.needsPerson && e.taskCount > 0).map((e) => ({
+                    taskSet: e.rule.taskSet, place: e.floorName ?? e.departmentName ?? '', tasks: e.taskCount, reason: e.needsPerson, departmentMissing: e.departmentMissing,
+                })),
+            });
+        }
+        return { date, stores, totalToCreate: stores.reduce((sum, s) => sum + s.people.reduce((n, p) => n + p.toCreate, 0), 0) };
+    }
     /**
      * Identifies incomplete tasks from previous working days and carries them forward into today's pending list,
      * preserving original creation date, due date, assigned employee, and escalation history.
      */
     static async carryForwardPendingTasks(storeId) {
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = today();
         const pendingTasks = await query(`SELECT t.id, t.task_no, t.title, t.start_date, t.due_date, t.status, t.manager_id, ta.employee_id
        FROM tasks t
        JOIN task_assignments ta ON ta.task_id = t.id
@@ -1833,48 +1853,55 @@ export class DailyTaskService {
          AND (? IS NULL OR e.location_id = ?)`, [todayStr, storeId ?? null, storeId ?? null]);
         let carried = 0;
         for (const task of pendingTasks) {
-            await transaction(async (conn) => {
-                await conn.query(`UPDATE tasks 
+            const moved = await transaction(async (conn) => {
+                const [res] = await conn.query(`UPDATE tasks 
            SET status = 'delayed',
                remarks = CONCAT(COALESCE(remarks, ''), ' [Carried forward to ', ?, ' - Pending completion]')
-           WHERE id = ?`, [todayStr, task.id]);
+           WHERE id = ? AND status IN ('assigned', 'accepted', 'in_progress', 'on_hold') AND archived_at IS NULL`, [todayStr, task.id]);
+                // A second run at the same moment, or a second person on the same task, must not carry it again.
+                if (res.affectedRows === 0)
+                    return false;
                 await conn.query(`INSERT INTO task_comments (task_id, author_id, body)
            VALUES (?, ?, ?)`, [task.id, task.manager_id || task.employee_id, `Task carried forward to ${todayStr}. Original due date: ${String(task.due_date).slice(0, 10)}.`]);
+                return true;
             });
-            carried++;
+            if (moved)
+                carried++;
         }
         return carried;
     }
-    static async generateDailyTasksForStore(locationId, actor, options) {
+    /** Creates today's missing tasks for one store, or for every store (null). A failure in one store does not stop the others. */
+    static async generateDailyTasksForStore(locationId, actor) {
         await DailyTaskService.ensureTemplatesExist();
-        const carriedForward = await DailyTaskService.carryForwardPendingTasks(locationId);
-        let sql = `SELECT id FROM employees WHERE status = 'active'`;
-        const params = [];
-        if (locationId) {
-            sql += ` AND location_id = ?`;
-            params.push(locationId);
-        }
-        else {
-            sql += ` AND location_id IS NOT NULL`;
-        }
-        const employees = await query(sql, params);
-        let createdTotal = 0;
-        for (const emp of employees) {
+        const result = {
+            employeesCount: 0, createdTotal: 0, existingTotal: 0, needsPerson: 0, failed: [],
+            carriedForward: await DailyTaskService.carryForwardPendingTasks(locationId),
+        };
+        const systemId = await DailyTaskService.systemEmployeeId();
+        for (const id of locationId === null ? await TaskRuleService.storeIds() : [locationId]) {
             try {
-                const res = await DailyTaskService.generateDailyTasksForEmployee(emp.id, actor, options);
-                createdTotal += res.created;
+                const plan = await TaskRuleService.plan(id);
+                const res = await DailyTaskService.createFromPlan(plan, { systemId });
+                result.employeesCount += res.people;
+                result.createdTotal += res.created;
+                result.existingTotal += res.existing;
+                result.needsPerson += plan.entries.filter((e) => e.needsPerson && e.taskCount > 0).length;
+                if (res.failed > 0)
+                    result.failed.push(`${plan.locationName}: ${res.failed} person(s)`);
+                await recordAudit({ actorId: actor?.id ?? systemId, action: 'tasks.auto_generated', entityType: 'location', entityId: id, after: { date: today(), created: res.created, people: res.people } });
             }
             catch (err) {
-                console.warn(`[sop] Error generating tasks for employee ${emp.id}:`, err);
+                console.error(`[sop] Daily tasks not created for store ${id}:`, err);
+                result.failed.push(`store ${id}`);
             }
         }
-        return { employeesCount: employees.length, createdTotal, carriedForward };
+        return result;
     }
     /**
      * Retrieves timeline checkpoints for an employee for a specific date.
      */
     static async getTimelineCheckpoints(employeeId, dateStr) {
-        const targetDate = dateStr || new Date().toISOString().slice(0, 10);
+        const targetDate = dateStr || today();
         let rows = [];
         try {
             rows = await query(`SELECT id, time_slot, status, summary, issues_identified, submitted_at, verified_at
@@ -1904,7 +1931,7 @@ export class DailyTaskService {
      * Submits or updates an activity timeline checkpoint.
      */
     static async submitTimelineCheckpoint(employeeId, input) {
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = today();
         const emp = await queryOne('SELECT location_id FROM employees WHERE id = ?', [employeeId]);
         await execute(`INSERT INTO store_daily_checkpoints 
         (employee_id, store_id, checkpoint_date, time_slot, status, summary, issues_identified, escalated_to, submitted_at)
@@ -1950,6 +1977,9 @@ export class DailyTaskService {
         const round = (value) => Math.round(value * 100) / 100;
         const breakdown = [];
         const add = (key, label, max, score, basis) => breakdown.push({ key, label, max, score: score === null ? null : round(Math.min(max, Math.max(0, score))), measured: score !== null, basis });
+        // Due times are store time; submitted_at and NOW() are UTC. Both sides must be UTC to compare.
+        const utcOffset = Math.round((Date.parse(`${targetDate}T00:00:00Z`) - zonedToUtc(targetDate).getTime()) / 60000);
+        const dueAt = `DATE_SUB(TIMESTAMP(t.due_date, COALESCE(t.due_time, '23:59:59')), INTERVAL ${utcOffset} MINUTE)`;
         // Tasks that belong to this day (started or due), cancelled ones excluded.
         const stats = await queryOne(`SELECT
          COUNT(*) AS total,
@@ -1957,9 +1987,9 @@ export class DailyTaskService {
          COALESCE(SUM(t.status = 'pending_approval'), 0) AS submitted,
          COALESCE(SUM(COALESCE(t.submitted_at, t.completed_at) IS NOT NULL), 0) AS finished,
          COALESCE(SUM(COALESCE(t.submitted_at, t.completed_at) IS NOT NULL
-                      AND (t.due_date IS NULL OR COALESCE(t.submitted_at, t.completed_at) <= TIMESTAMP(t.due_date, COALESCE(t.due_time, '23:59:59')))), 0) AS on_time,
+                      AND (t.due_date IS NULL OR COALESCE(t.submitted_at, t.completed_at) <= ${dueAt})), 0) AS on_time,
          COALESCE(SUM(COALESCE(t.submitted_at, t.completed_at) IS NULL AND t.due_date IS NOT NULL
-                      AND TIMESTAMP(t.due_date, COALESCE(t.due_time, '23:59:59')) < NOW()), 0) AS overdue_open,
+                      AND ${dueAt} < NOW()), 0) AS overdue_open,
          COALESCE(SUM(t.status = 'rejected' OR t.verification_status = 'rejected'), 0) AS rejected,
          COALESCE(SUM(t.status IN ('completed','verified','rejected') OR t.verification_status IN ('verified','rejected')), 0) AS reviewed,
          COALESCE(SUM(t.requires_evidence = 1 AND COALESCE(t.submitted_at, t.completed_at) IS NOT NULL), 0) AS evidence_required,
@@ -2093,8 +2123,7 @@ export class DailyTaskService {
      * Retrieves role-specific operational metrics for dashboards.
      */
     static async getOperationalDashboard(user, storeId) {
-        const dateRow = await queryOne('SELECT CURDATE() AS cd');
-        const todayStr = dateRow?.cd ? String(dateRow.cd).slice(0, 10) : new Date().toISOString().slice(0, 10);
+        const todayStr = today();
         const targetStore = storeId ?? user.locationId ?? 7; // Default to Belagavi if not set
         const [staffSummary, taskSummary, financialSummary] = await Promise.all([
             queryOne(`SELECT 
@@ -2112,7 +2141,7 @@ export class DailyTaskService {
           COALESCE(SUM(t.status = 'delayed'), 0) AS delayed,
           COALESCE(SUM(t.status = 'escalated' OR t.verification_status = 'escalated'), 0) AS escalated
          FROM tasks t
-         WHERE t.start_date = ?`, [todayStr]),
+         WHERE t.start_date = ? AND t.archived_at IS NULL`, [todayStr]),
             queryOne(`SELECT 
           184500.00 AS store_sales,
           179200.00 AS cash_collected,

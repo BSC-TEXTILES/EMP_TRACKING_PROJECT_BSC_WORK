@@ -75,8 +75,8 @@ export class AnalyticsService {
            JOIN employees e ON e.id = k.employee_id WHERE ${empWhere} AND k.period = ?`, [...empParams, to.slice(0, 7)]),
             query(`SELECT COALESCE(d.name, 'Unassigned') AS department,
                   COUNT(DISTINCT e.id) AS employees,
-                  SUM((SELECT COUNT(*) FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id WHERE ta.employee_id = e.id AND t.status = 'completed')) AS completed_tasks,
-                  SUM((SELECT COUNT(*) FROM task_assignments ta WHERE ta.employee_id = e.id)) AS total_tasks,
+                  SUM((SELECT COUNT(*) FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id WHERE ta.employee_id = e.id AND t.archived_at IS NULL AND t.status = 'completed')) AS completed_tasks,
+                  SUM((SELECT COUNT(*) FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id WHERE ta.employee_id = e.id AND t.archived_at IS NULL)) AS total_tasks,
                   (SELECT AVG(k.total_score) FROM employee_kpi_records k
                      JOIN employees e2 ON e2.id = k.employee_id WHERE (e2.department_id <=> e.department_id) AND k.period = ?) AS avg_score,
                   (SELECT CASE WHEN COUNT(a.id) > 0 THEN ROUND((COUNT(CASE WHEN a.status IN ('present','late','half_day','on_duty') THEN 1 END) / COUNT(a.id)) * 100, 1) ELSE NULL END
@@ -97,9 +97,9 @@ export class AnalyticsService {
            GROUP BY DATE(t.completed_at) ORDER BY day`, [from, to, ...empParams]),
             query(`SELECT e.id AS employee_id, e.full_name,
                   (SELECT COUNT(*) FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-                    WHERE ta.employee_id = e.id AND t.status IN ('assigned','accepted','in_progress','on_hold','pending_approval')) AS open_tasks,
+                    WHERE ta.employee_id = e.id AND t.archived_at IS NULL AND t.status IN ('assigned','accepted','in_progress','on_hold','pending_approval')) AS open_tasks,
                   (SELECT COUNT(*) FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-                    WHERE ta.employee_id = e.id AND t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled','rejected')) AS overdue,
+                    WHERE ta.employee_id = e.id AND t.archived_at IS NULL AND t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled','rejected')) AS overdue,
                   (SELECT COALESCE(SUM(a.total_minutes),0)/60 FROM attendance a WHERE a.employee_id = e.id AND a.work_date BETWEEN ? AND ?) AS hours
            FROM employees e WHERE ${empWhere}
            ORDER BY open_tasks DESC LIMIT 10`, [from, to, ...empParams]),
@@ -190,7 +190,7 @@ export class AnalyticsService {
         const [tasks, attendance, reports, tickets] = await Promise.all([
             queryOne(`SELECT COUNT(*) AS assigned, SUM(t.status = 'completed') AS completed,
                 SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled')) AS overdue
-         FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id WHERE ta.employee_id = ?`, [employeeId]),
+         FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id WHERE ta.employee_id = ? AND t.archived_at IS NULL`, [employeeId]),
             queryOne(`SELECT SUM(status IN ('present','late','half_day','on_duty')) AS present, COALESCE(SUM(total_minutes),0) AS minutes
          FROM attendance WHERE employee_id = ? AND work_date BETWEEN ? AND ?`, [employeeId, monthStart, monthEnd]),
             queryOne('SELECT COUNT(*) AS submitted FROM daily_work_reports WHERE employee_id = ? AND report_date BETWEEN ? AND ?', [employeeId, monthStart, monthEnd]),

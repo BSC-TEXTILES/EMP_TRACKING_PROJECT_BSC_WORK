@@ -165,7 +165,7 @@ export class DashboardService {
          FROM attendance a WHERE a.work_date = CURDATE() AND a.employee_id IN (${ph})`, ids),
             queryOne(`SELECT SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled','rejected')) AS overdue,
                 SUM(t.status = 'pending_approval') AS pending
-         FROM tasks t WHERE t.id IN (SELECT task_id FROM task_assignments WHERE employee_id IN (${ph}))`, ids),
+         FROM tasks t WHERE t.archived_at IS NULL AND t.id IN (SELECT task_id FROM task_assignments WHERE employee_id IN (${ph}))`, ids),
             queryOne(`SELECT COUNT(*) AS pending FROM daily_work_reports WHERE employee_id IN (${ph}) AND status = 'submitted'`, ids),
         ]);
         return {

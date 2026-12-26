@@ -11,9 +11,9 @@ import { ActivityService } from '../services/ActivityService.js';
 import { FileService } from '../services/FileService.js';
 import { WeeklyOffService } from '../services/WeeklyOffService.js';
 import { processEmailQueue } from '../lib/mailer.js';
-import { addDays, today } from '../lib/dates.js';
+import { addDays, dayBounds, localTime, today } from '../lib/dates.js';
 const running = new Set();
-async function runJob(name, task) {
+export async function runJob(name, task) {
     if (running.has(name))
         return;
     running.add(name);
@@ -35,6 +35,29 @@ async function runJob(name, task) {
     finally {
         running.delete(name);
     }
+}
+const DAILY_TASKS_JOB = 'daily_store_sop_generation';
+const DAILY_TASKS_TIME = '00:05';
+/** Creates today's store tasks as "Who does what" says. Throws when a store failed, so job_runs shows it and a restart tries again. */
+export function runDailyTasksJob() {
+    return runJob(DAILY_TASKS_JOB, async () => {
+        const { DailyTaskService } = await import('../services/DailyTaskService.js');
+        const result = await DailyTaskService.generateDailyTasksForStore(null);
+        if (result.failed.length > 0)
+            throw new Error(`${result.createdTotal} tasks created, but not for: ${result.failed.join('; ')}`);
+        return `${result.createdTotal} tasks for ${result.employeesCount} people, ${result.carriedForward} carried forward, ${result.needsPerson} task set(s) need a person`;
+    });
+}
+/** After a start: makes today's tasks if the server was off at 00:05. Does nothing when today's run already succeeded. */
+export async function catchUpDailyTasks() {
+    if (localTime() < DAILY_TASKS_TIME)
+        return false;
+    const day = dayBounds(today());
+    const done = await queryOne("SELECT id FROM job_runs WHERE job_name = ? AND status = 'success' AND started_at >= ? AND started_at < ? LIMIT 1", [DAILY_TASKS_JOB, day.start, day.end]);
+    if (done)
+        return false;
+    await runDailyTasksJob();
+    return true;
 }
 /**
  * Background automations. Runs inside the API process; every run is recorded in
@@ -129,19 +152,9 @@ export function startJobs() {
             return `${result.sent} sent, ${result.failed} retrying, ${result.skipped} skipped`;
         });
     });
-    // Daily Master Operational SOP task generation at midnight for all store roles across BEL, DAV, and SHI
+    // Today's store tasks for every store, just after midnight. A missed run is made up at startup (catchUpDailyTasks).
     cron.schedule('5 0 * * *', () => {
-        void runJob('daily_store_sop_generation', async () => {
-            const { DailyTaskService } = await import('../services/DailyTaskService.js');
-            const admin = await queryOne(`SELECT e.id, e.email, r.slug AS role_slug
-           FROM employees e JOIN roles r ON e.role_id = r.id
-           WHERE r.slug = 'super_admin' LIMIT 1`);
-            const actor = admin
-                ? { id: admin.id, email: admin.email, roleSlug: 'super_admin', roleLevel: 100 }
-                : { id: 1, email: 'renukaradhya@bsctextiles.in', roleSlug: 'super_admin', roleLevel: 100 };
-            const result = await DailyTaskService.generateDailyTasksForStore(null, actor, { force: false });
-            return `Generated ${result.createdTotal} SOP tasks across ${result.employeesCount} store employees (${result.carriedForward ?? 0} carried forward)`;
-        });
+        void runDailyTasksJob();
     }, { timezone: config.timezone });
     cron.schedule('*/10 * * * *', () => {
         void runJob('attendance_autoclose', async () => {
