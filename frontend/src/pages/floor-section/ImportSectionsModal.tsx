@@ -295,7 +295,7 @@ export function ImportSectionsModal({
 
         {history && (
           <div className="max-h-48 overflow-auto rounded-md border border-ink-200">
-            <table className="table text-xs">
+            <table className="table-base text-xs">
               <thead><tr><th>When</th><th>By</th><th>Store</th><th>Floor</th><th>Source</th><th className="text-right">Entries</th><th className="text-right">Existing</th><th className="text-right">Duplicates</th><th className="text-right">Invalid</th><th className="text-right">Imported</th></tr></thead>
               <tbody>
                 {history.length === 0 && <tr><td colSpan={10} className="text-center text-ink-500">No imports yet.</td></tr>}
@@ -367,7 +367,7 @@ export function ImportSectionsModal({
               </label>
             </div>
             <div className="max-h-72 overflow-auto rounded-md border border-ink-200">
-              <table className="table min-w-[760px] text-xs">
+              <table className="table-base min-w-[760px] text-xs">
                 <thead className="sticky top-0 bg-white">
                   <tr><th>Row</th><th>Section Name</th><th>Section Code</th><th>Store</th><th>Floor</th><th>Department</th><th>Import Status</th>{editable && <th />}</tr>
                 </thead>

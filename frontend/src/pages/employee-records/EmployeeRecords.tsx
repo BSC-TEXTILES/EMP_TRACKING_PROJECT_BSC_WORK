@@ -3,13 +3,14 @@ import { useSearchParams } from 'react-router-dom';
 import { api, downloadFile, errorMessage } from '../../lib/api';
 import { useToast } from '../../contexts/ToastContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
-import { Badge, Card, EmptyState, Field, Modal, PageHeader, Pagination, Skeleton, StatCard, Tabs } from '../../components/ui';
+import { Card, EmptyState, Field, Modal, PageHeader, Pagination, Skeleton, StatCard, Tabs } from '../../components/ui';
 import { ImportTab } from './ImportTab';
 import { RecordEditorModal } from './RecordEditorModal';
 import { RecordProfileModal } from './RecordProfileModal';
+import { RecordsTable, type Sort } from './RecordsTable';
 import {
-  COMPLETENESS_FIELDS, EMPTY_FILTERS, FIELDS, LABEL, SENSITIVE_FIELDS, toQuery, valueOf,
-  type EmployeeRecord, type FieldKey, type Filters, type Group, type Options, type Summary,
+  COMPLETENESS_FIELDS, EMPTY_FILTERS, FIELDS, LABEL, toQuery,
+  type EmployeeRecord, type Filters, type Group, type Options, type Summary,
 } from './types';
 
 /**
@@ -20,11 +21,16 @@ import {
 
 type TabKey = 'dashboard' | 'records' | 'unfilled' | 'import';
 const TABS: TabKey[] = ['dashboard', 'records', 'unfilled', 'import'];
-const SORT_KEY: Partial<Record<FieldKey, string>> = {
-  employeeCode: 'employeeCode', fullName: 'fullName', phone: 'phone', bloodGroup: 'bloodGroup', section: 'section', location: 'location',
-  division: 'division', designation: 'designation', floor: 'floor', department: 'department', shift: 'shift',
-  joiningDate: 'joiningDate', gender: 'gender', dateOfBirth: 'dateOfBirth', email: 'email', employmentStatus: 'employmentStatus',
-};
+const SORTS: [string, string][] = [
+  ['employeeCode:asc', 'Emp ID: low to high'],
+  ['employeeCode:desc', 'Emp ID: high to low'],
+  ['fullName:asc', 'Name: A to Z'],
+  ['fullName:desc', 'Name: Z to A'],
+  ['department:asc', 'Department'],
+  ['missing:desc', 'Most details to fill first'],
+];
+const MORE_FILTERS = ['floorId', 'designationId', 'division', 'bloodGroup', 'shift', 'completeness', 'missingField'] as const;
+const COLUMNS_KEY = 'employee-records-all-columns';
 
 export default function EmployeeRecords() {
   const toast = useToast();
@@ -38,7 +44,9 @@ export default function EmployeeRecords() {
   const [loadError, setLoadError] = useState('');
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [search, setSearch] = useState('');
-  const [sort, setSort] = useState<{ by: string; dir: 'asc' | 'desc' }>({ by: 'employeeCode', dir: 'asc' });
+  const [sort, setSort] = useState<Sort>({ by: 'employeeCode', dir: 'asc' });
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [allColumns, setAllColumns] = useState(() => localStorage.getItem(COLUMNS_KEY) === '1');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [items, setItems] = useState<EmployeeRecord[]>([]);
@@ -97,8 +105,11 @@ export default function EmployeeRecords() {
 
   const setFilter = (patch: Partial<Filters>) => { setFilters((f) => ({ ...f, ...patch })); setPage(1); };
   const clearFilters = () => { setFilters(EMPTY_FILTERS); setSearch(''); setPage(1); };
+  const changeSort = (next: Sort) => { setSort(next); setPage(1); };
+  const toggleColumns = () => setAllColumns((v) => { localStorage.setItem(COLUMNS_KEY, v ? '0' : '1'); return !v; });
   const openList = (t: 'records' | 'unfilled', patch: Partial<Filters>) => {
     setFilters({ ...EMPTY_FILTERS, ...patch });
+    setMoreOpen(MORE_FILTERS.some((k) => patch[k]));
     setSearch('');
     setPage(1);
     setTab(t);
@@ -118,19 +129,20 @@ export default function EmployeeRecords() {
   };
 
   const canManage = options?.canManage ?? false;
-  const columns = FIELDS.filter((f) => canManage || !SENSITIVE_FIELDS.includes(f.key));
   const floors = useMemo(() => (options?.floors ?? []).filter((f) => !filters.locationId || f.locationId === null || String(f.locationId) === filters.locationId), [options, filters.locationId]);
   const sections = useMemo(() => (options?.sections ?? []).filter((s) =>
     (!filters.locationId || s.locationId === null || String(s.locationId) === filters.locationId) && (!filters.floorId || filters.floorId === 'missing' || String(s.floorId) === filters.floorId)), [options, filters.locationId, filters.floorId]);
   const departments = useMemo(() => (options?.departments ?? []).filter((d) => !filters.locationId || d.locationId === null || String(d.locationId) === filters.locationId), [options, filters.locationId]);
   const locCode = useMemo(() => new Map((options?.locations ?? []).map((l) => [l.id, l.code])), [options]);
   const activeFilterCount = Object.entries(filters).filter(([k, v]) => v && !(tab === 'unfilled' && k === 'completeness')).length + (search ? 1 : 0);
+  const moreCount = MORE_FILTERS.filter((k) => filters[k] && !(tab === 'unfilled' && k === 'completeness')).length;
+  const sortValue = `${sort.by}:${sort.dir}`;
 
   return (
     <div className="w-full space-y-4">
       <PageHeader
         title="Employee Records"
-        description="All employee fields, missing information, Excel import and export, for the locations you are permitted to see."
+        description="All employee fields, details to fill, Excel import and export, for the locations you are permitted to see."
         actions={
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn-secondary" onClick={() => setExportOpen(true)}>Export</button>
@@ -160,64 +172,80 @@ export default function EmployeeRecords() {
       {listTab && (
         <Card className="card-pad space-y-3">
           {tab === 'unfilled' && (
-            <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              Employees with at least one missing field. Use <strong>Complete details</strong> to fill them in; a record leaves this list as soon as all fields are filled.
+            <p className="text-sm text-ink-600">
+              Employees with details still to fill. Use <strong>Fill details</strong>; a record leaves this list as soon as everything is filled.
             </p>
           )}
-          <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-6">
-            <div className="sm:col-span-2">
+          <div className="touch space-y-3">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+            <div className="col-span-2">
               <label className="label" htmlFor="em-search">Search</label>
               <input id="em-search" className="input" placeholder="Emp ID, name or phone number" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
             </div>
             <FilterSelect label="Location" value={filters.locationId} onChange={(v) => setFilter({ locationId: v, floorId: '', sectionId: '', departmentId: '' })}
               options={(options?.locations ?? []).map((l) => [String(l.id), `${l.code} – ${l.name}`])} />
-            <FilterSelect label="Floor" value={filters.floorId} onChange={(v) => setFilter({ floorId: v, sectionId: '' })}
-              options={floors.map((f) => [String(f.id), filters.locationId || f.locationId === null ? f.name : `${locCode.get(f.locationId!) ?? ''} · ${f.name}`])} />
-            <FilterSelect label="Section" value={filters.sectionId} onChange={(v) => setFilter({ sectionId: v })}
-              options={sections.map((s) => [String(s.id), filters.locationId || s.locationId === null ? s.name : `${locCode.get(s.locationId!) ?? ''} · ${s.name}`])} />
             <FilterSelect label="Department" value={filters.departmentId} onChange={(v) => setFilter({ departmentId: v })}
               options={departments.map((d) => [String(d.id), d.name])} />
-            <FilterSelect label="Designation" value={filters.designationId} onChange={(v) => setFilter({ designationId: v })}
-              options={(options?.designations ?? []).map((d) => [String(d.id), d.title])} />
-            <FilterSelect label="Division" value={filters.division} onChange={(v) => setFilter({ division: v })}
-              options={(options?.divisions ?? []).map((d) => [d, d])} />
-            <FilterSelect label="Blood Group" value={filters.bloodGroup} onChange={(v) => setFilter({ bloodGroup: v })}
-              options={(options?.bloodGroups ?? []).map((b) => [b, b])} />
-            <FilterSelect label="Shift" value={filters.shift} onChange={(v) => setFilter({ shift: v })}
-              options={(options?.shifts ?? []).map((s) => [s, s])} />
-            {tab === 'records' && (
+            <FilterSelect label="Section" value={filters.sectionId} onChange={(v) => setFilter({ sectionId: v })}
+              options={sections.map((s) => [String(s.id), filters.locationId || s.locationId === null ? s.name : `${locCode.get(s.locationId!) ?? ''} · ${s.name}`])} />
+          </div>
+          {moreOpen && (
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
+              <FilterSelect label="Floor" value={filters.floorId} onChange={(v) => setFilter({ floorId: v, sectionId: '' })}
+                options={floors.map((f) => [String(f.id), filters.locationId || f.locationId === null ? f.name : `${locCode.get(f.locationId!) ?? ''} · ${f.name}`])} />
+              <FilterSelect label="Designation" value={filters.designationId} onChange={(v) => setFilter({ designationId: v })}
+                options={(options?.designations ?? []).map((d) => [String(d.id), d.title])} />
+              <FilterSelect label="Division" value={filters.division} onChange={(v) => setFilter({ division: v })}
+                options={(options?.divisions ?? []).map((d) => [d, d])} />
+              <FilterSelect label="Blood Group" value={filters.bloodGroup} onChange={(v) => setFilter({ bloodGroup: v })}
+                options={(options?.bloodGroups ?? []).map((b) => [b, b])} />
+              <FilterSelect label="Shift" value={filters.shift} onChange={(v) => setFilter({ shift: v })}
+                options={(options?.shifts ?? []).map((s) => [s, s])} />
+              {tab === 'records' && (
+                <div>
+                  <label className="label" htmlFor="em-completeness">Record status</label>
+                  <select id="em-completeness" className="input" value={filters.completeness} onChange={(e) => setFilter({ completeness: e.target.value as Filters['completeness'] })}>
+                    <option value="">Complete and incomplete</option>
+                    <option value="complete">Complete only</option>
+                    <option value="incomplete">Incomplete only</option>
+                  </select>
+                </div>
+              )}
               <div>
-                <label className="label" htmlFor="em-completeness">Record status</label>
-                <select id="em-completeness" className="input" value={filters.completeness} onChange={(e) => setFilter({ completeness: e.target.value as Filters['completeness'] })}>
-                  <option value="">Complete and incomplete</option>
-                  <option value="complete">Complete only</option>
-                  <option value="incomplete">Incomplete only</option>
+                <label className="label" htmlFor="em-missing">Detail not filled</label>
+                <select id="em-missing" className="input" value={filters.missingField} onChange={(e) => setFilter({ missingField: e.target.value })}>
+                  <option value="">Any</option>
+                  {COMPLETENESS_FIELDS.map((k) => <option key={k} value={k}>{LABEL[k]}</option>)}
                 </select>
               </div>
-            )}
-            <div>
-              <label className="label" htmlFor="em-missing">Missing field</label>
-              <select id="em-missing" className="input" value={filters.missingField} onChange={(e) => setFilter({ missingField: e.target.value })}>
-                <option value="">Any</option>
-                {COMPLETENESS_FIELDS.map((k) => <option key={k} value={k}>{LABEL[k]} missing</option>)}
-              </select>
             </div>
-            <div className="flex items-end">
-              <button type="button" className="btn-secondary w-full" disabled={activeFilterCount === 0} onClick={clearFilters}>
-                Clear filters{activeFilterCount ? ` (${activeFilterCount})` : ''}
-              </button>
-            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn-secondary btn-sm" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>
+              {moreOpen ? 'Fewer filters' : 'More filters'}{moreCount ? ` (${moreCount})` : ''}
+            </button>
+            {activeFilterCount > 0 && <button type="button" className="btn-ghost btn-sm" onClick={clearFilters}>Clear filters ({activeFilterCount})</button>}
+          </div>
           </div>
 
           {listError && <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{listError}</p>}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-500">
-            <span>{loading ? 'Loading…' : `${total} employee${total === 1 ? '' : 's'}`}</span>
-            <label className="flex items-center gap-1.5">Rows per page
-              <select className="input h-8 w-20 py-0 text-xs" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
+          <div className="touch flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-ink-100 pt-3 text-sm text-ink-600">
+            <span className="mr-auto font-medium text-ink-800">{loading && items.length === 0 ? 'Loading…' : `${total} employee${total === 1 ? '' : 's'}`}</span>
+            <label className="flex items-center gap-2 max-sm:w-full">
+              <span className="whitespace-nowrap">Sort by</span>
+              <select className="input sm:w-52" value={sortValue} onChange={(e) => { const [by, dir] = e.target.value.split(':'); changeSort({ by, dir: dir as Sort['dir'] }); }}>
+                {!SORTS.some(([v]) => v === sortValue) && <option value={sortValue}>{FIELDS.find((f) => f.key === sort.by)?.label ?? 'Record'}{sort.dir === 'desc' ? ' (reversed)' : ''}</option>}
+                {SORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </label>
+            <label className="flex items-center gap-2">
+              <span className="whitespace-nowrap">Rows</span>
+              <select className="input w-20" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
                 {[25, 50, 100, 200].map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
             </label>
+            <button type="button" className="btn-secondary btn-sm hidden md:inline-flex" aria-pressed={allColumns} onClick={toggleColumns}>{allColumns ? 'Main columns' : 'All columns'}</button>
           </div>
 
           {loading && items.length === 0 ? (
@@ -229,52 +257,9 @@ export default function EmployeeRecords() {
               action={activeFilterCount ? <button type="button" className="btn-secondary btn-sm" onClick={clearFilters}>Clear filters</button> : undefined}
             />
           ) : (
-            <div className={`overflow-x-auto rounded-md border border-ink-200 ${loading ? 'opacity-60' : ''}`}>
-              <table className="table min-w-[2000px] text-xs">
-                <thead className="sticky top-0 bg-white">
-                  <tr>
-                    {columns.map((f) => (
-                      <th key={f.key}>
-                        {!SORT_KEY[f.key] ? f.label : <button type="button" className="inline-flex items-center gap-1 font-semibold" onClick={() => setSort((s) => ({ by: SORT_KEY[f.key]!, dir: s.by === SORT_KEY[f.key] && s.dir === 'asc' ? 'desc' : 'asc' }))}>
-                          {f.label}{sort.by === SORT_KEY[f.key] ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
-                        </button>}
-                      </th>
-                    ))}
-                    <th>
-                      <button type="button" className="font-semibold" onClick={() => setSort((s) => ({ by: 'missing', dir: s.by === 'missing' && s.dir === 'desc' ? 'asc' : 'desc' }))}>
-                        Status{sort.by === 'missing' ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
-                      </button>
-                    </th>
-                    <th className="text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((r) => (
-                    <tr key={r.id}>
-                      {columns.map((f) => {
-                        const v = valueOf(r, f.key);
-                        return (
-                          <td key={f.key} className={f.key === 'fullName' ? 'font-medium text-ink-900' : undefined}>
-                            {v ?? (!COMPLETENESS_FIELDS.includes(f.key) && !r.importHints[f.key] ? <span className="text-ink-400">—</span> : <span className="font-medium text-amber-700" title={r.importHints[f.key] ? `Import file said "${r.importHints[f.key]}"` : undefined}>Missing</span>)}
-                          </td>
-                        );
-                      })}
-                      <td>
-                        <Badge tone={r.complete ? 'success' : 'warning'}>{r.complete ? 'Complete' : 'Incomplete'}</Badge>
-                        {!r.complete && tab === 'unfilled' && <p className="mt-0.5 max-w-[200px] text-[10px] text-amber-700">{r.missingFields.map((k) => LABEL[k]).join(', ')}</p>}
-                      </td>
-                      <td className="whitespace-nowrap text-right">
-                        <button type="button" className="text-brand-700 hover:underline" onClick={() => setProfileId(r.id)}>View</button>
-                        {canManage && (
-                          <button type="button" className="ml-3 font-medium text-brand-700 hover:underline" onClick={() => setEditor({ mode: r.complete ? 'edit' : 'complete', record: r })}>
-                            {r.complete ? 'Edit' : 'Complete details'}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className={loading ? 'opacity-60' : undefined}>
+              <RecordsTable items={items} allColumns={allColumns} canManage={canManage} showUnfilled={tab === 'unfilled'} sort={sort} onSort={changeSort}
+                onView={setProfileId} onEdit={(r) => setEditor({ mode: r.complete ? 'edit' : 'complete', record: r })} />
             </div>
           )}
           {total > pageSize && <Pagination page={page} pageSize={pageSize} total={total} onPage={setPage} />}
@@ -308,7 +293,7 @@ function FilterSelect({ label, value, onChange, options }: { label: string; valu
       <label className="label" htmlFor={id}>{label}</label>
       <select id={id} className="input" value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">All</option>
-        <option value="missing">Missing</option>
+        <option value="missing">Not filled</option>
         {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>
     </div>
@@ -345,10 +330,10 @@ function Dashboard({ summary, onOpen }: { summary: Summary | null; onOpen: (t: '
         <StatCard label="Total Employees" value={summary.total} tone="brand" onClick={() => onOpen('records', {})} />
         <StatCard label="Complete Records" value={summary.complete} hint={`${pct}% of employees`} tone="success" onClick={() => onOpen('records', { completeness: 'complete' })} />
         <StatCard label="Incomplete Records" value={summary.incomplete} hint="Open Unfilled Data" tone="warning" onClick={() => onOpen('unfilled', {})} />
-        <StatCard label="Missing Information" value={summary.missingValues} hint="Empty fields across all records" tone="danger" onClick={() => onOpen('unfilled', {})} />
+        <StatCard label="Details To Fill" value={summary.missingValues} hint="Empty fields across all records" tone="danger" onClick={() => onOpen('unfilled', {})} />
       </div>
       <Card className="card-pad">
-        <h3 className="mb-2 text-sm font-semibold text-ink-800">Missing information by field</h3>
+        <h3 className="mb-2 text-sm font-semibold text-ink-800">Details to fill, by field</h3>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-9">
           {COMPLETENESS_FIELDS.map((k) => {
             const n = summary.missingByField[k] ?? 0;

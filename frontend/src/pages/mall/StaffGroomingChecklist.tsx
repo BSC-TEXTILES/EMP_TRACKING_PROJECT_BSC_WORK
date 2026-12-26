@@ -242,7 +242,7 @@ export default function StaffGroomingChecklist({ setup }: { setup: SetupLike }) 
         )}
         {roster && roster.employees.length > 0 && (
           <div className="overflow-x-auto">
-            <table className="table min-w-[900px]">
+            <table className="table-base min-w-[900px]">
               <thead>
                 <tr>
                   <th>Employee</th>

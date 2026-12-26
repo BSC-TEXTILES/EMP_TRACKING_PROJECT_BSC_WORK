@@ -1030,7 +1030,7 @@ export function AppShell() {
 
         <NotificationPermissionBanner />
 
-        <main className={cx('mx-auto w-full flex-1 px-4 py-4 sm:px-5 sm:py-5', 'max-w-[1680px]', isNative ? 'pb-[calc(5rem+env(safe-area-inset-bottom))]' : headFirst && 'max-lg:pb-[calc(5rem+env(safe-area-inset-bottom))]')}>
+        <main className={cx('mx-auto w-full flex-1 px-4 py-4 sm:px-5 sm:py-5', location.pathname === '/mall/employee-records' ? 'max-w-[2200px]' : 'max-w-[1680px]', isNative ? 'pb-[calc(5rem+env(safe-area-inset-bottom))]' : headFirst && 'max-lg:pb-[calc(5rem+env(safe-area-inset-bottom))]')}>
           {isNative ? (
             <PullToRefresh onRefresh={pullRefresh}>
               <ErrorBoundary key={`${refreshKey}-${locationVersion}`}>

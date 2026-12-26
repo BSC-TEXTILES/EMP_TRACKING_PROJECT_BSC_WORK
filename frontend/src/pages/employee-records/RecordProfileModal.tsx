@@ -111,7 +111,7 @@ export function RecordProfileModal({
               <p className="text-xs text-ink-500">No changes recorded yet. Changes made from this page and from Excel imports are listed here.</p>
             ) : (
               <div className="max-h-64 overflow-auto rounded-md border border-ink-200">
-                <table className="table min-w-[560px] text-xs">
+                <table className="table-base min-w-[560px] text-xs">
                   <thead className="sticky top-0 bg-white"><tr><th>When</th><th>By</th><th>Field</th><th>From</th><th>To</th><th>How</th></tr></thead>
                   <tbody>
                     {history.map((h) => (
