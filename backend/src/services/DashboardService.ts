@@ -218,7 +218,7 @@ export class DashboardService {
       queryOne<{ overdue: number; pending: number }>(
         `SELECT SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled','rejected')) AS overdue,
                 SUM(t.status = 'pending_approval') AS pending
-         FROM tasks t WHERE t.id IN (SELECT task_id FROM task_assignments WHERE employee_id IN (${ph}))`,
+         FROM tasks t WHERE t.archived_at IS NULL AND t.id IN (SELECT task_id FROM task_assignments WHERE employee_id IN (${ph}))`,
         ids,
       ),
       queryOne<{ pending: number }>(

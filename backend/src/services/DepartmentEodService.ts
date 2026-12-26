@@ -139,7 +139,7 @@ export class DepartmentEodService {
     const taskRow = await queryOne<Record<string, unknown>>(
       `SELECT COUNT(*) AS total,
               SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,
-              SUM(CASE WHEN status IN ('assigned','acknowledged','in_progress','pending') THEN 1 ELSE 0 END) AS pending,
+              SUM(CASE WHEN status IN ('assigned','accepted','acknowledged','in_progress','on_hold','pending','pending_approval') THEN 1 ELSE 0 END) AS pending,
               SUM(CASE WHEN status = 'overdue' OR (status NOT IN ('completed','cancelled') AND due_date < ?) THEN 1 ELSE 0 END) AS overdue,
               SUM(CASE WHEN status NOT IN ('completed','cancelled') AND start_date < ? THEN 1 ELSE 0 END) AS carried_forward
        FROM tasks

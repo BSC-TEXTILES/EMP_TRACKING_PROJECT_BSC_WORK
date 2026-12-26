@@ -8,6 +8,7 @@ import { useToast } from '../contexts/ToastContext';
 import { Badge, Card, Field, Modal, PageHeader, Pagination, Skeleton, Tabs } from '../components/ui';
 import { AssignTaskModal } from './store-tasks/AssignTaskModal';
 import { AssignTodayModal } from './store-tasks/AssignTodayModal';
+import { CleanupTab } from './store-tasks/CleanupTab';
 import { WhoDoesWhatTab } from './store-tasks/WhoDoesWhatTab';
 import type { OrgOption } from './store-tasks/types';
 
@@ -89,6 +90,7 @@ export default function StoreTasks() {
   const tabs = [
     { value: 'tasks', label: 'Tasks' },
     ...(isAdmin || isStoreManager ? [{ value: 'who', label: 'Who does what' }] : []),
+    ...(isAdmin ? [{ value: 'cleanup', label: 'Clean up wrong tasks' }] : []),
   ];
   const [params, setParams] = useSearchParams();
   const tab = tabs.find((t) => t.value === params.get('tab'))?.value ?? 'tasks';
@@ -246,6 +248,7 @@ export default function StoreTasks() {
 
       {tabs.length > 1 && <Tabs tabs={tabs} value={tab} onChange={(value) => setParams(value === 'tasks' ? {} : { tab: value }, { replace: true })} ariaLabel="Store tasks" />}
       {tab === 'who' && (locations.length > 0 ? <WhoDoesWhatTab locations={locations} /> : <Card className="card-pad"><Skeleton lines={6} /></Card>)}
+      {tab === 'cleanup' && <CleanupTab />}
       {tab === 'tasks' && <>
       {error && (
         <div role="alert">

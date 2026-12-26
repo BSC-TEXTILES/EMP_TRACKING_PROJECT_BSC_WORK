@@ -147,7 +147,7 @@ export class KpiService {
       KpiService.workingDays(period, employeeId),
       queryOne<{ completed: number }>(
         `SELECT COUNT(*) AS completed FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-         WHERE ta.employee_id = ? AND t.project_id IS NOT NULL AND t.status = 'completed' AND t.completed_at BETWEEN ? AND ?`,
+         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.project_id IS NOT NULL AND t.status = 'completed' AND t.completed_at BETWEEN ? AND ?`,
         [employeeId, `${start} 00:00:00`, `${end} 23:59:59`],
       ),
     ]);

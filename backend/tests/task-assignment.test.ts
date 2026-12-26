@@ -479,3 +479,81 @@ describe('Department heads', () => {
     await leave(before.id, after.id);
   });
 });
+
+describe('Clean up wrong tasks', () => {
+  /** A task as the old daily job wrote it: no store, no key, due at the fixed time. */
+  async function oldTask(employeeId: number, title: string, more: { start?: string; created?: string; status?: string } = {}) {
+    const tpl = MASTER_SOP_TEMPLATES.find((t) => t.title === title)!;
+    const due = { morning: '11:00:00', operations: '17:00:00', evening: '20:00:00', closing: '21:30:00' }[tpl.timeSlot as 'morning'];
+    const date = more.start ?? today();
+    const { insertId } = await execute(
+      `INSERT INTO tasks (task_no, title, description, category, priority, status, time_slot, created_by, manager_id, start_date, due_date, due_time, progress, created_at)
+       VALUES (?, ?, ?, 'Retail Store Ops', ?, ?, ?, ?, ?, ?, ?, ?, 0, COALESCE(?, NOW(3)))`,
+      [`OLD-${tag}-${Math.random().toString(36).slice(2, 8)}`, title, tpl.description, tpl.priority, more.status ?? 'assigned', tpl.timeSlot, superAdminId, superAdminId, date, date, due, more.created ?? null]);
+    await execute("INSERT INTO task_assignments (task_id, employee_id, assigned_by, status) VALUES (?, ?, ?, 'assigned')", [insertId, employeeId, superAdminId]);
+    return insertId;
+  }
+  const archivedAt = async (id: number) => (await queryOne<{ archived_at: string | null }>('SELECT archived_at FROM tasks WHERE id = ?', [id]))!.archived_at;
+
+  it('archives only untouched, wrongly given daily tasks; never started or hand-made ones', async () => {
+    const manager = await person(north, 'Store Manager', 'EXECUTIVE OFFICE', 'store_manager');
+    const [right, wrongTitles] = [titlesOf('Store Manager'), titlesOf('Assistant Store Manager')];
+    const good = await oldTask(manager.id, right[0]);
+    const wrong = await oldTask(manager.id, wrongTitles[0]);
+    const carried = await oldTask(manager.id, wrongTitles[1], { status: 'delayed' });
+    await execute("INSERT INTO task_comments (task_id, author_id, body) VALUES (?, ?, 'Task carried forward to 2026-01-02. Original due date: 2026-01-01.')", [carried, superAdminId]);
+    const toAdmin = await oldTask(superAdminId, right[1]);
+    // Someone did something with these:
+    const touched: number[] = [];
+    const touch = async (n: number, sql: string) => { const id = await oldTask(manager.id, wrongTitles[n]); await execute(sql, [id]); touched.push(id); };
+    await touch(2, "UPDATE tasks SET status = 'in_progress' WHERE id = ?");
+    await touch(3, 'UPDATE tasks SET progress = 10 WHERE id = ?');
+    await touch(4, 'UPDATE task_assignments SET started_at = NOW(3) WHERE task_id = ?');
+    await touch(5, `INSERT INTO task_comments (task_id, author_id, body) VALUES (?, ${superAdminId}, 'Please look at this')`);
+    await touch(6, "UPDATE tasks SET metric_value = 5 WHERE id = ?");
+    await touch(7, "UPDATE tasks SET photo_evidence_url = '/x.jpg' WHERE id = ?");
+    // By hand, with the same category, title, day and due time as a daily task:
+    const user = (await AuthService.buildUser(superAdminId))!;
+    const tpl = MASTER_SOP_TEMPLATES.find((t) => t.title === wrongTitles[8])!;
+    const dueTime = { morning: '11:00', operations: '17:00', evening: '20:00', closing: '21:30' }[tpl.timeSlot as 'morning'];
+    const byHand = await TaskService.create({ title: tpl.title, category: 'Retail Store Ops', assigneeIds: [manager.id], timeSlot: tpl.timeSlot as 'morning', startDate: today(), dueDate: today(), dueTime }, user, {});
+    const wrongDate = await oldTask(manager.id, right[2], { start: '2026-03-01', created: '2026-03-01 18:35:00' });
+
+    const managerAgent = await signIn(app, manager.email);
+    expect((await managerAgent.get('/api/store-tasks/cleanup')).status).toBe(403);
+    expect((await managerAgent.post('/api/store-tasks/cleanup/archive').send({ kind: 'wrong', expected: 99 })).status).toBe(403);
+
+    const preview = (await admin.get('/api/store-tasks/cleanup')).body;
+    const mine = (kind: 'wrong' | 'misdated') => preview[kind].people.find((p: { employeeId: number }) => p.employeeId === manager.id);
+    expect(mine('wrong').count).toBe(2);
+    expect(mine('misdated').count).toBe(1);
+    expect(preview.wrong.people.find((p: { employeeId: number }) => p.employeeId === superAdminId).count).toBeGreaterThanOrEqual(1);
+    const csv = await admin.get('/api/store-tasks/cleanup/export?kind=wrong');
+    expect(csv.text).toContain(manager.name);
+    expect(csv.text).not.toContain(byHand.taskNo);
+
+    expect((await admin.post('/api/store-tasks/cleanup/archive').send({ kind: 'wrong', expected: 1 })).status, 'more than was shown').toBe(409);
+    const before = Number((await queryOne<{ n: number }>('SELECT COUNT(*) AS n FROM tasks'))!.n);
+    const done = await admin.post('/api/store-tasks/cleanup/archive').send({ kind: 'wrong', expected: preview.wrong.total });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(done.body.archived).toBe(preview.wrong.total);
+    for (const id of [wrong, carried, toAdmin]) expect(await archivedAt(id)).not.toBeNull();
+    for (const id of [good, wrongDate, byHand.id, ...touched]) expect(await archivedAt(id)).toBeNull();
+    expect(await queryOne("SELECT event_type FROM task_history WHERE task_id = ?", [wrong])).toMatchObject({ event_type: 'archived' });
+    expect(Number((await queryOne<{ n: number }>('SELECT COUNT(*) AS n FROM tasks'))!.n), 'nothing is deleted').toBe(before);
+
+    // The wrong date list is separate and can be archived for chosen people only.
+    const dated = await admin.post('/api/store-tasks/cleanup/archive').send({ kind: 'misdated', expected: 1, employeeIds: [manager.id] });
+    expect(dated.body).toEqual({ archived: 1, skipped: 0 });
+    expect(await archivedAt(wrongDate)).not.toBeNull();
+
+    // Archived tasks count nowhere.
+    await execute('UPDATE tasks SET archived_at = NOW(3) WHERE id IN (?)', [[good, byHand.id, ...touched]]);
+    const score = await DailyTaskService.calculateDailyScore(manager.id);
+    expect(score.breakdown.find((b) => b.key === 'task')!.measured).toBe(false);
+    const eod = (await admin.get('/api/store-tasks/eod-summary').query({ locationId: north.id })).body.totalTasks;
+    await execute('UPDATE tasks SET archived_at = NULL WHERE id = ?', [good]);
+    expect((await admin.get('/api/store-tasks/eod-summary').query({ locationId: north.id })).body.totalTasks).toBe(eod + 1);
+    await leave(manager.id);
+  });
+});

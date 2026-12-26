@@ -118,7 +118,7 @@ export class HrService {
        FROM tasks t
        JOIN task_assignments ta ON ta.task_id = t.id
        JOIN employees e ON e.id = ta.employee_id
-       WHERE t.status IN ('assigned', 'accepted', 'in_progress', 'pending_approval', 'on_hold')
+       WHERE t.archived_at IS NULL AND t.status IN ('assigned', 'accepted', 'in_progress', 'pending_approval', 'on_hold')
          ${locFilter}`,
       locParams,
     );

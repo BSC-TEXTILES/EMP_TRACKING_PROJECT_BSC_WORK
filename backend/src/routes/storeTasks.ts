@@ -4,6 +4,7 @@ import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/ht
 import { authenticate, currentUser, type AuthedRequest } from '../middleware/auth.js';
 import { HeadTaskService } from '../services/HeadTaskService.js';
 import { StoreTaskService } from '../services/StoreTaskService.js';
+import { TaskCleanupService } from '../services/TaskCleanupService.js';
 import { TaskRuleService } from '../services/TaskRuleService.js';
 
 export const storeTasksRouter = Router();
@@ -130,6 +131,35 @@ storeTasksRouter.post(
     const body = parseBody(z.object({ locationId: id, departmentId: id, fromEmployeeId: id, toEmployeeId: id }), req.body);
     if (body.fromEmployeeId === body.toEmployeeId) throw ApiError.badRequest('Choose two different people.');
     res.json(await HeadTaskService.moveToNewHead(currentUser(req), body, clientIp(req)));
+  }),
+);
+
+// ---------------------------------------------------------------- Clean up wrong tasks (administrators only; never runs by itself)
+const cleanupKind = z.enum(['wrong', 'misdated']);
+
+storeTasksRouter.get(
+  '/cleanup',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json(await TaskCleanupService.preview(currentUser(req)));
+  }),
+);
+
+storeTasksRouter.get(
+  '/cleanup/export',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const kind = parseBody(cleanupKind, req.query.kind);
+    const csv = await TaskCleanupService.csv(currentUser(req), kind);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${kind === 'wrong' ? 'wrong-tasks' : 'tasks-with-wrong-date'}.csv"`);
+    res.send(csv);
+  }),
+);
+
+storeTasksRouter.post(
+  '/cleanup/archive',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(z.object({ kind: cleanupKind, expected: z.number().int().min(1), employeeIds: z.array(id).min(1).max(5000).optional() }), req.body);
+    res.json(await TaskCleanupService.archive(currentUser(req), body, clientIp(req)));
   }),
 );
 

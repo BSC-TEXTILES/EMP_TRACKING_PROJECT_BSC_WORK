@@ -143,7 +143,7 @@ export class ConsolidatedEodService {
     const taskRows = await query<Record<string, unknown>>(
       `SELECT t.department_id,
               COUNT(*) AS total,
-              SUM(CASE WHEN t.status IN ('assigned','acknowledged','in_progress','pending') THEN 1 ELSE 0 END) AS pending_cnt,
+              SUM(CASE WHEN t.status IN ('assigned','accepted','acknowledged','in_progress','on_hold','pending','pending_approval') THEN 1 ELSE 0 END) AS pending_cnt,
               SUM(CASE WHEN t.status = 'overdue' OR (t.status NOT IN ('completed','cancelled') AND t.due_date < ?) THEN 1 ELSE 0 END) AS overdue_cnt
        FROM tasks t
        JOIN locations l ON l.id = t.location_id
