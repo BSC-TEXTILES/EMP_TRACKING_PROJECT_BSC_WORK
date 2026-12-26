@@ -209,6 +209,40 @@ export async function structuralScope(user) {
         sectionIds: sectionSet.size ? [...sectionSet] : null,
     };
 }
+/** People who look after the whole store, even when they also head one of its departments. */
+const STORE_WIDE_ROLES = new Set(['store_manager', 'assistant_store_manager', 'general_manager']);
+export const isStoreWide = (user) => STORE_WIDE_ROLES.has(user.roleSlug);
+/** structuralScope for the reports heads send to their manager: store-wide roles see every department of their stores. */
+export async function reportScope(user) {
+    return isStoreWide(user) ? { floorIds: null, departmentIds: null, sectionIds: null } : structuralScope(user);
+}
+/** Asserts access to a store and, except for store-wide roles, to the department and section. */
+export async function assertReportAccess(user, place) {
+    if (place.locationId)
+        await assertLocationAccess(user, place.locationId);
+    if (isStoreWide(user)) {
+        // The department or section must still belong to one of their stores.
+        const homes = await query(`SELECT location_id FROM departments WHERE id = ?
+       UNION SELECT COALESCE(s.location_id, f.location_id) FROM mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id WHERE s.id = ?`, [place.departmentId ?? 0, place.sectionId ?? 0]);
+        for (const home of homes)
+            if (home.location_id)
+                await assertLocationAccess(user, Number(home.location_id));
+        return;
+    }
+    if (place.departmentId)
+        await assertDepartmentAccess(user, place.departmentId);
+    if (place.sectionId)
+        await assertSectionAccess(user, place.sectionId);
+}
+/** Active store managers of a store; its assistant managers when it has none. */
+export async function storeManagerIds(locationId) {
+    const rows = await query(`SELECT e.id, r.slug FROM employees e JOIN roles r ON r.id = e.role_id
+     WHERE e.status = 'active' AND r.slug IN ('store_manager', 'assistant_store_manager')
+       AND (e.location_id = ? OR EXISTS (SELECT 1 FROM employee_locations el WHERE el.employee_id = e.id AND el.location_id = ?))
+     ORDER BY (e.location_id = ?) DESC, e.id`, [locationId, locationId, locationId]);
+    const managers = rows.filter((row) => row.slug === 'store_manager');
+    return (managers.length > 0 ? managers : rows).map((row) => Number(row.id));
+}
 export async function structuralEmployeeIds(user) {
     const { floorIds, departmentIds, sectionIds } = await structuralScope(user);
     if (floorIds === null && departmentIds === null && sectionIds === null)

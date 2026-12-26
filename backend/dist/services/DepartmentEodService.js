@@ -1,8 +1,18 @@
 import PDFDocument from 'pdfkit';
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { dayBounds } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
-import { allowedLocationIds, assertDepartmentAccess, assertLocationAccess, assertSectionAccess, structuralScope, } from '../lib/scope.js';
+import { allowedLocationIds, assertLocationAccess, assertReportAccess, reportScope, storeManagerIds, } from '../lib/scope.js';
+import { NotificationService } from './NotificationService.js';
+/**
+ * Tasks that belong to one business day: still open and already started, due that day, or finished that day.
+ * Takes the table prefix; the values are the date twice and then the day's start and end.
+ */
+export const tasksOfDaySql = (t = '') => `${t}archived_at IS NULL AND ${t}status <> 'cancelled'
+  AND (${t}due_date = ? OR (COALESCE(${t}start_date, ${t}due_date, DATE(${t}created_at)) <= ? AND ${t}status <> 'completed')
+    OR (${t}completed_at >= ? AND ${t}completed_at < ?))`;
+export const tasksOfDayParams = (date) => { const day = dayBounds(date); return [date, date, day.start, day.end]; };
 function assertEodReviewer(user) {
     const perms = user.permissions ?? [];
     if (user.roleSlug === 'super_admin' ||
@@ -20,10 +30,9 @@ export class DepartmentEodService {
      * Issues, and Queries without fabricating missing values.
      */
     static async collectData(user, input) {
-        await assertLocationAccess(user, input.locationId);
-        await assertDepartmentAccess(user, input.departmentId);
-        if (input.sectionId)
-            await assertSectionAccess(user, input.sectionId);
+        await assertReportAccess(user, input);
+        const day = dayBounds(input.businessDate);
+        const section = input.sectionId ?? null;
         const [locRow, deptRow, secRow, supRow] = await Promise.all([
             queryOne('SELECT name, code FROM locations WHERE id = ?', [input.locationId]),
             queryOne('SELECT name, floor_id FROM departments WHERE id = ?', [input.departmentId]),
@@ -111,7 +120,7 @@ export class DepartmentEodService {
               SUM(CASE WHEN status = 'overdue' OR (status NOT IN ('completed','cancelled') AND due_date < ?) THEN 1 ELSE 0 END) AS overdue,
               SUM(CASE WHEN status NOT IN ('completed','cancelled') AND start_date < ? THEN 1 ELSE 0 END) AS carried_forward
        FROM tasks
-       WHERE archived_at IS NULL AND location_id = ? AND department_id = ?`, [input.businessDate, input.businessDate, input.locationId, input.departmentId]);
+       WHERE ${tasksOfDaySql()} AND location_id = ? AND department_id = ?`, [input.businessDate, input.businessDate, ...tasksOfDayParams(input.businessDate), input.locationId, input.departmentId]);
         const tasks = {
             total: Number(taskRow?.total ?? 0),
             completed: Number(taskRow?.completed ?? 0),
@@ -121,29 +130,40 @@ export class DepartmentEodService {
         };
         // F. Issues
         const issRow = await queryOne(`SELECT COUNT(*) AS total,
-              SUM(CASE WHEN DATE(created_at) = ? THEN 1 ELSE 0 END) AS new_today,
-              SUM(CASE WHEN status IN ('resolved','closed') AND DATE(updated_at) = ? THEN 1 ELSE 0 END) AS resolved_today,
+              SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END) AS new_today,
+              SUM(CASE WHEN status IN ('resolved','closed') AND COALESCE(resolved_at, updated_at) >= ? AND COALESCE(resolved_at, updated_at) < ? THEN 1 ELSE 0 END) AS resolved_today,
               SUM(CASE WHEN status NOT IN ('resolved','closed') THEN 1 ELSE 0 END) AS open_cnt,
               SUM(CASE WHEN priority = 'critical' AND status NOT IN ('resolved','closed') THEN 1 ELSE 0 END) AS critical_cnt
        FROM issues
-       WHERE location_id = ? AND department_id = ?`, [input.businessDate, input.businessDate, input.locationId, input.departmentId]);
+       WHERE location_id = ? AND department_id = ? AND (? IS NULL OR section_id IS NULL OR section_id = ?)`, [day.start, day.end, day.start, day.end, input.locationId, input.departmentId, section, section]);
+        // What is still open, or was raised that day, named in the report and not only counted.
+        const listed = (table, no, title, by) => query(`SELECT x.${no} AS no, x.${title} AS title, x.status, e.full_name AS raised_by
+       FROM ${table} x JOIN employees e ON e.id = x.${by}
+       WHERE x.location_id = ? AND x.department_id = ? AND (? IS NULL OR x.section_id IS NULL OR x.section_id = ?)
+         AND (x.status NOT IN ('resolved','closed') OR (x.created_at >= ? AND x.created_at < ?))
+       ORDER BY x.created_at DESC LIMIT 20`, [input.locationId, input.departmentId, section, section, day.start, day.end]).then((rows) => rows.map((row) => ({ no: String(row.no), title: String(row.title), status: String(row.status), raisedBy: String(row.raised_by) })));
+        const [issueList, queryList] = await Promise.all([
+            listed('issues', 'issue_no', 'title', 'reporter_id'), listed('department_queries', 'query_no', 'subject', 'raised_by'),
+        ]);
         const issues = {
             total: Number(issRow?.total ?? 0),
             newIssues: Number(issRow?.new_today ?? 0),
             resolvedIssues: Number(issRow?.resolved_today ?? 0),
             openIssues: Number(issRow?.open_cnt ?? 0),
             criticalIssues: Number(issRow?.critical_cnt ?? 0),
+            items: issueList,
         };
         // G. Queries
-        const qryRow = await queryOne(`SELECT SUM(CASE WHEN DATE(created_at) = ? THEN 1 ELSE 0 END) AS new_today,
+        const qryRow = await queryOne(`SELECT SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END) AS new_today,
               SUM(CASE WHEN status = 'answered' THEN 1 ELSE 0 END) AS answered_cnt,
               SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS pending_cnt
        FROM department_queries
-       WHERE location_id = ? AND department_id = ?`, [input.businessDate, input.locationId, input.departmentId]);
+       WHERE location_id = ? AND department_id = ? AND (? IS NULL OR section_id IS NULL OR section_id = ?)`, [day.start, day.end, input.locationId, input.departmentId, section, section]);
         const queries = {
             newQueries: Number(qryRow?.new_today ?? 0),
             answeredQueries: Number(qryRow?.answered_cnt ?? 0),
             pendingQueries: Number(qryRow?.pending_cnt ?? 0),
+            items: queryList,
         };
         const warnings = [];
         if (attendance.totalStaff > 0 && attendance.notMarked > 0) {
@@ -191,7 +211,7 @@ export class DepartmentEodService {
         if (existing && existing.is_locked) {
             throw ApiError.conflict('This EOD report is locked after submission. Request a revision to edit.');
         }
-        const eodNo = existing?.eod_no ?? `EOD-${input.businessDate.replace(/-/g, '')}-${Date.now().toString().slice(-4)}`;
+        const eodNo = existing?.eod_no ?? `EOD-${input.businessDate.replace(/-/g, '')}-${input.locationId}-${input.departmentId}${input.sectionId ? `-S${input.sectionId}` : ''}`;
         let eodId = existing?.id;
         if (existing) {
             await execute(`UPDATE department_eod_reports
@@ -209,7 +229,8 @@ export class DepartmentEodService {
             const res = await execute(`INSERT INTO department_eod_reports
          (eod_no, business_date, location_id, floor_id, department_id, section_id, supervisor_id,
           status, snapshot_json, supervisor_remarks, validation_warnings_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`, [
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)
+         ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`, [
                 eodNo,
                 input.businessDate,
                 input.locationId,
@@ -237,8 +258,6 @@ export class DepartmentEodService {
         const row = await queryOne('SELECT * FROM department_eod_reports WHERE id = ?', [eodId]);
         if (!row)
             throw ApiError.notFound('EOD report not found.');
-        await assertLocationAccess(user, Number(row.location_id));
-        await assertDepartmentAccess(user, Number(row.department_id));
         if (row.is_locked)
             throw ApiError.conflict('EOD report is already submitted and locked.');
         const fresh = await this.collectData(user, {
@@ -272,6 +291,15 @@ export class DepartmentEodService {
             after: { remarks: input.supervisorRemarks, exceptionReason: input.exceptionReason },
             ip,
         });
+        const info = fresh.departmentInfo;
+        await NotificationService.notify({
+            employeeIds: (await storeManagerIds(Number(row.location_id))).filter((id) => id !== user.id),
+            type: 'department_eod',
+            title: `EOD report: ${info.departmentName}`,
+            body: `${info.supervisorName} submitted the report for ${info.businessDate}. Please review it.`,
+            link: '/department-eod?tab=history',
+            actorId: user.id,
+        });
         return { ok: true, status: 'submitted' };
     }
     static async reviewEod(user, eodId, input, ip) {
@@ -279,7 +307,11 @@ export class DepartmentEodService {
         const row = await queryOne('SELECT * FROM department_eod_reports WHERE id = ?', [eodId]);
         if (!row)
             throw ApiError.notFound('EOD report not found.');
-        await assertLocationAccess(user, Number(row.location_id));
+        await assertReportAccess(user, { locationId: Number(row.location_id), departmentId: Number(row.department_id) });
+        // A head may review the reports of their sections, but their own goes to the store manager.
+        if (Number(row.supervisor_id) === user.id && (user.roleLevel ?? 0) < 45) {
+            throw ApiError.forbidden('Your own report is reviewed by your store manager.');
+        }
         const unlock = input.status === 'revision_requested';
         const nextRev = unlock ? Number(row.revision_no) + 1 : Number(row.revision_no);
         await transaction(async (conn) => {
@@ -297,15 +329,25 @@ export class DepartmentEodService {
             after: input,
             ip,
         });
+        if (Number(row.supervisor_id) !== user.id && input.status !== 'under_review') {
+            await NotificationService.notify({
+                employeeIds: [Number(row.supervisor_id)],
+                type: 'department_eod',
+                title: `EOD report ${input.status.replace(/_/g, ' ')}: ${row.eod_no}`,
+                body: input.note ?? undefined,
+                link: '/department-eod?tab=history',
+                actorId: user.id,
+            });
+        }
         return { ok: true, status: input.status };
     }
     static async listHistory(user, filters = {}) {
         if (filters.locationId)
             await assertLocationAccess(user, filters.locationId);
         if (filters.departmentId)
-            await assertDepartmentAccess(user, filters.departmentId);
+            await assertReportAccess(user, { departmentId: filters.departmentId });
         const allowedLocs = await allowedLocationIds(user);
-        const struct = await structuralScope(user);
+        const struct = await reportScope(user);
         const clauses = ['1 = 1'];
         const params = [];
         if (filters.from && filters.to) {
@@ -327,8 +369,13 @@ export class DepartmentEodService {
             params.push(filters.departmentId);
         }
         else if (struct.departmentIds) {
-            clauses.push(`e.department_id IN (${struct.departmentIds.map(() => '?').join(',')})`);
-            params.push(...struct.departmentIds);
+            clauses.push(`(e.supervisor_id = ? OR e.department_id IN (${struct.departmentIds.map(() => '?').join(',')}))`);
+            params.push(user.id, ...struct.departmentIds);
+        }
+        else if (struct.sectionIds) {
+            // A section head sees the reports of their section and the ones they made.
+            clauses.push(`(e.supervisor_id = ? OR e.section_id IN (${struct.sectionIds.map(() => '?').join(',')}))`);
+            params.push(user.id, ...struct.sectionIds);
         }
         if (filters.supervisorId) {
             clauses.push('e.supervisor_id = ?');
@@ -361,6 +408,7 @@ export class DepartmentEodService {
             locationName: String(r.location_name),
             departmentName: String(r.department_name),
             sectionName: r.section_name ? String(r.section_name) : null,
+            supervisorId: Number(r.supervisor_id),
             supervisorName: String(r.supervisor_name),
             status: String(r.status),
             isLocked: Boolean(r.is_locked),
@@ -380,8 +428,8 @@ export class DepartmentEodService {
        WHERE e.id = ?`, [eodId]);
         if (!row)
             throw ApiError.notFound('EOD report not found.');
-        await assertLocationAccess(user, Number(row.location_id));
-        await assertDepartmentAccess(user, Number(row.department_id));
+        if (Number(row.supervisor_id) !== user.id)
+            await assertReportAccess(user, { locationId: Number(row.location_id), departmentId: Number(row.department_id) });
         const snap = JSON.parse(String(row.snapshot_json));
         return new Promise((resolve, reject) => {
             const doc = new PDFDocument({ margin: 40, size: 'A4' });
@@ -416,6 +464,11 @@ export class DepartmentEodService {
             doc.fontSize(11).text('5. Issues & Queries', { underline: true });
             doc.fontSize(9).text(`Issues -> Total: ${snap.issues.total} | New: ${snap.issues.newIssues} | Resolved: ${snap.issues.resolvedIssues} | Open: ${snap.issues.openIssues} | Critical: ${snap.issues.criticalIssues}`);
             doc.text(`Queries -> New: ${snap.queries.newQueries} | Answered: ${snap.queries.answeredQueries} | Pending: ${snap.queries.pendingQueries}`);
+            for (const [name, items] of [['Issue', snap.issues.items], ['Query', snap.queries.items]]) {
+                for (const item of (items ?? [])) {
+                    doc.text(`${name} ${item.no}: ${item.title} (${item.status.replace(/_/g, ' ')}, by ${item.raisedBy})`, { indent: 10 });
+                }
+            }
             doc.moveDown(0.5);
             doc.fontSize(11).text('6. Supervisor Remarks & Approval', { underline: true });
             doc.fontSize(9).text(`Remarks: ${row.supervisor_remarks ?? '—'}`);
