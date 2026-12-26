@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -68,6 +68,10 @@ interface PreviewResponse {
   items: PreviewItem[];
 }
 
+/** Target list values: '' leaves the field as it is, CLEAR empties it, anything else is the chosen id. */
+const CLEAR = 'clear';
+const chosenId = (value: string) => (value && value !== CLEAR ? Number(value) : null);
+
 interface BulkOrgAssignmentModalProps {
   open: boolean;
   onClose: () => void;
@@ -96,7 +100,9 @@ export default function BulkOrgAssignmentModal({
 
   const [locations, setLocations] = useState<LocationOption[]>([]);
   const [scopedOptions, setScopedOptions] = useState<ScopedOptions | null>(null);
-  const [allManagers, setAllManagers] = useState<{ id: number; employeeCode: string; fullName: string; locationCode?: string | null }[]>([]);
+  const [allManagers, setAllManagers] = useState<{ id: number; employeeCode: string; fullName: string; locationId?: number | null; locationCode?: string | null }[]>([]);
+  const [optionsError, setOptionsError] = useState('');
+  const [optionsTry, setOptionsTry] = useState(0);
 
   // Selection mode
   const [singleScopeMode, setSingleScopeMode] = useState<'single' | 'matching'>('single');
@@ -112,17 +118,6 @@ export default function BulkOrgAssignmentModal({
   const [pickedEmpIds, setPickedEmpIds] = useState<number[]>([]);
   const [loadingMatched, setLoadingMatched] = useState(false);
 
-  // Enabled target fields (only checked fields are updated)
-  const [enableLocation, setEnableLocation] = useState(false);
-  const [enableDepartment, setEnableDepartment] = useState(true);
-  const [enableFloor, setEnableFloor] = useState(false);
-  const [enableSection, setEnableSection] = useState(false);
-  const [enableDesignation, setEnableDesignation] = useState(false);
-  const [enableRole, setEnableRole] = useState(false);
-  const [enableManager, setEnableManager] = useState(false);
-  const [enableDeptHead, setEnableDeptHead] = useState(false);
-  const [enableStatus, setEnableStatus] = useState(false);
-
   // Target values
   const [targetLocId, setTargetLocId] = useState<string>('');
   const [targetDeptId, setTargetDeptId] = useState<string>('');
@@ -132,7 +127,7 @@ export default function BulkOrgAssignmentModal({
   const [targetRoleId, setTargetRoleId] = useState<string>('');
   const [targetManagerId, setTargetManagerId] = useState<string>('');
   const [targetDeptHeadId, setTargetDeptHeadId] = useState<string>('');
-  const [targetStatus, setTargetStatus] = useState<'active' | 'inactive'>('active');
+  const [targetStatus, setTargetStatus] = useState<'' | 'active' | 'inactive'>('');
   const [reason, setReason] = useState('');
 
   // Step state
@@ -162,25 +157,8 @@ export default function BulkOrgAssignmentModal({
     setFilterSearch('');
     setPickedEmpIds([]);
 
-    setEnableLocation(false);
-    setEnableDepartment(true);
-    setEnableFloor(false);
-    setEnableSection(false);
-    setEnableDesignation(false);
-    setEnableRole(false);
-    setEnableManager(false);
-    setEnableDeptHead(false);
-    setEnableStatus(false);
-
-    setTargetLocId(initLoc ? String(initLoc) : '');
-    setTargetDeptId(initialSingleEmployee?.departmentId ? String(initialSingleEmployee.departmentId) : '');
-    setTargetFloorId(initialSingleEmployee?.floorId ? String(initialSingleEmployee.floorId) : '');
-    setTargetSectionId(initialSingleEmployee?.sectionId ? String(initialSingleEmployee.sectionId) : '');
-    setTargetDesigId(initialSingleEmployee?.designationId ? String(initialSingleEmployee.designationId) : '');
-    setTargetRoleId(initialSingleEmployee?.roleId ? String(initialSingleEmployee.roleId) : '');
-    setTargetManagerId(initialSingleEmployee?.managerId ? String(initialSingleEmployee.managerId) : '');
-    setTargetDeptHeadId('');
-    setTargetStatus((initialSingleEmployee?.status as 'active' | 'inactive') || 'active');
+    for (const reset of [setTargetLocId, setTargetDeptId, setTargetFloorId, setTargetSectionId, setTargetDesigId, setTargetRoleId, setTargetManagerId, setTargetDeptHeadId]) reset('');
+    setTargetStatus('');
 
     api
       .get<{ locations: LocationOption[] }>('/store-org/locations')
@@ -188,30 +166,38 @@ export default function BulkOrgAssignmentModal({
         setLocations(res.locations);
         if (!initLoc && res.locations.length === 1) {
           setFilterLocId(String(res.locations[0].id));
-          setTargetLocId(String(res.locations[0].id));
         }
       })
       .catch(() => {});
     api
-      .get<{ employees: { id: number; employeeCode: string; fullName: string; locationCode?: string | null }[] }>('/store-org/employees?status=active')
+      .get<{ employees: { id: number; employeeCode: string; fullName: string; locationId?: number | null; locationCode?: string | null }[] }>('/store-org/employees?status=active')
       .then((res) => setAllManagers(res.employees))
       .catch(() => {});
-  }, [open, initialSingleEmployee, initialFilter]);
+    // Only on opening: the page behind reloads by itself and must not undo half-made choices.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
-  const effectiveLocationId = useMemo(() => {
-    if (enableLocation && targetLocId) return Number(targetLocId);
-    if (filterLocId) return Number(filterLocId);
-    if (initialSingleEmployee?.locationId) return initialSingleEmployee.locationId;
-    return locations[0]?.id ?? null;
-  }, [enableLocation, targetLocId, filterLocId, initialSingleEmployee, locations]);
+  /** The stores of the ticked employees, so the lists show that store and not the first one. */
+  const pickedStores = useMemo(() => {
+    const ids = new Set(initialEmployeeIds?.length ? initialEmployeeIds : pickedEmpIds);
+    return [...new Set(allManagers.filter((m) => ids.has(m.id) && m.locationId).map((m) => m.locationId!))];
+  }, [initialEmployeeIds, pickedEmpIds, allManagers]);
+
+  const targetLocation = chosenId(targetLocId);
+  const effectiveLocationId =
+    targetLocation ?? (filterLocId ? Number(filterLocId) : null) ?? initialSingleEmployee?.locationId ?? pickedStores[0] ?? locations[0]?.id ?? null;
 
   useEffect(() => {
-    if (!open || !effectiveLocationId) return;
+    if (!open || !effectiveLocationId) return undefined;
+    let live = true;
+    setScopedOptions(null);
+    setOptionsError('');
     api
       .get<ScopedOptions>(`/store-org/locations/${effectiveLocationId}/options`)
-      .then((res) => setScopedOptions(res))
-      .catch(() => setScopedOptions(null));
-  }, [open, effectiveLocationId]);
+      .then((res) => { if (live) setScopedOptions(res); })
+      .catch((err) => { if (live) setOptionsError(errorMessage(err)); });
+    return () => { live = false; };
+  }, [open, effectiveLocationId, optionsTry]);
 
   useEffect(() => {
     if (!open || initialSingleEmployee || (initialEmployeeIds && initialEmployeeIds.length > 0)) return;
@@ -232,6 +218,11 @@ export default function BulkOrgAssignmentModal({
     }, 200);
     return () => window.clearTimeout(timer);
   }, [open, initialSingleEmployee, initialEmployeeIds, filterLocId, filterDeptId, filterFloorId, filterSectionId, filterStatus, filterSearch]);
+
+  // A head is set for the chosen department, or for the one the list is filtered by.
+  const headDepartment = chosenId(targetDeptId) ?? (filterDeptId ? Number(filterDeptId) : null);
+  const headChange = Boolean(headDepartment && targetDeptHeadId);
+  const hasChange = Boolean(targetLocation || targetDeptId || targetFloorId || targetSectionId || targetDesigId || chosenId(targetRoleId) || targetManagerId || headChange || targetStatus);
 
   const buildPayload = () => {
     const match: Record<string, unknown> = {};
@@ -263,17 +254,16 @@ export default function BulkOrgAssignmentModal({
     }
 
     const target: Record<string, unknown> = {};
-    if (enableLocation && targetLocId) target.locationId = Number(targetLocId);
-    if (enableDepartment) target.departmentId = targetDeptId ? Number(targetDeptId) : null;
-    if (enableFloor) target.floorId = targetFloorId ? Number(targetFloorId) : null;
-    if (enableSection) target.sectionId = targetSectionId ? Number(targetSectionId) : null;
-    if (enableDesignation) target.designationId = targetDesigId ? Number(targetDesigId) : null;
-    if (enableRole && targetRoleId) target.roleId = Number(targetRoleId);
-    if (enableManager) target.managerId = targetManagerId ? Number(targetManagerId) : null;
-    if (enableDeptHead && ((enableDepartment && targetDeptId) || filterDeptId)) {
-      target.departmentHeadId = targetDeptHeadId ? Number(targetDeptHeadId) : null;
-    }
-    if (enableStatus) target.status = targetStatus;
+    const put = (field: string, value: string) => { if (value) target[field] = chosenId(value); };
+    if (targetLocation) target.locationId = targetLocation;
+    put('departmentId', targetDeptId);
+    put('floorId', targetFloorId);
+    put('sectionId', targetSectionId);
+    put('designationId', targetDesigId);
+    if (chosenId(targetRoleId)) target.roleId = chosenId(targetRoleId);
+    put('managerId', targetManagerId);
+    if (headDepartment) put('departmentHeadId', targetDeptHeadId);
+    if (targetStatus) target.status = targetStatus;
 
     const operationType =
       initialSingleEmployee && singleScopeMode === 'single' ? 'single' : 'bulk';
@@ -320,13 +310,68 @@ export default function BulkOrgAssignmentModal({
     }
   };
 
-  const filteredSections = useMemo(() => {
-    if (!scopedOptions) return [];
-    if (enableFloor && targetFloorId) {
-      return scopedOptions.sections.filter((s) => s.floorId === Number(targetFloorId));
-    }
-    return scopedOptions.sections;
-  }, [scopedOptions, enableFloor, targetFloorId]);
+  const opts = scopedOptions;
+  const emp = initialSingleEmployee && singleScopeMode === 'single' ? initialSingleEmployee : null;
+  const currentSection = emp?.sectionId ? opts?.sections.find((x) => x.id === emp.sectionId) : undefined;
+  /** A person cannot stay in a section of another floor or department. */
+  const leaveSectionIf = (wrong: boolean) => { if (wrong && !targetSectionId) setTargetSectionId(CLEAR); };
+
+  const chooseStore = (value: string) => {
+    const moving = Boolean(value) && Number(value) !== initialSingleEmployee?.locationId;
+    setTargetLocId(moving ? value : '');
+    // Floors, sections and departments belong to one store.
+    for (const set of [setTargetDeptId, setTargetFloorId, setTargetSectionId]) set(moving ? CLEAR : '');
+    setTargetDeptHeadId('');
+  };
+  const chooseFloor = (value: string) => {
+    setTargetFloorId(value);
+    const floor = chosenId(value);
+    const picked = opts?.sections.find((x) => String(x.id) === targetSectionId);
+    if (picked?.floorId && floor && picked.floorId !== floor) setTargetSectionId(emp || targetLocation ? CLEAR : '');
+    leaveSectionIf(Boolean(floor && currentSection?.floorId && currentSection.floorId !== floor));
+  };
+  const chooseDepartment = (value: string) => {
+    setTargetDeptId(value);
+    const dept = chosenId(value);
+    const picked = opts?.sections.find((x) => String(x.id) === targetSectionId);
+    if (picked?.departmentId && dept && picked.departmentId !== dept) setTargetSectionId(emp || targetLocation ? CLEAR : '');
+    leaveSectionIf(Boolean(dept && currentSection?.departmentId && currentSection.departmentId !== dept));
+  };
+  /** A section brings its own floor and department with it. */
+  const chooseSection = (value: string) => {
+    setTargetSectionId(value);
+    const picked = opts?.sections.find((x) => String(x.id) === value);
+    if (picked?.floorId) setTargetFloorId(String(picked.floorId));
+    if (picked?.departmentId) setTargetDeptId(String(picked.departmentId));
+  };
+
+  const sectionGroups = useMemo(() => {
+    if (!opts) return [];
+    const floorId = chosenId(targetFloorId);
+    const groups = opts.floors.map((f) => ({ id: f.id, name: f.name, sections: opts.sections.filter((x) => x.floorId === f.id) }));
+    const known = new Set(opts.floors.map((f) => f.id));
+    groups.push({ id: 0, name: 'No floor', sections: opts.sections.filter((x) => !x.floorId || !known.has(x.floorId)) });
+    // The chosen floor first; the others stay in the list.
+    return groups.filter((g) => g.sections.length > 0).sort((a, b) => Number(b.id === floorId) - Number(a.id === floorId));
+  }, [opts, targetFloorId]);
+
+  /** One list: "No change" first, then "Remove", then every choice of the store. */
+  const pick = (label: string, value: string, onChange: (v: string) => void, choices: ReactNode, count: number | null,
+    { now, clear, hint, disabled }: { now?: string | null; clear?: string; hint?: string; disabled?: boolean } = {}) => (
+    <label className={`block rounded-lg border p-2.5 ${value ? 'border-brand-500 bg-brand-50/50' : 'border-ink-200'}`}>
+      <span className="mb-1.5 flex items-center justify-between gap-2 text-xs font-semibold text-ink-800">
+        {label}
+        {value ? <span className="font-medium text-brand-700">Will change</span> : count !== null && <span className="font-normal text-ink-500">{count} to choose from</span>}
+      </span>
+      <select className="input w-full max-sm:min-h-11" disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{emp && now !== undefined ? `No change (now: ${now || 'none'})` : 'No change'}</option>
+        {clear && <option value={CLEAR}>{clear}</option>}
+        {choices}
+      </select>
+      {hint && <span className="mt-1 block text-xs text-ink-600">{hint}</span>}
+    </label>
+  );
+  const nameOf = (list: { id: number; name: string }[] | undefined, id?: number | null) => list?.find((x) => x.id === id)?.name ?? null;
 
   return (
     <Modal
@@ -605,252 +650,46 @@ export default function BulkOrgAssignmentModal({
 
           {/* Target Fields */}
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold uppercase tracking-wide text-ink-600">
-                Select Fields to Update (Unchecked fields remain unchanged)
-              </p>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              {/* Target Department */}
-              <div className="rounded-lg border border-ink-200 p-2.5 space-y-1.5">
-                <label className="flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={enableDepartment}
-                    onChange={(e) => setEnableDepartment(e.target.checked)}
-                  />
-                  <span>Target Department</span>
-                </label>
-                <select
-                  className="input py-1.5 text-xs w-full"
-                  disabled={!enableDepartment}
-                  value={targetDeptId}
-                  onChange={(e) => setTargetDeptId(e.target.value)}
-                >
-                  <option value="">Unassigned / Clear</option>
-                  {(scopedOptions?.departments ?? []).map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name} ({d.code}) {d.locationId ? '' : '· Shared'}
-                    </option>
-                  ))}
-                </select>
+            <p className="text-sm text-ink-700">
+              Choose the new place in any list below. Lists left on <strong>No change</strong> stay as they are.
+              {opts && <> Showing {opts.location.code} – {opts.location.name}.</>}
+            </p>
+            {optionsError && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                The lists could not be loaded. {optionsError}
+                <button type="button" className="btn-secondary btn-sm" onClick={() => setOptionsTry((n) => n + 1)}>Try again</button>
               </div>
+            )}
+            {pickedStores.length > 1 && !targetLocation && (
+              <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">The chosen employees are in different stores. Select employees of one store to give them a floor, section or department.</p>
+            )}
+            {!opts && !optionsError && <p className="text-sm text-ink-500">Loading the lists…</p>}
 
-              {/* Department Head / Manager (always visible near top) */}
-              <div className="rounded-lg border border-ink-200 p-2.5 space-y-1.5">
-                <label className="flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={enableDeptHead}
-                    onChange={(e) => setEnableDeptHead(e.target.checked)}
-                  />
-                  <span>Department Manager / Head (Full Name)</span>
-                </label>
-                <select
-                  className="input py-1.5 text-xs w-full"
-                  disabled={!enableDeptHead}
-                  value={targetDeptHeadId}
-                  onChange={(e) => setTargetDeptHeadId(e.target.value)}
-                >
-                  <option value="">Unassigned / Clear</option>
-                  {(filterLocId || (enableLocation && targetLocId)
-                    ? (scopedOptions?.managers ?? [])
-                    : allManagers
-                  ).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.fullName} ({m.employeeCode})
-                    </option>
-                  ))}
-                </select>
-                {enableDeptHead && !(enableDepartment && targetDeptId) && !filterDeptId && (
-                  <p className="text-[11px] text-amber-700">Select a Target Department or Current Department filter.</p>
-                )}
-              </div>
-
-              {/* Location */}
-              <div className="rounded-lg border border-ink-200 p-2.5 space-y-1.5">
-                <label className="flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={enableLocation}
-                    disabled={!canCrossLocation}
-                    onChange={(e) => setEnableLocation(e.target.checked)}
-                  />
-                  <span>Store Location {!canCrossLocation ? '(Admin Only)' : ''}</span>
-                </label>
-                <select
-                  className="input py-1.5 text-xs w-full"
-                  disabled={!enableLocation || !canCrossLocation}
-                  value={targetLocId}
-                  onChange={(e) => {
-                    setTargetLocId(e.target.value);
-                    setTargetDeptId('');
-                    setTargetFloorId('');
-                    setTargetSectionId('');
-                  }}
-                >
-                  <option value="">Select Location…</option>
-                  {locations.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.code} – {l.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Floor */}
-              <div className="rounded-lg border border-ink-200 p-2.5 space-y-1.5">
-                <label className="flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={enableFloor}
-                    onChange={(e) => setEnableFloor(e.target.checked)}
-                  />
-                  <span>Floor</span>
-                </label>
-                <select
-                  className="input py-1.5 text-xs w-full"
-                  disabled={!enableFloor}
-                  value={targetFloorId}
-                  onChange={(e) => {
-                    setTargetFloorId(e.target.value);
-                    setTargetSectionId('');
-                  }}
-                >
-                  <option value="">Unassigned / Clear</option>
-                  {(scopedOptions?.floors ?? []).map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name} ({f.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Section */}
-              <div className="rounded-lg border border-ink-200 p-2.5 space-y-1.5">
-                <label className="flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={enableSection}
-                    onChange={(e) => setEnableSection(e.target.checked)}
-                  />
-                  <span>Section</span>
-                </label>
-                <select
-                  className="input py-1.5 text-xs w-full"
-                  disabled={!enableSection}
-                  value={targetSectionId}
-                  onChange={(e) => setTargetSectionId(e.target.value)}
-                >
-                  <option value="">Unassigned / Clear</option>
-                  {filteredSections.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Designation */}
-              <div className="rounded-lg border border-ink-200 p-2.5 space-y-1.5">
-                <label className="flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={enableDesignation}
-                    onChange={(e) => setEnableDesignation(e.target.checked)}
-                  />
-                  <span>Designation</span>
-                </label>
-                <select
-                  className="input py-1.5 text-xs w-full"
-                  disabled={!enableDesignation}
-                  value={targetDesigId}
-                  onChange={(e) => setTargetDesigId(e.target.value)}
-                >
-                  <option value="">Unassigned / Clear</option>
-                  {(scopedOptions?.designations ?? []).map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Role */}
-              <div className="rounded-lg border border-ink-200 p-2.5 space-y-1.5">
-                <label className="flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={enableRole}
-                    onChange={(e) => setEnableRole(e.target.checked)}
-                  />
-                  <span>System Role</span>
-                </label>
-                <select
-                  className="input py-1.5 text-xs w-full"
-                  disabled={!enableRole}
-                  value={targetRoleId}
-                  onChange={(e) => setTargetRoleId(e.target.value)}
-                >
-                  <option value="">Select Role…</option>
-                  {(scopedOptions?.roles ?? []).map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Reporting Manager */}
-              <div className="rounded-lg border border-ink-200 p-2.5 space-y-1.5">
-                <label className="flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={enableManager}
-                    onChange={(e) => setEnableManager(e.target.checked)}
-                  />
-                  <span>Reporting Manager</span>
-                </label>
-                <select
-                  className="input py-1.5 text-xs w-full"
-                  disabled={!enableManager}
-                  value={targetManagerId}
-                  onChange={(e) => setTargetManagerId(e.target.value)}
-                >
-                  <option value="">No Manager / Clear</option>
-                  {(scopedOptions?.managers ?? []).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.fullName} ({m.employeeCode})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Employment Status */}
-              <div className="rounded-lg border border-ink-200 p-2.5 space-y-1.5">
-                <label className="flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={enableStatus}
-                    onChange={(e) => setEnableStatus(e.target.checked)}
-                  />
-                  <span>Employment Status</span>
-                </label>
-                <select
-                  className="input py-1.5 text-xs w-full"
-                  disabled={!enableStatus}
-                  value={targetStatus}
-                  onChange={(e) => setTargetStatus(e.target.value as 'active' | 'inactive')}
-                >
-                  <option value="active">Active</option>
-                  <option value="inactive">Inactive</option>
-                </select>
-              </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {pick('Floor', targetFloorId, chooseFloor, opts?.floors.map((f) => <option key={f.id} value={f.id}>{f.name}</option>), opts ? opts.floors.length : null,
+                { now: nameOf(opts?.floors, emp?.floorId), clear: 'Remove from floor', hint: opts?.floors.length === 0 ? 'This store has no floors yet. Add them in the Floors tab.' : undefined })}
+              {pick('Section', targetSectionId, chooseSection, sectionGroups.map((g) => (
+                <optgroup key={g.id} label={g.name}>{g.sections.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+              )), opts ? opts.sections.length : null,
+                { now: currentSection?.name ?? null, clear: 'Remove from section', hint: opts?.sections.length === 0 ? 'This store has no sections yet. Add them in the Sections tab.' : chosenId(targetSectionId) ? 'Its floor and department are filled in for you.' : undefined })}
+              {pick('Department', targetDeptId, chooseDepartment, opts?.departments.map((d) => <option key={d.id} value={d.id}>{d.name}{d.locationId ? '' : ' (all stores)'}</option>), opts ? opts.departments.length : null,
+                { now: emp?.departmentName ?? null, clear: 'Remove from department' })}
+              {pick('Designation', targetDesigId, setTargetDesigId, opts?.designations.map((g) => <option key={g.id} value={g.id}>{g.title}</option>), opts ? opts.designations.length : null,
+                { now: emp?.designationTitle ?? null, clear: 'Remove designation' })}
+              {pick('Reports to', targetManagerId, setTargetManagerId, opts?.managers.filter((m) => m.id !== emp?.id).map((m) => <option key={m.id} value={m.id}>{m.fullName} ({m.employeeCode})</option>), null,
+                { now: allManagers.find((m) => m.id === emp?.managerId)?.fullName ?? null, clear: 'No manager' })}
+              {pick('Role in the app', targetRoleId, setTargetRoleId, opts?.roles.filter((x) => x.level < 100).map((x) => <option key={x.id} value={x.id}>{x.name}</option>), null,
+                { now: nameOf(opts?.roles, emp?.roleId) })}
+              {pick('Store', targetLocId, chooseStore, locations.filter((l) => l.id !== emp?.locationId).map((l) => <option key={l.id} value={l.id}>{l.code} – {l.name}</option>), null,
+                { now: emp?.locationName ?? null, disabled: !canCrossLocation, hint: canCrossLocation ? undefined : 'Only an administrator can move people to another store.' })}
+              {pick('Status', targetStatus, (v) => setTargetStatus(v as typeof targetStatus), <><option value="active">Active</option><option value="inactive">Inactive</option></>, null,
+                { now: emp?.status ? emp.status[0].toUpperCase() + emp.status.slice(1) : null })}
+              {headDepartment && pick(`Head of ${nameOf(opts?.departments, headDepartment) ?? 'the department'}`, targetDeptHeadId, setTargetDeptHeadId, opts?.managers.map((m) => <option key={m.id} value={m.id}>{m.fullName} ({m.employeeCode})</option>), null,
+                { clear: 'No head' })}
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-ink-600 mb-1">Audit Reason / Note (Optional)</label>
+              <label className="block text-[11px] font-medium text-ink-600 mb-1">Note (optional)</label>
               <input
                 type="text"
                 className="input py-1.5 text-xs w-full"
@@ -868,7 +707,7 @@ export default function BulkOrgAssignmentModal({
             <button
               type="button"
               className="btn-primary btn-sm inline-flex items-center gap-1.5"
-              disabled={previewLoading}
+              disabled={previewLoading || !hasChange}
               onClick={() => void handlePreview()}
             >
               <Icon name="search" size={14} />
@@ -892,7 +731,7 @@ export default function BulkOrgAssignmentModal({
                   <th className="px-3 py-2 font-semibold">Employee</th>
                   <th className="px-3 py-2 font-semibold">Location</th>
                   <th className="px-3 py-2 font-semibold">Department (Before → After)</th>
-                  <th className="px-3 py-2 font-semibold">Designation / Floor</th>
+                  <th className="px-3 py-2 font-semibold">Designation, floor and section</th>
                   <th className="px-3 py-2 font-semibold">Status</th>
                 </tr>
               </thead>
@@ -953,7 +792,7 @@ export default function BulkOrgAssignmentModal({
           {executing && (
             <div className="rounded-lg border border-brand-200 bg-brand-50 p-3 text-xs text-brand-800 flex items-center gap-2">
               <span className="inline-block h-3 w-3 rounded-full bg-brand-600 animate-pulse" />
-              <span>Applying atomic transaction across employee records, departments, and audit logs…</span>
+              <span>Saving…</span>
             </div>
           )}
 
@@ -971,13 +810,13 @@ export default function BulkOrgAssignmentModal({
                 disabled={
                   executing ||
                   preview.invalidCount > 0 ||
-                  (!enableDeptHead && (preview.totalMatched === 0 || preview.validCount - preview.unchangedCount === 0))
+                  (!headChange && (preview.totalMatched === 0 || preview.validCount - preview.unchangedCount === 0))
                 }
                 onClick={() => void handleConfirm()}
               >
                 {executing
                   ? 'Applying Changes…'
-                  : `Confirm Bulk Assignment (${Math.max(preview.validCount - preview.unchangedCount, enableDeptHead ? 1 : 0)})`}
+                  : initialSingleEmployee && singleScopeMode === 'single' ? 'Save changes' : `Save for ${preview.validCount - preview.unchangedCount} employees`}
               </button>
             </div>
           </div>
