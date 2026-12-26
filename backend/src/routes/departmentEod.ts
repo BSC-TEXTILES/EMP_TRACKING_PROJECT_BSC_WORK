@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { today } from '../lib/dates.js';
 import { asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser, type AuthedRequest } from '../middleware/auth.js';
 import { DepartmentEodService } from '../services/DepartmentEodService.js';
@@ -20,7 +21,7 @@ departmentEodRouter.get(
     }
     res.json(
       await DepartmentEodService.collectData(currentUser(req), {
-        businessDate: q.date && /^\d{4}-\d{2}-\d{2}$/.test(q.date) ? q.date : new Date().toISOString().slice(0, 10),
+        businessDate: q.date && /^\d{4}-\d{2}-\d{2}$/.test(q.date) ? q.date : today(),
         locationId: Number(q.locationId),
         departmentId: Number(q.departmentId),
         sectionId: optInt(q.sectionId) ?? null,

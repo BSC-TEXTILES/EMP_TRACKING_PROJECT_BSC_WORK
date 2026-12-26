@@ -168,6 +168,10 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
       <Link to={`/department-eod?date=${date}${unit.departmentId ? `&${new URLSearchParams({ locationId: String(unit.locationId), departmentId: String(unit.departmentId), ...(unit.sectionId ? { sectionId: String(unit.sectionId) } : {}) })}` : ''}`} className="card flex min-h-14 items-center gap-3 px-4 py-3 text-sm font-medium text-ink-800 active:bg-ink-50">
         <Icon name="report" size={20} className="text-ink-500" /><span className="flex-1">End-of-day report</span><Icon name="chevronRight" size={18} className="text-ink-400" />
       </Link>
+      <div className="grid grid-cols-2 gap-3">
+        <Link to="/department-issues?raise=query" className="btn-secondary min-h-11 justify-center">Raise a query</Link>
+        <Link to="/department-issues?raise=issue" className="btn-secondary min-h-11 justify-center">Raise an issue</Link>
+      </div>
     </>
   );
 }

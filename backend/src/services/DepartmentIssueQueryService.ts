@@ -1,14 +1,16 @@
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
-import { today } from '../lib/dates.js';
+import { localDate, parseUtc, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import {
   allowedLocationIds,
-  assertDepartmentAccess,
   assertLocationAccess,
-  assertSectionAccess,
-  structuralScope,
+  assertReportAccess,
+  isStoreWide,
+  reportScope,
+  storeManagerIds,
 } from '../lib/scope.js';
+import { broadcastEvent } from '../realtime/io.js';
 import { NotificationService } from './NotificationService.js';
 import type { AuthUser } from './AuthService.js';
 
@@ -32,6 +34,82 @@ function isManagerScope(user: AuthUser): boolean {
   );
 }
 
+/** Open pages reload their lists. No content is sent, so nobody receives what they may not see. */
+const changed = (locationId: number | null) => broadcastEvent('department-issues:updated', { locationId });
+
+/**
+ * The department and section an issue or query belongs to. A head who did not choose one
+ * raises it for the unit they head in that store, so it is never left without a department.
+ */
+async function placeOf(actor: AuthUser, input: { locationId: number; departmentId?: number | null; sectionId?: number | null }) {
+  if (input.sectionId && !input.departmentId) {
+    const section = await queryOne<{ department_id: number | null }>('SELECT department_id FROM mall_sections WHERE id = ?', [input.sectionId]);
+    return { departmentId: section?.department_id ? Number(section.department_id) : null, sectionId: input.sectionId };
+  }
+  if (input.departmentId || isStoreWide(actor) || (actor.permissions ?? []).includes('locations.view.all')) {
+    return { departmentId: input.departmentId ?? null, sectionId: input.sectionId ?? null };
+  }
+  const unit = await queryOne<{ department_id: number | null; section_id: number | null }>(
+    `SELECT COALESCE(sa.department_id, s.department_id) AS department_id, sa.section_id
+     FROM supervisor_assignments sa LEFT JOIN mall_sections s ON s.id = sa.section_id
+     WHERE sa.employee_id = ? AND sa.location_id = ? AND sa.is_active = 1 AND sa.scope_type IN ('department', 'section')
+     ORDER BY sa.scope_type = 'department' DESC, sa.id LIMIT 1`,
+    [actor.id, input.locationId],
+  );
+  if (unit) return { departmentId: unit.department_id ? Number(unit.department_id) : null, sectionId: unit.section_id ? Number(unit.section_id) : null };
+  const own = await queryOne<{ id: number }>(
+    'SELECT d.id FROM employees e JOIN departments d ON d.id = e.department_id WHERE e.id = ? AND (d.location_id = ? OR (d.location_id IS NULL AND e.location_id = ?))',
+    [actor.id, input.locationId, input.locationId],
+  );
+  return { departmentId: own ? Number(own.id) : null, sectionId: null };
+}
+
+/** Who answers a query: the person asked for, else the store manager. Never the person asking. */
+async function assigneeFor(actor: AuthUser, input: { locationId: number; departmentId?: number | null; sectionId?: number | null; targetRole: QueryTargetRole }): Promise<number | null> {
+  const headOf = (column: 'section_id' | 'department_id', id: number) => queryOne<{ id: number }>(
+    `SELECT e.id FROM supervisor_assignments sa JOIN employees e ON e.id = sa.employee_id AND e.status = 'active'
+     WHERE sa.location_id = ? AND sa.scope_type = ? AND sa.${column} = ? AND sa.is_active = 1 AND e.id <> ? ORDER BY sa.id LIMIT 1`,
+    [input.locationId, column === 'section_id' ? 'section' : 'department', id, actor.id],
+  );
+  let found: { id: number } | null | undefined = null;
+  if (input.targetRole === 'section_supervisor' && input.sectionId) found = await headOf('section_id', input.sectionId);
+  else if (input.targetRole === 'department_head' && input.departmentId) found = await headOf('department_id', input.departmentId);
+  found ??= await queryOne<{ id: number }>(
+    `SELECT e.id FROM employees e JOIN roles rl ON rl.id = e.role_id
+     WHERE e.location_id = ? AND e.status = 'active' AND rl.slug = ? AND e.id <> ?
+       AND (? NOT IN ('section_supervisor', 'department_head') OR e.department_id = ?) ORDER BY e.id LIMIT 1`,
+    [input.locationId, input.targetRole, actor.id, input.targetRole, input.departmentId ?? 0],
+  );
+  return found ? Number(found.id) : (await storeManagerIds(input.locationId)).find((id) => id !== actor.id) ?? null;
+}
+
+/** The store's managers besides the person raising it; the super admins when the store has none. */
+async function managersToTell(actor: AuthUser, locationId: number): Promise<number[]> {
+  const managers = (await storeManagerIds(locationId)).filter((id) => id !== actor.id);
+  if (managers.length > 0) return managers;
+  const admins = await query<{ id: number }>(
+    "SELECT e.id FROM employees e JOIN roles r ON r.id = e.role_id WHERE r.slug = 'super_admin' AND e.status = 'active' AND e.id <> ?", [actor.id]);
+  return admins.map((row) => Number(row.id));
+}
+
+/** Heads see what belongs to their own departments and sections, and what they raised or must answer. */
+function headClause(scope: Awaited<ReturnType<typeof reportScope>>, alias: 'i' | 'q', raisedBy: string, userId: number): { clause: string; params: unknown[] } | null {
+  const { departmentIds, sectionIds } = scope;
+  if (!departmentIds && !sectionIds) return null;
+  const list = (ids: number[]) => ids.map(() => '?').join(',');
+  const any = [`${alias}.${raisedBy} = ?`, `${alias}.assigned_to = ?`];
+  const params: unknown[] = [userId, userId];
+  if (departmentIds) { any.push(`${alias}.department_id IN (${list(departmentIds)})`); params.push(...departmentIds); }
+  if (sectionIds) {
+    any.push(`${alias}.section_id IN (${list(sectionIds)})`,
+      `(${alias}.section_id IS NULL AND ${alias}.department_id IN (SELECT department_id FROM mall_sections WHERE id IN (${list(sectionIds)})))`);
+    params.push(...sectionIds, ...sectionIds);
+  }
+  return { clause: `(${any.join(' OR ')})`, params };
+}
+
+const dayOf = (value: string) => { const at = parseUtc(value); return at ? localDate(at) : ''; };
+
 export class DepartmentIssueQueryService {
   // ------------------------------------------------------------------ Issues (reuses `issues`)
   static async createIssue(
@@ -50,9 +128,8 @@ export class DepartmentIssueQueryService {
     },
     ip?: string,
   ) {
-    await assertLocationAccess(actor, input.locationId);
-    if (input.departmentId) await assertDepartmentAccess(actor, input.departmentId);
-    if (input.sectionId) await assertSectionAccess(actor, input.sectionId);
+    await assertReportAccess(actor, input);
+    input = { ...input, ...(await placeOf(actor, input)) };
 
     const issueNo = `ISS-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 90 + 10)}`;
     const dueAt = input.expectedResolutionDate ? `${input.expectedResolutionDate} 23:59:59` : null;
@@ -81,9 +158,10 @@ export class DepartmentIssueQueryService {
       return Number(res.insertId);
     });
 
-    if (input.assignedTo && input.assignedTo !== actor.id) {
+    const recipients = input.assignedTo ? [input.assignedTo].filter((id) => id !== actor.id) : await managersToTell(actor, input.locationId);
+    if (recipients.length > 0) {
       await NotificationService.notify({
-        employeeIds: [input.assignedTo],
+        employeeIds: recipients,
         type: 'issue_assigned',
         title: `New ${input.category} Issue: ${input.title.trim()}`,
         body: `Priority: ${input.priority.toUpperCase()}`,
@@ -92,6 +170,7 @@ export class DepartmentIssueQueryService {
         actorId: actor.id,
       });
     }
+    changed(input.locationId);
 
     await recordAudit({
       actorId: actor.id,
@@ -109,10 +188,10 @@ export class DepartmentIssueQueryService {
     filters: { locationId?: number; departmentId?: number; status?: string; category?: string } = {},
   ) {
     if (filters.locationId) await assertLocationAccess(user, filters.locationId);
-    if (filters.departmentId) await assertDepartmentAccess(user, filters.departmentId);
+    if (filters.departmentId) await assertReportAccess(user, { departmentId: filters.departmentId });
 
     const allowedLocs = await allowedLocationIds(user);
-    const struct = await structuralScope(user);
+    const struct = await reportScope(user);
     const mgr = isManagerScope(user);
 
     const clauses: string[] = ['1 = 1'];
@@ -129,10 +208,8 @@ export class DepartmentIssueQueryService {
           params.push(...allowedLocs, user.id, user.id);
         }
       }
-      if (struct.departmentIds) {
-        clauses.push(`(i.department_id IS NULL OR i.department_id IN (${struct.departmentIds.map(() => '?').join(',')}) OR i.reporter_id = ? OR i.assigned_to = ?)`);
-        params.push(...struct.departmentIds, user.id, user.id);
-      }
+      const mine = headClause(struct, 'i', 'reporter_id', user.id);
+      if (mine) { clauses.push(mine.clause); params.push(...mine.params); }
     }
 
     if (filters.locationId) { clauses.push('i.location_id = ?'); params.push(filters.locationId); }
@@ -210,13 +287,18 @@ export class DepartmentIssueQueryService {
     input: { status: DeptIssueStatus; assignedTo?: number | null; resolution?: string | null },
     ip?: string,
   ) {
-    const issue = await queryOne<{ id: number; title: string; location_id: number | null; department_id: number | null; reporter_id: number; status: string }>(
-      'SELECT id, title, location_id, department_id, reporter_id, status FROM issues WHERE id = ?',
+    const issue = await queryOne<{ id: number; title: string; location_id: number | null; department_id: number | null; section_id: number | null; reporter_id: number; assigned_to: number | null; status: string }>(
+      'SELECT id, title, location_id, department_id, section_id, reporter_id, assigned_to, status FROM issues WHERE id = ?',
       [issueId],
     );
     if (!issue) throw ApiError.notFound('Issue not found.');
-    if (issue.location_id) await assertLocationAccess(user, Number(issue.location_id));
-    if (issue.department_id) await assertDepartmentAccess(user, Number(issue.department_id));
+    if (Number(issue.reporter_id) !== user.id && Number(issue.assigned_to) !== user.id) {
+      await assertReportAccess(user, {
+        locationId: issue.location_id ? Number(issue.location_id) : null,
+        departmentId: issue.department_id ? Number(issue.department_id) : null,
+        sectionId: issue.section_id ? Number(issue.section_id) : null,
+      });
+    }
 
     const sets: string[] = ['status = ?'];
     const params: (string | number | null)[] = [input.status];
@@ -231,6 +313,7 @@ export class DepartmentIssueQueryService {
     params.push(issueId);
 
     await execute(`UPDATE issues SET ${sets.join(', ')} WHERE id = ?`, params);
+    changed(issue.location_id ? Number(issue.location_id) : null);
 
     if (Number(issue.reporter_id) !== user.id) {
       await NotificationService.notify({
@@ -269,32 +352,10 @@ export class DepartmentIssueQueryService {
     },
     ip?: string,
   ) {
-    await assertLocationAccess(actor, input.locationId);
-    if (input.departmentId) await assertDepartmentAccess(actor, input.departmentId);
-    if (input.sectionId) await assertSectionAccess(actor, input.sectionId);
+    await assertReportAccess(actor, input);
+    input = { ...input, ...(await placeOf(actor, input)) };
 
-    // Resolve an assignee matching targetRole in that store/department/section
-    let assignedTo: number | null = null;
-    if (input.targetRole === 'section_supervisor' && input.sectionId) {
-      const r = await queryOne<{ employee_id: number }>(
-        "SELECT employee_id FROM supervisor_assignments WHERE location_id = ? AND scope_type = 'section' AND section_id = ? AND is_active = 1 LIMIT 1",
-        [input.locationId, input.sectionId],
-      );
-      assignedTo = r?.employee_id ? Number(r.employee_id) : null;
-    } else if (input.targetRole === 'department_head' && input.departmentId) {
-      const r = await queryOne<{ employee_id: number }>(
-        "SELECT employee_id FROM supervisor_assignments WHERE location_id = ? AND scope_type = 'department' AND department_id = ? AND is_active = 1 LIMIT 1",
-        [input.locationId, input.departmentId],
-      );
-      assignedTo = r?.employee_id ? Number(r.employee_id) : null;
-    } else {
-      const r = await queryOne<{ id: number }>(
-        `SELECT e.id FROM employees e JOIN roles rl ON rl.id = e.role_id
-         WHERE e.location_id = ? AND e.status = 'active' AND rl.slug = ? LIMIT 1`,
-        [input.locationId, input.targetRole],
-      );
-      assignedTo = r?.id ? Number(r.id) : null;
-    }
+    const assignedTo = await assigneeFor(actor, input);
 
     const queryNo = `QRY-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 90 + 10)}`;
     const res = await execute(
@@ -315,16 +376,16 @@ export class DepartmentIssueQueryService {
       ],
     );
 
-    if (assignedTo && assignedTo !== actor.id) {
-      await NotificationService.notify({
-        employeeIds: [assignedTo],
-        type: 'department_query',
-        title: `New Query: ${input.subject.trim()}`,
-        body: `${actor.fullName} raised a query to ${input.targetRole.replace(/_/g, ' ')}.`,
-        link: '/department-issues',
-        actorId: actor.id,
-      });
-    }
+    const recipients = [...new Set([...(assignedTo ? [assignedTo] : []), ...(await managersToTell(actor, input.locationId))])];
+    await NotificationService.notify({
+      employeeIds: recipients,
+      type: 'department_query',
+      title: `New Query: ${input.subject.trim()}`,
+      body: `${actor.fullName} raised a query to ${input.targetRole.replace(/_/g, ' ')}.`,
+      link: '/department-issues?tab=queries',
+      actorId: actor.id,
+    });
+    changed(input.locationId);
 
     await recordAudit({
       actorId: actor.id,
@@ -340,7 +401,7 @@ export class DepartmentIssueQueryService {
   static async listQueries(user: AuthUser, filters: { locationId?: number; departmentId?: number; status?: string } = {}) {
     if (filters.locationId) await assertLocationAccess(user, filters.locationId);
     const allowedLocs = await allowedLocationIds(user);
-    const struct = await structuralScope(user);
+    const struct = await reportScope(user);
     const mgr = isManagerScope(user);
 
     const clauses: string[] = ['1 = 1'];
@@ -357,14 +418,8 @@ export class DepartmentIssueQueryService {
           params.push(...allowedLocs, user.id, user.id);
         }
       }
-      if (struct.departmentIds) {
-        clauses.push(`(q.department_id IS NULL OR q.department_id IN (${struct.departmentIds.map(() => '?').join(',')}) OR q.raised_by = ? OR q.assigned_to = ?)`);
-        params.push(...struct.departmentIds, user.id, user.id);
-      }
-      if (struct.sectionIds) {
-        clauses.push(`(q.section_id IS NULL OR q.section_id IN (${struct.sectionIds.map(() => '?').join(',')}) OR q.raised_by = ? OR q.assigned_to = ?)`);
-        params.push(...struct.sectionIds, user.id, user.id);
-      }
+      const mine = headClause(struct, 'q', 'raised_by', user.id);
+      if (mine) { clauses.push(mine.clause); params.push(...mine.params); }
     }
 
     if (filters.locationId) { clauses.push('q.location_id = ?'); params.push(filters.locationId); }
@@ -419,9 +474,7 @@ export class DepartmentIssueQueryService {
     if (!q) throw ApiError.notFound('Query not found.');
     const isParticipant = Number(q.raised_by) === user.id || Number(q.assigned_to) === user.id;
     if (!isParticipant) {
-      await assertLocationAccess(user, Number(q.location_id));
-      if (q.department_id) await assertDepartmentAccess(user, Number(q.department_id));
-      if (q.section_id) await assertSectionAccess(user, Number(q.section_id));
+      await assertReportAccess(user, { locationId: Number(q.location_id), departmentId: q.department_id ? Number(q.department_id) : null, sectionId: q.section_id ? Number(q.section_id) : null });
     }
 
     const replies = await query<Record<string, unknown>>(
@@ -467,9 +520,7 @@ export class DepartmentIssueQueryService {
     if (!q) throw ApiError.notFound('Query not found.');
     const isParticipant = Number(q.raised_by) === user.id || Number(q.assigned_to) === user.id;
     if (!isParticipant) {
-      await assertLocationAccess(user, Number(q.location_id));
-      if (q.department_id) await assertDepartmentAccess(user, Number(q.department_id));
-      if (q.section_id) await assertSectionAccess(user, Number(q.section_id));
+      await assertReportAccess(user, { locationId: Number(q.location_id), departmentId: q.department_id ? Number(q.department_id) : null, sectionId: q.section_id ? Number(q.section_id) : null });
     }
 
     const res = await execute(
@@ -478,6 +529,7 @@ export class DepartmentIssueQueryService {
     );
     const nextStatus = input.status ?? (Number(q.raised_by) !== user.id ? 'answered' : 'open');
     await execute('UPDATE department_queries SET status = ? WHERE id = ?', [nextStatus, queryId]);
+    changed(Number(q.location_id));
 
     const notifyTarget = Number(q.raised_by) === user.id ? q.assigned_to : q.raised_by;
     if (notifyTarget && notifyTarget !== user.id) {
@@ -486,7 +538,7 @@ export class DepartmentIssueQueryService {
         type: 'department_query_reply',
         title: `Reply on Query: ${q.subject}`,
         body: input.message.trim().slice(0, 120),
-        link: '/department-issues',
+        link: '/department-issues?tab=queries',
         actorId: user.id,
       });
     }
@@ -525,8 +577,8 @@ export class DepartmentIssueQueryService {
       deptMap.set(k, entry);
     }
 
-    const eodIssues = issues.filter((i) => i.createdAt.slice(0, 10) === eodDate || i.updatedAt.slice(0, 10) === eodDate);
-    const eodQueries = queries.filter((q) => q.createdAt.slice(0, 10) === eodDate || q.updatedAt.slice(0, 10) === eodDate);
+    const eodIssues = issues.filter((i) => dayOf(i.createdAt) === eodDate || dayOf(i.updatedAt) === eodDate);
+    const eodQueries = queries.filter((q) => dayOf(q.createdAt) === eodDate || dayOf(q.updatedAt) === eodDate);
 
     return {
       date: eodDate,
@@ -535,6 +587,7 @@ export class DepartmentIssueQueryService {
         overdue: issues.filter((i) => i.isOverdue).length,
         unassigned: issues.filter((i) => i.isUnassigned).length,
         reopened: issues.filter((i) => i.isReopened).length,
+        openQueries: queries.filter((q) => q.status === 'open').length,
       },
       departmentSummary: [...deptMap.values()],
       eod: {

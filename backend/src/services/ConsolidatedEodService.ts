@@ -2,7 +2,8 @@ import PDFDocument from 'pdfkit';
 import { query, queryOne } from '../db/index.js';
 import { today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
-import { allowedLocationIds, assertDepartmentAccess, assertLocationAccess, rawAllowedLocationIds, structuralScope } from '../lib/scope.js';
+import { allowedLocationIds, assertLocationAccess, assertReportAccess, rawAllowedLocationIds, reportScope } from '../lib/scope.js';
+import { tasksOfDayParams, tasksOfDaySql } from './DepartmentEodService.js';
 import type { AuthUser } from './AuthService.js';
 
 function assertConsolidatedAccess(user: AuthUser): void {
@@ -31,7 +32,7 @@ export class ConsolidatedEodService {
     const [rawLocs, activeLocs, struct] = await Promise.all([
       rawAllowedLocationIds(user),
       allowedLocationIds(user),
-      structuralScope(user),
+      reportScope(user),
     ]);
 
     const effectiveLocs = filters.locationId ? [filters.locationId] : activeLocs;
@@ -147,9 +148,9 @@ export class ConsolidatedEodService {
               SUM(CASE WHEN t.status = 'overdue' OR (t.status NOT IN ('completed','cancelled') AND t.due_date < ?) THEN 1 ELSE 0 END) AS overdue_cnt
        FROM tasks t
        JOIN locations l ON l.id = t.location_id
-       WHERE t.archived_at IS NULL AND t.department_id IS NOT NULL AND ${locFilter}
+       WHERE ${tasksOfDaySql('t.')} AND t.department_id IS NOT NULL AND ${locFilter}
        GROUP BY t.department_id`,
-      [businessDate, ...locParams],
+      [businessDate, ...tasksOfDayParams(businessDate), ...locParams],
     );
     const taskByDept = new Map(taskRows.map((r) => [Number(r.department_id), r]));
 
@@ -342,7 +343,7 @@ export class ConsolidatedEodService {
 
   static async getDepartmentDrilldown(user: AuthUser, departmentId: number, date?: string) {
     assertConsolidatedAccess(user);
-    await assertDepartmentAccess(user, departmentId);
+    await assertReportAccess(user, { departmentId });
     const businessDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : today();
 
     const eod = await queryOne<Record<string, unknown>>(
