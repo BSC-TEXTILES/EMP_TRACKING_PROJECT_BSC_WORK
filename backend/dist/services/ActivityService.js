@@ -754,11 +754,14 @@ export class ActivityService {
         let incidentId;
         let count = 1;
         let reopened = false;
+        let returned = false;
         const rank = { low: 1, medium: 2, high: 3, critical: 4 };
         if (incident && ['resolved', 'ignored'].includes(String(incident.status))) {
             // The same error came back after resolution: start a new incident cycle.
             incidentId = Number(incident.id);
             reopened = true;
+            // It had a ticket that was resolved, so its return needs a new one at once.
+            returned = String(incident.status) === 'resolved';
             await execute(`UPDATE error_incidents SET status = 'open', ticket_id = NULL, occurrence_count = 1, severity = ?, first_seen_at = NOW(3),
                 last_seen_at = NOW(3), resolved_at = NULL, reopened_count = reopened_count + 1 WHERE id = ?`, [severity, incidentId]);
         }
@@ -792,7 +795,7 @@ export class ActivityService {
                 }
             }
         }
-        else if (effectiveSeverity === 'high' || effectiveSeverity === 'critical' || count >= 3) {
+        else if (effectiveSeverity === 'high' || effectiveSeverity === 'critical' || count >= 3 || returned) {
             await ActivityService.createIncidentTicket(incidentId);
         }
         else {

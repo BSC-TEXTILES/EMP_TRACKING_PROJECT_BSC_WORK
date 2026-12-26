@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser, hasPermission, requireAny } from '../middleware/auth.js';
 import { AttendanceService, OfficeHoursService } from '../services/AttendanceService.js';
-import { assertEmployeeAccess, locationEmployeeIds, visibleEmployeeIds } from '../lib/scope.js';
+import { assertCanViewEmployee, locationEmployeeIds, visibleEmployeeIds } from '../lib/scope.js';
 import { addDays, endOfMonth, periodOf, startOfMonth, today } from '../lib/dates.js';
 import { LeaveService } from '../services/LeaveService.js';
 import { query } from '../db/index.js';
@@ -72,7 +72,7 @@ attendanceRouter.post('/break/end', asyncHandler(async (req, res) => {
 attendanceRouter.get('/history', asyncHandler(async (req, res) => {
     const user = currentUser(req);
     const employeeId = req.query.employeeId ? intParam(String(req.query.employeeId), 'employeeId') : user.id;
-    await assertEmployeeAccess(user, employeeId, 'attendance');
+    await assertCanViewEmployee(user, employeeId, 'attendance');
     const to = String(req.query.to ?? today());
     const from = String(req.query.from ?? addDays(to, -30));
     res.json({ records: await AttendanceService.history(employeeId, from, to), from, to });
@@ -80,7 +80,7 @@ attendanceRouter.get('/history', asyncHandler(async (req, res) => {
 attendanceRouter.get('/summary', asyncHandler(async (req, res) => {
     const user = currentUser(req);
     const employeeId = req.query.employeeId ? intParam(String(req.query.employeeId), 'employeeId') : user.id;
-    await assertEmployeeAccess(user, employeeId, 'attendance');
+    await assertCanViewEmployee(user, employeeId, 'attendance');
     const period = String(req.query.period ?? periodOf(today()));
     const summary = await AttendanceService.summary(employeeId, period);
     const presentTarget = summary.presentDays + Number(summary.onLeaveDays) + summary.holidayCount;

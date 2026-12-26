@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser } from '../middleware/auth.js';
 import { DepartmentStockService } from '../services/DepartmentStockService.js';
+import { StockTransferService, TRANSFER_STATUSES } from '../services/StockTransferService.js';
 export const departmentStockRouter = Router();
 departmentStockRouter.use(authenticate);
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
@@ -165,5 +166,55 @@ departmentStockRouter.get('/export/pdf', asyncHandler(async (req, res) => {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'attachment; filename="department-stock-report.pdf"');
     res.send(buf);
+}));
+// ------------------------------------------------------------------ Parcels between stores and departments
+const id = z.coerce.number().int().positive();
+const place = z.object({ locationId: id, departmentId: id, sectionId: id.nullable().optional() });
+const pieces = z.number().max(9_999_999.99, 'Too many pieces.').refine((n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-4, 'Use at most 2 decimals.');
+const optionalDate = z.preprocess((v) => v || undefined, isoDate.optional());
+const optionalId = z.preprocess((v) => (v === '' || v === 'all' ? undefined : v), id.optional());
+departmentStockRouter.get('/transfers/destinations', asyncHandler(async (req, res) => {
+    res.json(await StockTransferService.destinations(currentUser(req)));
+}));
+departmentStockRouter.get('/transfers/summary', asyncHandler(async (req, res) => {
+    res.json(await StockTransferService.summary(currentUser(req), parseBody(z.object({ from: optionalDate, to: optionalDate }), req.query)));
+}));
+departmentStockRouter.get('/transfers', asyncHandler(async (req, res) => {
+    const { includeOpen, ...filters } = parseBody(z.object({
+        from: optionalDate,
+        to: optionalDate,
+        fromLocationId: optionalId,
+        toLocationId: optionalId,
+        status: z.preprocess((v) => v || undefined, z.enum(TRANSFER_STATUSES).optional()),
+        direction: z.preprocess((v) => v || undefined, z.enum(['in', 'out']).optional()),
+        includeOpen: z.string().optional(),
+    }), req.query);
+    res.json({ transfers: await StockTransferService.list(currentUser(req), { ...filters, includeOpen: includeOpen === 'true' }) });
+}));
+departmentStockRouter.post('/transfers', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        from: place,
+        to: place,
+        parcels: z.number({ error: 'Enter the number of parcels.' }).int('Enter whole parcels.').min(1, 'Enter the number of parcels.').max(100_000),
+        pieces: pieces.positive('Enter the number of pieces.'),
+        unit: z.string().trim().min(1).max(24).optional(),
+        lrNumber: z.string().trim().max(80).nullable().optional(),
+        remarks: z.string().trim().max(500).nullable().optional(),
+    }), req.body);
+    res.status(201).json(await StockTransferService.send(currentUser(req), body, clientIp(req)));
+}));
+departmentStockRouter.post('/transfers/:id/receive', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        parcels: z.number({ error: 'Enter the parcels received.' }).int('Enter whole parcels.').min(0),
+        goodPieces: pieces.min(0),
+        damagedPieces: pieces.min(0),
+        sectionId: id.nullable().optional(),
+        note: z.string().trim().max(500).nullable().optional(),
+    }), req.body);
+    res.json(await StockTransferService.receive(currentUser(req), intParam(req.params.id), body, clientIp(req)));
+}));
+departmentStockRouter.post('/transfers/:id/cancel', asyncHandler(async (req, res) => {
+    const { reason } = parseBody(z.object({ reason: z.string().trim().min(3, 'Write why you are cancelling.').max(255) }), req.body);
+    res.json(await StockTransferService.cancel(currentUser(req), intParam(req.params.id), reason, clientIp(req)));
 }));
 //# sourceMappingURL=departmentStock.js.map

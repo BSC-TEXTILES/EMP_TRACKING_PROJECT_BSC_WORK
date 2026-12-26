@@ -116,6 +116,12 @@ export function startJobs() {
             return `${overdue} overdue task(s), ${breached} SLA breach(es), ${meetingReminders} meeting reminder(s)`;
         });
     });
+    cron.schedule('15 9 * * *', () => {
+        void runJob('automatic_error_tickets', async () => {
+            const result = await TicketService.automaticErrorDaily();
+            return `${result.resolved} automatic error ticket(s) resolved after 7 quiet days, ${result.open} still open`;
+        });
+    }, { timezone: config.timezone });
     // Process email queue every 2 minutes with a small batch to respect provider rate limits (e.g., Hostinger)
     cron.schedule('*/2 * * * *', () => {
         void runJob('email_queue', async () => {
