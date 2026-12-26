@@ -85,7 +85,7 @@ describe('User-Wise Module Access, Full Project Access, ID Card Access & Store/F
       unitPrice: 10,
     })).status).toBe(403);
 
-    // 4. Grant Full Project Access
+    // 4. Full access belongs to the one Super Admin and cannot be granted
     const saveFull = await admin.put(`/api/user-access/employees/${empRow!.id}`).send({
       permissionMode: 'full_access',
       fullProjectAccess: true,
@@ -101,12 +101,11 @@ describe('User-Wise Module Access, Full Project Access, ID Card Access & Store/F
         approve: true,
       })),
     });
-    expect(saveFull.status).toBe(200);
+    expect(saveFull.status).toBe(403);
 
     const meAfterFull = await emp.get('/api/auth/me');
     expect(meAfterFull.status).toBe(200);
-    expect(meAfterFull.body.user.permissions).toContain('*');
-    expect(meAfterFull.body.user.permissions).toContain('sales.manage');
+    expect(meAfterFull.body.user.permissions).not.toContain('*');
 
     // 5. Revoke back to Role Defaults
     const revokeRes = await admin.put(`/api/user-access/employees/${empRow!.id}`).send({
@@ -132,9 +131,9 @@ describe('User-Wise Module Access, Full Project Access, ID Card Access & Store/F
     expect(meAfterRevoke.body.user.permissions).not.toContain('stock.view');
     expect((await emp.get('/api/mall/stock')).status).toBe(403);
 
-    // 6. Audit trail recorded all 3 changes
+    // 6. Audit trail recorded both saved changes
     const afterProfile = await admin.get(`/api/user-access/employees/${empRow!.id}`);
     expect(afterProfile.status).toBe(200);
-    expect(afterProfile.body.auditLogs.length).toBeGreaterThanOrEqual(3);
+    expect(afterProfile.body.auditLogs.length).toBeGreaterThanOrEqual(2);
   });
 });

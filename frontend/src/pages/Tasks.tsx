@@ -394,6 +394,8 @@ export default function Tasks() {
         : (user?.locationName ?? locations[0]?.name ?? 'No store assigned');
   const todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
+  /** The server allows this to the Super Admin and to whoever created the task. */
+  const canDeleteTask = (t: { createdBy: number }) => user?.roleSlug === 'super_admin' || t.createdBy === user?.id;
   const role = detail ? taskRole(detail, user?.id, canApprove) : { isAssignee: false, isManager: false };
   const statusOptions = detail
     ? [
@@ -413,7 +415,7 @@ export default function Tasks() {
       {/* ------------------------------------------------------------ header */}
       <PageHeader title="Store SOP & Daily Task Tracking" description="Daily tasks, the SOP timeline and the performance score of your stores." actions={
           <>
-            {(user?.roleSlug === 'super_admin' || user?.roleSlug === 'admin' || (user?.roleLevel ?? 0) >= 40) && (
+            {user?.roleSlug === 'super_admin' && (
               <button
                 type="button"
                 className="btn-secondary text-red-700"
@@ -708,6 +710,7 @@ export default function Tasks() {
                   onOpen={(task) => void openDetail(task.id)}
                   onQuick={onQuick}
                   onEdit={(task) => setEditTask(task)}
+                  canDelete={canDeleteTask}
                   onDelete={(task) => setDeleteConfirmTask(task)}
                 />
                 <Pagination page={data.page} pageSize={data.pageSize} total={data.total} onPage={setPage} />
@@ -732,6 +735,7 @@ export default function Tasks() {
                   onOpen={(task) => void openDetail(task.id)}
                   onQuick={onQuick}
                   onEdit={(task) => setEditTask(task)}
+                  canDelete={canDeleteTask}
                   onDelete={(task) => setDeleteConfirmTask(task)}
                 />
                 <Pagination page={data.page} pageSize={data.pageSize} total={data.total} onPage={setPage} />
@@ -760,6 +764,7 @@ export default function Tasks() {
                 >
                   <Icon name="edit" size={14} /> Edit Task
                 </button>
+                {canDeleteTask(detail) && (
                 <button
                   type="button"
                   className="btn-secondary btn-sm inline-flex items-center gap-1.5 text-rose-600 hover:bg-rose-50 border-rose-200"
@@ -767,6 +772,7 @@ export default function Tasks() {
                 >
                   <Icon name="trash" size={14} /> Delete
                 </button>
+                )}
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2">
                 {/* Employee (assignee) actions */}

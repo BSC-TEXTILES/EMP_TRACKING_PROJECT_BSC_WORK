@@ -1299,6 +1299,11 @@ export class TaskService {
   ) {
     const existing = await queryOne<TaskRow>('SELECT * FROM tasks WHERE id = ?', [taskId]);
     if (!existing) throw ApiError.notFound('Task not found');
+    // A generated daily task belongs to the SOP, not to the person who received it.
+    const own = Number(existing.created_by) === actor.id && !(existing as { generated_key?: string | null }).generated_key;
+    if (actor.roleSlug !== 'super_admin' && !own) {
+      throw ApiError.forbidden('Only the person who created this task, or the Super Admin, can delete it.');
+    }
 
     await transaction(async (conn) => {
       await conn.query('DELETE FROM task_time_logs WHERE task_id = ?', [taskId]);
@@ -1317,8 +1322,8 @@ export class TaskService {
     actor: AuthUser,
     context: { ip?: string; userAgent?: string } = {},
   ) {
-    if (actor.roleSlug !== 'super_admin' && actor.roleSlug !== 'admin' && (actor.roleLevel ?? 0) < 40) {
-      throw new ApiError(403, 'Only administrators can clear all task records.');
+    if (actor.roleSlug !== 'super_admin') {
+      throw new ApiError(403, 'Only the Super Admin can clear all task records.');
     }
 
     await transaction(async (conn) => {

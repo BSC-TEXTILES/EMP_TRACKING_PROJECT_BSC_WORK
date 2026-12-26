@@ -154,10 +154,6 @@ export default function ManageAccessModal({
 }) {
   const toast = useToast();
   const { user, has } = useAuth();
-  const canGrantFullAccess = Boolean(
-    user && (user.roleSlug === 'super_admin' || has('*', 'roles.manage', 'admin.dashboard') || (user.roleLevel ?? 0) >= 80),
-  );
-
   const [data, setData] = useState<AccessResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -417,28 +413,6 @@ export default function ManageAccessModal({
     });
   };
 
-  const handleGrantFullProjectAccess = async () => {
-    if (!data) return;
-    if (!window.confirm(`GRANT FULL PROJECT ACCESS to ${data.employee.fullName} (${data.employee.email})?\n\nThis grants every permission across all modules and All Locations.`)) return;
-    setSaving(true);
-    try {
-      await api.put(`/user-access/employees/${employeeId}`, {
-        permissionMode: 'full_access', fullProjectAccess: true, idCardMode: 'full', allLocations: true,
-        modules: modules.map((m) => ({ ...permOf(m), view: true, create: true, edit: true, delete: true, export: true, approve: true, manage: true })),
-        idCardPermissions: Object.fromEntries((data.idCardCatalog ?? []).map((p) => [p.code, true])),
-        locationIds, floorIds, sectionIds,
-      });
-      toast.success(`Full Project Access granted to ${data.employee.fullName}.`);
-      setDirty(false);
-      onSaved?.();
-      await load();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleSave = async () => {
     if (!data) return;
     if (!window.confirm(`Save permission changes for ${data.employee.fullName}?\n\nChanges take effect immediately.`)) return;
@@ -571,9 +545,6 @@ export default function ManageAccessModal({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {data && canGrantFullAccess && mode !== 'full_access' && (
-              <button type="button" disabled={saving} onClick={() => void handleGrantFullProjectAccess()} className="rounded-md bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-amber-300">GRANT FULL PROJECT ACCESS</button>
-            )}
             {dirty && <span className="rounded-full bg-amber-300/20 px-2 py-1 text-[11px] font-semibold text-amber-100">Unsaved changes</span>}
             <button type="button" onClick={requestClose} className="rounded-lg p-1.5 text-slate-200 hover:bg-white/15 hover:text-white" aria-label="Close"><Icon name="close" size={18} /></button>
           </div>

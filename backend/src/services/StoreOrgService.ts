@@ -12,6 +12,7 @@ import {
 } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
 import { normalizeSectionName } from './SectionImportService.js';
+import { assertCanAssignRole, assertCanManageEmployee } from './EmployeeService.js';
 import type { AuthUser } from './AuthService.js';
 
 export type SupervisorScopeType = 'store' | 'floor' | 'department' | 'section';
@@ -1370,12 +1371,18 @@ export class StoreOrgService {
     assertMappingAdmin(user);
     await assertLocationAccess(user, input.locationId);
 
-    const existing = await queryOne<{ id: number; location_id: number | null; status: string }>(
-      'SELECT id, location_id, status FROM employees WHERE id = ?',
+    const existing = await queryOne<{ id: number; location_id: number | null; status: string; role_id: number }>(
+      'SELECT id, location_id, status, role_id FROM employees WHERE id = ?',
       [employeeId],
     );
     if (!existing) throw ApiError.notFound('Employee not found.');
     if (existing.location_id) await assertLocationAccess(user, Number(existing.location_id));
+    // The form always sends the role back, so only a real change is checked.
+    if (input.roleId !== undefined && input.roleId !== Number(existing.role_id)) {
+      if (employeeId === user.id) throw ApiError.badRequest('You cannot change your own role.');
+      await assertCanManageEmployee(user, employeeId, 'change the role of');
+      await assertCanAssignRole(user, input.roleId, [employeeId]);
+    }
 
     if (input.floorId) await this.assertFloorInLocation(input.floorId, input.locationId);
     if (input.departmentId) await this.assertDepartmentInLocation(input.departmentId, input.locationId);

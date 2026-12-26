@@ -531,8 +531,10 @@ export class UserAccessService {
     }
 
     const employees = rows.map((r) => {
-      const mode = (r.permission_mode as PermissionMode | null) ?? 'role_default';
-      const full = Boolean(r.full_project_access);
+      const saved = (r.permission_mode as PermissionMode | null) ?? 'role_default';
+      const mode: PermissionMode = saved === 'full_access' && r.role_slug !== 'super_admin' ? 'role_default' : saved;
+      const isSuper = r.role_slug === 'super_admin';
+      const full = isSuper && Boolean(r.full_project_access);
       const roleId = Number(r.role_id);
       return {
         id: Number(r.id),
@@ -625,9 +627,8 @@ export class UserAccessService {
     );
     const grantedUserPerms = new Set(userPermRows.filter((r) => r.effect === 'grant').map((r) => r.code));
 
-    const permissionMode: PermissionMode = profile?.full_project_access
-      ? 'full_access'
-      : ((profile?.permission_mode as PermissionMode | undefined) ?? 'role_default');
+    const savedMode = profile?.full_project_access ? 'full_access' : ((profile?.permission_mode as PermissionMode | undefined) ?? 'role_default');
+    const permissionMode: PermissionMode = savedMode === 'full_access' && emp.role_slug !== 'super_admin' ? 'role_default' : savedMode;
 
     const roleDefaultModules = MODULE_CATALOG.map((mod) => {
       const hasAny = (codes?: string[]) => Boolean(codes?.some((c) => rolePermSet.has(c)));
@@ -872,9 +873,9 @@ export class UserAccessService {
           throw ApiError.forbidden('This employee belongs to a location outside your access.');
         }
       }
-      if (input.permissionMode === 'full_access' || input.fullProjectAccess) {
-        throw ApiError.forbidden('Only Super Admin or Full Access Administrators can grant Full Project Access.');
-      }
+    }
+    if ((input.permissionMode === 'full_access' || input.fullProjectAccess) && emp.role_slug !== 'super_admin') {
+      throw ApiError.forbidden('Full access belongs to the Super Admin only. Choose the role default or custom permissions.');
     }
 
     const prevProfile = await queryOne<Record<string, unknown>>(
