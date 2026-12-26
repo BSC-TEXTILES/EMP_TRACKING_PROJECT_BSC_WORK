@@ -6,6 +6,7 @@ import { AttendanceRegisterService } from './AttendanceRegisterService.js';
 import { canSeeConsolidated, ConsolidatedEodService } from './ConsolidatedEodService.js';
 import { DepartmentAttendanceService } from './DepartmentAttendanceService.js';
 import { DepartmentIssueQueryService } from './DepartmentIssueQueryService.js';
+import { EmployeeRequestService } from './EmployeeRequestService.js';
 import { LeaveService } from './LeaveService.js';
 import { ShiftChangeService } from './ShiftChangeService.js';
 import { canViewStock, StockTransferService } from './StockTransferService.js';
@@ -21,7 +22,7 @@ export class StoreDashboardService {
             throw ApiError.forbidden('This dashboard is for managers.');
         const date = today();
         const can = (...perms) => user.permissions.includes('*') || perms.some((p) => user.permissions.includes(p));
-        const [attendance, eod, issues, shifts, leave, scope, stock, overdue, toVerify, people] = await Promise.all([
+        const [attendance, eod, issues, shifts, leave, scope, stock, overdue, toVerify, people, moves] = await Promise.all([
             AttendanceRegisterService.countsByDepartment(user, date),
             ConsolidatedEodService.getDashboard(user, { date }),
             DepartmentIssueQueryService.getDashboardAndEod(user, { date }),
@@ -32,6 +33,7 @@ export class StoreDashboardService {
             TaskService.list(user, { view: 'all', overdueOnly: true, pageSize: 5 }),
             TaskService.list(user, { view: 'all', status: 'pending_approval', pageSize: 5 }),
             can('employees.approve', 'employees.manage') ? this.newPeople(user) : 0,
+            EmployeeRequestService.list(user),
         ]);
         const corrections = scope.canApproveCorrections ? (await DepartmentAttendanceService.listCorrections(user, { status: 'pending' })).length : 0;
         const leaveWaiting = (leave?.items ?? []).filter((l) => l.canApproveHr || l.canApproveManager).length;
@@ -40,6 +42,7 @@ export class StoreDashboardService {
             { key: 'queries', label: 'Questions from departments', count: issues.escalations.openQueries, to: '/department-issues?tab=queries', urgent: false },
             { key: 'leave', label: 'Leave requests to decide', count: leaveWaiting, to: `/leave?tab=${can('leave.view.all') ? 'all' : 'team'}`, urgent: false },
             { key: 'shifts', label: 'Shift changes to approve', count: shifts.requests.filter((r) => r.canReview).length, to: '/department-attendance?tab=shifts', urgent: false },
+            { key: 'moves', label: 'Employee requests from heads', count: moves.requests.filter((r) => r.canDecide).length, to: '/employee-requests', urgent: false },
             { key: 'corrections', label: 'Attendance corrections to approve', count: corrections, to: '/department-attendance?tab=corrections', urgent: false },
             { key: 'people', label: 'New employees to approve', count: people, to: '/admin/employees', urgent: false },
             { key: 'verify', label: 'Finished tasks to check', count: toVerify.total, to: '/tasks?view=all&status=pending_approval', urgent: false },

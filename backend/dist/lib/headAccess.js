@@ -1,0 +1,45 @@
+/**
+ * What a section or department head can do.
+ * A head works with their own team only, so whatever else their role would allow is left out while
+ * they are signed in, on every page and every request. Somebody who also runs the store, HR or the
+ * system keeps their full access and only gets My Section on top.
+ */
+/** Any of these means the person administers more than a department. */
+const ADMIN_PERMISSIONS = [
+    '*', 'admin.dashboard', 'employees.manage', 'employees.view.all', 'org.manage', 'locations.manage', 'locations.view.all',
+    'hierarchy.manage', 'roles.manage', 'settings.manage', 'groups.manage', 'attendance.view.all', 'reports.view.all',
+];
+export const HEAD_PERMISSIONS = new Set([
+    // Themselves
+    'dashboard.view', 'attendance.view.own', 'tasks.view.own', 'reports.view.own', 'leave.apply', 'leave.view.own', 'employees.view.own',
+    'activity.view.own', 'kpi.view.own', 'meetings.create', 'chat.use', 'calls.view', 'calls.make', 'calls.receive', 'calls.history',
+    'tickets.create', 'tickets.view.own', 'issues.create', 'issues.view.own', 'issues.escalate', 'issues.reopen',
+    // Their team
+    'employees.view.team', 'attendance.view.team', 'attendance.manage', 'attendance.corrections.approve',
+    'tasks.view.team', 'tasks.create', 'tasks.assign', 'tasks.approve', 'leave.view.team', 'leave.approve.manager',
+    // Their department
+    'stock.view', 'stock.manage', 'audit.conduct', 'audit.verify', 'sop.verify',
+]);
+/** The department_head role is a management role elsewhere; as head of a unit it works like every other head. */
+const HEAD_LEVEL = 39;
+export function headAccess(input) {
+    const { roleSlug, roleLevel, permissions } = input;
+    const departmentHead = roleSlug === 'department_head';
+    if (!input.isHead || !(roleLevel < 40 || departmentHead) || permissions.some((p) => ADMIN_PERMISSIONS.includes(p))) {
+        return { headView: false, roleLevel, permissions };
+    }
+    const allowed = permissions.filter((p) => HEAD_PERMISSIONS.has(p));
+    // This role marks attendance and stock through its level, which is lowered here.
+    if (departmentHead)
+        allowed.push('attendance.manage', 'stock.view', 'stock.manage');
+    return { headView: true, roleLevel: Math.min(roleLevel, HEAD_LEVEL), permissions: [...new Set(allowed)].sort() };
+}
+/** Pages of HR and management that ask for "sees a team", which a head also does. */
+const CLOSED_TO_HEADS = /^\/api\/(?:(?:hr\/)?travel|hr\/dashboard|activity\/(?:employees-tracking|employee|export|live-devices)|analytics|exports|groups|projects|collections|consolidated-eod|whatsapp-eod)(?:\/|\?|$)/;
+export const closedToHeads = (url) => CLOSED_TO_HEADS.test(url);
+/** The Data Analyst (by role or by designation) and the Super Admin decide a head's employee requests. */
+export const decidesEmployeeRequests = (user) => user.roleSlug === 'super_admin' || user.roleSlug === 'data_analyst' || user.designationTitle?.trim().toLowerCase() === 'data analyst';
+const LOCATION_VIEWERS = new Set(['super_admin', 'company_owner', 'general_manager', 'store_manager', 'assistant_store_manager', 'hr_manager']);
+/** Who may see where heads are while they are on duty. */
+export const seesHeadLocations = (user) => LOCATION_VIEWERS.has(user.roleSlug);
+//# sourceMappingURL=headAccess.js.map
