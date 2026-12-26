@@ -104,7 +104,9 @@ activityRouter.post(
   asyncHandler(async (req, res) => {
     const path = String(req.body?.path ?? req.body?.url ?? '/').slice(0, 180);
     const errorName = String(req.body?.errorName ?? req.body?.name ?? 'ClientError').slice(0, 80);
-    const message = String(req.body?.message ?? req.body?.description ?? 'Client error occurred').slice(0, 900);
+    // The error code the server answered with, e.g. ER_BAD_FIELD_ERROR. Codes only: never SQL or free text.
+    const serverCode = /^[A-Za-z][A-Za-z0-9_]{1,59}$/.test(String(req.body?.code ?? '')) ? String(req.body.code) : null;
+    const message = String(req.body?.message ?? req.body?.description ?? (serverCode ? `Server error code ${serverCode}` : 'Client error occurred')).slice(0, 900);
     const stack = req.body?.stack ? String(req.body.stack).slice(0, 2000) : null;
     const componentStack = req.body?.componentStack ? String(req.body.componentStack).slice(0, 2000) : null;
     const moduleName = String(req.body?.module ?? 'Web Client').slice(0, 60);
@@ -151,6 +153,7 @@ activityRouter.post(
     const diagnostic = {
       path,
       status,
+      serverCode,
       errorName,
       message,
       stack,
@@ -165,7 +168,7 @@ activityRouter.post(
       clientEventId,
       errorCategory: status && status >= 500 ? 'Server Request Failure' : (componentStack ? 'React Component Crash' : 'Client Runtime Error'),
       module: moduleName,
-      errorCode: status ? `HTTP_${status}` : errorName,
+      errorCode: serverCode ?? (status ? `HTTP_${status}` : errorName),
       severity,
       description,
       application: 'Workforce Web App',

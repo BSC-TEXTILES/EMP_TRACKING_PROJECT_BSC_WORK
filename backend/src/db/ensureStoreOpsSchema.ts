@@ -25,6 +25,32 @@ async function safeExec(sql: string, params: unknown[] = []): Promise<void> {
  * Idempotent and non-destructive: safe to run on every boot.
  */
 export async function ensureStoreOpsSchema(): Promise<void> {
+  // ---- 013, 031, 045, 052: older columns and tables that staff access, attendance and audits read.
+  // A database whose early migrations stopped part-way would answer those pages with HTTP 500.
+  await safeExec(`CREATE TABLE IF NOT EXISTS employee_locations (
+    employee_id BIGINT UNSIGNED NOT NULL,
+    location_id BIGINT UNSIGNED NOT NULL,
+    granted_by BIGINT UNSIGNED NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (employee_id, location_id),
+    KEY idx_employee_locations_location (location_id),
+    CONSTRAINT fk_employee_locations_employee FOREIGN KEY (employee_id) REFERENCES employees (id) ON DELETE CASCADE,
+    CONSTRAINT fk_employee_locations_location FOREIGN KEY (location_id) REFERENCES locations (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await safeExec(`CREATE TABLE IF NOT EXISTS location_hr_assignments (
+    location_id BIGINT UNSIGNED NOT NULL,
+    employee_id BIGINT UNSIGNED NOT NULL,
+    assigned_by BIGINT UNSIGNED NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (location_id, employee_id),
+    KEY idx_location_hr_employee (employee_id),
+    CONSTRAINT fk_location_hr_location FOREIGN KEY (location_id) REFERENCES locations (id) ON DELETE CASCADE,
+    CONSTRAINT fk_location_hr_employee FOREIGN KEY (employee_id) REFERENCES employees (id) ON DELETE CASCADE,
+    CONSTRAINT fk_location_hr_actor FOREIGN KEY (assigned_by) REFERENCES employees (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await safeAlter('ALTER TABLE employees ADD COLUMN weekly_off_day TINYINT UNSIGNED NOT NULL DEFAULT 0');
+  await safeAlter('ALTER TABLE attendance ADD COLUMN session_number TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER work_date');
+
   // ---- 074: Store Org Structure & Role Mapping ----
   await safeAlter('ALTER TABLE departments ADD COLUMN location_id BIGINT UNSIGNED NULL AFTER code');
   await safeAlter('ALTER TABLE departments ADD COLUMN floor_id BIGINT UNSIGNED NULL AFTER location_id');
