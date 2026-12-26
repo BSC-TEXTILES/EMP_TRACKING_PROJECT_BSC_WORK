@@ -131,6 +131,7 @@ departmentStockRouter.get('/transactions', asyncHandler(async (req, res) => {
             to: typeof req.query.to === 'string' ? req.query.to : undefined,
             locationId: optInt(req.query.locationId),
             departmentId: optInt(req.query.departmentId),
+            sectionId: optInt(req.query.sectionId),
             txType: typeof req.query.txType === 'string' && req.query.txType ? req.query.txType : undefined,
         }),
     });

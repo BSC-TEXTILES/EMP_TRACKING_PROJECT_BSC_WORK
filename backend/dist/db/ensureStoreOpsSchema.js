@@ -66,6 +66,8 @@ export async function ensureStoreOpsSchema() {
     KEY idx_sup_assign_dept (department_id, is_active),
     KEY idx_sup_assign_sec (section_id, is_active)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    // 088: role to give back when someone stops being head.
+    await safeAlter('ALTER TABLE supervisor_assignments ADD COLUMN previous_role_id BIGINT UNSIGNED NULL');
     const existingLocs = await queryOne('SELECT COUNT(*) AS cnt FROM locations');
     const adminOnlySetting = await queryOne("SELECT setting_value FROM system_settings WHERE setting_key = 'admin_only_mode'").catch(() => null);
     const skipDemoSeeds = Number(existingLocs?.cnt ?? 0) > 0 || adminOnlySetting?.setting_value === '1';

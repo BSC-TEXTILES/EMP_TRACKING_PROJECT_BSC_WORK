@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, downloadFile, errorMessage } from '../lib/api';
 import { todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
@@ -100,11 +101,14 @@ export default function DepartmentEod() {
     ['store_manager', 'assistant_store_manager', 'floor_operations_manager', 'general_manager'].includes(user?.roleSlug ?? '') ||
     (user?.roleLevel ?? 0) >= 45;
 
+  // My Section links here with the head's own store, department and section already chosen.
+  const [params] = useSearchParams();
+  const preset = params.get('departmentId') && params.get('locationId') ? params : null;
   const [tab, setTab] = useState<TabKey>('generate');
-  const [date, setDate] = useState(() => todayDateString());
-  const [locationId, setLocationId] = useState('');
-  const [departmentId, setDepartmentId] = useState('');
-  const [sectionId, setSectionId] = useState('');
+  const [date, setDate] = useState(() => preset?.get('date') || todayDateString());
+  const [locationId, setLocationId] = useState(() => preset?.get('locationId') ?? '');
+  const [departmentId, setDepartmentId] = useState(() => preset?.get('departmentId') ?? '');
+  const [sectionId, setSectionId] = useState(() => preset?.get('sectionId') ?? '');
 
   const [locations, setLocations] = useState<OrgOption[]>([]);
   const [departments, setDepartments] = useState<OrgOption[]>([]);
@@ -138,6 +142,7 @@ export default function DepartmentEod() {
         setSections(s.sections);
         if (l.locations.length > 0) {
           const lid = String(l.locations[0].id);
+          if (preset) return;
           setLocationId(lid);
           const firstDept = d.departments.find((x) => !x.locationId || String(x.locationId) === lid);
           if (firstDept) setDepartmentId(String(firstDept.id));

@@ -57,5 +57,38 @@ export async function syncRbac(): Promise<{ newPermissions: string[]; newRoles: 
       }
     }
   }
+  await linkDefaultSops(roleIds);
   return { newPermissions, newRoles };
+}
+
+/** Code prefix of each default SOP (migration 077) and the role it was written for. */
+const DEFAULT_SOP_ROLES: Record<string, string> = {
+  BILL: 'billing_supervisor', CASH: 'cashier_supervisor', SAREE: 'saree_section_supervisor', KIDS: 'kids_supervisor',
+  LADIES: 'ladies_supervisor', MENS: 'mens_supervisor', VM: 'visual_merchandising', DA: 'data_analyst',
+  FOM: 'floor_operations_manager', ASM: 'assistant_store_manager', JAM: 'junior_admin_manager',
+  STK: 'stock_inward_outward_manager', TLR: 'tailors', PCK: 'packing_supervisor', MNT: 'floor_maintenance_supervisor',
+};
+
+/**
+ * Migration 077 adds the default SOPs before these roles exist on a new database, which
+ * left every SOP without a role and therefore shown to everyone. Links them once; a
+ * later choice by an administrator to open an SOP to all roles is never overridden.
+ */
+export async function linkDefaultSops(roleIds: Map<string, number>): Promise<number> {
+  const KEY = 'sop_default_roles_linked';
+  try {
+    if ((await query('SELECT 1 FROM system_settings WHERE setting_key = ?', [KEY])).length > 0) return 0;
+    let linked = 0;
+    for (const [prefix, slug] of Object.entries(DEFAULT_SOP_ROLES)) {
+      const roleId = roleIds.get(slug);
+      if (!roleId) continue;
+      const res = await execute('UPDATE role_sop_templates SET role_id = ? WHERE role_id IS NULL AND code REGEXP ?', [roleId, `^SOP-${prefix}-[0-9]$`]);
+      linked += res.affectedRows;
+    }
+    await execute("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, 'true')", [KEY]);
+    return linked;
+  } catch (err) {
+    console.warn('[rbac] default SOP roles not linked:', err);
+    return 0;
+  }
 }

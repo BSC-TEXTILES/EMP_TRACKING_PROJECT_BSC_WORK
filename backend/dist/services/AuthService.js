@@ -112,7 +112,9 @@ export class AuthService {
                 OR l.id IN (SELECT f.location_id FROM employee_section_access sa JOIN mall_sections s ON s.id = sa.section_id JOIN mall_floors f ON f.id = s.floor_id WHERE sa.employee_id = ?))
          ORDER BY l.name`, [row.location_id ?? 0, row.id, row.id, row.id]);
         }
+        const headOf = await queryOne("SELECT id FROM supervisor_assignments WHERE employee_id = ? AND is_active = 1 AND scope_type IN ('department','section') LIMIT 1", [row.id]).catch(() => null);
         return {
+            isSectionHead: Boolean(headOf),
             id: Number(row.id),
             employeeCode: row.employee_code,
             fullName: row.full_name,

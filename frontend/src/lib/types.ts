@@ -28,6 +28,8 @@ export interface CurrentUser {
   employmentType: string;
   joiningDate: string | null;
   permissions: string[];
+  /** Looks after a section or department: gets the My Section screens. */
+  isSectionHead?: boolean;
   mustChangePassword: boolean;
   /** Temporary password issued by HR/an administrator: must be replaced before using the app. */
   temporaryPassword?: boolean;

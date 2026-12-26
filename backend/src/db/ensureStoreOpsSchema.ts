@@ -74,6 +74,8 @@ export async function ensureStoreOpsSchema(): Promise<void> {
     KEY idx_sup_assign_dept (department_id, is_active),
     KEY idx_sup_assign_sec (section_id, is_active)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  // 088: role to give back when someone stops being head.
+  await safeAlter('ALTER TABLE supervisor_assignments ADD COLUMN previous_role_id BIGINT UNSIGNED NULL');
 
   const existingLocs = await queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM locations');
   const adminOnlySetting = await queryOne<{ setting_value: string }>(

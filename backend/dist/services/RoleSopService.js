@@ -1,6 +1,6 @@
 import { execute, query, queryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
-import { today } from '../lib/dates.js';
+import { localTime, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, assertDepartmentAccess, assertLocationAccess, structuralScope } from '../lib/scope.js';
 function assertSopAdmin(user) {
@@ -266,7 +266,7 @@ export class RoleSopService {
        LEFT JOIN employees vb ON vb.id = s.verified_by
        WHERE ${clauses.join(' AND ')}
        ORDER BY t.sort_order ASC, t.title ASC`, [sopDate, user.id, ...params]);
-        const nowTime = new Date().toTimeString().slice(0, 8);
+        const nowTime = localTime(); // store time, not the server's (hosting runs in UTC)
         const todayStr = today();
         const summary = {
             totalAssigned: rows.length,

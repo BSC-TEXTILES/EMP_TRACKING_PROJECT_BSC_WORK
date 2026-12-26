@@ -1,0 +1,545 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { api, errorMessage } from '../lib/api';
+import { cx, formatDate, formatTime, todayDateString } from '../lib/format';
+import { useDocumentTitle } from '../lib/hooks';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { useSocketEvent } from '../contexts/RealtimeContext';
+import { Avatar, EmptyState, Field, Modal, Skeleton } from '../components/ui';
+import { Icon } from '../components/icons';
+
+/** The daily round of a section / department head, laid out for a phone. */
+
+interface Unit {
+  id: number; scopeType: 'department' | 'section'; name: string; locationId: number; locationName: string;
+  sectionId: number | null; departmentId: number | null; departmentName: string | null; floorId: number | null;
+}
+interface Mine { ready: { attendance: boolean; stock: boolean }; units: Unit[] }
+
+type AttStatus = 'present' | 'absent' | 'half_day' | 'weekly_off' | 'holiday' | 'leave';
+interface Member { employeeId: number; employeeCode: string; fullName: string; photoUrl: string | null; designationTitle: string | null; status: AttStatus | 'not_marked'; notes: string | null }
+interface Register {
+  summary: { total: number; present: number; absent: number; halfDay: number; onLeave: number; weeklyOff: number; holiday: number; notMarked: number };
+  submission: { submittedAt: string; submittedByName: string } | null;
+  records: Member[];
+}
+interface StockDay { id: number; departmentId: number; sectionId: number | null; unit: string; openingStockBalance: number; inwardQty: number; cartonsReceived: number; cartonsOpened: number; outwardQty: number; damagedQty: number; closingStock: number }
+interface StockEntry { id: number; txType: string; quantity: number; cartonsCount: number; unit: string; supplierName: string | null; referenceNo: string | null; destinationName: string | null; damageReason: string | null; createdAt: string }
+type SopStatus = 'pending' | 'completed' | 'not_completed' | 'not_applicable';
+interface Sop { templateId: number; title: string; description: string | null; timeSlot: string | null; deadlineTime: string | null; status: SopStatus; isOverdue: boolean; remarks: string | null; verificationStatus: string; verificationNote: string | null }
+interface SopDay { summary: { totalAssigned: number; completed: number; pending: number; notCompleted: number; notApplicable: number; overdue: number }; sops: Sop[] }
+
+const unitQuery = (u: Unit) => `locationId=${u.locationId}&${u.scopeType === 'section' ? `sectionId=${u.sectionId}` : `departmentId=${u.departmentId}`}`;
+const registerPath = (u: Unit, date: string) => `/department-attendance/register?date=${date}&${unitQuery(u)}`;
+/** Totals over the rows of this unit only (a department head's list also holds section-level rows). */
+function stockTotals(rows: StockDay[], u: Unit) {
+  const own = rows.filter((r) => (u.scopeType === 'section' ? r.sectionId === u.sectionId : r.departmentId === u.departmentId));
+  const sum = (k: 'cartonsReceived' | 'cartonsOpened' | 'inwardQty' | 'outwardQty' | 'damagedQty' | 'closingStock') => own.reduce((n, r) => n + r[k], 0);
+  return { entries: own.length, received: sum('cartonsReceived'), opened: sum('cartonsOpened'), inward: sum('inwardQty'), outward: sum('outwardQty'), damaged: sum('damagedQty'), closing: sum('closingStock') };
+}
+
+export default function MySection() {
+  const { step } = useParams();
+  const { user } = useAuth();
+  const [mine, setMine] = useState<Mine | null>(null);
+  const [error, setError] = useState('');
+  const [unitId, setUnitId] = useState<number | null>(() => Number(sessionStorage.getItem('my_section_unit')) || null);
+  const [date, setDate] = useState(todayDateString);
+  useDocumentTitle('My Section');
+
+  const load = useCallback(async () => {
+    try {
+      setMine(await api.get<Mine>('/store-org/my-section'));
+      setError('');
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  useSocketEvent('permissions:updated', () => void load());
+
+  const unit = mine?.units.find((u) => u.id === unitId) ?? mine?.units[0] ?? null;
+
+  if (error && !mine) return <LoadError message={error} onRetry={() => void load()} />;
+  if (!mine) return <div className="mx-auto max-w-2xl space-y-3"><div className="card p-4"><Skeleton lines={3} /></div><div className="card p-4"><Skeleton lines={5} /></div></div>;
+  if (!unit) {
+    return <div className="card mx-auto max-w-2xl"><EmptyState title="No section is assigned to you" description="Ask your store administrator to make you head of a section or department." /></div>;
+  }
+
+  const active = step === 'attendance' || step === 'stock' || step === 'sop' ? step : 'home';
+  const titles = { home: unit.name, attendance: 'Attendance', stock: 'Stock and parcels', sop: 'Daily SOPs' };
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold text-ink-900">{titles[active]}</h1>
+          <p className="text-sm text-ink-600">{active === 'home' ? `${unit.locationName}${unit.departmentName && unit.departmentName !== unit.name ? ` · ${unit.departmentName}` : ''} · ${user?.fullName ?? ''}` : `${unit.name}, ${unit.locationName}`}</p>
+        </div>
+        <input type="date" className="input h-11 w-auto text-base" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
+      </div>
+      {mine.units.length > 1 && (
+        <select className="input h-11 text-base" aria-label="Section" value={unit.id} onChange={(e) => { setUnitId(Number(e.target.value)); sessionStorage.setItem('my_section_unit', e.target.value); }}>
+          {mine.units.map((u) => <option key={u.id} value={u.id}>{u.name}, {u.locationName}</option>)}
+        </select>
+      )}
+      {(!mine.ready.attendance || !mine.ready.stock) && (
+        <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Your role cannot {[!mine.ready.attendance && 'mark attendance', !mine.ready.stock && 'enter stock'].filter(Boolean).join(' or ')} yet. Ask your administrator to give you a head role.
+        </p>
+      )}
+      {active === 'home' && <Today unit={unit} date={date} />}
+      {active === 'attendance' && <AttendanceStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.attendance} />}
+      {active === 'stock' && <StockStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.stock} />}
+      {active === 'sop' && <SopStep key={date} date={date} />}
+    </div>
+  );
+}
+
+function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="card mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-3 p-4">
+      <p className="text-sm text-red-700">{message}</p>
+      <button type="button" className="btn-secondary min-h-11" onClick={onRetry}>Try again</button>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ Today
+
+function Today({ unit, date }: { unit: Unit; date: string }) {
+  const [att, setAtt] = useState<Register | null>(null);
+  const [stock, setStock] = useState<StockDay[] | null>(null);
+  const [sop, setSop] = useState<SopDay | null>(null);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const [a, s, p] = await Promise.all([
+        api.get<Register>(registerPath(unit, date)),
+        unit.departmentId ? api.get<{ records: StockDay[] }>(`/department-stock/daily?date=${date}&locationId=${unit.locationId}`) : Promise.resolve({ records: [] }),
+        api.get<SopDay>(`/role-sop/dashboard?date=${date}`),
+      ]);
+      setAtt(a); setStock(s.records); setSop(p); setError('');
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }, [unit, date]);
+  useEffect(() => { void load(); }, [load]);
+  useSocketEvent('mall:updated', () => void load());
+
+  if (error) return <LoadError message={error} onRetry={() => void load()} />;
+  if (!att || !stock || !sop) return <div className="card p-4"><Skeleton lines={7} /></div>;
+
+  const t = stockTotals(stock, unit);
+  const sopTotal = sop.summary.totalAssigned - sop.summary.notApplicable;
+  const sopOpen = sop.summary.pending + sop.summary.notCompleted;
+  return (
+    <>
+      <div className="card divide-y divide-ink-100">
+        <StepLink to="attendance" icon="userCheck" title="Attendance" done={Boolean(att.submission)}
+          status={att.submission ? `Submitted at ${formatTime(att.submission.submittedAt)}` : att.summary.total === 0 ? 'No employees allocated yet' : att.summary.notMarked > 0 ? `${att.summary.notMarked} of ${att.summary.total} still to mark` : 'All marked. Submit to finish'}
+          detail={att.summary.total > 0 ? `${att.summary.present} present, ${att.summary.absent} absent${att.summary.halfDay ? `, ${att.summary.halfDay} half day` : ''}` : undefined} />
+        <StepLink to="stock" icon="inbox" title="Stock and parcels" done={t.entries > 0}
+          status={!unit.departmentId ? 'This section has no department set' : t.entries === 0 ? 'Nothing entered yet' : `${t.received} parcel${t.received === 1 ? '' : 's'} received, ${t.opened} opened`} />
+        <StepLink to="sop" icon="tasks" title="Daily SOPs" done={sop.summary.totalAssigned > 0 && sopOpen === 0}
+          status={sop.summary.totalAssigned === 0 ? 'None set for your role' : `${sop.summary.completed} of ${sopTotal} done`}
+          detail={sop.summary.overdue > 0 ? `${sop.summary.overdue} overdue` : undefined} urgent={sop.summary.overdue > 0} />
+      </div>
+      <Link to={`/department-eod?date=${date}${unit.departmentId ? `&${new URLSearchParams({ locationId: String(unit.locationId), departmentId: String(unit.departmentId), ...(unit.sectionId ? { sectionId: String(unit.sectionId) } : {}) })}` : ''}`} className="card flex min-h-14 items-center gap-3 px-4 py-3 text-sm font-medium text-ink-800 active:bg-ink-50">
+        <Icon name="report" size={20} className="text-ink-500" /><span className="flex-1">End-of-day report</span><Icon name="chevronRight" size={18} className="text-ink-400" />
+      </Link>
+    </>
+  );
+}
+
+function StepLink({ to, icon, title, status, detail, done, urgent }: { to: string; icon: string; title: string; status: string; detail?: string; done: boolean; urgent?: boolean }) {
+  return (
+    <Link to={`/my-section/${to}`} className="flex min-h-20 items-center gap-3.5 px-4 py-3.5 active:bg-ink-50">
+      <span className={cx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full', done ? 'bg-emerald-100 text-emerald-700' : 'bg-brand-50 text-brand-700')}>
+        <Icon name={done ? 'check' : icon} size={22} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-base font-semibold text-ink-900">{title}</span>
+        <span className="block text-sm text-ink-600">{status}</span>
+        {detail && <span className={cx('block text-sm', urgent ? 'font-medium text-red-700' : 'text-ink-600')}>{detail}</span>}
+      </span>
+      <Icon name="chevronRight" size={20} className="shrink-0 text-ink-400" />
+    </Link>
+  );
+}
+
+// ------------------------------------------------------------------ Attendance
+
+const MAIN: { value: AttStatus; label: string; on: string }[] = [
+  { value: 'present', label: 'Present', on: 'border-emerald-700 bg-emerald-700 text-white' },
+  { value: 'absent', label: 'Absent', on: 'border-red-700 bg-red-700 text-white' },
+  { value: 'half_day', label: 'Half day', on: 'border-amber-700 bg-amber-700 text-white' },
+];
+const OTHER: { value: AttStatus; label: string }[] = [
+  { value: 'weekly_off', label: 'Week off' }, { value: 'leave', label: 'Leave' }, { value: 'holiday', label: 'Holiday' },
+];
+
+function AttendanceStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit: boolean }) {
+  const { toast } = useToast();
+  const [reg, setReg] = useState<Register | null>(null);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState<number[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState('');
+  const inFlight = useRef(0);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api.get<Register>(registerPath(unit, date));
+      // A reload that lands while a tap is being saved would undo it on screen.
+      if (inFlight.current === 0) setReg(res);
+      setError('');
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }, [unit, date]);
+  useEffect(() => { void load(); }, [load]);
+  useSocketEvent('mall:updated', () => { if (inFlight.current === 0) void load(); });
+
+  const mark = async (entries: { employeeId: number; status: AttStatus; notes: string | null }[], isBulk = false) => {
+    const before = reg;
+    const ids = entries.map((e) => e.employeeId);
+    const next = new Map(entries.map((e) => [e.employeeId, e]));
+    setSaving((s) => [...s, ...ids]);
+    setReg((r) => r && { ...r, records: r.records.map((m) => (next.has(m.employeeId) ? { ...m, ...next.get(m.employeeId)! } : m)) });
+    inFlight.current += 1;
+    try {
+      await api.post('/department-attendance/mark', { date, isBulk, entries });
+    } catch (err) {
+      setReg((r) => r && before && { ...r, records: r.records.map((m) => (next.has(m.employeeId) ? before.records.find((b) => b.employeeId === m.employeeId) ?? m : m)) });
+      toast(`Not saved. ${errorMessage(err)}`, 'error');
+    } finally {
+      inFlight.current -= 1;
+      setSaving((s) => s.filter((id) => !ids.includes(id)));
+      if (inFlight.current === 0) void load();
+    }
+  };
+
+  const submit = async () => {
+    setBusy(true);
+    try {
+      await api.post('/department-attendance/submit', {
+        date, locationId: unit.locationId,
+        ...(unit.scopeType === 'section' ? { sectionId: unit.sectionId } : { departmentId: unit.departmentId }),
+      });
+      toast('Attendance submitted.', 'success');
+      await load();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (error && !reg) return <LoadError message={error} onRetry={() => void load()} />;
+  if (!reg) return <div className="card p-4"><Skeleton lines={8} /></div>;
+  if (reg.records.length === 0) return <div className="card"><EmptyState title="No employees allocated to you" description="Your administrator adds employees to your team in Floors & Sections, under Heads." /></div>;
+
+  const left = reg.records.filter((r) => r.status === 'not_marked');
+  const count = (s: AttStatus) => reg.records.filter((r) => r.status === s).length;
+  const q = search.trim().toLowerCase();
+  const shown = q ? reg.records.filter((r) => r.fullName.toLowerCase().includes(q) || r.employeeCode.toLowerCase().includes(q)) : reg.records;
+
+  return (
+    <>
+      <p className="text-sm text-ink-700" aria-live="polite">
+        <strong className="font-semibold text-ink-900">{count('present')} present</strong>, {count('absent')} absent, {count('half_day')} half day, {count('weekly_off') + count('leave') + count('holiday')} off or on leave.{' '}
+        <strong className={left.length ? 'font-semibold text-amber-800' : 'font-semibold text-emerald-700'}>{left.length ? `${left.length} left to mark.` : 'Everyone is marked.'}</strong>
+      </p>
+      {reg.records.length > 8 && <input type="search" className="input h-11 text-base" placeholder="Find by name or ID" aria-label="Find employee" value={search} onChange={(e) => setSearch(e.target.value)} />}
+      <ul className="card divide-y divide-ink-100">
+        {shown.map((m) => {
+          const set = (status: AttStatus) => { if (status !== m.status) void mark([{ employeeId: m.employeeId, status, notes: m.notes }]); };
+          const other = OTHER.some((o) => o.value === m.status);
+          const disabled = !canEdit || saving.includes(m.employeeId);
+          return (
+            <li key={m.employeeId} className="p-3.5">
+              <div className="flex items-center gap-3">
+                <Avatar name={m.fullName} src={m.photoUrl} size={38} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-base font-medium text-ink-900">{m.fullName}</p>
+                  <p className="truncate text-xs text-ink-500">{m.employeeCode}{m.designationTitle ? ` · ${m.designationTitle}` : ''}</p>
+                </div>
+                {saving.includes(m.employeeId) && <span className="text-xs text-ink-500">Saving…</span>}
+              </div>
+              <div className="mt-2.5 grid grid-cols-4 gap-1.5" role="group" aria-label={`Attendance for ${m.fullName}`}>
+                {MAIN.map((o) => (
+                  <button key={o.value} type="button" disabled={disabled} aria-pressed={m.status === o.value} onClick={() => set(o.value)}
+                    className={cx('min-h-11 rounded-lg border px-1 text-sm font-medium', m.status === o.value ? o.on : 'border-ink-300 bg-surface text-ink-700 active:bg-ink-100')}>{o.label}</button>
+                ))}
+                <select disabled={disabled} aria-label={`Other status for ${m.fullName}`} value={other ? m.status : ''} onChange={(e) => set(e.target.value as AttStatus)}
+                  className={cx('min-h-11 min-w-0 rounded-lg border px-1.5 text-sm font-medium', other ? 'border-brand-700 bg-brand-700 text-white' : 'border-ink-300 bg-surface text-ink-700')}>
+                  <option value="" disabled>Other</option>
+                  {OTHER.map((o) => <option key={o.value} value={o.value} className="bg-surface text-ink-900">{o.label}</option>)}
+                </select>
+              </div>
+              {(m.status === 'absent' || m.status === 'half_day' || m.notes) && canEdit && (
+                <input key={m.notes ?? ''} className="input mt-2 h-10 text-base" placeholder="Reason (optional)" aria-label={`Reason for ${m.fullName}`} maxLength={255} defaultValue={m.notes ?? ''}
+                  onBlur={(e) => { const notes = e.target.value.trim() || null; if (notes !== m.notes && m.status !== 'not_marked') void mark([{ employeeId: m.employeeId, status: m.status, notes }]); }} />
+              )}
+            </li>
+          );
+        })}
+        {shown.length === 0 && <li className="p-4 text-sm text-ink-600">Nobody in your team matches that.</li>}
+      </ul>
+      {canEdit && (
+        <StickyBar>
+          {left.length > 0 ? (
+            <button type="button" className="btn-primary min-h-12 w-full text-base" disabled={saving.length > 0} onClick={() => void mark(left.map((r) => ({ employeeId: r.employeeId, status: 'present', notes: r.notes })), true)}>
+              Mark remaining {left.length} present
+            </button>
+          ) : (
+            <button type="button" className={cx(reg.submission ? 'btn-secondary' : 'btn-primary', 'min-h-12 w-full text-base')} disabled={busy || saving.length > 0} onClick={() => void submit()}>
+              {busy ? 'Submitting…' : reg.submission ? `Submit again (sent ${formatTime(reg.submission.submittedAt)})` : 'Submit attendance'}
+            </button>
+          )}
+        </StickyBar>
+      )}
+    </>
+  );
+}
+
+function StickyBar({ children }: { children: ReactNode }) {
+  return <div className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-20 -mx-4 border-t border-ink-200 bg-surface px-4 py-3 sm:mx-0 sm:rounded-xl sm:border lg:bottom-4">{children}</div>;
+}
+
+// ------------------------------------------------------------------ Stock
+
+type Entry = 'inward' | 'opened' | 'outward' | 'damaged' | 'opening';
+const ENTRY: Record<Entry, { button: string; title: string; icon: string }> = {
+  inward: { button: 'Parcels received', title: 'Parcels received', icon: 'inbox' },
+  opened: { button: 'Parcels opened', title: 'Parcels opened', icon: 'folder' },
+  outward: { button: 'Sent out', title: 'Stock sent out', icon: 'arrowRight' },
+  damaged: { button: 'Damaged', title: 'Damaged stock', icon: 'alertTriangle' },
+  opening: { button: 'Opening stock', title: 'Opening stock', icon: 'edit' },
+};
+
+function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit: boolean }) {
+  const [days, setDays] = useState<StockDay[] | null>(null);
+  const [entries, setEntries] = useState<StockEntry[]>([]);
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState<Entry | null>(null);
+
+  const load = useCallback(async () => {
+    if (!unit.departmentId) return;
+    try {
+      const [d, t] = await Promise.all([
+        api.get<{ records: StockDay[] }>(`/department-stock/daily?date=${date}&locationId=${unit.locationId}`),
+        api.get<{ transactions: StockEntry[] }>(`/department-stock/transactions?from=${date}&to=${date}&${unitQuery(unit)}`),
+      ]);
+      setDays(d.records); setEntries(t.transactions); setError('');
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }, [unit, date]);
+  useEffect(() => { void load(); }, [load]);
+
+  if (!unit.departmentId) return <div className="card"><EmptyState title="Stock is not ready for this section" description="The section has no department. Ask your administrator to set one in Floors & Sections." /></div>;
+  if (error && !days) return <LoadError message={error} onRetry={() => void load()} />;
+  if (!days) return <div className="card p-4"><Skeleton lines={7} /></div>;
+
+  const t = stockTotals(days, unit);
+  const figures: [string, number][] = [['Pieces in', t.inward], ['Pieces out', t.outward], ['Damaged', t.damaged], ['Closing stock', t.closing]];
+  return (
+    <>
+      <div className="card">
+        <div className="grid grid-cols-2 divide-x divide-ink-100">
+          {([['Parcels received', t.received], ['Parcels opened', t.opened]] as const).map(([label, value]) => (
+            <div key={label} className="p-4"><p className="text-3xl font-semibold tabular-nums text-ink-900">{value.toLocaleString('en-IN')}</p><p className="text-sm text-ink-600">{label}</p></div>
+          ))}
+        </div>
+        <dl className="border-t border-ink-100 px-4 py-2">
+          {figures.map(([label, value]) => <div key={label} className="flex justify-between py-1.5 text-sm"><dt className="text-ink-600">{label}</dt><dd className="font-medium tabular-nums text-ink-900">{value.toLocaleString('en-IN')}</dd></div>)}
+        </dl>
+      </div>
+      {canEdit && (
+        <div className="grid grid-cols-2 gap-2">
+          {(Object.keys(ENTRY) as Entry[]).map((k) => (
+            <button key={k} type="button" className={cx(k === 'inward' ? 'btn-primary col-span-2' : 'btn-secondary', 'min-h-12 px-2 text-base max-sm:gap-1.5')} onClick={() => setOpen(k)}>
+              <Icon name={ENTRY[k].icon} size={18} className="shrink-0" />{ENTRY[k].button}
+            </button>
+          ))}
+        </div>
+      )}
+      <section>
+        <h2 className="mb-2 text-sm font-semibold text-ink-900">Entries on {formatDate(date)}</h2>
+        {entries.length === 0 ? <p className="card p-4 text-sm text-ink-600">Nothing entered yet. Start with Parcels received.</p> : (
+          <ul className="card divide-y divide-ink-100">
+            {entries.map((e) => (
+              <li key={e.id} className="flex items-start justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-ink-900">{ENTRY[e.txType as Entry]?.title ?? 'Correction'}</p>
+                  <p className="break-words text-xs text-ink-600">{[e.supplierName, e.destinationName, e.damageReason, e.referenceNo && `Bill ${e.referenceNo}`].filter(Boolean).join(' · ') || 'No details'}</p>
+                </div>
+                <p className="shrink-0 text-right text-sm tabular-nums text-ink-900">
+                  {e.cartonsCount > 0 && <span className="block font-semibold">{e.cartonsCount} parcel{e.cartonsCount === 1 ? '' : 's'}</span>}
+                  {(e.quantity > 0 || e.cartonsCount === 0) && <span className="block">{e.quantity} {e.unit}</span>}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {open && <StockModal kind={open} unit={unit} date={date} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); void load(); }} />}
+    </>
+  );
+}
+
+function StockModal({ kind, unit, date, onClose, onSaved }: { kind: Entry; unit: Unit; date: string; onClose: () => void; onSaved: () => void }) {
+  const { toast } = useToast();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const num = (k: string) => Number(f.get(k) || 0);
+    const text = (k: string) => String(f.get(k) || '').trim();
+    const base = { stockDate: date, locationId: unit.locationId, departmentId: unit.departmentId, sectionId: unit.sectionId, floorId: unit.floorId, unit: 'pcs', remarks: text('remarks') || null };
+    const body = {
+      inward: { cartonsReceived: num('parcels'), itemsReceived: num('pieces'), supplierName: text('supplier'), referenceNo: text('reference') },
+      opened: { cartonsOpened: num('parcels'), itemsTakenOut: num('pieces') },
+      outward: { quantity: num('pieces'), destinationName: text('destination'), referenceNo: text('reference') },
+      damaged: { quantity: num('pieces'), damageReason: text('reason') },
+      opening: { openingQuantity: num('pieces') },
+    }[kind];
+    setBusy(true);
+    setError('');
+    try {
+      await api.post(`/department-stock/${kind}`, { ...base, ...body });
+      toast('Saved.', 'success');
+      onSaved();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const parcels = kind === 'inward' || kind === 'opened';
+  const cls = 'input h-11 text-base';
+  return (
+    <Modal open onClose={onClose} title={ENTRY[kind].title} description={`${unit.name}, ${formatDate(date)}`}>
+      <form onSubmit={submit} className="space-y-4">
+        {error && <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+        <div className={cx('grid gap-3', parcels && 'grid-cols-2')}>
+          {parcels && <Field label="Parcels" required><input name="parcels" className={cls} type="number" inputMode="numeric" min="1" step="1" required /></Field>}
+          <Field label={parcels ? 'Pieces' : 'Number of pieces'} required={!parcels} hint={parcels ? 'If counted' : undefined}>
+            <input name="pieces" className={cls} type="number" inputMode="decimal" min={kind === 'outward' || kind === 'damaged' ? '0.01' : '0'} step="0.01" required={!parcels} />
+          </Field>
+        </div>
+        {kind === 'inward' && <Field label="Supplier" required><input name="supplier" className={cls} minLength={2} maxLength={160} required /></Field>}
+        {kind === 'outward' && <Field label="Sent to" required><input name="destination" className={cls} maxLength={160} required placeholder="Department, store or warehouse" /></Field>}
+        {(kind === 'inward' || kind === 'outward') && <Field label={kind === 'inward' ? 'Bill or LR number' : 'Transfer number'} required><input name="reference" className={cls} minLength={2} maxLength={80} required autoCapitalize="characters" /></Field>}
+        {kind === 'damaged' && <Field label="What is damaged?" required><input name="reason" className={cls} minLength={2} maxLength={200} required /></Field>}
+        <Field label="Remarks"><input name="remarks" className={cls} maxLength={500} /></Field>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className="btn-secondary min-h-12 text-base" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn-primary min-h-12 text-base" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------------ SOPs
+
+function SopStep({ date }: { date: string }) {
+  const { toast } = useToast();
+  const [day, setDay] = useState<SopDay | null>(null);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState<number | null>(null);
+  const [explain, setExplain] = useState<Sop | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setDay(await api.get<SopDay>(`/role-sop/dashboard?date=${date}`));
+      setError('');
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }, [date]);
+  useEffect(() => { void load(); }, [load]);
+
+  const save = async (sop: Sop, status: SopStatus, remarks: string | null) => {
+    setSaving(sop.templateId);
+    try {
+      await api.post('/role-sop/execute', { sopDate: date, templateId: sop.templateId, status, remarks });
+      setExplain(null);
+      await load();
+    } catch (err) {
+      toast(`Not saved. ${errorMessage(err)}`, 'error');
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const sorted = useMemo(() => [...(day?.sops ?? [])].sort((a, b) => (a.deadlineTime ?? '99').localeCompare(b.deadlineTime ?? '99')), [day]);
+  if (error && !day) return <LoadError message={error} onRetry={() => void load()} />;
+  if (!day) return <div className="card p-4"><Skeleton lines={8} /></div>;
+  if (sorted.length === 0) return <div className="card"><EmptyState title="No daily SOPs for your role" description="Your administrator adds them in Role SOPs." /></div>;
+
+  const total = day.summary.totalAssigned - day.summary.notApplicable;
+  return (
+    <>
+      <div>
+        <p className="text-sm text-ink-700" aria-live="polite">
+          <strong className="font-semibold text-ink-900">{day.summary.completed} of {total} done.</strong>
+          {day.summary.overdue > 0 && <span className="font-medium text-red-700"> {day.summary.overdue} overdue.</span>}
+        </p>
+        <div className="mt-2 h-2 overflow-hidden rounded-full bg-ink-200" role="progressbar" aria-label="SOPs done" aria-valuemin={0} aria-valuemax={total} aria-valuenow={day.summary.completed}>
+          <div className="h-full rounded-full bg-emerald-600" style={{ width: `${total ? (day.summary.completed / total) * 100 : 0}%` }} />
+        </div>
+      </div>
+      <ul className="card divide-y divide-ink-100">
+        {sorted.map((s) => {
+          const done = s.status === 'completed';
+          return (
+            <li key={s.templateId} className="flex items-start gap-3 p-3.5">
+              <button type="button" aria-pressed={done} aria-label={done ? `Mark ${s.title} not done yet` : `Mark ${s.title} done`} disabled={saving === s.templateId}
+                onClick={() => void save(s, done ? 'pending' : 'completed', s.remarks)}
+                className={cx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2', done ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-ink-400 text-transparent active:bg-ink-100')}>
+                <Icon name="check" size={22} />
+              </button>
+              <div className="min-w-0 flex-1 pt-0.5">
+                <p className={cx('text-base font-medium', done ? 'text-ink-600' : 'text-ink-900')}>{s.title}</p>
+                {s.description && <p className="text-sm text-ink-600">{s.description}</p>}
+                <p className="text-sm text-ink-600">
+                  {s.timeSlot ?? (s.deadlineTime ? `By ${s.deadlineTime.slice(0, 5)}` : 'Any time')}
+                  {s.isOverdue && <span className="font-medium text-red-700"> · Overdue</span>}
+                  {s.status === 'not_completed' && <span className="font-medium text-red-700"> · Could not do</span>}
+                  {s.status === 'not_applicable' && ' · Not needed today'}
+                </p>
+                {s.remarks && <p className="mt-1 break-words text-sm text-ink-700">{s.remarks}</p>}
+                {s.verificationStatus === 'rejected' && <p className="mt-1 text-sm font-medium text-red-700">Sent back by your manager{s.verificationNote ? `: ${s.verificationNote}` : ''}</p>}
+                {!done && <button type="button" className="-ml-2 mt-1 min-h-10 rounded-md px-2 text-sm font-medium text-brand-700 active:bg-brand-50" onClick={() => setExplain(s)}>{s.status === 'pending' ? 'Could not do this' : 'Change reason'}</button>}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {explain && <ExplainModal sop={explain} busy={saving === explain.templateId} onClose={() => setExplain(null)} onSave={(status, remarks) => void save(explain, status, remarks)} />}
+    </>
+  );
+}
+
+function ExplainModal({ sop, busy, onClose, onSave }: { sop: Sop; busy: boolean; onClose: () => void; onSave: (status: SopStatus, remarks: string) => void }) {
+  const [remarks, setRemarks] = useState(sop.remarks ?? '');
+  const ok = remarks.trim().length >= 2;
+  return (
+    <Modal open onClose={onClose} title={sop.title} description="Tell your manager why.">
+      <div className="space-y-4">
+        <Field label="Reason" required><textarea className="input min-h-24 text-base" maxLength={500} value={remarks} onChange={(e) => setRemarks(e.target.value)} /></Field>
+        <div className="grid gap-2">
+          <button type="button" className="btn-primary min-h-12 text-base" disabled={!ok || busy} onClick={() => onSave('not_completed', remarks.trim())}>Save as could not do</button>
+          <button type="button" className="btn-secondary min-h-12 text-base" disabled={!ok || busy} onClick={() => onSave('not_applicable', remarks.trim())}>Not needed today</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}

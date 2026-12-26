@@ -276,10 +276,26 @@ export function AppShell() {
     )
   );
 
+  /** Section / department heads below store-manager level work mostly from the phone. */
+  const isHead = Boolean(user?.isSectionHead);
+  const headFirst = isHead && (user?.roleLevel ?? 0) < 40;
+
   const nav: { label: string; items: NavItem[] }[] = useMemo(
     () => {
+      const mySection = isHead
+        ? [{
+            label: 'My Section',
+            items: [
+              { to: '/my-section', label: 'Today', icon: 'home', show: true },
+              { to: '/my-section/attendance', label: 'Team Attendance', icon: 'userCheck', show: true },
+              { to: '/my-section/stock', label: 'Stock and Parcels', icon: 'inbox', show: true },
+              { to: '/my-section/sop', label: 'Daily SOPs', icon: 'tasks', show: true },
+            ],
+          }]
+        : [];
       if (!isAdministrative && !isHrOrAdmin) {
         return [
+          ...mySection,
           {
             label: 'Employee Self-Service',
             items: [
@@ -292,6 +308,7 @@ export function AppShell() {
         ];
       }
       return [
+        ...mySection,
         {
           label: 'Mall Operations',
           items: [
@@ -319,7 +336,7 @@ export function AppShell() {
         {
           label: 'Workspace',
           items: [
-            { to: '/', label: 'Dashboard', icon: 'dashboard', show: has('dashboard.view') },
+            { to: headFirst ? '/dashboard' : '/', label: 'Dashboard', icon: 'dashboard', show: has('dashboard.view') },
             { to: '/attendance', label: 'Attendance', icon: 'clock', show: true },
             { to: '/tasks', label: 'Tasks', icon: 'tasks', show: canAny('tasks.view.own', 'tasks.view.team', 'tasks.view.all') },
             { to: '/store-tasks', label: 'Store Tasks', icon: 'tasks', show: true },
@@ -412,7 +429,7 @@ export function AppShell() {
           : []),
       ];
     },
-    [has, canAny, user, isAdministrative, isHrOrAdmin],
+    [has, canAny, user, isAdministrative, isHrOrAdmin, isHead, headFirst],
   );
 
   const activeTitle = useMemo(() => {
@@ -507,7 +524,15 @@ export function AppShell() {
     { to: '/leave', label: 'Leave', icon: 'leave', show: has('leave.apply') },
     { to: '/notifications', label: 'Alerts', icon: 'bell', show: true, badge: unreadNotifications },
   ];
-  const tabs = tabCandidates.filter((t) => t.show).slice(0, 4);
+  const headTabs: BottomNavItem[] = [
+    { to: '/my-section', label: 'Today', icon: 'home' },
+    { to: '/my-section/attendance', label: 'Attendance', icon: 'userCheck' },
+    { to: '/my-section/stock', label: 'Stock', icon: 'inbox' },
+    { to: '/my-section/sop', label: 'SOPs', icon: 'tasks' },
+  ];
+  const tabs = headFirst ? headTabs : tabCandidates.filter((t) => t.show).slice(0, 4);
+  // Heads also get the tab bar in the phone browser, not only in the installed app.
+  const showTabBar = isNative || headFirst;
   const pullRefresh = () => {
     setRefreshKey((k) => k + 1);
     window.dispatchEvent(new CustomEvent('notifications:changed'));
@@ -567,7 +592,7 @@ export function AppShell() {
                     <NavLink
                       key={item.to}
                       to={item.to}
-                      end={item.to === '/'}
+                      end={item.to === '/' || item.to === '/my-section'}
                       title={collapsedMode ? item.label : undefined}
                       className={({ isActive }) => cx('nav-link', isActive && 'nav-link-active', collapsedMode && 'justify-center px-2')}
                     >
@@ -708,7 +733,7 @@ export function AppShell() {
                 <select
                   aria-label="Active store location filter"
                   title="Filter all modules by store location"
-                  className="input h-8 w-auto max-w-[190px] py-0 pl-2.5 pr-7 text-xs font-medium"
+                  className="input h-8 w-auto max-w-[110px] sm:max-w-[190px] py-0 pl-2.5 pr-7 text-xs font-medium"
                   value={selectedLocationId}
                   onChange={(e) => setSelectedLocationId(e.target.value)}
                 >
@@ -998,7 +1023,7 @@ export function AppShell() {
 
         <NotificationPermissionBanner />
 
-        <main className={cx('mx-auto w-full flex-1 px-4 py-4 sm:px-5 sm:py-5', location.pathname.startsWith('/tasks') ? 'max-w-[1920px]' : 'max-w-[1680px]', isNative && 'pb-[calc(5rem+env(safe-area-inset-bottom))]')}>
+        <main className={cx('mx-auto w-full flex-1 px-4 py-4 sm:px-5 sm:py-5', location.pathname.startsWith('/tasks') ? 'max-w-[1920px]' : 'max-w-[1680px]', isNative ? 'pb-[calc(5rem+env(safe-area-inset-bottom))]' : headFirst && 'max-lg:pb-[calc(5rem+env(safe-area-inset-bottom))]')}>
           {isNative ? (
             <PullToRefresh onRefresh={pullRefresh}>
               <ErrorBoundary key={`${refreshKey}-${locationVersion}`}>
@@ -1013,8 +1038,8 @@ export function AppShell() {
             </ErrorBoundary>
           )}
         </main>
-        {isNative && <BottomNav items={tabs} onMore={() => setMobileOpen(true)} moreBadge={tabs.some((t) => t.to === '/notifications') ? 0 : unreadNotifications} />}
-        <footer hidden={isNative} className="no-print border-t border-ink-200 px-4 py-3 text-center text-[11px] text-ink-400 sm:px-6">
+        {showTabBar && <BottomNav hideOnDesktop={!isNative} items={tabs} onMore={() => setMobileOpen(true)} moreBadge={tabs.some((t) => t.to === '/notifications') ? 0 : unreadNotifications} />}
+        <footer hidden={isNative} className={cx('no-print ', headFirst && 'max-lg:hidden', ' border-t border-ink-200 px-4 py-3 text-center text-[11px] text-ink-400 sm:px-6')}>
           Workforce Enterprise Suite · {new Date().getFullYear()} · Data and actions are persisted to MySQL
         </footer>
 

@@ -300,7 +300,14 @@ export async function assertDepartmentAccess(user, departmentId) {
         throw ApiError.notFound('Department not found.');
     if (dept.location_id)
         await assertLocationAccess(user, Number(dept.location_id));
-    const { floorIds, departmentIds } = await structuralScope(user);
+    const { floorIds, departmentIds, sectionIds } = await structuralScope(user);
+    // A section head may only use the department their section belongs to (or their own).
+    if (departmentIds === null && sectionIds !== null) {
+        const parents = await query(`SELECT DISTINCT department_id FROM mall_sections WHERE id IN (${sectionIds.map(() => '?').join(',')})`, sectionIds);
+        const own = new Set([...parents.map((r) => Number(r.department_id)), Number(user.departmentId)].filter((n) => n > 0));
+        if (own.size > 0 && !own.has(departmentId))
+            throw ApiError.forbidden('You do not have access to this department.');
+    }
     if (floorIds !== null && dept.floor_id && !floorIds.includes(Number(dept.floor_id))) {
         throw ApiError.forbidden('You do not have access to this floor department.');
     }

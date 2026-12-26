@@ -14,7 +14,7 @@ export interface BottomNavItem {
  * Mobile app tab bar: four main screens plus "More", which opens the full
  * navigation drawer. Sits above the home indicator (safe area).
  */
-export function BottomNav({ items, onMore, moreBadge }: { items: BottomNavItem[]; onMore: () => void; moreBadge?: number }) {
+export function BottomNav({ items, onMore, moreBadge, hideOnDesktop }: { items: BottomNavItem[]; hideOnDesktop?: boolean; onMore: () => void; moreBadge?: number }) {
   const triggerHaptic = async () => {
     if (!isNative) return;
     try {
@@ -28,14 +28,14 @@ export function BottomNav({ items, onMore, moreBadge }: { items: BottomNavItem[]
   return (
     <nav
       aria-label="Main"
-      className="no-print fixed inset-x-0 bottom-0 z-30 border-t border-ink-200 bg-surface/95 backdrop-blur safe-bottom"
+      className={cx('no-print fixed inset-x-0 bottom-0 z-30 border-t border-ink-200 bg-surface/95 backdrop-blur safe-bottom', hideOnDesktop && 'lg:hidden')}
     >
       <div className="mx-auto flex max-w-lg">
         {items.map((item) => (
           <NavLink
             key={item.to}
             to={item.to}
-            end={item.to === '/'}
+            end={item.to === '/' || item.to === '/my-section'}
             onClick={() => void triggerHaptic()}
             className={({ isActive }) => cx(
               'relative flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium select-none',
