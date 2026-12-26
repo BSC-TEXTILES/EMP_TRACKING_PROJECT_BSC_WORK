@@ -3,7 +3,7 @@ import { api, downloadFile, errorMessage } from '../lib/api';
 import { todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useToast } from '../contexts/ToastContext';
-import { Badge, Card, Field, Modal, PageHeader, Skeleton } from '../components/ui';
+import { Badge, Card, Field, Modal, PageHeader, Skeleton, StatCard } from '../components/ui';
 
 interface DepartmentRow {
   departmentId: number;
@@ -208,15 +208,15 @@ export default function ConsolidatedEodDashboard() {
       ) : data && s && m ? (
         <>
           {/* Store Summary KPIs */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-            <Card className="card-pad text-center"><div className="text-xs text-ink-500">Depts / Sections</div><div className="text-lg font-bold">{s.totalDepartments} / {s.totalSections}</div></Card>
-            <Card className="card-pad text-center"><div className="text-xs text-ink-500">Assigned Staff</div><div className="text-lg font-bold">{s.totalAssignedEmployees}</div></Card>
-            <Card className="card-pad text-center"><div className="text-xs text-emerald-700">Present / Absent / Leave</div><div className="text-lg font-bold">{s.totalPresent} / {s.totalAbsent} / {s.totalLeave}</div></Card>
-            <Card className="card-pad text-center"><div className="text-xs text-ink-600">Inward (Ctns Recv/Open)</div><div className="text-lg font-bold">{s.totalStockInward} ({s.totalCartonsReceived}/{s.totalCartonsOpened})</div></Card>
-            <Card className="card-pad text-center"><div className="text-xs text-amber-700">Outward / Damaged</div><div className="text-lg font-bold">{s.totalOutwardStock} / {s.totalDamagedStock}</div></Card>
-            <Card className="card-pad text-center"><div className="text-xs text-brand-700">Avg SOP %</div><div className="text-lg font-bold text-brand-700">{s.averageSopCompletion}%</div></Card>
-            <Card className="card-pad text-center"><div className="text-xs text-ink-600">Tasks (Pend/Overdue)</div><div className="text-lg font-bold">{s.totalTasks} ({s.pendingTasks}/{s.overdueTasks})</div></Card>
-            <Card className="card-pad text-center"><div className="text-xs text-red-700">Open Issues / Queries</div><div className="text-lg font-bold text-red-700">{s.totalOpenIssues} / {s.totalUnresolvedQueries}</div></Card>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <StatCard label="Depts / Sections" value={<>{s.totalDepartments} / {s.totalSections}</>} />
+            <StatCard label="Assigned Staff" value={s.totalAssignedEmployees} />
+            <StatCard label="Present / Absent / Leave" value={<>{s.totalPresent} / {s.totalAbsent} / {s.totalLeave}</>} />
+            <StatCard label="Inward (Ctns Recv/Open)" value={<>{s.totalStockInward} ({s.totalCartonsReceived}/{s.totalCartonsOpened})</>} />
+            <StatCard label="Outward / Damaged" value={<>{s.totalOutwardStock} / {s.totalDamagedStock}</>} />
+            <StatCard label="Avg SOP %" value={<>{s.averageSopCompletion}%</>} />
+            <StatCard label="Tasks (Pend/Overdue)" value={<>{s.totalTasks} ({s.pendingTasks}/{s.overdueTasks})</>} />
+            <StatCard label="Open Issues / Queries" value={<>{s.totalOpenIssues} / {s.totalUnresolvedQueries}</>} tone="danger" />
           </div>
 
           {/* Missing Reports & Attention Highlights */}

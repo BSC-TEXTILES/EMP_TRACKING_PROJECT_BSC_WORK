@@ -3,7 +3,7 @@ import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useDocumentTitle } from '../../lib/hooks';
 import { useToast } from '../../contexts/ToastContext';
-import { Badge, Card, Field, Modal, PageHeader, Skeleton } from '../../components/ui';
+import { Badge, Card, Field, Modal, PageHeader, Skeleton, StatCard, Tabs } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import { formatDate } from '../../lib/format';
 
@@ -246,36 +246,8 @@ export default function HrPayroll() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <PageHeader
-            title="HR Salary & Payroll Information"
-            description="Manage monthly employee payslips, salary structures, attendance deductions, and bank payouts."
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex rounded-lg border border-slate-300 bg-white p-1 shadow-sm">
-            <button
-              type="button"
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                activeTab === 'payroll' ? 'bg-brand-600 text-white' : 'text-slate-600 hover:text-ink-900'
-              }`}
-              onClick={() => setActiveTab('payroll')}
-            >
-              Monthly Payroll
-            </button>
-            <button
-              type="button"
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                activeTab === 'salaries' ? 'bg-brand-600 text-white' : 'text-slate-600 hover:text-ink-900'
-              }`}
-              onClick={() => setActiveTab('salaries')}
-            >
-              Salary Structures
-            </button>
-          </div>
-        </div>
-      </div>
+      <PageHeader title="HR Salary & Payroll Information" description="Manage monthly employee payslips, salary structures, attendance deductions, and bank payouts." />
+      <Tabs ariaLabel="Payroll sections" value={activeTab} onChange={(v) => setActiveTab(v as typeof activeTab)} tabs={[{ value: 'payroll', label: 'Monthly Payroll' }, { value: 'salaries', label: 'Salary Structures' }]} />
 
       {/* Filter Bar */}
       <Card className="card-pad flex flex-wrap items-center justify-between gap-4">
@@ -363,26 +335,11 @@ export default function HrPayroll() {
         <>
           {/* Payroll KPI Summary */}
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
-            <Card className="card-pad border-l-4 border-l-blue-600">
-              <span className="text-xs font-medium uppercase tracking-wider text-ink-500">Employees Processed</span>
-              <p className="mt-1 text-2xl font-bold text-ink-900">{summary.totalCount}</p>
-            </Card>
-            <Card className="card-pad border-l-4 border-l-brand-600">
-              <span className="text-xs font-medium uppercase tracking-wider text-ink-500">Gross Earnings</span>
-              <p className="mt-1 text-xl font-bold text-ink-900">₹{summary.totalGross.toLocaleString('en-IN')}</p>
-            </Card>
-            <Card className="card-pad border-l-4 border-l-rose-500">
-              <span className="text-xs font-medium uppercase tracking-wider text-rose-700">Total Deductions</span>
-              <p className="mt-1 text-xl font-bold text-rose-700">₹{summary.totalDeductions.toLocaleString('en-IN')}</p>
-            </Card>
-            <Card className="card-pad border-l-4 border-l-emerald-600">
-              <span className="text-xs font-medium uppercase tracking-wider text-emerald-700">Net Payable</span>
-              <p className="mt-1 text-xl font-bold text-emerald-700">₹{summary.totalNetPay.toLocaleString('en-IN')}</p>
-            </Card>
-            <Card className="card-pad border-l-4 border-l-teal-600">
-              <span className="text-xs font-medium uppercase tracking-wider text-teal-700">Paid Out</span>
-              <p className="mt-1 text-2xl font-bold text-teal-700">{summary.paidCount} / {summary.totalCount}</p>
-            </Card>
+            <StatCard label="Employees Processed" value={summary.totalCount} />
+            <StatCard label="Gross Earnings" value={<>₹{summary.totalGross.toLocaleString('en-IN')}</>} />
+            <StatCard label="Total Deductions" value={<>₹{summary.totalDeductions.toLocaleString('en-IN')}</>} tone="danger" />
+            <StatCard label="Net Payable" value={<>₹{summary.totalNetPay.toLocaleString('en-IN')}</>} tone="success" />
+            <StatCard label="Paid Out" value={<>{summary.paidCount} / {summary.totalCount}</>} tone="success" />
           </div>
 
           {/* Payroll Table */}

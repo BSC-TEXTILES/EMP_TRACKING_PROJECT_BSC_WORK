@@ -1620,7 +1620,7 @@ export default function Leave() {
         {viewingLeave && (
           <div className="space-y-4 text-ink-800">
             {/* Live Telemetry Banner */}
-            <div className="relative overflow-hidden rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50 via-indigo-50 to-emerald-50 p-4 shadow-xs">
+            <div className="card relative overflow-hidden p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <span className="flex h-3 w-3 relative">
@@ -1952,7 +1952,7 @@ export default function Leave() {
         {viewingFlowLeave && (
           <div className="space-y-4 text-ink-800">
             {/* Header Telemetry Card */}
-            <div className="relative overflow-hidden rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50 via-indigo-50 to-slate-50 p-4 shadow-xs">
+            <div className="card relative overflow-hidden p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <span className="flex h-3 w-3 relative">

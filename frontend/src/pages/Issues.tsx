@@ -1,3 +1,4 @@
+import { PageHeader, StatCard, Tabs } from '../components/ui';
 import { useEffect, useState, useMemo } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -171,27 +172,8 @@ export default function Issues() {
   return (
     <div className="space-y-5">
       {/* --------------------------------- Top Header */}
-      <header className="rounded-xl border border-ink-200 bg-white p-4 sm:p-5 shadow-xs">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-xs font-bold uppercase tracking-wider text-brand-700 bg-brand-50 px-2 py-0.5 rounded border border-brand-200">
-                Operational Escalations
-              </span>
-              <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Live Sync Active
-              </span>
-            </div>
-            <h1 className="mt-1.5 text-xl font-bold text-ink-900 sm:text-2xl">
-              Issue Management & Automatic Escalation
-            </h1>
-            <p className="mt-1 text-xs sm:text-sm text-ink-600">
-              Report operational blockers, track SLA response timelines, and auto-escalate unacknowledged issues across store locations.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
+      <PageHeader title="Issue Management & Automatic Escalation" description="Report operational problems, follow their deadlines, and see which ones moved up to a higher level." actions={
+          <>
             <button
               type="button"
               onClick={() => {
@@ -224,155 +206,37 @@ export default function Issues() {
               <Icon name="plus" size={14} />
               <span>Raise Issue</span>
             </button>
-          </div>
-        </div>
-      </header>
+          </>
+        } />
 
       {/* --------------------------------- Summary Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('my_issues');
-            setStatusFilter('');
-          }}
-          className={cx(
-            'flex flex-col rounded-xl border p-3.5 text-left transition-all shadow-xs cursor-pointer',
-            activeTab === 'my_issues' && !statusFilter
-              ? 'border-brand-500 bg-brand-50/40 ring-2 ring-brand-500/20'
-              : 'border-ink-200 bg-white hover:border-ink-300'
-          )}
-        >
-          <span className="text-[11px] font-bold uppercase tracking-wider text-ink-500">My Open</span>
-          <span className="mt-1 text-2xl font-black text-ink-900">{summary.myOpen}</span>
-          <span className="text-[10px] text-ink-400 mt-0.5">Raised by you</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('assigned_to_me');
-            setStatusFilter('pending');
-          }}
-          className={cx(
-            'flex flex-col rounded-xl border p-3.5 text-left transition-all shadow-xs cursor-pointer',
-            activeTab === 'assigned_to_me' && statusFilter === 'pending'
-              ? 'border-amber-500 bg-amber-50/40 ring-2 ring-amber-500/20'
-              : 'border-ink-200 bg-white hover:border-ink-300'
-          )}
-        >
-          <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700">Awaiting Ack</span>
-          <span className="mt-1 text-2xl font-black text-amber-900">{summary.assignedPending}</span>
-          <span className="text-[10px] text-amber-600 mt-0.5">Assigned pending ack</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('assigned_to_me');
-            setStatusFilter('in_progress');
-          }}
-          className={cx(
-            'flex flex-col rounded-xl border p-3.5 text-left transition-all shadow-xs cursor-pointer',
-            activeTab === 'assigned_to_me' && statusFilter === 'in_progress'
-              ? 'border-blue-500 bg-blue-50/40 ring-2 ring-blue-500/20'
-              : 'border-ink-200 bg-white hover:border-ink-300'
-          )}
-        >
-          <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700">In Progress</span>
-          <span className="mt-1 text-2xl font-black text-blue-900">{summary.assignedInProgress}</span>
-          <span className="text-[10px] text-blue-600 mt-0.5">Active investigation</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('escalated');
-            setStatusFilter('');
-          }}
-          className={cx(
-            'flex flex-col rounded-xl border p-3.5 text-left transition-all shadow-xs cursor-pointer',
-            activeTab === 'escalated'
-              ? 'border-purple-500 bg-purple-50/40 ring-2 ring-purple-500/20'
-              : 'border-ink-200 bg-white hover:border-ink-300'
-          )}
-        >
-          <span className="text-[11px] font-bold uppercase tracking-wider text-purple-700">Escalated</span>
-          <span className="mt-1 text-2xl font-black text-purple-900">{summary.escalated}</span>
-          <span className="text-[10px] text-purple-600 mt-0.5">Higher authority review</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('all');
-            setStatusFilter('');
-            setPriorityFilter('critical');
-          }}
-          className={cx(
-            'flex flex-col rounded-xl border p-3.5 text-left transition-all shadow-xs cursor-pointer',
-            priorityFilter === 'critical'
-              ? 'border-red-500 bg-red-50/40 ring-2 ring-red-500/20'
-              : 'border-ink-200 bg-white hover:border-ink-300'
-          )}
-        >
-          <span className="text-[11px] font-bold uppercase tracking-wider text-red-700">Overdue / SLA</span>
-          <span className="mt-1 text-2xl font-black text-red-900">{summary.overdue}</span>
-          <span className="text-[10px] text-red-600 mt-0.5">Breached deadlines</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('all');
-            setStatusFilter('resolved');
-            setPriorityFilter('');
-          }}
-          className={cx(
-            'flex flex-col rounded-xl border p-3.5 text-left transition-all shadow-xs cursor-pointer',
-            statusFilter === 'resolved'
-              ? 'border-emerald-500 bg-emerald-50/40 ring-2 ring-emerald-500/20'
-              : 'border-ink-200 bg-white hover:border-ink-300'
-          )}
-        >
-          <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Resolved Today</span>
-          <span className="mt-1 text-2xl font-black text-emerald-900">{summary.resolvedToday}</span>
-          <span className="text-[10px] text-emerald-600 mt-0.5">Closed operations</span>
-        </button>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <StatCard label="My Open" value={summary.myOpen} hint="Raised by you" active={activeTab === 'my_issues' && !statusFilter}
+          onClick={() => { setActiveTab('my_issues'); setStatusFilter(''); }} />
+        <StatCard label="Awaiting Ack" value={summary.assignedPending} hint="Assigned pending ack" tone="warning" active={activeTab === 'assigned_to_me' && statusFilter === 'pending'}
+          onClick={() => { setActiveTab('assigned_to_me'); setStatusFilter('pending'); }} />
+        <StatCard label="In Progress" value={summary.assignedInProgress} hint="Active investigation" active={activeTab === 'assigned_to_me' && statusFilter === 'in_progress'}
+          onClick={() => { setActiveTab('assigned_to_me'); setStatusFilter('in_progress'); }} />
+        <StatCard label="Escalated" value={summary.escalated} hint="Higher authority review" active={activeTab === 'escalated'}
+          onClick={() => { setActiveTab('escalated'); setStatusFilter(''); }} />
+        <StatCard label="Overdue / SLA" value={summary.overdue} hint="Breached deadlines" tone="danger" active={priorityFilter === 'critical'}
+          onClick={() => { setActiveTab('all'); setStatusFilter(''); setPriorityFilter('critical'); }} />
+        <StatCard label="Resolved Today" value={summary.resolvedToday} hint="Closed operations" tone="success" active={statusFilter === 'resolved'}
+          onClick={() => { setActiveTab('all'); setStatusFilter('resolved'); setPriorityFilter(''); }} />
       </div>
 
       {/* --------------------------------- Scope Tabs & Filters Container */}
-      <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-xs space-y-3.5">
+      <div className="card space-y-3.5 p-4">
         {/* Navigation Tabs */}
         <div className="flex items-center justify-between border-b border-ink-100 pb-3 flex-wrap gap-2">
-          <div className="flex gap-1 overflow-x-auto rounded-lg bg-ink-100 p-1" role="tablist">
-            {[
-              { id: 'my_issues', label: 'My Raised Issues', show: true },
-              { id: 'assigned_to_me', label: 'Assigned to Me', show: true },
-              { id: 'team_issues', label: 'Team Issues', show: isManager },
-              { id: 'escalated', label: 'Escalations', show: true },
-              { id: 'all', label: 'All Store Issues', show: isManager },
-            ]
-              .filter((t) => t.show)
-              .map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(tab.id as any);
-                    setPage(1);
-                  }}
-                  className={cx(
-                    'shrink-0 whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-bold transition-all',
-                    activeTab === tab.id
-                      ? 'bg-white text-ink-900 shadow-xs'
-                      : 'text-ink-600 hover:text-ink-900'
-                  )}
-                >
-                  {tab.label}
-                </button>
-              ))}
-          </div>
+          <Tabs ariaLabel="Which issues" className="border-b-0" value={activeTab} onChange={(id) => { setActiveTab(id as typeof activeTab); setPage(1); }}
+            tabs={[
+              { value: 'my_issues', label: 'My raised issues' },
+              { value: 'assigned_to_me', label: 'Assigned to me' },
+              ...(isManager ? [{ value: 'team_issues', label: 'Team issues' }] : []),
+              { value: 'escalated', label: 'Escalations' },
+              ...(isManager ? [{ value: 'all', label: 'All store issues' }] : []),
+            ]} />
 
           <span className="text-xs font-bold text-ink-500">
             {total} {total === 1 ? 'Issue' : 'Issues'} Found

@@ -11,8 +11,8 @@ import { config, needsSetup } from './config.js';
 import { apiRouter } from './routes/index.js';
 import { initRealtime } from './realtime/io.js';
 import { mobileCors, originGuard, rateLimit, securityHeaders } from './middleware/security.js';
-import { startJobs } from './jobs/scheduler.js';
-import { closePool, query, queryOne } from './db/index.js';
+import { catchUpDailyTasks, startJobs } from './jobs/scheduler.js';
+import { closePool, queryOne } from './db/index.js';
 import { FileService } from './services/FileService.js';
 import { logEnvironmentReport, validateEnvironment } from './lib/envValidation.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -308,20 +308,11 @@ async function ensureDatabaseReady() {
           created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
           PRIMARY KEY (id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
-                // Ensure Master SOP task templates and daily store tasks are ready
+                // Ensure Master SOP task templates are ready
                 try {
                     const { DailyTaskService } = await import('./services/DailyTaskService.js');
                     await DailyTaskService.ensureTemplatesExist();
                     console.log('[startup] Master SOP task templates verified.');
-                    const adminRows = await query(`SELECT e.id, e.email, r.slug AS role_slug
-             FROM employees e JOIN roles r ON e.role_id = r.id
-             WHERE r.slug = 'super_admin' LIMIT 1`);
-                    if (adminRows.length > 0) {
-                        const admin = adminRows[0];
-                        const actor = { id: admin.id, email: admin.email, roleSlug: 'super_admin', roleLevel: 100 };
-                        const gen = await DailyTaskService.generateDailyTasksForStore(null, actor, { force: false });
-                        console.log(`[startup] Daily store SOPs verified: ${gen.createdTotal} new tasks created across ${gen.employeesCount} employee(s).`);
-                    }
                 }
                 catch (sopErr) {
                     console.warn('[startup] SOP templates initialization note:', sopErr);
@@ -411,6 +402,14 @@ async function ensureDatabaseReady() {
     }
     catch (err) {
         console.error('[startup] Could not verify/initialize database schema:', err);
+        return;
+    }
+    try {
+        if (await catchUpDailyTasks())
+            console.log("[startup] Today's store tasks had not been created yet; done now.");
+    }
+    catch (err) {
+        console.error("[startup] Could not check today's store tasks:", err);
     }
 }
 export async function main() {

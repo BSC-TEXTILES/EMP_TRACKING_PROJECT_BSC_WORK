@@ -4,7 +4,7 @@ import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useLocationScope } from '../../contexts/LocationContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
-import { Badge, Card, Skeleton } from '../../components/ui';
+import { Badge, Card, Skeleton, PageHeader, StatCard } from '../../components/ui';
 import { Donut, LineChart } from '../../components/Charts';
 import { Icon } from '../../components/icons';
 
@@ -75,8 +75,6 @@ function formatINR(value: number): string {
 
 export default function MallOverview() {
   const { has, canAny, user } = useAuth();
-  // Section and department heads work with their own unit, not with store sales.
-  const seesSales = !(user?.isSectionHead && (user.roleLevel ?? 0) < 40) || canAny('sales.view', 'sales.manage');
   const canAudit = canAny('*', 'audit.conduct', 'audit.verify');
   const { selectedLocationId: locationId, setSelectedLocationId: setLocationId } = useLocationScope();
   const [data, setData] = useState<OverviewResponse | null>(null);
@@ -143,7 +141,7 @@ export default function MallOverview() {
       value: String(cards.activeEmployees),
       sub: 'Active staff across permitted scope',
       icon: 'users' as const,
-      tone: 'text-brand-700 bg-brand-50',
+      tone: 'brand' as const,
       to: '/mall/employees',
     },
     {
@@ -151,7 +149,7 @@ export default function MallOverview() {
       value: `${cards.activeEmployees - cards.attendanceNotMarkedToday} / ${cards.activeEmployees}`,
       sub: 'Employees with attendance recorded today',
       icon: 'clock' as const,
-      tone: 'text-brand-700 bg-brand-50',
+      tone: 'brand' as const,
       to: '/mall/attendance',
     },
     {
@@ -159,7 +157,7 @@ export default function MallOverview() {
       value: String(cards.attendancePresentToday),
       sub: 'Marked present today',
       icon: 'check' as const,
-      tone: 'text-emerald-700 bg-emerald-50',
+      tone: 'success' as const,
       to: '/mall/attendance',
     },
     {
@@ -167,7 +165,7 @@ export default function MallOverview() {
       value: String(cards.attendanceAbsentToday),
       sub: 'Marked absent today',
       icon: 'user' as const,
-      tone: 'text-red-600 bg-red-50',
+      tone: 'danger' as const,
       to: '/mall/attendance',
     },
     {
@@ -175,7 +173,7 @@ export default function MallOverview() {
       value: String(cards.attendanceNotMarkedToday),
       sub: 'Pending attendance entry today',
       icon: 'clock' as const,
-      tone: 'text-amber-700 bg-amber-50',
+      tone: 'warning' as const,
       to: '/mall/attendance',
     },
     {
@@ -183,7 +181,7 @@ export default function MallOverview() {
       value: String(cards.attendanceHalfDayToday ?? 0),
       sub: `${cards.attendanceHolidayToday ?? 0} on government holiday today`,
       icon: 'clock' as const,
-      tone: 'text-brand-700 bg-brand-50',
+      tone: 'brand' as const,
       to: '/mall/attendance',
     },
     {
@@ -191,23 +189,15 @@ export default function MallOverview() {
       value: cards.groomingCompliancePercent != null ? `${cards.groomingCompliancePercent}%` : '—',
       sub: `${cards.groomingCompliantEmployees ?? 0}/${cards.groomingEmployees ?? 0} fully compliant · ${cards.groomingPendingItems ?? 0} item(s) pending`,
       icon: 'check' as const,
-      tone: 'text-emerald-700 bg-emerald-50',
+      tone: 'success' as const,
       to: canAudit ? '/mall/checklist?tab=grooming' : '/mall/grooming',
     },
-    ...(seesSales ? [{
-      title: "Today's Sales",
-      value: formatINR(cards.todaySales),
-      sub: `${cards.todaySalesBills} bill(s) recorded today`,
-      icon: 'wallet' as const,
-      tone: 'text-brand-700 bg-brand-50',
-      to: '/mall/sales',
-    }] : []),
     {
       title: "Today's Stock Value",
       value: formatINR(cards.todayStockValue),
       sub: cards.lowStockCount > 0 ? `${cards.lowStockCount} item(s) at low stock` : 'All stock levels healthy',
       icon: 'project' as const,
-      tone: cards.lowStockCount > 0 ? 'text-amber-700 bg-amber-50' : 'text-brand-700 bg-brand-50',
+      tone: cards.lowStockCount > 0 ? 'warning' as const : 'brand' as const,
       to: '/mall/stock',
     },
     ...(canAudit ? [{
@@ -215,7 +205,7 @@ export default function MallOverview() {
       value: `${cards.checklistCompletionPercent}%`,
       sub: `${cards.checklistReportsToday} audit(s) submitted today`,
       icon: 'tasks' as const,
-      tone: 'text-brand-700 bg-brand-50',
+      tone: 'brand' as const,
       to: '/mall/checklist',
     },
     {
@@ -225,7 +215,7 @@ export default function MallOverview() {
         ? `Latest: ${data.latestInspection.floorName} (${data.latestInspection.shift}) · ${data.latestInspection.complianceScore}%`
         : 'No inspections submitted yet',
       icon: 'shield' as const,
-      tone: 'text-brand-700 bg-brand-50',
+      tone: 'brand' as const,
       to: '/mall/audit-issues',
     }] : []),
   ];
@@ -260,13 +250,6 @@ export default function MallOverview() {
       visible: isAdminLevel || canAny('stock.view', 'stock.manage', 'admin.dashboard'),
     },
     {
-      to: '/mall/sales',
-      label: 'Sales',
-      desc: 'Daily bills & store sales summary',
-      icon: 'wallet' as const,
-      visible: seesSales && (isAdminLevel || canAny('sales.view', 'sales.manage', 'admin.dashboard')),
-    },
-    {
       to: '/mall/reports',
       label: 'Reports',
       desc: 'CSV, Excel & PDF operational exports',
@@ -278,25 +261,14 @@ export default function MallOverview() {
   return (
     <div className="touch w-full space-y-5">
       {/* Welcome & Operational Context Header */}
-      <Card className="px-5 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-ink-500">
-              BSC Textiles · Mall Operations
-            </p>
-            <h1 className="mt-0.5 text-xl font-semibold tracking-tight text-ink-900">
-              {getGreeting()}, {u.fullName}
-            </h1>
-            <p className="mt-0.5 text-xs text-ink-500">
-              {u.designation} · {u.locationName} ({u.locationCode})
-              {u.floorName ? ` · ${u.floorName}` : ''} · {u.roleName}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
+      <PageHeader title={`${getGreeting()}, ${u.fullName}`}
+        description={`${u.designation} · ${u.locationName} (${u.locationCode})${u.floorName ? ` · ${u.floorName}` : ''} · ${u.roleName} · ${data.operationalDateFormatted}`}
+        actions={
+          <>
             {(data.availableLocations?.length ?? 0) > 1 && (
               <select
                 aria-label="Filter dashboard by store location"
-                className="input h-9 w-auto py-0 text-xs font-medium"
+                className="input"
                 value={locationId}
                 onChange={(e) => setLocationId(e.target.value)}
               >
@@ -306,36 +278,12 @@ export default function MallOverview() {
                 ))}
               </select>
             )}
-            <div className="rounded-lg border border-ink-200 bg-ink-50 px-3 py-1.5">
-              <p className="text-[11px] font-medium text-ink-500">Operational Date</p>
-              <p className="text-sm font-semibold tabular-nums text-ink-900">{data.operationalDateFormatted}</p>
-            </div>
-            <div className="rounded-lg border border-ink-200 bg-ink-50 px-3 py-1.5">
-              <p className="text-[11px] font-medium text-ink-500">Role</p>
-              <p className="text-sm font-semibold text-brand-700">{u.roleName}</p>
-            </div>
-          </div>
-        </div>
-      </Card>
+          </>
+        } />
 
-      {/* 9 Live KPI Cards (clickable drill-down) */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {kpiCards.map((card) => (
-          <Link key={card.title} to={card.to} className="group block">
-            <Card className="p-4 transition-all group-hover:border-brand-600 group-hover:shadow-sm">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <span className="text-xs font-medium text-ink-500">{card.title}</span>
-                  <p className="mt-1.5 text-2xl font-semibold tabular-nums text-ink-900">{card.value}</p>
-                  <p className="mt-1 truncate text-xs text-ink-500">{card.sub}</p>
-                </div>
-                <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${card.tone}`}>
-                  <Icon name={card.icon} size={17} />
-                </div>
-              </div>
-            </Card>
-          </Link>
-        ))}
+      {/* Live number cards; each opens its page */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5">
+        {kpiCards.map((card) => <StatCard key={card.title} label={card.title} value={card.value} hint={card.sub} tone={card.tone} icon={<Icon name={card.icon} size={17} />} to={card.to} />)}
       </div>
 
       {/* Live Workforce & Store Analytics Charts */}

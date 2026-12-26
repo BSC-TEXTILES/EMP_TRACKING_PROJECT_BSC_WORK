@@ -253,7 +253,7 @@ export class EmployeeService {
               m.full_name AS manager_name,
               a.status AS attendance_status, a.check_in_at,
               (SELECT COUNT(*) FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-                WHERE ta.employee_id = e.id AND t.status IN ('assigned','accepted','in_progress','on_hold','pending_approval')) AS open_tasks
+                WHERE ta.employee_id = e.id AND t.archived_at IS NULL AND t.status IN ('assigned','accepted','in_progress','on_hold','pending_approval')) AS open_tasks
        FROM employees e
        JOIN roles r ON r.id = e.role_id
        LEFT JOIN departments d ON d.id = e.department_id
@@ -389,7 +389,7 @@ export class EmployeeService {
         `SELECT COUNT(*) AS total, SUM(t.status = 'completed') AS completed,
                 SUM(t.status IN ('assigned','accepted','in_progress','on_hold','pending_approval')) AS active,
                 SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled','rejected')) AS overdue
-         FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id WHERE ta.employee_id = ?`,
+         FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id WHERE ta.employee_id = ? AND t.archived_at IS NULL`,
         [employeeId],
       ),
       queryOne<{ present: number; late: number; minutes: number }>(

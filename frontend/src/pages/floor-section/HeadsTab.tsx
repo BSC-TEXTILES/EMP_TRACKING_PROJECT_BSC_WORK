@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../../lib/api';
 import { useToast } from '../../contexts/ToastContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Avatar, Badge, Card, ConfirmDialog, EmptyState, Field, Modal, Skeleton } from '../../components/ui';
+import { findOldHeadTasks, OldHeadTasksModal, type OldHeadOffer } from './OldHeadTasks';
 import type { MasterData, Permissions } from './types';
 
 type HeadScope = 'department' | 'section';
@@ -63,8 +65,9 @@ function roleLabel(role: HeadRole): string {
 export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions }) {
   const { toast } = useToast();
   const stores = useMemo(() => data.locations.filter((l) => l.isActive && (l.floorCount > 0 || l.sectionCount > 0 || l.departmentCount > 0)), [data.locations]);
-  const [locationId, setLocationId] = useState(() => String(stores[0]?.id ?? ''));
-  const [scope, setScope] = useState<HeadScope>('section');
+  const [params] = useSearchParams();
+  const [locationId, setLocationId] = useState(() => String((stores.find((l) => String(l.id) === params.get('store')) ?? stores[0])?.id ?? ''));
+  const [scope, setScope] = useState<HeadScope>(params.get('show') === 'department' ? 'department' : 'section');
   const [search, setSearch] = useState('');
   const [heads, setHeads] = useState<Head[]>([]);
   const [roles, setRoles] = useState<HeadRole[]>([]);
@@ -74,6 +77,7 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
   const [teamOf, setTeamOf] = useState<Head | null>(null);
   const [roleOf, setRoleOf] = useState<Head | null>(null);
   const [removing, setRemoving] = useState<Head | null>(null);
+  const [offer, setOffer] = useState<OldHeadOffer | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -121,6 +125,7 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
       toast(`${removing.fullName} is no longer head of ${removing.unitName}.${res?.roleRestored ? ' Their earlier role is back.' : ''}`, 'success');
       setRemoving(null);
       await load();
+      if (removing.scopeType === 'department' && removing.departmentId) setOffer(await findOldHeadTasks(removing.locationId, removing.departmentId, removing.unitName));
     } catch (err) {
       toast(errorMessage(err), 'error');
     } finally {
@@ -213,7 +218,14 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
         </div>
       )}
 
-      {assigning && <AssignModal unit={assigning} locationId={Number(locationId)} roles={roles} onClose={() => setAssigning(null)} onDone={() => { setAssigning(null); void load(); }} />}
+      {assigning && <AssignModal unit={assigning} locationId={Number(locationId)} roles={roles} onClose={() => setAssigning(null)}
+        onDone={() => {
+          const unit = assigning;
+          setAssigning(null);
+          void load();
+          if (unit.scopeType === 'department') void findOldHeadTasks(Number(locationId), unit.id, unit.name).then(setOffer);
+        }} />}
+      {offer && <OldHeadTasksModal offer={offer} onClose={() => setOffer(null)} />}
       {roleOf && <RoleModal head={roleOf} roles={roles} onClose={() => setRoleOf(null)} onDone={() => { setRoleOf(null); void load(); }} />}
       {teamOf && <TeamModal head={teamOf} onClose={() => setTeamOf(null)} onChanged={() => void load()} />}
       <ConfirmDialog

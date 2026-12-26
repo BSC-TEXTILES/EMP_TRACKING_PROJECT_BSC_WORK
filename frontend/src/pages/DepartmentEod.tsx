@@ -9,6 +9,8 @@ import { Badge, Card, Field, PageHeader, Skeleton, Tabs } from '../components/ui
 
 type TabKey = 'generate' | 'history';
 
+interface OpenItem { no: string; title: string; status: string; raisedBy: string }
+
 interface CollectedPayload {
   departmentInfo: {
     storeName: string;
@@ -55,6 +57,7 @@ interface CollectedPayload {
     carriedForward: number;
   };
   issues: {
+    items?: OpenItem[];
     total: number;
     newIssues: number;
     resolvedIssues: number;
@@ -62,6 +65,7 @@ interface CollectedPayload {
     criticalIssues: number;
   };
   queries: {
+    items?: OpenItem[];
     newQueries: number;
     answeredQueries: number;
     pendingQueries: number;
@@ -79,6 +83,7 @@ interface EodHistoryItem {
   locationName: string;
   departmentName: string;
   sectionName: string | null;
+  supervisorId: number;
   supervisorName: string;
   status: string;
   isLocked: boolean;
@@ -104,7 +109,7 @@ export default function DepartmentEod() {
   // My Section links here with the head's own store, department and section already chosen.
   const [params] = useSearchParams();
   const preset = params.get('departmentId') && params.get('locationId') ? params : null;
-  const [tab, setTab] = useState<TabKey>('generate');
+  const [tab, setTab] = useState<TabKey>(() => (params.get('tab') === 'history' ? 'history' : 'generate'));
   const [date, setDate] = useState(() => preset?.get('date') || todayDateString());
   const [locationId, setLocationId] = useState(() => preset?.get('locationId') ?? '');
   const [departmentId, setDepartmentId] = useState(() => preset?.get('departmentId') ?? '');
@@ -129,6 +134,8 @@ export default function DepartmentEod() {
   });
   const [histTo, setHistTo] = useState(() => todayDateString());
   const [histStatus, setHistStatus] = useState('');
+  const [histLocation, setHistLocation] = useState('');
+  const [histDepartment, setHistDepartment] = useState('');
 
   useEffect(() => {
     Promise.all([
@@ -174,15 +181,15 @@ export default function DepartmentEod() {
   const loadHistory = useCallback(async () => {
     try {
       const qs = new URLSearchParams({ from: histFrom, to: histTo });
-      if (locationId) qs.set('locationId', locationId);
-      if (departmentId) qs.set('departmentId', departmentId);
+      if (histLocation) qs.set('locationId', histLocation);
+      if (histDepartment) qs.set('departmentId', histDepartment);
       if (histStatus) qs.set('status', histStatus);
       const res = await api.get<{ reports: EodHistoryItem[] }>(`/department-eod/history?${qs.toString()}`);
       setHistory(res.reports);
     } catch (err) {
       toast(errorMessage(err), 'error');
     }
-  }, [histFrom, histTo, locationId, departmentId, histStatus, toast]);
+  }, [histFrom, histTo, histLocation, histDepartment, histStatus, toast]);
 
   useEffect(() => {
     if (tab === 'history') void loadHistory();
@@ -196,11 +203,49 @@ export default function DepartmentEod() {
     }
   };
 
+  const review = async (id: number, status: string, note: string | null, done: string) => {
+    try {
+      await api.post(`/department-eod/${id}/review`, { status, note });
+      toast(done, 'success');
+      await loadHistory();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    }
+  };
+  const statusBadge = (status: string) => (
+    <Badge tone={status === 'approved' ? 'success' : status === 'rejected' ? 'danger' : status === 'submitted' || status === 'under_review' ? 'brand' : 'warning'}>{status.replace('_', ' ')}</Badge>
+  );
+  const actions = (h: EodHistoryItem) => (
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className="btn-secondary" onClick={() => void handleDownloadPdf(h.id)}>
+        PDF
+      </button>
+      {canReview && (h.supervisorId !== user?.id || (user?.roleLevel ?? 0) >= 45) && (h.status === 'submitted' || h.status === 'under_review') && (
+        <>
+          <button
+            type="button"
+            className="btn-secondary text-emerald-700"
+            onClick={() => void review(h.id, 'approved', null, 'EOD approved.')}
+          >
+            Approve
+          </button>
+          <button
+            type="button"
+            className="btn-secondary text-amber-700"
+            onClick={() => void review(h.id, 'revision_requested', 'Please update and resubmit', 'Revision requested (unlocked).')}
+          >
+            Request Revision
+          </button>
+        </>
+      )}
+    </div>
+  );
+
   return (
-    <div className="space-y-5">
+    <div className="touch space-y-5">
       <PageHeader
-        title="Automated Department EOD Report"
-        description="Automatically aggregates Attendance, Stock, SOPs, Tasks, Issues, and Queries from saved records without duplicate entry."
+        title="Department EOD Report"
+        description="One report for the day from what is already saved: attendance, stock, SOPs, tasks, issues and queries. Generate it, add your remarks and submit."
         actions={
           <button type="button" className="btn-secondary print:hidden" onClick={() => window.print()}>
             Print View
@@ -219,7 +264,7 @@ export default function DepartmentEod() {
 
       {tab === 'generate' && (
         <div className="space-y-4">
-          <Card className="card-pad grid items-end gap-3 sm:grid-cols-5">
+          <Card className="card-pad grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <Field label="Business Date" required>
               <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} />
             </Field>
@@ -263,7 +308,7 @@ export default function DepartmentEod() {
               )}
 
               <div className="grid gap-4 md:grid-cols-2">
-                <Card className="card-pad space-y-1 text-xs">
+                <Card className="card-pad space-y-1 text-sm text-ink-700">
                   <h4 className="text-sm font-semibold text-ink-900">A. Department Information</h4>
                   <div>Store: {collected.departmentInfo.storeName} ({collected.departmentInfo.storeCode})</div>
                   <div>Date: {collected.departmentInfo.businessDate} · Floor: {collected.departmentInfo.floorName}</div>
@@ -271,14 +316,14 @@ export default function DepartmentEod() {
                   <div>Supervisor: {collected.departmentInfo.supervisorName}</div>
                 </Card>
 
-                <Card className="card-pad space-y-1 text-xs">
+                <Card className="card-pad space-y-1 text-sm text-ink-700">
                   <h4 className="text-sm font-semibold text-ink-900">B. Staff Attendance</h4>
                   <div>Total Assigned: {collected.attendance.totalStaff}</div>
                   <div>Present: {collected.attendance.present} · Absent: {collected.attendance.absent} · Half Day: {collected.attendance.halfDay}</div>
                   <div>Leave: {collected.attendance.leave} · Weekly Off: {collected.attendance.weeklyOff} · Not Marked: {collected.attendance.notMarked}</div>
                 </Card>
 
-                <Card className="card-pad space-y-1 text-xs">
+                <Card className="card-pad space-y-1 text-sm text-ink-700">
                   <div className="flex items-center justify-between">
                     <h4 className="text-sm font-semibold text-ink-900">C. Stock Report</h4>
                     {!collected.stock.hasRecord && <Badge tone="warning">Not Submitted</Badge>}
@@ -294,7 +339,7 @@ export default function DepartmentEod() {
                   )}
                 </Card>
 
-                <Card className="card-pad space-y-1 text-xs">
+                <Card className="card-pad space-y-1 text-sm text-ink-700">
                   <div className="flex items-center justify-between">
                     <h4 className="text-sm font-semibold text-ink-900">D. SOP Report</h4>
                     {!collected.sop.hasSubmissions && <Badge tone="warning">No Submissions</Badge>}
@@ -303,18 +348,32 @@ export default function DepartmentEod() {
                   <div>Not Completed: {collected.sop.notCompleted} · N/A: {collected.sop.notApplicable} · Completion: {collected.sop.completionPercent}%</div>
                 </Card>
 
-                <Card className="card-pad space-y-1 text-xs">
+                <Card className="card-pad space-y-1 text-sm text-ink-700">
                   <h4 className="text-sm font-semibold text-ink-900">E. Task Report</h4>
                   <div>Total: {collected.tasks.total} · Completed: {collected.tasks.completed} · Pending: {collected.tasks.pending}</div>
                   <div>Overdue: {collected.tasks.overdue} · Carried Forward: {collected.tasks.carriedForward}</div>
                 </Card>
 
-                <Card className="card-pad space-y-1 text-xs">
+                <Card className="card-pad space-y-1 text-sm text-ink-700">
                   <h4 className="text-sm font-semibold text-ink-900">F & G. Issues & Queries</h4>
                   <div>Issues — Total: {collected.issues.total} · New: {collected.issues.newIssues} · Resolved: {collected.issues.resolvedIssues} · Open: {collected.issues.openIssues} · Critical: {collected.issues.criticalIssues}</div>
                   <div>Queries — New: {collected.queries.newQueries} · Answered: {collected.queries.answeredQueries} · Pending: {collected.queries.pendingQueries}</div>
                 </Card>
               </div>
+
+              {((collected.issues.items?.length ?? 0) > 0 || (collected.queries.items?.length ?? 0) > 0) && (
+                <Card className="card-pad space-y-2">
+                  <h4 className="text-sm font-semibold text-ink-900">Open issues and queries of the department</h4>
+                  <ul className="divide-y divide-ink-100 text-sm">
+                    {[...(collected.issues.items ?? []).map((x) => ({ ...x, kind: 'Issue' })), ...(collected.queries.items ?? []).map((x) => ({ ...x, kind: 'Query' }))].map((x) => (
+                      <li key={x.no} className="flex items-start justify-between gap-3 py-2">
+                        <span className="min-w-0"><span className="block break-words text-ink-900">{x.title}</span><span className="block text-xs text-ink-500">{x.kind} {x.no} · by {x.raisedBy}</span></span>
+                        <Badge tone={x.status === 'answered' || x.status === 'resolved' || x.status === 'closed' ? 'success' : 'warning'}>{x.status.replace('_', ' ')}</Badge>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              )}
 
               <Card className="card-pad space-y-3">
                 <Field label="H. Supervisor Remarks" required>
@@ -365,6 +424,18 @@ export default function DepartmentEod() {
             <Field label="To">
               <input type="date" className="input" value={histTo} onChange={(e) => setHistTo(e.target.value)} />
             </Field>
+            <Field label="Store">
+              <select className="input" value={histLocation} onChange={(e) => { setHistLocation(e.target.value); setHistDepartment(''); }}>
+                <option value="">All my stores</option>
+                {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+              </select>
+            </Field>
+            <Field label="Department">
+              <select className="input" value={histDepartment} onChange={(e) => setHistDepartment(e.target.value)}>
+                <option value="">All departments</option>
+                {departments.filter((d) => !histLocation || !d.locationId || String(d.locationId) === histLocation).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+            </Field>
             <Field label="Status">
               <select className="input" value={histStatus} onChange={(e) => setHistStatus(e.target.value)}>
                 <option value="">All Statuses</option>
@@ -382,7 +453,19 @@ export default function DepartmentEod() {
           </Card>
 
           <Card className="overflow-x-auto">
-            <table className="table-base">
+            <ul className="divide-y divide-ink-100 sm:hidden">
+              {history.map((h) => (
+                <li key={h.id} className="space-y-2 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="min-w-0 text-sm font-medium text-ink-900">{h.departmentName}{h.sectionName ? ` · ${h.sectionName}` : ''}</p>
+                    {statusBadge(h.status)}
+                  </div>
+                  <p className="text-xs text-ink-600">{h.businessDate} · {h.locationName} · {h.supervisorName}</p>
+                  {actions(h)}
+                </li>
+              ))}
+            </ul>
+            <table className="table-base hidden sm:table">
               <thead>
                 <tr>
                   <th>Report No</th>
@@ -399,58 +482,14 @@ export default function DepartmentEod() {
                     <td className="font-mono text-xs">{h.eodNo} (v{h.revisionNo})</td>
                     <td>{h.businessDate}</td>
                     <td>
-                      <div className="font-medium">{h.departmentName}</div>
+                      <div className="font-medium">{h.departmentName}{h.sectionName ? ` · ${h.sectionName}` : ''}</div>
                       <div className="text-xs text-ink-500">{h.locationName}</div>
                     </td>
                     <td>{h.supervisorName}</td>
                     <td>
-                      <Badge
-                        tone={
-                          h.status === 'approved'
-                            ? 'success'
-                            : h.status === 'rejected'
-                              ? 'danger'
-                              : h.status === 'submitted' || h.status === 'under_review'
-                                ? 'brand'
-                                : 'warning'
-                        }
-                      >
-                        {h.status.replace('_', ' ')}
-                      </Badge>
+                      {statusBadge(h.status)}
                     </td>
-                    <td className="text-xs">
-                      <div className="flex flex-wrap gap-2">
-                        <button type="button" className="text-brand-700 hover:underline" onClick={() => void handleDownloadPdf(h.id)}>
-                          PDF
-                        </button>
-                        {canReview && (h.status === 'submitted' || h.status === 'under_review') && (
-                          <>
-                            <button
-                              type="button"
-                              className="text-emerald-700 hover:underline"
-                              onClick={async () => {
-                                await api.post(`/department-eod/${h.id}/review`, { status: 'approved' });
-                                toast('EOD approved.', 'success');
-                                await loadHistory();
-                              }}
-                            >
-                              Approve
-                            </button>
-                            <button
-                              type="button"
-                              className="text-amber-700 hover:underline"
-                              onClick={async () => {
-                                await api.post(`/department-eod/${h.id}/review`, { status: 'revision_requested', note: 'Please update and resubmit' });
-                                toast('Revision requested (unlocked).', 'info');
-                                await loadHistory();
-                              }}
-                            >
-                              Request Revision
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </td>
+                    <td className="text-xs">{actions(h)}</td>
                   </tr>
                 ))}
               </tbody>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import { api, errorMessage } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 import { useToast } from '../contexts/ToastContext';
-import { Badge, Card, EmptyState, PageHeader, Skeleton } from '../components/ui';
+import { Badge, Card, EmptyState, PageHeader, Skeleton, StatCard, Tabs } from '../components/ui';
 
 type DestinationType = 'store_directory' | 'website' | 'campaign' | 'custom';
 type EntityType = 'location' | 'floor' | 'section' | 'general' | 'campaign';
@@ -280,20 +280,17 @@ export default function QrManagement() {
       <PageHeader
         title="QR Code Management"
         description="Store, campaign and custom QR codes with dynamic destinations, cinematic landing settings and privacy-conscious scan analytics."
-      />
-
-      <Card className="card-pad">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="QR management sections">
-            {([['codes', 'QR codes'], ['analytics', 'Analytics'], ['storefront', 'Storefront & Social'], ['history', 'Scan history']] as const).map(([key, label]) => (
-              <button key={key} type="button" role="tab" aria-selected={tab === key} className={`btn-sm ${tab === key ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setTab(key)}>{label}</button>
-            ))}
-          </div>
-          <div className="ml-auto flex gap-2">
+        actions={
+          <>
             <button type="button" className="btn-primary btn-sm" onClick={() => setShowCreate((v) => !v)}>{showCreate ? 'Close form' : '+ Create QR'}</button>
             <button type="button" className="btn-secondary btn-sm" onClick={() => void load()}>Refresh</button>
-          </div>
-        </div>
+          </>
+        }
+      />
+      <Tabs ariaLabel="QR management sections" value={tab} onChange={(v) => setTab(v as typeof tab)}
+        tabs={[{ value: 'codes', label: 'QR codes' }, { value: 'analytics', label: 'Analytics' }, { value: 'storefront', label: 'Storefront & Social' }, { value: 'history', label: 'Scan history' }]} />
+
+      <Card className="card-pad">
         {tab === 'codes' && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <input className="input max-w-xs" placeholder="Search label, code, campaign or store…" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -396,10 +393,10 @@ export default function QrManagement() {
           {loading && !analytics ? <Card className="card-pad"><Skeleton lines={8} /></Card> : !analytics ? <EmptyState title="No analytics yet" description="Scan data will appear here." /> : (
             <>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <Card className="card-pad"><p className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">Total scans</p><p className="mt-1 text-2xl font-bold text-ink-900">{analytics.totals.scans}</p><p className="mt-1 text-[11px] text-ink-500">Last {analytics.rangeDays} days</p></Card>
-                <Card className="card-pad"><p className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">Unique visitors (est.)</p><p className="mt-1 text-2xl font-bold text-ink-900">{analytics.totals.uniqueVisitors}</p><p className="mt-1 text-[11px] text-ink-500">Daily salted hash, no identity</p></Card>
-                <Card className="card-pad"><p className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">Top store</p><p className="mt-1 text-2xl font-bold text-ink-900">{analytics.byStore[0]?.storeCode ?? '—'}</p><p className="mt-1 text-[11px] text-ink-500">{analytics.byStore[0] ? `${analytics.byStore[0].scans} scan(s)` : 'No store scans yet'}</p></Card>
-                <Card className="card-pad"><p className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">Top campaign</p><p className="mt-1 truncate text-lg font-bold text-ink-900">{analytics.byCampaign[0]?.campaign ?? '—'}</p><p className="mt-1 text-[11px] text-ink-500">{analytics.byCampaign[0] ? `${analytics.byCampaign[0].scans} scan(s)` : 'No campaign scans yet'}</p></Card>
+                <StatCard label="Total scans" value={analytics.totals.scans} hint={<>Last {analytics.rangeDays} days</>} />
+                <StatCard label="Unique visitors (est.)" value={analytics.totals.uniqueVisitors} hint="Daily salted hash, no identity" />
+                <StatCard label="Top store" value={analytics.byStore[0]?.storeCode ?? '—'} hint={<>{analytics.byStore[0] ? `${analytics.byStore[0].scans} scan(s)` : 'No store scans yet'}</>} />
+                <StatCard label="Top campaign" value={analytics.byCampaign[0]?.campaign ?? '—'} hint={<>{analytics.byCampaign[0] ? `${analytics.byCampaign[0].scans} scan(s)` : 'No campaign scans yet'}</>} />
               </div>
 
               <div className="grid gap-4 lg:grid-cols-2">

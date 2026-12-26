@@ -5,7 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSocketEvent } from '../contexts/RealtimeContext';
 import { useToast } from '../contexts/ToastContext';
 import { useDocumentTitle } from '../lib/hooks';
-import { Avatar, Badge, Card, EmptyState, KeyValue, Modal, ProgressBar, Skeleton } from '../components/ui';
+import { Avatar, Badge, Card, EmptyState, KeyValue, Modal, ProgressBar, Skeleton, StatCard } from '../components/ui';
 import { Icon } from '../components/icons';
 import { cx } from '../lib/format';
 import { ExportDialog, StatusPill } from '../components/tracking/common';
@@ -117,7 +117,7 @@ export default function TrackingEmployeeDetails() {
           {canSeeOthers && <Link to={`/activity-tracking?date=${date}`} className="btn-ghost btn-sm" aria-label="Back"><Icon name="chevronLeft" size={18} /></Link>}
           <Avatar name={employee.fullName} src={employee.photoUrl} size={48} />
           <div className="min-w-0">
-            <h1 className="truncate text-xl font-semibold text-ink-900 sm:text-2xl">{employee.fullName}</h1>
+            <h1 className="truncate text-lg font-semibold tracking-tight text-ink-900 sm:text-xl">{employee.fullName}</h1>
             <div className="flex flex-wrap items-center gap-2 text-sm text-ink-500">
               <span className="font-mono">{employee.employeeCode}</span><span>·</span><span>{employee.locationCode ?? '—'}</span>
               <StatusPill status={tracking.status} syncError={activeDevices.map((d) => d.syncError).find(Boolean)} />
@@ -161,18 +161,18 @@ export default function TrackingEmployeeDetails() {
         ) : (
           <>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-              <Stat label="Login Time" value={summary.firstLoginAt ? istTimeOn(summary.firstLoginAt, date) : '—'}
+              <StatCard label="Login Time" value={summary.firstLoginAt ? istTimeOn(summary.firstLoginAt, date) : '—'}
                 hint={summary.firstLoginAt ? 'Tracking agent session start' : summary.hrmsFirstLoginAt ? `HRMS web sign-in ${istTime(summary.hrmsFirstLoginAt)}` : 'No session recorded'} />
-              <Stat label="Logout Time" {...logoutStat(summary, date)} />
-              <Stat label="Total Duration" value={duration(summary.totalSeconds)} hint={summary.live ? `Active + idle · includes ${duration(summary.live.seconds)} live` : 'Active + idle'} />
-              <Stat label="Active Time" value={duration(summary.activeSeconds)} tone="success" />
-              <Stat label="Idle Time" value={duration(summary.idleSeconds)} tone="warning" hint={summary.lockedSeconds ? `incl. ${duration(summary.lockedSeconds)} locked` : `Idle after ${duration(summary.idleThresholdSeconds)} without input`} />
-              <Stat label="Signed-in Span" value={duration(summary.sessionSeconds)} hint={`${summary.sessionCount} session${summary.sessionCount === 1 ? '' : 's'} (within this day)`} />
-              <Stat label="Last Activity" value={summary.lastActivityAt ? istTime(summary.lastActivityAt) : '—'} hint="Last recorded interval" />
-              <Stat label="Longest Active Run" value={summary.longestActive ? duration(summary.longestActive.seconds) : '—'} hint={summary.longestActive ? `${istTime(summary.longestActive.start)} – ${istTime(summary.longestActive.end)}` : undefined} />
-              <Stat label="Longest Idle Run" value={summary.longestIdle ? duration(summary.longestIdle.seconds) : '—'} hint={summary.longestIdle ? `${istTime(summary.longestIdle.start)} – ${istTime(summary.longestIdle.end)}` : undefined} />
-              <Stat label="Untracked / Offline" value={duration(summary.offlineSeconds)} hint="Within the observed span" tone={summary.offlineSeconds > 0 ? 'danger' : undefined} />
-              <Stat label="Observed Span" value={duration(summary.observedSpanSeconds)} hint="First to last recorded activity" />
+              <StatCard label="Logout Time" {...logoutStat(summary, date)} />
+              <StatCard label="Total Duration" value={duration(summary.totalSeconds)} hint={summary.live ? `Active + idle · includes ${duration(summary.live.seconds)} live` : 'Active + idle'} />
+              <StatCard label="Active Time" value={duration(summary.activeSeconds)} tone="success" />
+              <StatCard label="Idle Time" value={duration(summary.idleSeconds)} tone="warning" hint={summary.lockedSeconds ? `incl. ${duration(summary.lockedSeconds)} locked` : `Idle after ${duration(summary.idleThresholdSeconds)} without input`} />
+              <StatCard label="Signed-in Span" value={duration(summary.sessionSeconds)} hint={`${summary.sessionCount} session${summary.sessionCount === 1 ? '' : 's'} (within this day)`} />
+              <StatCard label="Last Activity" value={summary.lastActivityAt ? istTime(summary.lastActivityAt) : '—'} hint="Last recorded interval" />
+              <StatCard label="Longest Active Run" value={summary.longestActive ? duration(summary.longestActive.seconds) : '—'} hint={summary.longestActive ? `${istTime(summary.longestActive.start)} – ${istTime(summary.longestActive.end)}` : undefined} />
+              <StatCard label="Longest Idle Run" value={summary.longestIdle ? duration(summary.longestIdle.seconds) : '—'} hint={summary.longestIdle ? `${istTime(summary.longestIdle.start)} – ${istTime(summary.longestIdle.end)}` : undefined} />
+              <StatCard label="Untracked / Offline" value={duration(summary.offlineSeconds)} hint="Within the observed span" tone={summary.offlineSeconds > 0 ? 'danger' : undefined} />
+              <StatCard label="Observed Span" value={duration(summary.observedSpanSeconds)} hint="First to last recorded activity" />
             </div>
             <div className="mt-4 max-w-xl">
               <ProgressBar value={summary.completenessPercent ?? 0} tone={(summary.completenessPercent ?? 0) >= 90 ? 'success' : (summary.completenessPercent ?? 0) >= 70 ? 'warning' : 'danger'} label="Tracking data completeness" />
@@ -384,17 +384,6 @@ function Section({ title, letter, aside, children, flush }: { title: string; let
       </div>
       <div className={flush ? '' : 'p-4'}>{children}</div>
     </Card>
-  );
-}
-
-function Stat({ label, value, hint, tone }: { label: string; value: string; hint?: string; tone?: 'success' | 'warning' | 'danger' }) {
-  const tones = { success: 'text-emerald-700', warning: 'text-amber-700', danger: 'text-red-600' };
-  return (
-    <div className="rounded-xl border border-ink-100 bg-ink-50/50 px-3 py-2.5">
-      <div className="text-[11px] font-medium uppercase tracking-wide text-ink-500">{label}</div>
-      <div className={cx('mt-0.5 text-lg font-semibold tabular-nums text-ink-900', tone && tones[tone])}>{value}</div>
-      {hint && <div className="text-[11px] text-ink-500">{hint}</div>}
-    </div>
   );
 }
 

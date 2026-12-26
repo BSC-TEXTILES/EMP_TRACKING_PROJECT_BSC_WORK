@@ -4,7 +4,7 @@ import { todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useToast } from '../contexts/ToastContext';
 import { useSocketEvent } from '../contexts/RealtimeContext';
-import { Badge, Card, Field, Modal, PageHeader, Skeleton, Tabs } from '../components/ui';
+import { Badge, Card, Field, Modal, PageHeader, Skeleton, Tabs, StatCard } from '../components/ui';
 
 type AttStatus = 'present' | 'absent' | 'half_day' | 'weekly_off' | 'holiday' | 'leave';
 type TabKey = 'register' | 'corrections' | 'history' | 'management';
@@ -403,38 +403,14 @@ export default function DepartmentAttendance() {
       {/* Summary Cards */}
       {summary && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
-          <Card className="card-pad text-center">
-            <div className="text-xs text-ink-500">Total</div>
-            <div className="text-lg font-bold text-ink-900">{summary.total}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-emerald-700">Present</div>
-            <div className="text-lg font-bold text-emerald-700">{summary.present}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-red-700">Absent</div>
-            <div className="text-lg font-bold text-red-700">{summary.absent}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-amber-700">Half Day</div>
-            <div className="text-lg font-bold text-amber-700">{summary.halfDay}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-brand-700">On Leave</div>
-            <div className="text-lg font-bold text-brand-700">{summary.onLeave}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-ink-600">Weekly Off</div>
-            <div className="text-lg font-bold text-ink-800">{summary.weeklyOff}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-brand-700">Holiday</div>
-            <div className="text-lg font-bold text-brand-700">{summary.holiday}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-ink-500">Not Marked</div>
-            <div className="text-lg font-bold text-ink-700">{summary.notMarked}</div>
-          </Card>
+          <StatCard label="Total" value={summary.total} />
+          <StatCard label="Present" value={summary.present} tone="success" />
+          <StatCard label="Absent" value={summary.absent} tone="danger" />
+          <StatCard label="Half Day" value={summary.halfDay} tone="warning" />
+          <StatCard label="On Leave" value={summary.onLeave} />
+          <StatCard label="Weekly Off" value={summary.weeklyOff} />
+          <StatCard label="Holiday" value={summary.holiday} />
+          <StatCard label="Not Marked" value={summary.notMarked} />
         </div>
       )}
 

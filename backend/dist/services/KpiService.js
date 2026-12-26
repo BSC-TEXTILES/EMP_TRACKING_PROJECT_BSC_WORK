@@ -102,7 +102,7 @@ export class KpiService {
             queryOne('SELECT AVG(rating) AS rating, COUNT(*) AS comments FROM manager_reviews WHERE employee_id = ? AND period = ?', [employeeId, period]),
             KpiService.workingDays(period, employeeId),
             queryOne(`SELECT COUNT(*) AS completed FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-         WHERE ta.employee_id = ? AND t.project_id IS NOT NULL AND t.status = 'completed' AND t.completed_at BETWEEN ? AND ?`, [employeeId, `${start} 00:00:00`, `${end} 23:59:59`]),
+         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.project_id IS NOT NULL AND t.status = 'completed' AND t.completed_at BETWEEN ? AND ?`, [employeeId, `${start} 00:00:00`, `${end} 23:59:59`]),
         ]);
         const assigned = Number(taskRow?.assigned ?? 0);
         const completed = Number(taskRow?.completed ?? 0);

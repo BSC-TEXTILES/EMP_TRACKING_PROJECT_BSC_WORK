@@ -6,7 +6,7 @@ import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useSocketEvent } from '../contexts/RealtimeContext';
 import { useToast } from '../contexts/ToastContext';
-import { Badge, Card, Field, Modal, PageHeader, Skeleton, Tabs } from '../components/ui';
+import { Badge, Card, Field, Modal, PageHeader, Skeleton, Tabs, StatCard } from '../components/ui';
 import TransitTab from './stock/TransitTab';
 import { SendForm } from './stock/transfers';
 
@@ -470,38 +470,14 @@ export default function DepartmentStock() {
       {/* Dashboard KPI Cards */}
       {s && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
-          <Card className="card-pad text-center">
-            <div className="text-xs text-ink-500">Opening Stock</div>
-            <div className="text-lg font-bold text-ink-900">{s.openingStock}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-emerald-700">Inward Qty</div>
-            <div className="text-lg font-bold text-emerald-700">{s.inwardQty}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-ink-600">Cartons Recv</div>
-            <div className="text-lg font-bold text-ink-900">{s.cartonsReceived}</div>
-          </Card>
-          <Card className="card-pad text-center border-brand-200 bg-brand-50/40">
-            <div className="text-xs text-brand-700">Cartons Opened</div>
-            <div className="text-lg font-bold text-brand-700">{s.cartonsOpened}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-amber-700">Outward Qty</div>
-            <div className="text-lg font-bold text-amber-700">{s.outwardQty}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-red-700">Damaged Qty</div>
-            <div className="text-lg font-bold text-red-700">{s.damagedQty}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-ink-900 font-semibold">Closing Stock</div>
-            <div className="text-lg font-bold text-ink-900">{s.closingStock}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-amber-700">Pending Verify</div>
-            <div className="text-lg font-bold text-amber-700">{s.pendingVerification}</div>
-          </Card>
+          <StatCard label="Opening Stock" value={s.openingStock} />
+          <StatCard label="Inward Qty" value={s.inwardQty} tone="success" />
+          <StatCard label="Cartons Recv" value={s.cartonsReceived} />
+          <StatCard label="Cartons Opened" value={s.cartonsOpened} />
+          <StatCard label="Outward Qty" value={s.outwardQty} tone="warning" />
+          <StatCard label="Damaged Qty" value={s.damagedQty} tone="danger" />
+          <StatCard label="Closing Stock" value={s.closingStock} />
+          <StatCard label="Pending Verify" value={s.pendingVerification} tone="warning" />
         </div>
       )}
 

@@ -71,7 +71,7 @@ export class ActivityAnalyticsService {
                 SUM(t.status NOT IN ('completed','cancelled','rejected')) AS pending,
                 COALESCE(SUM(ta.time_spent_minutes),0) AS minutes
          FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-         WHERE ta.employee_id = ? AND DATE(ta.assigned_at) <= ?`, [employeeId, date]),
+         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND DATE(ta.assigned_at) <= ?`, [employeeId, date]),
             query(`SELECT t.id, t.task_no, t.title, t.project_id, t.completed_at, ta.completed_at AS assignment_completed_at,
                 p.name AS project_name
          FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id
@@ -436,7 +436,7 @@ export class ActivityAnalyticsService {
         const [tasks, completedRows, overdue, pendingRows, attendance, reports, meetings, messages, apps, ticketsResolved, existing, previousWeek, kpiFeedback] = await Promise.all([
             // Tasks due in the week, or assigned in the week without a due date.
             queryOne(`SELECT COUNT(*) AS assigned FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-         WHERE ta.employee_id = ? AND t.status NOT IN ('cancelled')
+         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status NOT IN ('cancelled')
            AND (t.due_date BETWEEN ? AND ? OR (t.due_date IS NULL AND DATE(ta.assigned_at) BETWEEN ? AND ?))`, [employeeId, start, end, start, end]),
             query(`SELECT t.id, t.title, t.project_id, t.approved_at, t.rejection_reason, p.name AS project_name,
                 COALESCE(t.completed_at, ta.completed_at) AS completed_at,
@@ -446,9 +446,9 @@ export class ActivityAnalyticsService {
          WHERE ta.employee_id = ? AND DATE(COALESCE(t.completed_at, ta.completed_at)) BETWEEN ? AND ?
            AND t.status IN ('completed','approved','submitted')`, [employeeId, start, end]),
             queryOne(`SELECT COUNT(*) AS total FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-         WHERE ta.employee_id = ? AND t.status NOT IN ('completed','approved','cancelled','rejected') AND t.due_date < LEAST(?, ?)`, [employeeId, end, today()]),
+         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status NOT IN ('completed','approved','cancelled','rejected') AND t.due_date < LEAST(?, ?)`, [employeeId, end, today()]),
             query(`SELECT t.id, t.task_no, t.title, t.due_date, t.priority FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-         WHERE ta.employee_id = ? AND t.status NOT IN ('completed','approved','cancelled','rejected') ORDER BY t.due_date IS NULL, t.due_date LIMIT 10`, [employeeId]),
+         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status NOT IN ('completed','approved','cancelled','rejected') ORDER BY t.due_date IS NULL, t.due_date LIMIT 10`, [employeeId]),
             queryOne(`SELECT COUNT(*) AS present_days, SUM(is_late = 1) AS late_days,
                 COALESCE(SUM(CASE WHEN check_out_at IS NULL AND work_date = ? THEN TIMESTAMPDIFF(MINUTE, check_in_at, NOW(3)) ELSE total_minutes END),0) AS minutes,
                 COALESCE(SUM(break_minutes),0) AS break_minutes
@@ -699,7 +699,7 @@ export class ActivityAnalyticsService {
         ]);
         const [overdueRows, issueRows, loginRows, leaveRows, meetingRows, attendanceRows] = await Promise.all([
             query(`SELECT ta.employee_id, COUNT(*) AS total FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-         WHERE t.status NOT IN ('completed','approved','cancelled','rejected') AND t.due_date < ? AND ta.employee_id IN (${placeholders}) GROUP BY ta.employee_id`, [date, ...ids]),
+         WHERE t.archived_at IS NULL AND t.status NOT IN ('completed','approved','cancelled','rejected') AND t.due_date < ? AND ta.employee_id IN (${placeholders}) GROUP BY ta.employee_id`, [date, ...ids]),
             query(`SELECT e.employee_id, COUNT(DISTINCT e.incident_id) AS total FROM system_error_events e JOIN error_incidents i ON i.id = e.incident_id
          WHERE i.status IN ('open','suggested','ticket_created') AND e.employee_id IN (${placeholders}) GROUP BY e.employee_id`, ids),
             query(`SELECT employee_id, login_at, logout_at, duration_minutes, termination_status, browser, os, last_heartbeat_at
@@ -1105,7 +1105,7 @@ export class ActivityAnalyticsService {
          FROM daily_activity_summaries WHERE employee_id = ? AND summary_date BETWEEN ? AND ? ORDER BY summary_date`, [employeeId, start, end]),
             queryOne(`SELECT COUNT(*) AS days, COALESCE(SUM(total_minutes),0) AS minutes FROM attendance
          WHERE employee_id = ? AND work_date BETWEEN ? AND ? AND status IN ('present','late','half_day','on_duty')`, [employeeId, start, end]),
-            queryOne(`SELECT COUNT(*) AS assigned FROM task_assignments WHERE employee_id = ? AND DATE(assigned_at) BETWEEN ? AND ?`, [employeeId, start, end]),
+            queryOne(`SELECT COUNT(*) AS assigned FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id WHERE ta.employee_id = ? AND t.archived_at IS NULL AND DATE(ta.assigned_at) BETWEEN ? AND ?`, [employeeId, start, end]),
             query(`SELECT t.id, t.task_no, t.title, p.name AS project_name, COALESCE(t.completed_at, ta.completed_at) AS completed_at
          FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id LEFT JOIN projects p ON p.id = t.project_id
          WHERE ta.employee_id = ? AND DATE(COALESCE(t.completed_at, ta.completed_at)) BETWEEN ? AND ?
@@ -1116,7 +1116,7 @@ export class ActivityAnalyticsService {
             queryOne(`SELECT COUNT(*) AS total FROM tickets WHERE requester_id = ? AND DATE(created_at) BETWEEN ? AND ?`, [employeeId, start, end]),
             query(`SELECT t.id, t.task_no, t.title, t.due_date, t.priority, p.name AS project_name
          FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id LEFT JOIN projects p ON p.id = t.project_id
-         WHERE ta.employee_id = ? AND t.status NOT IN ('completed','cancelled','rejected') ORDER BY t.due_date LIMIT 10`, [employeeId]),
+         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status NOT IN ('completed','cancelled','rejected') ORDER BY t.due_date LIMIT 10`, [employeeId]),
         ]);
         const appBreakdown = apps.map((row) => ({
             app: String(row.app_name), category: String(row.app_category),

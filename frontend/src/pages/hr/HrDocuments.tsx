@@ -168,20 +168,22 @@ export default function HrDocuments() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <PageHeader
-          title="Employee Document & KYC Verification"
-          description="Maintain and verify employee identity proofs, contracts, academic credentials, and bank documents."
-        />
-        <button
-          type="button"
-          className="btn-primary flex items-center gap-1.5"
-          onClick={() => setUploadOpen(true)}
-        >
-          <Icon name="upload" className="h-4 w-4" />
-          <span>Upload Document</span>
-        </button>
-      </div>
+      <PageHeader
+        title="Employee Document & KYC Verification"
+        description="Maintain and verify employee identity proofs, contracts, academic credentials, and bank documents."
+        actions={
+          <>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => setUploadOpen(true)}
+            >
+              <Icon name="upload" className="h-4 w-4" />
+              <span>Upload Document</span>
+            </button>
+          </>
+        }
+      />
 
       {/* Filter Bar */}
       <Card className="card-pad flex flex-wrap items-center justify-between gap-4">

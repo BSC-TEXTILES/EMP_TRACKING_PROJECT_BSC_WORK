@@ -103,20 +103,22 @@ export default function HrAnnouncements() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <PageHeader
-          title="HR Announcements & Staff Notices"
-          description="Broadcast official store guidelines, festival holiday notices, shift updates, and company memos to employees."
-        />
-        <button
-          type="button"
-          className="btn-primary flex items-center gap-1.5"
-          onClick={() => setCreateOpen(true)}
-        >
-          <Icon name="bell" className="h-4 w-4" />
-          <span>New Announcement</span>
-        </button>
-      </div>
+      <PageHeader
+        title="HR Announcements & Staff Notices"
+        description="Broadcast official store guidelines, festival holiday notices, shift updates, and company memos to employees."
+        actions={
+          <>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => setCreateOpen(true)}
+            >
+              <Icon name="bell" className="h-4 w-4" />
+              <span>New Announcement</span>
+            </button>
+          </>
+        }
+      />
 
       <div className="space-y-4">
         {loading ? (

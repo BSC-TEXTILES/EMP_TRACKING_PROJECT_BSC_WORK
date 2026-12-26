@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
 import { todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
+import { useAuth } from '../contexts/AuthContext';
+import { useSocketEvent } from '../contexts/RealtimeContext';
 import { useToast } from '../contexts/ToastContext';
-import { Badge, Card, Field, Modal, PageHeader, Skeleton, Tabs } from '../components/ui';
+import { Badge, Card, Field, Modal, PageHeader, Skeleton, Tabs, StatCard } from '../components/ui';
 
 type TabKey = 'issues' | 'queries' | 'eod';
 
@@ -44,7 +47,7 @@ interface QueryItem {
 
 interface DashboardPayload {
   date: string;
-  escalations: { critical: number; overdue: number; unassigned: number; reopened: number };
+  escalations: { critical: number; overdue: number; unassigned: number; reopened: number; openQueries: number };
   departmentSummary: Array<{ departmentName: string; openIssues: number; pendingQueries: number; criticalIssues: number }>;
   eod: {
     issuesUpdatedToday: IssueItem[];
@@ -66,7 +69,15 @@ export default function DepartmentIssues() {
   useDocumentTitle('Department Issues & Queries');
   const { toast } = useToast();
 
-  const [tab, setTab] = useState<TabKey>('issues');
+  const { user } = useAuth();
+  const [params] = useSearchParams();
+  // Heads raise for their own unit when they do not choose a department; the server fills it in.
+  const isHead = Boolean(user?.isSectionHead) && (user?.roleLevel ?? 0) < 40;
+  const noDepartment = isHead ? 'My department' : 'Whole store';
+
+  // A notification or My Section can open a tab directly. Otherwise queries waiting for an answer open first.
+  const wanted = params.get('tab') ?? (params.get('raise') === 'query' ? 'queries' : null);
+  const [chosenTab, setTab] = useState<TabKey | null>(wanted === 'queries' || wanted === 'issues' || wanted === 'eod' ? wanted : null);
   const [date, setDate] = useState(() => todayDateString());
   const [locationId, setLocationId] = useState('');
   const [departmentId, setDepartmentId] = useState('');
@@ -83,8 +94,10 @@ export default function DepartmentIssues() {
   const [sections, setSections] = useState<OrgOption[]>([]);
   const [employees, setEmployees] = useState<EmpOption[]>([]);
 
-  const [raiseIssueOpen, setRaiseIssueOpen] = useState(false);
-  const [raiseQueryOpen, setRaiseQueryOpen] = useState(false);
+  const tab: TabKey = chosenTab ?? 'issues';
+
+  const [raiseIssueOpen, setRaiseIssueOpen] = useState(() => params.get('raise') === 'issue');
+  const [raiseQueryOpen, setRaiseQueryOpen] = useState(() => params.get('raise') === 'query');
   const [formLocId, setFormLocId] = useState('');
   const [formDeptId, setFormDeptId] = useState('');
 
@@ -113,8 +126,8 @@ export default function DepartmentIssues() {
       .catch(() => {});
   }, []);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
+  const loadAll = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     setError('');
     try {
       const qs = new URLSearchParams({ date });
@@ -129,6 +142,7 @@ export default function DepartmentIssues() {
       setIssues(issRes.issues);
       setQueries(qRes.queries);
       setDash(dashRes);
+      setTab((now) => now ?? (qRes.queries.some((q) => q.status === 'open') ? 'queries' : 'issues'));
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -139,10 +153,12 @@ export default function DepartmentIssues() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+  // Something another person raised, answered or updated appears without a refresh.
+  useSocketEvent('department-issues:updated', () => { void loadAll(true); if (queryModalId !== null) void openQueryThread(queryModalId, true); });
 
-  const openQueryThread = async (id: number) => {
+  const openQueryThread = async (id: number, quiet = false) => {
     setQueryModalId(id);
-    setQueryDetail(null);
+    if (!quiet) setQueryDetail(null);
     try {
       const res = await api.get<QueryDetailPayload>(`/department-issues/queries/${id}`);
       setQueryDetail(res);
@@ -154,19 +170,19 @@ export default function DepartmentIssues() {
   const esc = dash?.escalations;
 
   return (
-    <div className="space-y-5">
+    <div className="touch space-y-5">
       <PageHeader
         title="Department Issues & Queries"
-        description="Raise department issues, escalate critical/overdue items, ask queries to supervisors/managers, and track EOD unresolved items."
+        description="Issues and queries raised by the departments of your stores, who must answer them, and what is still open at the end of the day."
         actions={
-          <div className="flex flex-wrap gap-2">
+          <>
             <button type="button" className="btn-secondary" onClick={() => setRaiseQueryOpen(true)}>
               + Raise Query
             </button>
             <button type="button" className="btn-primary" onClick={() => setRaiseIssueOpen(true)}>
               + Raise Issue
             </button>
-          </div>
+          </>
         }
       />
 
@@ -178,36 +194,25 @@ export default function DepartmentIssues() {
 
       {/* Escalation Highlights */}
       {esc && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Card className="card-pad text-center border-red-200 bg-red-50/40">
-            <div className="text-xs text-red-700">Critical Issues</div>
-            <div className="text-xl font-bold text-red-700">{esc.critical}</div>
-          </Card>
-          <Card className="card-pad text-center border-amber-200 bg-amber-50/40">
-            <div className="text-xs text-amber-700">Overdue Issues</div>
-            <div className="text-xl font-bold text-amber-700">{esc.overdue}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-ink-600">Unassigned</div>
-            <div className="text-xl font-bold text-ink-900">{esc.unassigned}</div>
-          </Card>
-          <Card className="card-pad text-center">
-            <div className="text-xs text-brand-700">Reopened</div>
-            <div className="text-xl font-bold text-brand-700">{esc.reopened}</div>
-          </Card>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          <StatCard label="Open Queries" value={esc.openQueries} hint="Waiting for an answer" tone="brand" active={tab === 'queries'} onClick={() => setTab('queries')} />
+          <StatCard label="Critical Issues" value={esc.critical} tone="danger" />
+          <StatCard label="Overdue Issues" value={esc.overdue} tone="warning" />
+          <StatCard label="Unassigned" value={esc.unassigned} />
+          <StatCard label="Reopened" value={esc.reopened} />
         </div>
       )}
 
       {/* Filters */}
-      <Card className="card-pad flex flex-wrap gap-3">
-        <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Business Date" />
-        <select className="input w-44" value={locationId} onChange={(e) => setLocationId(e.target.value)}>
+      <Card className="card-pad flex flex-wrap items-end gap-3">
+        {tab === 'eod' && <input type="date" className="input" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="Business Date" />}
+        <select aria-label="Store" className="input" value={locationId} onChange={(e) => { setLocationId(e.target.value); setDepartmentId(''); }}>
           <option value="">All Stores</option>
           {locations.map((l) => (
             <option key={l.id} value={l.id}>{l.name}</option>
           ))}
         </select>
-        <select className="input w-48" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
+        <select aria-label="Department" className="input" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
           <option value="">All Departments</option>
           {departments.filter((d) => !locationId || !d.locationId || String(d.locationId) === locationId).map((d) => (
             <option key={d.id} value={d.id}>{d.name}</option>
@@ -231,7 +236,20 @@ export default function DepartmentIssues() {
         <>
           {tab === 'issues' && (
             <Card className="overflow-x-auto">
-              <table className="table-base">
+              <ul className="divide-y divide-ink-100 sm:hidden">
+                {issues.map((iss) => (
+                  <li key={iss.id} className="space-y-2 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="min-w-0 break-words text-sm font-medium text-ink-900">{iss.title}</p>
+                      <Badge tone={iss.status === 'resolved' || iss.status === 'closed' ? 'success' : 'warning'}>{iss.status.replace('_', ' ')}</Badge>
+                    </div>
+                    <p className="text-xs text-ink-600">{iss.departmentName ?? 'Whole store'}, {iss.locationName ?? '—'} · by {iss.reporterName}</p>
+                    <p className="text-xs text-ink-600">{iss.category} · {iss.priority} · {iss.assignedToName ?? 'Unassigned'}{iss.isOverdue ? ' · overdue' : ''}</p>
+                    <button type="button" className="btn-secondary w-full" onClick={() => { setStatusTarget(iss); setNextStatus(iss.status); setResolutionText(iss.resolution ?? ''); }}>Update</button>
+                  </li>
+                ))}
+              </ul>
+              <table className="table-base hidden sm:table">
                 <thead>
                   <tr>
                     <th>Issue</th>
@@ -251,7 +269,7 @@ export default function DepartmentIssues() {
                       </td>
                       <td className="text-xs">
                         <div>{iss.category}</div>
-                        <div className="text-ink-500">{iss.locationName ?? '—'} {iss.departmentName ? `· ${iss.departmentName}` : ''}</div>
+                        <div className="text-ink-500">{iss.locationName ?? '—'} · {iss.departmentName ?? 'Whole store'}{iss.sectionName ? ` · ${iss.sectionName}` : ''}</div>
                       </td>
                       <td>
                         <div className="flex flex-wrap gap-1">
@@ -290,11 +308,24 @@ export default function DepartmentIssues() {
 
           {tab === 'queries' && (
             <Card className="overflow-x-auto">
-              <table className="table-base">
+              <ul className="divide-y divide-ink-100 sm:hidden">
+                {queries.map((q) => (
+                  <li key={q.id} className="space-y-2 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="min-w-0 break-words text-sm font-medium text-ink-900">{q.subject}</p>
+                      <Badge tone={q.status === 'closed' ? 'neutral' : q.status === 'answered' ? 'success' : 'warning'}>{q.status}</Badge>
+                    </div>
+                    <p className="text-xs text-ink-600">{q.departmentName ?? 'Whole store'}, {q.locationName} · by {q.raisedByName}</p>
+                    <p className="text-xs text-ink-600">Asked: {q.assignedToName ?? q.targetRole.replace(/_/g, ' ')}</p>
+                    <button type="button" className="btn-secondary w-full" onClick={() => void openQueryThread(q.id)}>View & reply{q.replyCount > 0 ? ` (${q.replyCount})` : ''}</button>
+                  </li>
+                ))}
+              </ul>
+              <table className="table-base hidden sm:table">
                 <thead>
                   <tr>
                     <th>Query</th>
-                    <th>Target Role</th>
+                    <th>Asked to</th>
                     <th>Store / Dept</th>
                     <th>Replies</th>
                     <th>Status</th>
@@ -308,8 +339,8 @@ export default function DepartmentIssues() {
                         <div className="font-medium text-ink-900">{q.subject}</div>
                         <div className="text-xs text-ink-500">{q.queryNo} · By {q.raisedByName}</div>
                       </td>
-                      <td className="text-xs">{q.targetRole.replace(/_/g, ' ')}</td>
-                      <td className="text-xs">{q.locationName} {q.departmentName ? `· ${q.departmentName}` : ''}</td>
+                      <td className="text-xs"><div>{q.assignedToName ?? 'Nobody yet'}</div><div className="text-ink-500">{q.targetRole.replace(/_/g, ' ')}</div></td>
+                      <td className="text-xs"><div className="font-medium text-ink-900">{q.departmentName ?? 'Whole store'}</div><div className="text-ink-500">{q.locationName}</div></td>
                       <td>{q.replyCount}</td>
                       <td>
                         <Badge tone={q.status === 'closed' ? 'neutral' : q.status === 'answered' ? 'success' : 'warning'}>{q.status}</Badge>
@@ -373,7 +404,7 @@ export default function DepartmentIssues() {
       {/* Raise Issue Modal */}
       <Modal open={raiseIssueOpen} onClose={() => setRaiseIssueOpen(false)} title="Raise Department Issue">
         <form
-          className="space-y-3"
+          className="touch space-y-3"
           onSubmit={async (e) => {
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
@@ -393,6 +424,7 @@ export default function DepartmentIssues() {
               });
               toast('Issue raised.', 'success');
               setRaiseIssueOpen(false);
+              setTab('issues');
               await loadAll();
             } catch (err) {
               toast(errorMessage(err), 'error');
@@ -424,7 +456,7 @@ export default function DepartmentIssues() {
             </Field>
             <Field label="Department">
               <select className="input" value={formDeptId} onChange={(e) => setFormDeptId(e.target.value)}>
-                <option value="">Optional</option>
+                <option value="">{noDepartment}</option>
                 {departments.filter((d) => !formLocId || !d.locationId || String(d.locationId) === formLocId).map((d) => (
                   <option key={d.id} value={d.id}>{d.name}</option>
                 ))}
@@ -467,7 +499,7 @@ export default function DepartmentIssues() {
       {/* Raise Query Modal */}
       <Modal open={raiseQueryOpen} onClose={() => setRaiseQueryOpen(false)} title="Raise Query to Supervisor / Manager">
         <form
-          className="space-y-3"
+          className="touch space-y-3"
           onSubmit={async (e) => {
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
@@ -476,6 +508,7 @@ export default function DepartmentIssues() {
               await api.post('/department-issues/queries', {
                 locationId: Number(formLocId),
                 departmentId: formDeptId ? Number(formDeptId) : null,
+                sectionId: fd.get('sectionId') ? Number(fd.get('sectionId')) : null,
                 targetRole: String(fd.get('targetRole')),
                 subject: String(fd.get('subject')),
                 question: String(fd.get('question')),
@@ -483,6 +516,7 @@ export default function DepartmentIssues() {
               });
               toast('Query submitted.', 'success');
               setRaiseQueryOpen(false);
+              setTab('queries');
               await loadAll();
             } catch (err) {
               toast(errorMessage(err), 'error');
@@ -493,12 +527,28 @@ export default function DepartmentIssues() {
         >
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Store Location" required>
-              <select className="input" value={formLocId} onChange={(e) => setFormLocId(e.target.value)} required>
+              <select className="input" value={formLocId} onChange={(e) => { setFormLocId(e.target.value); setFormDeptId(''); }} required>
                 {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </select>
             </Field>
+            <Field label="Department">
+              <select className="input" value={formDeptId} onChange={(e) => setFormDeptId(e.target.value)}>
+                <option value="">{noDepartment}</option>
+                {departments.filter((d) => !formLocId || !d.locationId || String(d.locationId) === formLocId).map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </Field>
+            {formDeptId && sections.some((s) => String(s.departmentId) === formDeptId) && (
+              <Field label="Section">
+                <select name="sectionId" className="input" defaultValue="">
+                  <option value="">Whole department</option>
+                  {sections.filter((s) => String(s.departmentId) === formDeptId).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </Field>
+            )}
             <Field label="Ask Role" required>
-              <select name="targetRole" className="input" defaultValue="department_head">
+              <select name="targetRole" className="input" defaultValue={isHead ? 'store_manager' : 'department_head'}>
                 <option value="section_supervisor">Section Supervisor</option>
                 <option value="department_head">Department Head</option>
                 <option value="floor_operations_manager">Floor Operations Manager</option>
@@ -526,7 +576,7 @@ export default function DepartmentIssues() {
       {/* Update Issue Status Modal */}
       <Modal open={Boolean(statusTarget)} onClose={() => setStatusTarget(null)} title={statusTarget ? `Update ${statusTarget.issueNo}` : ''}>
         <form
-          className="space-y-3"
+          className="touch space-y-3"
           onSubmit={async (e) => {
             e.preventDefault();
             if (!statusTarget) return;
@@ -571,7 +621,7 @@ export default function DepartmentIssues() {
         {!queryDetail ? (
           <Skeleton className="h-24 w-full" />
         ) : (
-          <div className="space-y-3 text-xs">
+          <div className="touch space-y-3 text-sm">
             <div className="rounded bg-ink-50 p-3">
               <div className="font-semibold text-ink-900">{queryDetail.query.raisedByName}</div>
               <p className="mt-1 text-ink-700">{queryDetail.query.question}</p>

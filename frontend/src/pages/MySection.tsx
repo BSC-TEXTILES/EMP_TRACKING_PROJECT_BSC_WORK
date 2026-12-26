@@ -8,6 +8,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useSocketEvent } from '../contexts/RealtimeContext';
 import { Avatar, EmptyState, Field, Modal, Skeleton } from '../components/ui';
 import { Icon } from '../components/icons';
+import { TasksStep, type DayTask } from './my-section/TasksStep';
 import { CancelModal, ReceiveModal, SendForm, TransferCard, parcelText, type Transfer } from './stock/transfers';
 
 /** The daily round of a section / department head, laid out for a phone. */
@@ -84,8 +85,8 @@ export default function MySection() {
     return <div className="card mx-auto max-w-2xl"><EmptyState title="No section is assigned to you" description="Ask your store administrator to make you head of a section or department." /></div>;
   }
 
-  const active = step === 'attendance' || step === 'stock' || step === 'sop' ? step : 'home';
-  const titles = { home: unit.name, attendance: 'Attendance', stock: 'Stock and parcels', sop: 'Daily SOPs' };
+  const active = step === 'attendance' || step === 'stock' || step === 'sop' || step === 'tasks' ? step : 'home';
+  const titles = { home: unit.name, attendance: 'Attendance', stock: 'Stock and parcels', sop: 'Daily SOPs', tasks: 'Tasks' };
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -94,9 +95,9 @@ export default function MySection() {
           <h1 className="text-xl font-semibold text-ink-900">{titles[active]}</h1>
           <p className="text-sm text-ink-600">{active === 'home' ? `${unit.locationName}${unit.departmentName && unit.departmentName !== unit.name ? ` · ${unit.departmentName}` : ''} · ${user?.fullName ?? ''}` : `${unit.name}, ${unit.locationName}`}</p>
         </div>
-        <input type="date" className="input h-11 w-auto text-base" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
+        {active !== 'tasks' && <input type="date" className="input h-11 w-auto text-base" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />}
       </div>
-      {mine.units.length > 1 && (
+      {mine.units.length > 1 && active !== 'tasks' && (
         <select className="input h-11 text-base" aria-label="Section" value={unit.id} onChange={(e) => { setUnitId(Number(e.target.value)); sessionStorage.setItem('my_section_unit', e.target.value); }}>
           {mine.units.map((u) => <option key={u.id} value={u.id}>{u.name}, {u.locationName}</option>)}
         </select>
@@ -110,6 +111,7 @@ export default function MySection() {
       {active === 'attendance' && <AttendanceStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.attendance} />}
       {active === 'stock' && <StockStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.stock} />}
       {active === 'sop' && <SopStep key={date} date={date} />}
+      {active === 'tasks' && <TasksStep />}
     </div>
   );
 }
@@ -130,23 +132,26 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
   const [stock, setStock] = useState<StockDay[] | null>(null);
   const [sop, setSop] = useState<SopDay | null>(null);
   const [coming, setComing] = useState<Transfer[]>([]);
+  const [tasks, setTasks] = useState<DayTask[]>([]);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
     try {
-      const [a, s, p, c] = await Promise.all([
+      const [a, s, p, c, k] = await Promise.all([
         api.get<Register>(registerPath(unit, date)),
         unit.departmentId ? api.get<{ records: StockDay[] }>(`/department-stock/daily?date=${date}&locationId=${unit.locationId}`) : Promise.resolve({ records: [] }),
         api.get<SopDay>(`/role-sop/dashboard?date=${date}`),
         unit.departmentId ? api.get<{ transfers: Transfer[] }>(comingPath) : Promise.resolve({ transfers: [] }),
+        api.get<{ tasks: DayTask[] }>('/store-tasks/my-day'),
       ]);
-      setAtt(a); setStock(s.records); setSop(p); setComing(c.transfers.filter((t) => isForUnit(t, unit))); setError('');
+      setTasks(k.tasks); setAtt(a); setStock(s.records); setSop(p); setComing(c.transfers.filter((t) => isForUnit(t, unit))); setError('');
     } catch (err) {
       setError(errorMessage(err));
     }
   }, [unit, date]);
   useEffect(() => { void load(); }, [load]);
   useSocketEvent('mall:updated', () => void load());
+  useSocketEvent('task:updated', () => void load());
 
   if (error) return <LoadError message={error} onRetry={() => void load()} />;
   if (!att || !stock || !sop) return <div className="card p-4"><Skeleton lines={7} /></div>;
@@ -164,6 +169,9 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
         <StepLink to="stock" icon="inbox" title="Stock and parcels" done={t.entries > 0 && coming.length === 0}
           detail={coming.length > 0 ? `${parcelText(comingParcels)} coming to you${coming.some((c) => c.isLate) ? ', some late' : ''}` : undefined} urgent={coming.length > 0}
           status={!unit.departmentId ? 'This section has no department set' : t.entries === 0 ? 'Nothing entered yet' : `${t.received} parcel${t.received === 1 ? '' : 's'} received, ${t.opened} opened`} />
+        <StepLink to="tasks" icon="list" title="Tasks" done={tasks.length > 0 && tasks.every((k) => k.done)}
+          status={tasks.length === 0 ? 'None for today' : `${tasks.filter((k) => k.done).length} of ${tasks.filter((k) => !k.overdue).length} done today`}
+          detail={tasks.some((k) => k.overdue) ? `${tasks.filter((k) => k.overdue).length} overdue` : undefined} urgent={tasks.some((k) => k.overdue)} />
         <StepLink to="sop" icon="tasks" title="Daily SOPs" done={sop.summary.totalAssigned > 0 && sopOpen === 0}
           status={sop.summary.totalAssigned === 0 ? 'None set for your role' : `${sop.summary.completed} of ${sopTotal} done`}
           detail={sop.summary.overdue > 0 ? `${sop.summary.overdue} overdue` : undefined} urgent={sop.summary.overdue > 0} />
@@ -171,6 +179,10 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
       <Link to={`/department-eod?date=${date}${unit.departmentId ? `&${new URLSearchParams({ locationId: String(unit.locationId), departmentId: String(unit.departmentId), ...(unit.sectionId ? { sectionId: String(unit.sectionId) } : {}) })}` : ''}`} className="card flex min-h-14 items-center gap-3 px-4 py-3 text-sm font-medium text-ink-800 active:bg-ink-50">
         <Icon name="report" size={20} className="text-ink-500" /><span className="flex-1">End-of-day report</span><Icon name="chevronRight" size={18} className="text-ink-400" />
       </Link>
+      <div className="grid grid-cols-2 gap-3">
+        <Link to="/department-issues?raise=query" className="btn-secondary min-h-11 justify-center">Raise a query</Link>
+        <Link to="/department-issues?raise=issue" className="btn-secondary min-h-11 justify-center">Raise an issue</Link>
+      </div>
     </>
   );
 }
