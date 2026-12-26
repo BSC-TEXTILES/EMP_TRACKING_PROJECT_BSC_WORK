@@ -139,7 +139,10 @@ describe('Parcels between stores', () => {
     expect((await notices(who.receiver.id, 'stock_transfer_cancelled'))[0].body).toContain('Wrong parcels');
 
     const byManager = await sent();
+    expect(await notices(who.sender.id, 'stock_transfer_cancelled')).toHaveLength(0);
     expect((await cancel(who.belManager.agent, byManager)).status).toBe(200);
+    // The head who sent them is told, because someone else cancelled.
+    expect(await notices(who.sender.id, 'stock_transfer_cancelled')).toMatchObject([{ title: 'Your parcels to Davanagere were cancelled', link: '/my-section/stock' }]);
     const done = await sent();
     expect((await receive(who.receiver.agent, done)).status).toBe(200);
     const after = await stock(from);

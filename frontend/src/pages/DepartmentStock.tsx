@@ -4,6 +4,7 @@ import { api, downloadFile, errorMessage } from '../lib/api';
 import { todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
+import { useSocketEvent } from '../contexts/RealtimeContext';
 import { useToast } from '../contexts/ToastContext';
 import { Badge, Card, Field, Modal, PageHeader, Skeleton, Tabs } from '../components/ui';
 import TransitTab from './stock/TransitTab';
@@ -230,6 +231,14 @@ export default function DepartmentStock() {
     if (tab === 'transactions') void loadTransactions();
     if (tab === 'reports') void loadReports();
   }, [tab, loadTransactions, loadReports]);
+
+  // A parcel sent, received or cancelled anywhere changes the totals on this page too.
+  useSocketEvent('mall:updated', (p) => {
+    if ((p as { module?: string } | undefined)?.module !== 'stock_transfer') return;
+    void loadDashboard();
+    if (tab === 'transactions') void loadTransactions();
+    if (tab === 'reports') void loadReports();
+  });
 
   const handleEntrySubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();

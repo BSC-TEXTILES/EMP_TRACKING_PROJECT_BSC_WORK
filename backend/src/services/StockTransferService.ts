@@ -191,7 +191,7 @@ export class StockTransferService {
 
   /** Names only, so a head can pick any store without gaining access to it. */
   static async destinations(user: AuthUser) {
-    this.assertManage(user);
+    this.assertView(user);
     const [stores, departments, sections] = await Promise.all([
       query<{ id: number; name: string }>("SELECT id, name FROM locations WHERE is_active = 1 AND code <> 'ALL' ORDER BY name"),
       query<{ id: number; name: string; location_id: number }>(
@@ -380,6 +380,12 @@ export class StockTransferService {
       type: 'stock_transfer_cancelled',
       title: `Parcels from ${row.from_location_name} cancelled`,
       body: `${row.transfer_no} is not coming. Reason: ${reason}`,
+    });
+    // A manager may cancel a head's parcel. The head has the goods, so they must know.
+    await this.tell(user, [Number(row.sent_by)], {
+      type: 'stock_transfer_cancelled',
+      title: `Your parcels to ${row.to_location_name} were cancelled`,
+      body: `${row.transfer_no} was cancelled by ${user.fullName}. The pieces are back in your stock. Reason: ${reason}`,
     });
     this.refresh();
     return { id, status: 'cancelled' as const };

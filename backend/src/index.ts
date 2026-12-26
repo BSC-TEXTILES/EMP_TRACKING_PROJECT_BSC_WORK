@@ -213,6 +213,14 @@ async function ensureDatabaseReady(): Promise<void> {
           const { hashPassword } = await import('./lib/crypto.js');
           const validHash = await hashPassword('Workforce@2026');
 
+          // A brand-new database has no roles yet, and the two accounts below need them.
+          // Existing databases already have them, so nothing changes there.
+          const [rootRoles] = await dbConn.query<any[]>("SELECT id FROM roles WHERE slug IN ('super_admin', 'hr_manager', 'employee')");
+          if (rootRoles.length < 3) {
+            const { syncRbac } = await import('./lib/rbacSync.js');
+            await syncRbac();
+          }
+
           const [superAdminRole] = await dbConn.query<any[]>("SELECT id FROM roles WHERE slug = 'super_admin' LIMIT 1");
           const superAdminRoleId = superAdminRole.length > 0 ? Number(superAdminRole[0].id) : 1;
 
