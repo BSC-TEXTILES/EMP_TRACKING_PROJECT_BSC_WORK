@@ -38,12 +38,12 @@ const UNTOUCHED = `t.archived_at IS NULL AND t.progress = 0 AND t.status IN ('as
 /**
  * Made by the daily job, not by hand. New ones carry generated_key. Older ones are recognised by everything the old job
  * wrote and a hand-made task does not have: no audit or history entry of its own, one person, same start and due day,
- * the job's fixed due time, and no field only the form fills in. The title must also be one of the daily tasks (below).
+ * one of the job's fixed due times (the slot itself was not always saved), and no field only the form fills in. The title must also be one of the daily tasks (below).
  */
 const GENERATED = `t.category = '${DAILY_TASK_CATEGORY}' AND (t.generated_key IS NOT NULL OR (
     t.start_date = t.due_date AND t.recurrence = 'none' AND t.parent_task_id IS NULL AND t.project_id IS NULL
     AND t.instructions IS NULL AND t.estimated_minutes IS NULL
-    AND t.due_time = CASE t.time_slot ${Object.entries(DUE_TIMES).map(([slot, time]) => `WHEN '${slot}' THEN '${time}'`).join(' ')} ELSE '21:00:00' END))
+    AND t.due_time IN (${[...Object.values(DUE_TIMES), '21:00:00'].map((time) => `'${time}'`).join(',')})))
   AND (SELECT COUNT(*) FROM task_assignments x WHERE x.task_id = t.id) = 1
   AND NOT EXISTS (SELECT 1 FROM task_history x WHERE x.task_id = t.id)
   AND NOT EXISTS (SELECT 1 FROM audit_logs x WHERE x.entity_type = 'task' AND x.entity_id = t.id)`;

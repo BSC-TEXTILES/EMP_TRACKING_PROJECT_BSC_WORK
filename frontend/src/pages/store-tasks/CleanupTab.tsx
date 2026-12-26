@@ -92,7 +92,7 @@ export function CleanupTab() {
         </Card>
       ))}
       <ConfirmDialog open={confirming !== null} title={`Archive ${confirming ? found[confirming].total : ''} tasks?`}
-        description={`${confirming ? `${found[confirming].total} tasks of ${found[confirming].people.length} people` : ''} will leave everyone's lists, scores and reports. Nothing is deleted. Download the list first if you want to keep a copy.`}
+        description={`${confirming ? `${found[confirming].total} task(s) of ${found[confirming].people.length} person(s)` : ''} will leave everyone's lists, scores and reports. Nothing is deleted. Download the list first if you want to keep a copy.`}
         confirmLabel="Archive tasks" busy={busy} onConfirm={() => void archive()} onClose={() => setConfirming(null)} />
     </div>
   );

@@ -295,7 +295,7 @@ export function Modal({
             <h3 id={titleId} className="text-base font-semibold text-ink-900">{title}</h3>
             {description && <p id={descriptionId} className="mt-0.5 text-sm text-ink-500">{description}</p>}
           </div>
-          <button type="button" className="btn-ghost btn-sm -mr-2 shrink-0" onClick={onClose} aria-label="Close dialog">
+          <button type="button" className="btn-ghost btn-sm -mr-2 min-h-11 min-w-11 shrink-0 sm:min-h-0 sm:min-w-0" onClick={onClose} aria-label="Close dialog">
             <Icon name="x" size={18} />
           </button>
         </div>

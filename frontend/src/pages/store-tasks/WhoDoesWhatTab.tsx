@@ -102,7 +102,7 @@ export function WhoDoesWhatTab({ locations }: { locations: OrgOption[] }) {
                     <div className="min-w-0 flex-1 basis-56"><p className="text-sm font-medium text-ink-900">{n.place}: {n.taskSet}</p><p className="text-sm text-ink-600">{n.reason}</p></div>
                     {n.recipient === 'head' ? <Link className="btn-primary btn-sm" to={headLink}>Set the head</Link>
                       : n.recipient === 'floor' ? <Link className="btn-primary btn-sm" to="/mall/floor-sections?tab=floors">Set the floor supervisor</Link>
-                        : <Link className="btn-secondary btn-sm" to="/admin/employees">Open employees</Link>}
+                        : <Link className="btn-secondary btn-sm" to="/mall/employees">Open employees</Link>}
                   </li>
                 ))}
               </ul>

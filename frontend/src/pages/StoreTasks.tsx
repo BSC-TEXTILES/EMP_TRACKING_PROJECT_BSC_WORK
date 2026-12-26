@@ -209,7 +209,7 @@ export default function StoreTasks() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="touch space-y-5">
       <PageHeader
         title="Store Tasks & Deadlines"
         description="Assign tasks to employees, supervisors, or entire departments with deadline tracking, extension approvals, and EOD integration."
