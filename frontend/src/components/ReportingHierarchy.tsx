@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode, type DragEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -37,6 +38,7 @@ export interface HierarchyNode {
   isRoot: boolean;
   directReports: number;
   responsibilities: string[];
+  headOf: { scope: 'department' | 'section'; id: number; name: string; locationId: number | null }[];
   attendance: { status: 'present' | 'late' | 'checked_out' | 'on_leave' | 'absent'; checkInAt: string | null; checkOutAt: string | null; isLate: boolean; earlyDeparture: boolean; workedMinutes: number };
   presence: { status: string; label: string; online: boolean; lastActiveAt: string | null; lastSeenAt: string | null } | null;
   workState: WorkState;
@@ -50,6 +52,30 @@ interface LocationSummary extends Summary {
   id: number; code: string; name: string; city: string | null;
   locationManagers: { id: number; name: string }[];
   hr: { id: number; name: string }[];
+  heads: { employeeId: number; name: string; employeeCode: string; scope: 'department' | 'section'; id: number; unitName: string }[];
+}
+
+type SortBy = 'heads' | 'name' | 'code';
+const SORTERS: Record<SortBy, (a: HierarchyNode, b: HierarchyNode) => number> = {
+  heads: (a, b) =>
+    (a.hierarchyOrder ?? 0) - (b.hierarchyOrder ?? 0) ||
+    Number(b.directReports > 0) - Number(a.directReports > 0) ||
+    Number(b.headOf.length > 0) - Number(a.headOf.length > 0) ||
+    b.roleLevel - a.roleLevel ||
+    a.name.localeCompare(b.name),
+  name: (a, b) => a.name.localeCompare(b.name) || a.id - b.id,
+  code: (a, b) => a.employeeCode.localeCompare(b.employeeCode, undefined, { numeric: true }) || a.id - b.id,
+};
+
+/** One entry per head, with everything they look after. */
+function headsByPerson(heads: LocationSummary['heads']) {
+  const people = new Map<number, { id: number; name: string; units: string[] }>();
+  for (const h of heads) {
+    const p = people.get(h.employeeId) ?? { id: h.employeeId, name: h.name, units: [] };
+    p.units.push(h.unitName);
+    people.set(h.employeeId, p);
+  }
+  return [...people.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 interface Overview {
@@ -144,6 +170,7 @@ export default function ReportingHierarchy() {
   const [search, setSearch] = useState('');
   const [department, setDepartment] = useState<number | 'all'>('all');
   const [groupBy, setGroupBy] = useState<'reporting' | 'department'>('reporting');
+  const [sortBy, setSortBy] = useState<SortBy>('heads');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [drawer, setDrawer] = useState<number | null>(null);
   const [assignFor, setAssignFor] = useState<{ location: LocationSummary; kind: 'managers' | 'hr' } | null>(null);
@@ -173,9 +200,8 @@ export default function ReportingHierarchy() {
     return () => window.removeEventListener('org:synced', handler);
   }, [load]);
 
-  useSocketEvent('hierarchy:updated', () => {
-    void load();
-  });
+  useSocketEvent('hierarchy:updated', () => void load());
+  useSocketEvent('org:structure-updated', () => void load());
 
   // Live statuses refresh every 30 seconds while the page is visible.
   useEffect(() => {
@@ -190,7 +216,7 @@ export default function ReportingHierarchy() {
     const term = search.trim().toLowerCase();
     return data.employees.filter((n) =>
       (location === 'all' || n.locationId === location)
-      && (department === 'all' || n.departmentId === department)
+      && (department === 'all' || n.departmentId === department || n.headOf.some((h) => h.scope === 'department' && h.id === department))
       && (!term || `${n.name} ${n.employeeCode} ${n.designation ?? ''}`.toLowerCase().includes(term)));
   }, [data, location, department, search]);
 
@@ -234,17 +260,24 @@ export default function ReportingHierarchy() {
               className="border-b-0"
             />
             {view !== 'analytics' && (
-              <div className="flex flex-wrap gap-2">
-                <div className="relative">
+              <div className="flex flex-wrap gap-2 max-sm:grid max-sm:grid-cols-2">
+                <div className="relative max-sm:col-span-2">
                   <Icon name="search" size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
-                  <input className="input w-56 pl-8" placeholder="Name or employee ID" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search employees" />
+                  <input className="input w-full pl-8 sm:w-56" placeholder="Name or employee ID" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search employees" />
                 </div>
-                <select className="input w-auto" value={department} onChange={(e) => setDepartment(e.target.value === 'all' ? 'all' : Number(e.target.value))} aria-label="Department">
+                <select className="input w-auto max-sm:w-full" value={department} onChange={(e) => setDepartment(e.target.value === 'all' ? 'all' : Number(e.target.value))} aria-label="Department">
                   <option value="all">All departments</option>
                   {data.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </select>
                 {view === 'tree' && (
-                  <select className="input w-auto" value={groupBy} onChange={(e) => setGroupBy(e.target.value as typeof groupBy)} aria-label="Group by">
+                  <select className="input w-auto max-sm:w-full" value={sortBy} onChange={(e) => setSortBy(e.target.value as SortBy)} aria-label="Sort by">
+                    <option value="heads">Sort: heads first</option>
+                    <option value="name">Sort: name A to Z</option>
+                    <option value="code">Sort: Emp ID</option>
+                  </select>
+                )}
+                {view === 'tree' && (
+                  <select className="input w-auto max-sm:w-full" value={groupBy} onChange={(e) => setGroupBy(e.target.value as typeof groupBy)} aria-label="Group by">
                     <option value="reporting">Group by reporting line</option>
                     <option value="department">Group by department</option>
                   </select>
@@ -300,6 +333,7 @@ export default function ReportingHierarchy() {
               nodes={filtered}
               location={location}
               groupBy={groupBy}
+              sortBy={sortBy}
               searching={Boolean(search.trim()) || department !== 'all'}
               collapsed={collapsed}
               canManage={data.scope.canManage}
@@ -565,6 +599,7 @@ function NodeRow({
             <span className="hidden text-[11px] text-ink-400 sm:inline">{node.employeeCode}</span>
             {node.directReports > 0 && <span className="hidden rounded bg-ink-100 px-1.5 text-[10px] font-medium text-ink-600 md:inline">{node.directReports} reports</span>}
           </span>
+          {node.headOf.length > 0 && <span className="block truncate text-xs font-medium text-brand-700">Head of {node.headOf.map((h) => h.name).join(', ')}</span>}
           <span className="block truncate text-xs text-ink-500">
             {node.designation ?? node.roleName} · {node.department ?? 'No department'}
             {node.managerName && <span className="hidden lg:inline"> · reports to {node.managerName}</span>}
@@ -605,6 +640,7 @@ function TreeView({
   nodes,
   location,
   groupBy,
+  sortBy,
   searching,
   collapsed,
   canManage,
@@ -620,6 +656,7 @@ function TreeView({
   nodes: HierarchyNode[];
   location: number | 'all';
   groupBy: 'reporting' | 'department';
+  sortBy: SortBy;
   searching: boolean;
   collapsed: Set<string>;
   canManage: boolean;
@@ -743,12 +780,7 @@ function TreeView({
         children.get(n.managerId)!.push(n);
       }
     }
-    // Managers first, then by hierarchyOrder or name.
-    const order = (a: HierarchyNode, b: HierarchyNode) =>
-      (a.hierarchyOrder ?? 0) - (b.hierarchyOrder ?? 0) ||
-      (b.directReports > 0 ? 1 : 0) - (a.directReports > 0 ? 1 : 0) ||
-      b.roleLevel - a.roleLevel ||
-      a.name.localeCompare(b.name);
+    const order = SORTERS[sortBy];
     const tops = list.filter((n) => n.managerId === null || !ids.has(n.managerId)).sort(order);
 
     const render = (n: HierarchyNode, depth: number): ReactNode => {
@@ -806,26 +838,35 @@ function TreeView({
     return <div className="space-y-1.5">{tops.map((n) => render(n, 0))}</div>;
   };
 
-  const renderDepartments = (list: HierarchyNode[], key: string) => {
+  const renderDepartments = (list: HierarchyNode[], key: string, heads: LocationSummary['heads']) => {
     const groups = new Map<string, HierarchyNode[]>();
     for (const n of list) {
       const name = n.department ?? 'No department';
       if (!groups.has(name)) groups.set(name, []);
       groups.get(name)!.push(n);
     }
+    const headsOf = (name: string) => heads.filter((h) => h.scope === 'department' && h.unitName === name);
     return (
       <div className="space-y-3">
         {[...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([name, members]) => {
           const k = `${key}:dept:${name}`;
           const isCollapsed = !searching && collapsed.has(k);
+          const unitHeads = headsOf(name);
           return (
             <div key={name}>
-              <button type="button" className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-ink-500" onClick={() => onToggle(k)}>
+              <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+              <button type="button" className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-ink-500" onClick={() => onToggle(k)}>
                 <Icon name={isCollapsed ? 'chevronRight' : 'chevronDown'} size={12} /> {name} <span className="font-normal normal-case text-ink-400">({members.length})</span>
               </button>
+              {name !== 'No department' && (
+                <span className="text-xs text-ink-600">
+                  {unitHeads.length ? <>Head: {unitHeads.map((h, i) => <span key={h.employeeId}>{i > 0 && ', '}<button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => onOpen(h.employeeId)}>{h.name}</button></span>)}</> : 'No head yet'}
+                </span>
+              )}
+              </div>
               {!isCollapsed && (
                 <div className="space-y-1.5">
-                  {members.sort((a, b) => b.roleLevel - a.roleLevel || a.name.localeCompare(b.name)).map((n) => (
+                  {[...members].sort(SORTERS[sortBy]).map((n) => (
                     <NodeRow
                       key={n.id}
                       node={n}
@@ -886,6 +927,7 @@ function TreeView({
         const key = `loc:${l.id}`;
         const isCollapsed = !searching && collapsed.has(key);
         const isLocOver = dragOverNodeId === -l.id;
+        const heads = headsByPerson(l.heads);
         return (
           <div
             key={l.id}
@@ -916,7 +958,7 @@ function TreeView({
                   <span className="flex h-9 w-12 items-center justify-center rounded-lg bg-brand-600 text-xs font-bold text-white">{l.code}</span>
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-semibold text-ink-900">{l.code} – {l.name}</span>
-                    <span className="block text-xs text-ink-500">{l.total} employees · {l.managers} managers · {l.present} present · {l.working} working · {l.onLeave} on leave</span>
+                    <span className="block text-xs text-ink-500">{l.total} employees · {l.managers} with a team · {heads.length} head{heads.length === 1 ? '' : 's'} · {l.present} present · {l.working} working · {l.onLeave} on leave</span>
                     <span className="block truncate text-xs text-ink-500">
                       HR: {l.hr.length ? l.hr.map((p) => p.name).join(', ') : <span className="text-amber-600">not assigned</span>}
                       {l.locationManagers.length > 0 && <> · Managers: {l.locationManagers.map((p) => p.name).join(', ')}</>}
@@ -941,6 +983,19 @@ function TreeView({
                   )}
                 </div>
               </div>
+              {!isCollapsed && (heads.length > 0 || canManage) && (
+                <div className="flex flex-wrap items-center gap-2 border-b border-ink-100 px-4 py-3">
+                  <span className="text-xs font-semibold text-ink-700">Department and section heads</span>
+                  {heads.length === 0 && <span className="text-xs text-ink-500">None assigned yet.</span>}
+                  {heads.map((h) => (
+                    <button key={h.id} type="button" onClick={() => onOpen(h.id)} className="max-w-full rounded-lg border border-ink-200 bg-white px-2.5 py-1.5 text-left hover:border-brand-300">
+                      <span className="block truncate text-sm font-medium text-ink-900">{h.name}</span>
+                      <span className="block text-xs text-ink-500">{h.units.join(', ')}</span>
+                    </button>
+                  ))}
+                  {canManage && <Link className="btn-secondary btn-sm ml-auto" to={`/mall/floor-sections?tab=heads&store=${l.id}&show=department`}>Assign heads</Link>}
+                </div>
+              )}
               {!isCollapsed && (
                 <div className="p-3 sm:p-4">
                   {members.length === 0 ? (
@@ -963,7 +1018,7 @@ function TreeView({
                       )}
                     </div>
                   ) : (
-                    groupBy === 'department' ? renderDepartments(members, key) : renderReporting(members, key)
+                    groupBy === 'department' ? renderDepartments(members, key, l.heads) : renderReporting(members, key)
                   )}
                 </div>
               )}

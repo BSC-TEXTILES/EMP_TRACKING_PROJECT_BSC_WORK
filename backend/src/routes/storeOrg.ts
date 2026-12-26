@@ -513,7 +513,9 @@ storeOrgRouter.post('/heads', headAdmin, asyncHandler(async (req: AuthedRequest,
       scopeType: z.enum(['department', 'section']),
       departmentId: z.coerce.number().int().positive().nullable().optional(),
       sectionId: z.coerce.number().int().positive().nullable().optional(),
+      unitIds: z.array(z.coerce.number().int().positive()).max(100).optional(),
       roleId: z.coerce.number().int().positive().nullable().optional(),
+      placeTeam: z.boolean().optional(),
     }),
     req.body,
   );
@@ -527,6 +529,10 @@ storeOrgRouter.put('/heads/:id/role', headAdmin, asyncHandler(async (req: Authed
 
 storeOrgRouter.delete('/heads/:id', headAdmin, asyncHandler(async (req: AuthedRequest, res) => {
   res.json(await SectionHeadService.remove(currentUser(req), intParam(req.params.id), clientIp(req)));
+}));
+
+storeOrgRouter.post('/heads/:id/place-team', headAdmin, asyncHandler(async (req: AuthedRequest, res) => {
+  res.json(await SectionHeadService.placeTeam(currentUser(req), intParam(req.params.id), clientIp(req)));
 }));
 
 storeOrgRouter.get('/heads/:id/team', headAdmin, asyncHandler(async (req: AuthedRequest, res) => {
