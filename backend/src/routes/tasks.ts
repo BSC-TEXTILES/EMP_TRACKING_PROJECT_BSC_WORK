@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
+import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser, requireAny } from '../middleware/auth.js';
 import { TaskService } from '../services/TaskService.js';
 import { ProjectService } from '../services/ProjectService.js';
 import { DailyTaskService } from '../services/DailyTaskService.js';
+import { assertCanGenerate } from '../services/TaskRuleService.js';
 import { assertEmployeeAccess, requestedLocation, visibleEmployeeIds } from '../lib/scope.js';
 import { query } from '../db/index.js';
 import type { AuthedRequest } from '../middleware/auth.js';
@@ -104,8 +105,11 @@ tasksRouter.post(
       req.body,
     );
     const targetEmployeeId = body.employeeId ?? user.id;
-    if (targetEmployeeId !== user.id) await assertEmployeeAccess(user, targetEmployeeId, 'tasks');
-    const result = await DailyTaskService.generateDailyTasksForEmployee(targetEmployeeId, user, { force: body.force });
+    if (targetEmployeeId !== user.id) {
+      if (!user.permissions.includes('tasks.assign') && !user.permissions.includes('*')) throw ApiError.forbidden('You do not have permission to assign the daily tasks.');
+      await assertEmployeeAccess(user, targetEmployeeId, 'tasks');
+    }
+    const result = await DailyTaskService.generateDailyTasksForEmployee(targetEmployeeId, user);
     res.json(result);
   }),
 );
@@ -121,8 +125,18 @@ tasksRouter.post(
       }),
       req.body,
     );
-    const result = await DailyTaskService.generateDailyTasksForStore(body.locationId ?? null, user, { force: body.force });
-    res.json(result);
+    const locationId = body.locationId ?? null;
+    await assertCanGenerate(user, locationId);
+    res.json(await DailyTaskService.generateDailyTasksForStore(locationId, user));
+  }),
+);
+
+/** Who would get which tasks if they were created now. Changes nothing. */
+tasksRouter.get(
+  '/daily/preview',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const locationId = req.query.locationId && req.query.locationId !== 'all' ? intParam(String(req.query.locationId), 'locationId') : null;
+    res.json(await DailyTaskService.previewForStores(currentUser(req), locationId));
   }),
 );
 

@@ -47,14 +47,27 @@ storeTasksRouter.post(
 storeTasksRouter.get(
   '/list',
   asyncHandler(async (req: AuthedRequest, res) => {
-    res.json({
-      tasks: await StoreTaskService.listTasks(currentUser(req), {
+    const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, 120) : undefined);
+    res.json(
+      await StoreTaskService.listTasks(currentUser(req), {
         locationId: optInt(req.query.locationId),
         departmentId: optInt(req.query.departmentId),
-        status: typeof req.query.status === 'string' && req.query.status ? req.query.status : undefined,
-        date: typeof req.query.date === 'string' && req.query.date ? req.query.date : undefined,
+        designation: text(req.query.designation),
+        person: text(req.query.person),
+        status: text(req.query.status),
+        date: text(req.query.date),
+        page: optInt(req.query.page),
+        pageSize: optInt(req.query.pageSize),
       }),
-    });
+    );
+  }),
+);
+
+/** Designations people actually hold, for the filter and the assign form. */
+storeTasksRouter.get(
+  '/designations',
+  asyncHandler(async (_req: AuthedRequest, res) => {
+    res.json({ designations: await StoreTaskService.designations() });
   }),
 );
 

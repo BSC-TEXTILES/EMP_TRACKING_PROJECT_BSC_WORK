@@ -642,14 +642,14 @@ export class TaskService {
     const isAssignee = Boolean(assignment);
     const before = { status: task.status, progress: Number(task.progress) };
     const transitions: Record<string, string[]> = {
-      accept: ['assigned', 'not_started', 'rejected', 'overdue'],
-      start: ['assigned', 'not_started', 'accepted', 'overdue'],
-      hold: ['accepted', 'in_progress', 'overdue'],
+      accept: ['assigned', 'not_started', 'rejected', 'overdue', 'delayed'],
+      start: ['assigned', 'not_started', 'accepted', 'overdue', 'delayed'],
+      hold: ['accepted', 'in_progress', 'overdue', 'delayed'],
       resume: ['on_hold'],
-      submit: ['accepted', 'in_progress', 'on_hold', 'overdue'],
+      submit: ['accepted', 'in_progress', 'on_hold', 'overdue', 'delayed'],
       approve: ['pending_approval'], verify: ['pending_approval'],
-      reject: ['assigned', 'not_started', 'accepted', 'in_progress', 'overdue', 'pending_approval'],
-      progress: ['assigned', 'not_started', 'accepted', 'in_progress', 'overdue'],
+      reject: ['assigned', 'not_started', 'accepted', 'in_progress', 'overdue', 'delayed', 'pending_approval'],
+      progress: ['assigned', 'not_started', 'accepted', 'in_progress', 'overdue', 'delayed'],
     };
     if (transitions[action] && !transitions[action].includes(task.status)) {
       throw ApiError.conflict(`Cannot ${action} a task while it is ${task.status}.`);
@@ -683,7 +683,7 @@ export class TaskService {
     switch (action) {
       case 'accept': {
         if (!isAssignee) throw ApiError.forbidden('Only assigned employees can accept this task.');
-        if (!['assigned', 'not_started', 'rejected', 'on_hold'].includes(task.status)) {
+        if (!['assigned', 'not_started', 'rejected', 'on_hold', 'overdue', 'delayed'].includes(task.status)) {
           throw ApiError.badRequest(`Task cannot be accepted while it is ${task.status}.`);
         }
         await execute('UPDATE task_assignments SET status = ?, accepted_at = COALESCE(accepted_at, NOW(3)) WHERE id = ?', ['accepted', assignment!.id]);
@@ -746,7 +746,7 @@ export class TaskService {
         if (!isAssignee && !isManager) throw ApiError.forbidden('You cannot update this task.');
         const progress = Math.max(0, Math.min(100, Number(payload.progress ?? task.progress)));
         if (isAssignee) {
-          await execute("UPDATE tasks SET progress = ?, status = IF(status IN ('assigned','accepted','not_started'), 'in_progress', status) WHERE id = ?", [
+          await execute("UPDATE tasks SET progress = ?, status = IF(status IN ('assigned','accepted','not_started','delayed'), 'in_progress', status) WHERE id = ?", [
             progress,
             taskId,
           ]);
@@ -1148,14 +1148,19 @@ export class TaskService {
 
   /** Marks tasks past their due date as overdue and notifies once per task per day. */
   static async markOverdue(): Promise<number> {
-    const rows = await query<{ id: number; title: string; created_by: number; manager_id: number | null }>(
-      `SELECT id, title, created_by, manager_id FROM tasks
-       WHERE due_date < CURDATE() AND status NOT IN ('completed','cancelled','rejected','overdue')
+    const rows = await query<{ id: number; title: string; created_by: number; manager_id: number | null; generated_key: string | null }>(
+      `SELECT id, title, created_by, manager_id, generated_key FROM tasks
+       WHERE archived_at IS NULL AND due_date < CURDATE() AND status NOT IN ('completed','cancelled','rejected','overdue')
        LIMIT 500`,
     );
+    const daily = new Map<number, number>();
     for (const row of rows) {
       await execute("UPDATE tasks SET status = 'overdue' WHERE id = ?", [row.id]);
       const assignees = await query<{ employee_id: number }>('SELECT employee_id FROM task_assignments WHERE task_id = ?', [row.id]);
+      if (row.generated_key) {
+        for (const a of assignees) daily.set(Number(a.employee_id), (daily.get(Number(a.employee_id)) ?? 0) + 1);
+        continue;
+      }
       const recipients = new Set<number>(assignees.map((a) => Number(a.employee_id)));
       recipients.add(Number(row.created_by));
       if (row.manager_id) recipients.add(Number(row.manager_id));
@@ -1169,6 +1174,18 @@ export class TaskService {
         dedupeKey: `overdue:${row.id}:${today()}`,
       });
     }
+    // A day's unfinished daily tasks: one message per person, not one per task.
+    for (const [employeeId, count] of daily) {
+      await NotificationService.notify({
+        employeeIds: [employeeId],
+        type: 'task_overdue',
+        title: `${count} daily task(s) overdue`,
+        body: `${count} of your daily tasks were not finished on time. Please finish them or tell your manager.`,
+        link: '/tasks',
+        priority: 'high',
+        dedupeKey: `daily_overdue:${employeeId}:${today()}`,
+      });
+    }
     return rows.length;
   }
 
@@ -1177,7 +1194,7 @@ export class TaskService {
     const rows = await query<{ id: number; title: string; employee_id: number }>(
       `SELECT t.id, t.title, ta.employee_id FROM tasks t
        JOIN task_assignments ta ON ta.task_id = t.id
-       WHERE t.due_date = DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+       WHERE t.archived_at IS NULL AND t.due_date = DATE_ADD(CURDATE(), INTERVAL 1 DAY)
          AND t.status NOT IN ('completed','cancelled','rejected')`,
     );
     for (const row of rows) {

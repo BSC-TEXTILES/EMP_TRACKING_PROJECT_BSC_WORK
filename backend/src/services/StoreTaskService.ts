@@ -31,6 +31,20 @@ export type StoreTaskStatus =
   | 'overdue'
   | 'cancelled';
 
+export interface StoreTaskFilters {
+  locationId?: number;
+  departmentId?: number;
+  designation?: string;
+  /** Part of an assignee's name or employee code. */
+  person?: string;
+  status?: string;
+  date?: string;
+}
+
+/** Finished, stopped or waiting for the manager: a passed due date no longer makes these overdue. */
+const CLOSED = ['completed', 'cancelled', 'verified', 'approved', 'rejected', 'pending_approval'];
+const OVERDUE = `t.status NOT IN (${CLOSED.map((status) => `'${status}'`).join(',')}) AND t.due_date < ?`;
+
 function assertTaskAssigner(user: AuthUser): void {
   const perms = user.permissions ?? [];
   if (
@@ -252,47 +266,79 @@ export class StoreTaskService {
     return { ...created, recipientCount: recipients.length };
   }
 
+  static async designations(): Promise<string[]> {
+    const rows = await query<{ title: string }>(
+      "SELECT DISTINCT d.title FROM designations d JOIN employees e ON e.designation_id = d.id WHERE e.status = 'active' ORDER BY d.title");
+    return rows.map((row) => String(row.title));
+  }
+
   // ------------------------------------------------------------------ List Tasks
-  static async listTasks(
-    user: AuthUser,
-    filters: { locationId?: number; departmentId?: number; status?: string; date?: string } = {},
-  ) {
+  /**
+   * WHERE clause for the tasks this person may see, plus the chosen filters. Older tasks were saved without a
+   * store or department; those are placed by the people they are assigned to.
+   */
+  private static async listScope(user: AuthUser, filters: StoreTaskFilters): Promise<{ where: string; params: unknown[] }> {
     if (filters.locationId) await assertLocationAccess(user, filters.locationId);
     if (filters.departmentId) await assertDepartmentAccess(user, filters.departmentId);
 
     const allowedLocs = await allowedLocationIds(user);
     const struct = await structuralScope(user);
-    const mgr = isManagerRole(user);
 
     const clauses: string[] = ['t.archived_at IS NULL'];
     const params: unknown[] = [];
+    const mine = 'EXISTS (SELECT 1 FROM task_assignments ta WHERE ta.task_id = t.id AND ta.employee_id = ?)';
+    const placedIn = (column: 'location_id' | 'department_id') =>
+      `(t.${column} IN (?) OR (t.${column} IS NULL AND EXISTS (SELECT 1 FROM task_assignments ta JOIN employees pe ON pe.id = ta.employee_id
+         WHERE ta.task_id = t.id AND pe.${column} IN (?))))`;
+    const assignee = (condition: string) =>
+      `EXISTS (SELECT 1 FROM task_assignments ta JOIN employees fe ON fe.id = ta.employee_id LEFT JOIN designations fd ON fd.id = fe.designation_id
+         WHERE ta.task_id = t.id AND ${condition})`;
 
-    if (!mgr) {
-      clauses.push('EXISTS (SELECT 1 FROM task_assignments ta WHERE ta.task_id = t.id AND ta.employee_id = ?)');
+    if (!isManagerRole(user)) {
+      clauses.push(mine);
       params.push(user.id);
     } else {
       if (allowedLocs !== null) {
         if (allowedLocs.length === 0) clauses.push('1 = 0');
         else {
-          clauses.push(`(t.location_id IS NULL OR t.location_id IN (${allowedLocs.map(() => '?').join(',')}) OR t.created_by = ?)`);
-          params.push(...allowedLocs, user.id);
+          clauses.push(`(${placedIn('location_id')} OR t.created_by = ? OR ${mine})`);
+          params.push(allowedLocs, allowedLocs, user.id, user.id);
         }
       }
       if (struct.departmentIds) {
-        clauses.push(`(t.department_id IS NULL OR t.department_id IN (${struct.departmentIds.map(() => '?').join(',')}) OR t.created_by = ?)`);
-        params.push(...struct.departmentIds, user.id);
+        clauses.push(`(${placedIn('department_id')} OR t.created_by = ? OR ${mine})`);
+        params.push(struct.departmentIds, struct.departmentIds, user.id, user.id);
       }
     }
 
-    if (filters.locationId) { clauses.push('t.location_id = ?'); params.push(filters.locationId); }
-    if (filters.departmentId) { clauses.push('t.department_id = ?'); params.push(filters.departmentId); }
-    if (filters.status) { clauses.push('t.status = ?'); params.push(filters.status); }
-    if (filters.date) { clauses.push('(t.assigned_date = ? OR t.due_date = ?)'); params.push(filters.date, filters.date); }
+    if (filters.locationId) { clauses.push(placedIn('location_id')); params.push([filters.locationId], [filters.locationId]); }
+    if (filters.departmentId) { clauses.push(placedIn('department_id')); params.push([filters.departmentId], [filters.departmentId]); }
+    if (filters.designation) { clauses.push(assignee('fd.title = ?')); params.push(filters.designation); }
+    if (filters.person) {
+      const like = `%${filters.person.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      clauses.push(assignee('(fe.full_name LIKE ? OR fe.employee_code LIKE ?)'));
+      params.push(like, like);
+    }
+    // "Overdue" is worked out from the due date, so a task is never listed under two statuses.
+    if (filters.status === 'overdue') { clauses.push(OVERDUE); params.push(today()); }
+    else if (filters.status) { clauses.push(`t.status = ? AND NOT (${OVERDUE})`); params.push(filters.status, today()); }
+    if (filters.date) { clauses.push('(t.assigned_date = ? OR t.start_date = ? OR t.due_date = ?)'); params.push(filters.date, filters.date, filters.date); }
+    return { where: clauses.join(' AND '), params };
+  }
+
+  static async listTasks(user: AuthUser, filters: StoreTaskFilters & { page?: number; pageSize?: number } = {}) {
+    const pageSize = Math.min(100, Math.max(1, Math.trunc(filters.pageSize || 25)));
+    const page = Math.max(1, Math.trunc(filters.page || 1));
+    const { where, params } = await this.listScope(user, filters);
+    const totalRow = await queryOne<{ total: number }>(`SELECT COUNT(*) AS total FROM tasks t WHERE ${where}`, params);
 
     const rows = await query<Record<string, unknown>>(
       `SELECT t.id, t.task_no, t.title, t.description, t.priority, t.status, t.progress,
-              t.location_id, l.name AS location_name,
-              t.department_id, d.name AS department_name,
+              t.location_id, t.department_id,
+              COALESCE(l.name, (SELECT GROUP_CONCAT(DISTINCT pl.name SEPARATOR ', ') FROM task_assignments ta JOIN employees pe ON pe.id = ta.employee_id
+                 JOIN locations pl ON pl.id = pe.location_id WHERE ta.task_id = t.id)) AS location_name,
+              COALESCE(d.name, (SELECT GROUP_CONCAT(DISTINCT pd.name SEPARATOR ', ') FROM task_assignments ta JOIN employees pe ON pe.id = ta.employee_id
+                 JOIN departments pd ON pd.id = pe.department_id WHERE ta.task_id = t.id)) AS department_name,
               t.section_id, s.name AS section_name,
               t.created_by, cb.full_name AS assigned_by_name,
               DATE_FORMAT(t.assigned_date, '%Y-%m-%d') AS assigned_date,
@@ -308,17 +354,17 @@ export class StoreTaskService {
        LEFT JOIN departments d ON d.id = t.department_id
        LEFT JOIN mall_sections s ON s.id = t.section_id
        JOIN employees cb ON cb.id = t.created_by
-       WHERE ${clauses.join(' AND ')}
-       ORDER BY t.created_at DESC
-       LIMIT 200`,
+       WHERE ${where}
+       ORDER BY COALESCE(t.start_date, t.assigned_date, DATE(t.created_at)) DESC, t.id DESC
+       LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
       [user.id, ...params],
     );
 
     const todayStr = today();
-    return rows.map((r) => {
+    const tasks = rows.map((r) => {
       const dueDate = r.due_date ? String(r.due_date) : null;
       const status = String(r.status);
-      const isOverdue = status !== 'completed' && status !== 'cancelled' && dueDate !== null && dueDate < todayStr;
+      const isOverdue = !CLOSED.includes(status) && dueDate !== null && dueDate < todayStr;
       return {
         id: Number(r.id),
         taskNo: String(r.task_no),
@@ -345,6 +391,7 @@ export class StoreTaskService {
         isAssignedToMe: Number(r.is_assigned_to_me ?? 0) > 0,
       };
     });
+    return { tasks, total: Number(totalRow?.total ?? 0), page, pageSize };
   }
 
   // ------------------------------------------------------------------ Employee Task Updates
@@ -359,8 +406,8 @@ export class StoreTaskService {
     },
     ip?: string,
   ) {
-    const task = await queryOne<{ id: number; title: string; status: string; created_by: number; progress: number }>(
-      'SELECT id, title, status, created_by, progress FROM tasks WHERE id = ? AND archived_at IS NULL',
+    const task = await queryOne<{ id: number; title: string; status: string; created_by: number; progress: number; requires_evidence: number; evidence_file_id: number | null; requires_metric: number; metric_value: string | null }>(
+      'SELECT id, title, status, created_by, progress, requires_evidence, evidence_file_id, requires_metric, metric_value FROM tasks WHERE id = ? AND archived_at IS NULL',
       [taskId],
     );
     if (!task) throw ApiError.notFound('Task not found.');
@@ -377,6 +424,11 @@ export class StoreTaskService {
     }
     if (task.status === 'completed') {
       throw ApiError.badRequest('Completed tasks cannot be modified by an employee. A manager must reopen the task first.');
+    }
+
+    // This form cannot take the photo or the number, so it must not be a way around them.
+    if (input.status === 'completed' && ((Number(task.requires_evidence) === 1 && !task.evidence_file_id) || (Number(task.requires_metric) === 1 && task.metric_value === null))) {
+      throw ApiError.badRequest('This task needs a photo or a number. Open it under Tasks and press Done there.');
     }
 
     const nextStatus = input.status ?? (task.status === 'assigned' ? 'in_progress' : task.status);
@@ -676,40 +728,24 @@ export class StoreTaskService {
     filters: { date?: string; locationId?: number; departmentId?: number } = {},
   ) {
     const eodDate = filters.date && /^\d{4}-\d{2}-\d{2}$/.test(filters.date) ? filters.date : today();
-    const tasks = await this.listTasks(user, {
-      locationId: filters.locationId,
-      departmentId: filters.departmentId,
-    });
-
-    const summary = {
+    const { where, params } = await this.listScope(user, { locationId: filters.locationId, departmentId: filters.departmentId });
+    const row = await queryOne<Record<string, number | null>>(
+      `SELECT COUNT(*) AS total,
+              SUM(t.status IN ('completed','verified','approved')) AS completed,
+              SUM(t.status NOT IN ('completed','verified','approved','cancelled')) AS pending,
+              SUM(${OVERDUE}) AS overdue,
+              SUM(t.status NOT IN ('completed','verified','approved','cancelled') AND t.start_date < ?) AS carried
+       FROM tasks t WHERE ${where}`,
+      [today(), eodDate, ...params],
+    );
+    return {
       date: eodDate,
-      totalTasks: tasks.length,
-      completedTasks: 0,
-      pendingTasks: 0,
-      overdueTasks: 0,
-      carriedForwardTasks: 0,
+      totalTasks: Number(row?.total ?? 0),
+      completedTasks: Number(row?.completed ?? 0),
+      pendingTasks: Number(row?.pending ?? 0),
+      overdueTasks: Number(row?.overdue ?? 0),
+      carriedForwardTasks: Number(row?.carried ?? 0),
     };
-
-    for (const t of tasks) {
-      if (t.status === 'completed') summary.completedTasks++;
-      else if (t.status === 'overdue') {
-        summary.overdueTasks++;
-        summary.pendingTasks++;
-      } else if (t.status !== 'cancelled') {
-        summary.pendingTasks++;
-      }
-
-      if (
-        t.status !== 'completed' &&
-        t.status !== 'cancelled' &&
-        t.startDate !== null &&
-        t.startDate < eodDate
-      ) {
-        summary.carriedForwardTasks++;
-      }
-    }
-
-    return summary;
   }
 
   static async checkDeadlinesAndNotify(user: AuthUser) {

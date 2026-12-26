@@ -4,7 +4,7 @@ import { todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { Badge, Card, Field, Modal, PageHeader, Skeleton } from '../components/ui';
+import { Badge, Card, Field, Modal, PageHeader, Pagination, Skeleton } from '../components/ui';
 
 interface StoreTaskItem {
   id: number;
@@ -71,6 +71,8 @@ interface EmployeeOption {
   employeeCode: string;
 }
 
+const PAGE_SIZE = 25;
+
 export default function StoreTasks() {
   useDocumentTitle('Store Tasks & Deadlines');
   const { user, has } = useAuth();
@@ -89,6 +91,13 @@ export default function StoreTasks() {
   const [locationId, setLocationId] = useState('');
   const [departmentId, setDepartmentId] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [designation, setDesignation] = useState('');
+  const [personInput, setPersonInput] = useState('');
+  const [person, setPerson] = useState('');
+  const [date, setDate] = useState('');
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [designations, setDesignations] = useState<string[]>([]);
 
   const [tasks, setTasks] = useState<StoreTaskItem[]>([]);
   const [eod, setEod] = useState<EodSummary | null>(null);
@@ -130,7 +139,22 @@ export default function StoreTasks() {
         if (l.locations.length > 0) setFormLocId(String(l.locations[0].id));
       })
       .catch(() => {});
+    api.get<{ designations: string[] }>('/store-tasks/designations').then((res) => setDesignations(res.designations)).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setPerson(personInput.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [personInput]);
+
+  /** A changed filter starts again at the first page. */
+  const filterBy = (set: (value: string) => void) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+    set(e.target.value);
+    setPage(1);
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -139,20 +163,24 @@ export default function StoreTasks() {
       const qs = new URLSearchParams();
       if (locationId) qs.set('locationId', locationId);
       if (departmentId) qs.set('departmentId', departmentId);
-      if (statusFilter) qs.set('status', statusFilter);
+      const listQs = new URLSearchParams(qs);
+      for (const [key, value] of Object.entries({ status: statusFilter, designation, person, date })) if (value) listQs.set(key, value);
+      listQs.set('page', String(page));
+      listQs.set('pageSize', String(PAGE_SIZE));
 
       const [listRes, eodRes] = await Promise.all([
-        api.get<{ tasks: StoreTaskItem[] }>(`/store-tasks/list?${qs.toString()}`),
+        api.get<{ tasks: StoreTaskItem[]; total: number }>(`/store-tasks/list?${listQs.toString()}`),
         api.get<EodSummary>(`/store-tasks/eod-summary?${qs.toString()}`),
       ]);
       setTasks(listRes.tasks);
+      setTotal(listRes.total);
       setEod(eodRes);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
       setLoading(false);
     }
-  }, [locationId, departmentId, statusFilter]);
+  }, [locationId, departmentId, statusFilter, designation, person, date, page]);
 
   useEffect(() => {
     void load();
@@ -270,22 +298,32 @@ export default function StoreTasks() {
       )}
 
       {/* Filters */}
-      <Card className="card-pad flex flex-wrap gap-3">
-        <select className="input w-44" value={locationId} onChange={(e) => setLocationId(e.target.value)}>
+      <Card className="card-pad grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <select aria-label="Store" className="input touch" value={locationId} onChange={(e) => { setLocationId(e.target.value); setDepartmentId(''); setPage(1); }}>
           <option value="">All Authorized Stores</option>
           {locations.map((l) => (
             <option key={l.id} value={l.id}>{l.name}</option>
           ))}
         </select>
-        <select className="input w-48" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
+        <select aria-label="Department" className="input touch" value={departmentId} onChange={filterBy(setDepartmentId)}>
           <option value="">All Departments</option>
           {departments.filter((d) => !locationId || !d.locationId || String(d.locationId) === locationId).map((d) => (
             <option key={d.id} value={d.id}>{d.name}</option>
           ))}
         </select>
-        <select className="input w-40" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+        <select aria-label="Designation" className="input touch" value={designation} onChange={filterBy(setDesignation)}>
+          <option value="">All Designations</option>
+          {designations.map((title) => <option key={title} value={title}>{title}</option>)}
+        </select>
+        <input aria-label="Person" type="search" className="input touch" placeholder="Name or employee code" value={personInput} onChange={(e) => setPersonInput(e.target.value)} />
+        <input aria-label="Date" type="date" className="input touch" value={date} onChange={filterBy(setDate)} />
+        <select aria-label="Status" className="input touch" value={statusFilter} onChange={filterBy(setStatusFilter)}>
           <option value="">All Statuses</option>
           <option value="assigned">Assigned</option>
+          <option value="accepted">Accepted</option>
+          <option value="pending_approval">Waiting for approval</option>
+          <option value="on_hold">On hold</option>
+          <option value="rejected">Rejected</option>
           <option value="acknowledged">Acknowledged</option>
           <option value="in_progress">In Progress</option>
           <option value="pending">Pending</option>
@@ -345,7 +383,7 @@ export default function StoreTasks() {
                               : 'warning'
                       }
                     >
-                      {t.status.replace('_', ' ')} ({t.progress}%)
+                      {t.status.replace(/_/g, ' ')} ({t.progress}%)
                     </Badge>
                   </td>
                   <td className="text-xs">
@@ -403,6 +441,7 @@ export default function StoreTasks() {
           </table>
         )}
         {!loading && tasks.length === 0 && <p className="p-5 text-sm text-ink-500">No tasks found.</p>}
+        {!loading && <Pagination page={page} pageSize={PAGE_SIZE} total={total} onPage={setPage} />}
       </Card>
 
       {/* Assign Modal */}
