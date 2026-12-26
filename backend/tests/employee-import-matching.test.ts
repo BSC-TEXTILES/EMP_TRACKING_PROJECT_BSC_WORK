@@ -32,6 +32,9 @@ describe('matching values of the file', () => {
     const res = ok(await admin.post(`${B}/preview`).send({ rows: [row('01', { location: `${name} (S1)` })] }));
     expect(res.rows[0].resolved.locationId).toBe(shi);
     expect(res.unmatched).toEqual([]);
+    for (const city of ['Davangere (D3)', 'DAVANAGERE']) {
+      expect(ok(await admin.post(`${B}/preview`).send({ rows: [row('01', { location: city })] })).rows[0].resolved.locationId, city).toBe(dav);
+    }
   });
 
   it('lists each unmatched value once, uses the choice, and never applies a suggestion by itself', async () => {

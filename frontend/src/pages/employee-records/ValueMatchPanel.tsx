@@ -123,7 +123,7 @@ export function ValueMatchPanel({ values, options, canCreate, onChoose, onCreate
                         </select>
                         {hint && <button type="button" className="mt-1 text-left text-xs font-medium text-brand-700 hover:underline" onClick={() => onChoose([{ field: f, key: u.key, id: hint.id }])}>Use {hint.label}</button>}
                       </div>
-                      {canCreate && <button type="button" className="btn-secondary btn-sm justify-self-start sm:justify-self-end" disabled={blocked || busy} onClick={() => setCreating(u)}>Create new</button>}
+                      {canCreate && u.chosenId === null && <button type="button" className="btn-secondary btn-sm justify-self-start sm:justify-self-end" disabled={blocked || busy} onClick={() => setCreating(u)}>Create new</button>}
                     </li>
                   );
                 })}

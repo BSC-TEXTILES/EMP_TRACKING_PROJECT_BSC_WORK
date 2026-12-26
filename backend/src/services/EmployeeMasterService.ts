@@ -463,7 +463,9 @@ const byActive = <T extends { is_active: number }>(list: T[]) => [...list].sort(
 
 function findLocation(m: Masters, raw: string) {
   const list = byActive(m.locations);
-  const named = (k: string) => (k ? list.find((l) => lc(l.code) === k || lc(l.name) === k) : undefined);
+  // The same city is written both ways.
+  const city = (v: string) => v.replace('davangere', 'davanagere');
+  const named = (k: string) => (k ? list.find((l) => lc(l.code) === k || city(lc(l.name)) === city(k)) : undefined);
   // "Shivamogga (S1)" is Shivamogga: HR exports add their own store number in brackets.
   return named(lc(raw)) ?? named(lc(raw.replace(/\s*[([][^)\]]*[)\]]\s*$/, '')));
 }
