@@ -35,6 +35,7 @@ const HEAD_ROLE_SLUGS = [
 /** Kept on the reporting history, so removing a head can undo exactly what assigning them did. */
 const REPORTING_REASON = 'Placed under section / department head';
 const TEAM_REASON = 'Allocated to section / department head';
+const REQUEST_REASON = 'Approved employee request';
 
 interface HeadRow {
   id: number;
@@ -251,11 +252,11 @@ export class SectionHeadService {
     const section = head.scope_type === 'section';
     const employeeIds = (await query<{ id: number }>(
       `SELECT DISTINCT e.id FROM employees e
-       JOIN reporting_assignments ra ON ra.employee_id = e.id AND ra.effective_to IS NULL AND ra.manager_id = e.manager_id AND ra.reason IN (?, ?)
+       JOIN reporting_assignments ra ON ra.employee_id = e.id AND ra.effective_to IS NULL AND ra.manager_id = e.manager_id AND ra.reason IN (?, ?, ?)
        WHERE e.manager_id = ? AND e.location_id = ? AND e.${section ? 'section_id' : 'department_id'} = ?
          AND NOT EXISTS (SELECT 1 FROM supervisor_assignments sa WHERE sa.employee_id = e.manager_id AND sa.is_active = 1 AND sa.location_id = e.location_id
            AND ((sa.scope_type = 'section' AND sa.section_id = e.section_id) OR (sa.scope_type = 'department' AND sa.department_id = e.department_id)))`,
-      [REPORTING_REASON, TEAM_REASON, head.employee_id, head.location_id, section ? head.section_id : head.department_id],
+      [REPORTING_REASON, TEAM_REASON, REQUEST_REASON, head.employee_id, head.location_id, section ? head.section_id : head.department_id],
     )).map((r) => Number(r.id));
     if (employeeIds.length === 0) return 0;
     const next = await queryOne<{ id: number }>(
@@ -416,12 +417,31 @@ export class SectionHeadService {
   /** Moves the chosen employees into this head's section / department and makes them this head's team. */
   static async addToTeam(user: AuthUser, assignmentId: number, input: { employeeIds: number[]; makeManager: boolean }, ip?: string) {
     assertHeadAdmin(user);
-    const head = await this.load(user, assignmentId);
+    return this.moveToHead(user, await this.load(user, assignmentId), input, TEAM_REASON, ip);
+  }
+
+  /**
+   * Carries out an approved employee request. The caller has checked who approved it, so the
+   * approver does not need the right to change the organisation.
+   */
+  static async moveApproved(user: AuthUser, input: { assignmentId: number; headId: number; employeeId: number }, ip?: string) {
+    const head = await this.load(user, input.assignmentId).catch(() => null);
+    if (!head || head.employee_id !== input.headId) throw ApiError.conflict('The person who asked no longer looks after this department. Do not approve this request.');
+    // Somebody above the head cannot report to them; their manager then stays as it is.
+    const above = await query<{ id: number }>(
+      `WITH RECURSIVE up AS (SELECT id, manager_id FROM employees WHERE id = ? UNION SELECT e.id, e.manager_id FROM employees e JOIN up ON e.id = up.manager_id)
+       SELECT id FROM up`, [head.employee_id]);
+    const makeManager = !above.some((r) => Number(r.id) === input.employeeId);
+    return this.moveToHead(user, head, { employeeIds: [input.employeeId], makeManager }, REQUEST_REASON, ip, true);
+  }
+
+  private static async moveToHead(user: AuthUser, head: HeadRow, input: { employeeIds: number[]; makeManager: boolean }, reason: string, ip?: string, approved = false) {
+    const assignmentId = head.id;
     const ids = await this.storeEmployees(head, input.employeeIds);
     const manager = input.makeManager ? { managerId: head.employee_id } : {};
     const move = async (employeeIds: number[], target: AssignmentTargetFields) => {
       if (employeeIds.length > 0) {
-        await OrgAssignmentService.executeAssignment(user, { match: { employeeIds }, target, reason: TEAM_REASON }, ip);
+        await OrgAssignmentService.executeAssignment(user, { match: { employeeIds }, target, reason }, ip, approved);
       }
     };
     if (head.scope_type === 'section') {
@@ -436,11 +456,14 @@ export class SectionHeadService {
       // A section that belongs to another department cannot stay with the employee.
       const foreign = (await query<{ id: number }>(
         `SELECT e.id FROM employees e JOIN mall_sections s ON s.id = e.section_id
-         WHERE e.id IN (${ids.map(() => '?').join(',')}) AND s.department_id IS NOT NULL AND s.department_id <> ?`,
+         WHERE e.id IN (${ids.map(() => '?').join(',')}) AND ${approved ? '1 = 1' : 's.department_id IS NOT NULL'} AND NOT (s.department_id <=> ?)`,
         [...ids, head.department_id],
       )).map((r) => Number(r.id));
-      await move(ids.filter((id) => !foreign.includes(id)), { departmentId: head.department_id!, ...manager });
-      await move(foreign, { departmentId: head.department_id!, sectionId: null, ...manager });
+      // Somebody from another floor now works on the floor of this department.
+      const dept = approved ? await queryOne<{ floor_id: number | null }>('SELECT floor_id FROM departments WHERE id = ?', [head.department_id]) : null;
+      const floor = dept?.floor_id ? { floorId: Number(dept.floor_id) } : {};
+      await move(ids.filter((id) => !foreign.includes(id)), { departmentId: head.department_id!, ...floor, ...manager });
+      await move(foreign, { departmentId: head.department_id!, sectionId: null, ...floor, ...manager });
     }
     await execute(`UPDATE employees SET assigned_supervisor_id = ? WHERE id IN (${ids.map(() => '?').join(',')})`, [head.employee_id, ...ids]);
     await recordAudit({

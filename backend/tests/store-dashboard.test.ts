@@ -94,11 +94,9 @@ describe('manager dashboard', () => {
     expect(waiting(await board(as.sm), 'shifts')).toBe(before);
   });
 
-  it('opens for HR, shows a department head only their department, and is closed to employees', async () => {
+  it('opens for HR, and is closed to department heads, who have My Section, and to employees', async () => {
     await board(as.hr);
-    const mine = await board(as.head);
-    expect(mine.total.staff).toBeLessThan((await board(as.sm)).total.staff);
-    expect(mine.openDepartments.map((d: { id: number }) => d.id)).toEqual([unit.department_id]);
+    expect((await as.head.get('/api/me/store-dashboard')).status).toBe(403);
     expect((await as.a.get('/api/me/store-dashboard')).status).toBe(403);
   });
 
