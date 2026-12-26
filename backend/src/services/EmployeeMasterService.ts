@@ -4,7 +4,7 @@ import type { PoolConnection } from 'mysql2/promise';
 import { recordAudit } from '../lib/audit.js';
 import { hashPassword } from '../lib/crypto.js';
 import { ApiError } from '../lib/http.js';
-import { allowedLocationIds, assertEmployeeAccess, canViewAll, locationEmployeeClause, visibleEmployeeIds } from '../lib/scope.js';
+import { allowedLocationIds, assertEmployeeAccess, canViewAll, headUnitEmployeeIds, locationEmployeeClause, visibleEmployeeIds } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
 import type { AuthUser } from './AuthService.js';
 import { departmentNameKey } from './DepartmentImportService.js';
@@ -206,6 +206,11 @@ function assertManage(user: AuthUser) {
 async function scopeClause(user: AuthUser): Promise<{ clause: string; params: unknown[] }> {
   if (!canView(user)) throw ApiError.forbidden('You do not have permission to view employee records.');
   if (canViewAll(user, 'employees')) return locationEmployeeClause(user, 'e.id');
+  // A section or department head sees the active people of that unit.
+  if ((user.permissions ?? []).includes('employees.view.team')) {
+    const unit = await headUnitEmployeeIds(user);
+    if (unit !== null) return { clause: `e.id IN (${unit.map(() => '?').join(',')})`, params: unit };
+  }
   // Managers (team view) assigned to particular stores, floors or sections see the
   // employees there. Without such an assignment they keep their reporting tree only.
   if ((user.permissions ?? []).includes('employees.view.team') && (await allowedLocationIds(user)) !== null) {

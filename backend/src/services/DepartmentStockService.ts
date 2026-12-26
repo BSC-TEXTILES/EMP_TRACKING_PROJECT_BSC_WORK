@@ -13,7 +13,7 @@ import {
   structuralScope,
 } from '../lib/scope.js';
 import type { AuthUser } from './AuthService.js';
-import { StockTransferService, TRANSFER_STATUS_LABEL, placeName } from './StockTransferService.js';
+import { StockTransferService, TRANSFER_STATUS_LABEL, canViewStock, placeName } from './StockTransferService.js';
 
 const PDF_TRANSFER_ROWS = 100;
 
@@ -31,6 +31,19 @@ function assertStockManage(user: AuthUser): void {
     return;
   }
   throw ApiError.forbidden('You do not have permission to submit or manage department stock.');
+}
+
+/** The store, department and section an entry is for. A section head may only write to a section of their own. */
+async function assertStockPlace(user: AuthUser, place: { locationId: number; departmentId: number; sectionId?: number | null }): Promise<void> {
+  await assertLocationAccess(user, place.locationId);
+  await assertDepartmentAccess(user, place.departmentId);
+  if (!place.sectionId) {
+    if ((await structuralScope(user)).sectionIds !== null) throw ApiError.badRequest('Choose your section. You can only record stock for your own section.');
+    return;
+  }
+  await assertSectionAccess(user, place.sectionId);
+  const section = await queryOne<{ department_id: number | null }>('SELECT department_id FROM mall_sections WHERE id = ?', [place.sectionId]);
+  if (section?.department_id && Number(section.department_id) !== place.departmentId) throw ApiError.badRequest('That section belongs to another department.');
 }
 
 export function canVerifyStock(user: AuthUser): boolean {
@@ -78,6 +91,7 @@ export class DepartmentStockService {
     },
     alias = 'd',
   ) {
+    if (!canViewStock(user)) throw ApiError.forbidden('You do not have permission to view department stock.');
     if (filters.locationId) await assertLocationAccess(user, filters.locationId);
     if (filters.departmentId) await assertDepartmentAccess(user, filters.departmentId);
     if (filters.sectionId) await assertSectionAccess(user, filters.sectionId);
@@ -115,11 +129,17 @@ export class DepartmentStockService {
       params.push(...struct.departmentIds);
     }
 
+    if (struct.floorIds) {
+      clauses.push(`${alias}.department_id IN (SELECT id FROM departments WHERE floor_id IS NULL OR floor_id IN (${struct.floorIds.map(() => '?').join(',')}))`);
+      params.push(...struct.floorIds);
+    }
+
     if (filters.sectionId) {
       clauses.push(`${alias}.section_id = ?`);
       params.push(filters.sectionId);
     } else if (struct.sectionIds) {
-      clauses.push(`(${alias}.section_id IS NULL OR ${alias}.section_id IN (${struct.sectionIds.map(() => '?').join(',')}))`);
+      // Entries without a section are the whole department's figure, not this head's.
+      clauses.push(`${alias}.section_id IN (${struct.sectionIds.map(() => '?').join(',')})`);
       params.push(...struct.sectionIds);
     }
 
@@ -408,9 +428,7 @@ export class DepartmentStockService {
     ip?: string,
   ) {
     assertStockManage(user);
-    await assertLocationAccess(user, input.locationId);
-    await assertDepartmentAccess(user, input.departmentId);
-    if (input.sectionId) await assertSectionAccess(user, input.sectionId);
+    await assertStockPlace(user, input);
     if (input.openingQuantity < 0) throw ApiError.badRequest('Opening stock quantity cannot be negative.');
 
     const result = await transaction(async (conn) => {
@@ -492,9 +510,7 @@ export class DepartmentStockService {
     ip?: string,
   ) {
     assertStockManage(user);
-    await assertLocationAccess(user, input.locationId);
-    await assertDepartmentAccess(user, input.departmentId);
-    if (input.sectionId) await assertSectionAccess(user, input.sectionId);
+    await assertStockPlace(user, input);
     if (input.itemsReceived < 0 || input.cartonsReceived < 0) {
       throw ApiError.badRequest('Inward quantities and cartons cannot be negative.');
     }
@@ -549,9 +565,7 @@ export class DepartmentStockService {
     ip?: string,
   ) {
     assertStockManage(user);
-    await assertLocationAccess(user, input.locationId);
-    await assertDepartmentAccess(user, input.departmentId);
-    if (input.sectionId) await assertSectionAccess(user, input.sectionId);
+    await assertStockPlace(user, input);
     const itemsOut = input.itemsTakenOut ?? 0;
     if (input.cartonsOpened < 0 || itemsOut < 0) {
       throw ApiError.badRequest('Opened cartons and items cannot be negative.');
@@ -641,9 +655,7 @@ export class DepartmentStockService {
     ip?: string,
   ) {
     assertStockManage(user);
-    await assertLocationAccess(user, input.locationId);
-    await assertDepartmentAccess(user, input.departmentId);
-    if (input.sectionId) await assertSectionAccess(user, input.sectionId);
+    await assertStockPlace(user, input);
     if (input.quantity <= 0) throw ApiError.badRequest('Outward quantity must be greater than zero.');
 
     const result = await transaction((conn) => this.postOutward(conn, user.id, input));
@@ -677,9 +689,7 @@ export class DepartmentStockService {
     ip?: string,
   ) {
     assertStockManage(user);
-    await assertLocationAccess(user, input.locationId);
-    await assertDepartmentAccess(user, input.departmentId);
-    if (input.sectionId) await assertSectionAccess(user, input.sectionId);
+    await assertStockPlace(user, input);
     if (input.quantity <= 0) throw ApiError.badRequest('Damaged quantity must be greater than zero.');
 
     const result = await transaction((conn) => this.postDamaged(conn, user.id, input));

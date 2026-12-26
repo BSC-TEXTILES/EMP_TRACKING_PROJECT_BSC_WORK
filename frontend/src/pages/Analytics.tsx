@@ -91,14 +91,14 @@ export default function Analytics() {
         <Card className="card-pad"><Skeleton lines={10} /></Card>
       ) : (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard label="Active employees" value={overview.headcount.active} hint={`${overview.headcount.pending} pending · ${overview.headcount.inactive} inactive`} icon={<Icon name="users" size={18} />} />
             <StatCard label="Present today" value={overview.attendanceToday.present} hint={`${overview.attendanceToday.late} late · ${overview.headcount.checkedIn} checked in`} tone="success" icon={<Icon name="clock" size={18} />} />
             <StatCard label="Open tasks" value={overview.tasks.pending} hint={`${overview.tasks.overdue} overdue · ${overview.tasks.awaitingApproval} awaiting approval`} tone="warning" icon={<Icon name="tasks" size={18} />} />
             <StatCard label="KPI average" value={overview.kpi.average !== null ? overview.kpi.average.toFixed(1) : '—'} hint={`${overview.kpi.evaluated} evaluations this period`} tone="brand" icon={<Icon name="kpi" size={18} />} />
           </div>
 
-          <div className="grid gap-5 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
             <Card className="card-pad lg:col-span-2">
               <SectionHeader title="Attendance trend" description={`${overview.range.from} → ${overview.range.to}`} />
               <div className="mt-3">
@@ -128,7 +128,7 @@ export default function Analytics() {
             </Card>
           </div>
 
-          <div className="grid gap-5 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
             <Card className="card-pad">
               <SectionHeader title="Task completion trend" />
               <div className="mt-3">
@@ -160,7 +160,7 @@ export default function Analytics() {
             </Card>
           </div>
 
-          <div className="grid gap-5 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
             <Card className="card-pad lg:col-span-2">
               <SectionHeader title="Workload distribution" description="Open tasks and logged hours by employee" />
               <div className="mt-3 overflow-x-auto">

@@ -107,6 +107,8 @@ interface OrgOption {
   departmentId?: number | null;
 }
 
+interface HeadUnit { sectionId: number | null; departmentId: number | null; locationId: number }
+
 export default function DepartmentStock() {
   useDocumentTitle('Department Stock Management');
   const { user, has } = useAuth();
@@ -151,6 +153,19 @@ export default function DepartmentStock() {
   const [formDeptId, setFormDeptId] = useState('');
   const [formSecId, setFormSecId] = useState('');
   const [formUnit, setFormUnit] = useState('pcs');
+
+  // A section head records stock for a section of their own, never for the whole department.
+  const [mySections, setMySections] = useState<HeadUnit[] | null>(null);
+  const isHead = Boolean(user?.isSectionHead);
+  useEffect(() => {
+    if (!isHead) return;
+    api.get<{ units: HeadUnit[] }>('/store-org/my-section').then(({ units }) => {
+      if (units.length === 0 || units.some((u) => !u.sectionId)) return;
+      setMySections(units);
+      setFormDeptId(String(units[0].departmentId ?? ''));
+      setFormSecId(String(units[0].sectionId));
+    }).catch(() => {});
+  }, [isHead]);
 
   useEffect(() => {
     Promise.all([
@@ -310,10 +325,10 @@ export default function DepartmentStock() {
           ))}
         </select>
       </Field>
-      <Field label="Section (optional)">
-        <select className="input" value={formSecId} onChange={(e) => setFormSecId(e.target.value)}>
-          <option value="">All sections</option>
-          {sections.filter((s) => !formDeptId || String(s.departmentId) === formDeptId).map((s) => (
+      <Field label={mySections ? 'Section' : 'Section (optional)'} required={Boolean(mySections)}>
+        <select className="input" value={formSecId} onChange={(e) => setFormSecId(e.target.value)} required={Boolean(mySections)}>
+          <option value="">{mySections ? 'Choose your section' : 'All sections'}</option>
+          {sections.filter((s) => !mySections || mySections.some((m) => m.sectionId === s.id)).filter((s) => !formDeptId || String(s.departmentId) === formDeptId).map((s) => (
             <option key={s.id} value={s.id}>{s.name}</option>
           ))}
         </select>

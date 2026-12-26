@@ -57,8 +57,9 @@ export function canManageStock(user: AuthUser): boolean {
   return user.roleSlug === 'super_admin' || user.permissions.includes('*') || user.permissions.includes('stock.manage');
 }
 
+/** Reading any stock needs a stock permission or full administrator access. */
 export function canViewStock(user: AuthUser): boolean {
-  return canManageStock(user) || user.permissions.includes('stock.view') || user.permissions.includes('stock.verify');
+  return canManageStock(user) || (user.roleLevel ?? 0) >= 80 || user.permissions.includes('stock.view') || user.permissions.includes('stock.verify');
 }
 
 async function accessOf(user: AuthUser, locations: number[] | null): Promise<StockAccess> {

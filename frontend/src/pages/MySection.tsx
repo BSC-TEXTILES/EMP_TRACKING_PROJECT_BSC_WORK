@@ -569,7 +569,7 @@ function SopStep({ date }: { date: string }) {
                 </p>
                 {s.remarks && <p className="mt-1 break-words text-sm text-ink-700">{s.remarks}</p>}
                 {s.verificationStatus === 'rejected' && <p className="mt-1 text-sm font-medium text-red-700">Sent back by your manager{s.verificationNote ? `: ${s.verificationNote}` : ''}</p>}
-                {!done && <button type="button" className="-ml-2 mt-1 min-h-10 rounded-md px-2 text-sm font-medium text-brand-700 active:bg-brand-50" onClick={() => setExplain(s)}>{s.status === 'pending' ? 'Could not do this' : 'Change reason'}</button>}
+                {!done && <button type="button" className="-ml-2 mt-1 min-h-11 rounded-md px-2 text-sm font-medium text-brand-700 active:bg-brand-50" onClick={() => setExplain(s)}>{s.status === 'pending' ? 'Could not do this' : 'Change reason'}</button>}
               </div>
             </li>
           );

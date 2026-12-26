@@ -25,11 +25,51 @@ export async function isInSubtree(managerId: number, employeeId: number): Promis
 export type Visibility = 'own' | 'team' | 'all';
 
 /**
+ * Pages where a section or department head sees the people placed in their unit, whoever
+ * those people report to. Salary, documents, activity and the rest follow the reporting line.
+ */
+const HEAD_MODULES = new Set(['employees', 'attendance']);
+
+/** Everyone active in the sections and departments this person heads, and themselves. null = not a head. */
+export async function headUnitEmployeeIds(user: AuthUser): Promise<number[] | null> {
+  const units = await query<{ id: number }>(
+    "SELECT id FROM supervisor_assignments WHERE employee_id = ? AND is_active = 1 AND scope_type IN ('department','section')",
+    [user.id],
+  );
+  if (units.length === 0) return null;
+  const locations = await allowedLocationIds(user);
+  const rows = locations !== null && locations.length === 0 ? [] : await query<{ id: number }>(
+    `SELECT DISTINCT e.id FROM supervisor_assignments sa
+     JOIN employees e ON e.location_id = sa.location_id AND e.status = 'active'
+      AND ((sa.scope_type = 'section' AND e.section_id = sa.section_id)
+        OR (sa.scope_type = 'department' AND e.department_id = sa.department_id))
+     WHERE sa.employee_id = ? AND sa.is_active = 1${locations ? ' AND e.location_id IN (?)' : ''}`,
+    locations ? [user.id, locations] : [user.id],
+  );
+  return [...new Set([user.id, ...rows.map((row) => Number(row.id))])];
+}
+
+/** Asserts the actor may open this employee: the same people their Employees and Attendance pages list. */
+export async function assertCanViewEmployee(user: AuthUser, targetId: number, module: 'employees' | 'attendance'): Promise<void> {
+  if (targetId === user.id) return;
+  if (!canViewAll(user, module) && user.permissions.includes(`${module}.view.team`)) {
+    const visible = await visibleEmployeeIds(user, module);
+    if (visible === null || visible.includes(targetId)) return;
+    throw ApiError.forbidden('You do not have access to this employee record');
+  }
+  await assertEmployeeAccess(user, targetId, module);
+}
+
+/**
  * Resolves the effective employee visibility for a module from the permission set.
  * Returns `null` for unrestricted (organisation-wide) visibility.
  */
 export async function visibleEmployeeIds(user: AuthUser, module: string): Promise<number[] | null> {
   if (user.permissions.includes(`${module}.view.all`)) return locationEmployeeIds(user);
+  if (HEAD_MODULES.has(module) && user.permissions.includes(`${module}.view.team`)) {
+    const unit = await headUnitEmployeeIds(user);
+    if (unit !== null) return unit;
+  }
   if (user.permissions.includes(`${module}.view.team`)) return restrictEmployeeIds(user, await subtreeIds(user.id));
   return [user.id];
 }
