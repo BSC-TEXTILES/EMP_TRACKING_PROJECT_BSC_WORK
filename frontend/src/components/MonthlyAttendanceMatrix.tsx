@@ -8,7 +8,9 @@ import { Icon } from './icons';
 import { BULK_OPTIONS, MONTH_CODES, type FilterOptions } from './attendance/attendanceShared';
 
 interface Totals {
+  /** Includes holidayPresent. */
   present: number;
+  holidayPresent: number;
   morningHalf: number;
   afternoonHalf: number;
   absent: number;
@@ -226,7 +228,7 @@ export function MonthlyAttendanceMatrix({ options }: { options: FilterOptions | 
                   {data.dailyTotals.map((dt) => (
                     <th key={dt.day} className="min-w-[30px] border-b border-r border-slate-700 px-1 py-2.5 text-center font-semibold tabular-nums">{dt.day}</th>
                   ))}
-                  {['P', '½', 'A', 'L', 'OD', 'WO', 'Hol', 'NM', 'Days', '%'].map((h) => (
+                  {['P', 'HP', '½', 'A', 'L', 'OD', 'WO', 'Hol', 'NM', 'Days', '%'].map((h) => (
                     <th key={h} className="border-b border-r border-slate-700 bg-brand-800 px-2 py-2.5 text-center font-semibold">{h}</th>
                   ))}
                 </tr>
@@ -246,7 +248,7 @@ export function MonthlyAttendanceMatrix({ options }: { options: FilterOptions | 
                           key={dt.day}
                           onClick={() => {
                             if (!editable) return;
-                            setEditValue(cell.code === 'MH' ? 'morning' : cell.code === 'AH' ? 'afternoon' : cell.code === 'A' ? 'absent' : cell.code === 'L' ? 'on_leave' : cell.code === 'OD' ? 'on_duty' : 'present');
+                            setEditValue(cell.code === 'MH' ? 'morning' : cell.code === 'AH' ? 'afternoon' : cell.code === 'A' ? 'absent' : cell.code === 'L' ? 'leave' : cell.code === 'HP' ? 'holiday_present' : cell.code === 'GH' || cell.code === 'CH' ? 'holiday' : 'present');
                             setEditCell({ row, day: dt.day, date: dt.date });
                           }}
                           title={`${row.fullName} · ${dt.date}${meta ? ` · ${meta.label}` : ' · Not marked'}${cell.holiday ? ` (${cell.holiday})` : ''}`}
@@ -257,7 +259,8 @@ export function MonthlyAttendanceMatrix({ options }: { options: FilterOptions | 
                       );
                     })}
                     {[
-                      row.totals.present,
+                      row.totals.present - row.totals.holidayPresent,
+                      row.totals.holidayPresent,
                       row.totals.morningHalf + row.totals.afternoonHalf,
                       row.totals.absent,
                       row.totals.leave,
@@ -279,17 +282,17 @@ export function MonthlyAttendanceMatrix({ options }: { options: FilterOptions | 
                 <tr className="bg-emerald-100 text-emerald-900">
                   <td colSpan={3} className="border-t border-r border-ink-300 px-3 py-2 text-right">Present (page)</td>
                   {data.dailyTotals.map((dt) => <td key={dt.day} className="border-t border-r border-ink-300 px-1 py-2 text-center">{dt.present + dt.onDuty}</td>)}
-                  <td colSpan={10} className="border-t border-ink-300" />
+                  <td colSpan={11} className="border-t border-ink-300" />
                 </tr>
                 <tr className="bg-sky-100 text-sky-900">
                   <td colSpan={3} className="border-t border-r border-ink-300 px-3 py-2 text-right">Half day (page)</td>
                   {data.dailyTotals.map((dt) => <td key={dt.day} className="border-t border-r border-ink-300 px-1 py-2 text-center">{dt.half}</td>)}
-                  <td colSpan={10} className="border-t border-ink-300" />
+                  <td colSpan={11} className="border-t border-ink-300" />
                 </tr>
                 <tr className="bg-red-100 text-red-900">
                   <td colSpan={3} className="border-t border-r border-ink-300 px-3 py-2 text-right">Absent (page)</td>
                   {data.dailyTotals.map((dt) => <td key={dt.day} className="border-t border-r border-ink-300 px-1 py-2 text-center">{dt.absent}</td>)}
-                  <td colSpan={10} className="border-t border-ink-300" />
+                  <td colSpan={11} className="border-t border-ink-300" />
                 </tr>
               </tfoot>
             </table>

@@ -4,23 +4,25 @@ import PDFDocument from 'pdfkit';
 import { query, queryOne, transaction, txExecute, txQuery } from '../db/index.js';
 import { getSettings, recordAudit, setSetting } from '../lib/audit.js';
 import { datesInMonth, isValidIsoDate } from '../lib/calendar.js';
-import { formatDateDDMMYYYY, today } from '../lib/dates.js';
+import { formatDateDDMMYYYY, parseUtc, today, zonedParts } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, idsFilterSql, visibleEmployeeIds } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
 import { applicableItems, buildItems, computeCompliance, GroomingService, loadGroomingPolicies, loadSavedItems } from './GroomingService.js';
 import { isEmployeeOnlyUser } from './MallOperationsService.js';
-export const REGISTER_STATUSES = ['present', 'half_day', 'absent', 'on_leave', 'on_duty', 'weekly_off', 'holiday'];
+import { SHIFT_SQL, ShiftChangeService } from './ShiftChangeService.js';
+export const REGISTER_STATUSES = ['present', 'holiday_present', 'half_day', 'absent', 'on_leave', 'on_duty', 'weekly_off', 'holiday'];
 /** Statuses that mean the employee worked (or was expected to) — blocked on a holiday unless overridden. */
 const WORKDAY_STATUSES = new Set(['present', 'half_day', 'absent', 'on_leave', 'on_duty']);
 /** Statuses that cannot be recorded for a future date. */
-const PAST_ONLY_STATUSES = new Set(['present', 'half_day', 'absent', 'on_duty']);
+const PAST_ONLY_STATUSES = new Set(['present', 'holiday_present', 'half_day', 'absent', 'on_duty']);
 export const PAGE_SIZES = [25, 50, 100];
-/** SQL that maps a raw attendance status column to the register vocabulary. */
-function normalizedStatusSql(col) {
+/** SQL that maps an attendance row (alias) to the register vocabulary. */
+export function normalizedStatusSql(alias) {
+    const col = `${alias}.status`;
     return `CASE
     WHEN ${col} IS NULL THEN NULL
-    WHEN ${col} IN ('present','late','remote') THEN 'present'
+    WHEN ${col} IN ('present','late','remote') THEN IF(${alias}.holiday_work = 1, 'holiday_present', 'present')
     WHEN ${col} = 'half_day' THEN 'half_day'
     WHEN ${col} = 'absent' THEN 'absent'
     WHEN ${col} IN ('leave','on_leave') THEN 'on_leave'
@@ -29,11 +31,11 @@ function normalizedStatusSql(col) {
     WHEN ${col} = 'holiday' THEN 'holiday'
     ELSE 'present' END`;
 }
-export function normalizeStatus(raw) {
+export function normalizeStatus(raw, holidayWork) {
     if (!raw)
         return null;
     if (raw === 'present' || raw === 'late' || raw === 'remote')
-        return 'present';
+        return holidayWork ? 'holiday_present' : 'present';
     if (raw === 'leave' || raw === 'on_leave')
         return 'on_leave';
     if (REGISTER_STATUSES.includes(raw))
@@ -42,19 +44,20 @@ export function normalizeStatus(raw) {
 }
 export function statusLabel(status, session, holidayType) {
     switch (status) {
-        case 'present': return 'Full Day Present';
+        case 'present': return 'Present';
+        case 'holiday_present': return 'Holiday Present';
         case 'half_day': return session === 'afternoon' ? 'Afternoon Half Day' : session === 'morning' ? 'Morning Half Day' : 'Half Day';
         case 'absent': return 'Absent';
         case 'on_leave': return 'Leave';
         case 'on_duty': return 'On Duty';
         case 'weekly_off': return 'Weekly Off';
-        case 'holiday': return holidayType === 'company' ? 'Company Holiday' : 'Government Holiday';
+        case 'holiday': return holidayType === 'company' ? 'Company Holiday' : holidayType === 'government' ? 'Government Holiday' : 'Holiday';
         default: return 'Not Marked';
     }
 }
 /** Attendance value of a day: full day 1, either half day 0.5, on duty 1, everything else 0. */
 export function dayUnits(status) {
-    if (status === 'present' || status === 'on_duty')
+    if (status === 'present' || status === 'holiday_present' || status === 'on_duty')
         return 1;
     if (status === 'half_day')
         return 0.5;
@@ -68,7 +71,8 @@ function canEditAttendance(user) {
         perms.includes('attendance.manage') ||
         perms.includes('employees.manage') ||
         user.roleSlug === 'super_admin' ||
-        (user.roleLevel ?? 0) >= 50);
+        // The software manager sees every store but only reads.
+        ((user.roleLevel ?? 0) >= 50 && user.roleSlug !== 'software_manager'));
 }
 /** HR / Super Admin may record work statuses on a holiday (with a reason). */
 function canOverrideHoliday(user) {
@@ -134,7 +138,7 @@ async function employeeScope(user, f, asOf) {
             params.push(f.gender);
         }
         if (f.shiftCode && f.shiftCode !== 'all') {
-            where.push("COALESCE(e.shift_code, IF(e.gender = 'female', 'FEM2', 'MEN2')) = ?");
+            where.push(`${SHIFT_SQL} = ?`);
             params.push(f.shiftCode);
         }
     }
@@ -164,7 +168,7 @@ function holidaySubquery(field) {
 }
 /** Shared derived table: one row per visible employee with the effective status for `date`. */
 function registerDerivedSql(scope, date) {
-    const norm = normalizedStatusSql('a.status');
+    const norm = normalizedStatusSql('a');
     const sql = `
     SELECT x.*,
            COALESCE(x.norm_status,
@@ -179,7 +183,7 @@ function registerDerivedSql(scope, date) {
              e.section_id, ms.name AS section_name,
              e.department_id, d.name AS department_name,
              e.designation_id, dg.title AS designation_title,
-             e.gender, e.shift_code,
+             e.gender, ${SHIFT_SQL} AS shift_code, scr.id AS shift_request_id, scr.to_shift AS shift_request_to,
              a.arrival_time, a.shift_start_time, a.scheduled_closing_time, a.grooming_checklist_json,
              a.source AS raw_source, a.check_in_at,
              a.status AS raw_status, ${norm} AS norm_status, a.half_day_session, a.notes,
@@ -195,6 +199,7 @@ function registerDerivedSql(scope, date) {
       LEFT JOIN designations dg ON dg.id = e.designation_id
       LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ? AND a.session_number = 1
       LEFT JOIN employees mb ON mb.id = a.marked_by
+      LEFT JOIN shift_change_requests scr ON scr.pending_key = e.id
       WHERE ${scope.where.join(' AND ')}
     ) x`;
     return { sql, params: [date, date, date, date, ...scope.params] };
@@ -213,7 +218,7 @@ function statusFilterSql(status, type, lateOnly, graceMinutes = 15) {
         }
     }
     if (type === 'full_day')
-        clauses.push("t.eff_status IN ('present','on_duty')");
+        clauses.push("t.eff_status IN ('present','holiday_present','on_duty')");
     else if (type === 'half_day')
         clauses.push("t.eff_status = 'half_day'");
     else if (type === 'morning' || type === 'afternoon') {
@@ -221,10 +226,30 @@ function statusFilterSql(status, type, lateOnly, graceMinutes = 15) {
         params.push(type);
     }
     if (lateOnly) {
-        clauses.push(`(t.eff_status IN ('present','half_day','on_duty') AND TIME_TO_SEC(COALESCE(t.arrival_time, DATE_FORMAT(t.check_in_at, '%H:%i'), '10:00')) > TIME_TO_SEC(COALESCE(t.shift_start_time, '10:00')) + (? * 60))`);
+        clauses.push(`(${LATE_SQL})`);
         params.push(graceMinutes);
     }
     return { clause: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
+}
+const WORKED = ['present', 'holiday_present', 'half_day', 'on_duty'];
+/** The scan is stored in UTC; the register and shift times are India time. */
+const LATE_SQL = `t.eff_status IN ('present','holiday_present','half_day','on_duty')
+  AND TIME_TO_SEC(COALESCE(t.arrival_time, DATE_FORMAT(t.check_in_at + INTERVAL 330 MINUTE, '%H:%i'), '10:00')) > TIME_TO_SEC(COALESCE(t.shift_start_time, '10:00')) + (? * 60)`;
+/** The arrival that was typed in or scanned, or null when nobody recorded one. */
+function arrivalOf(r) {
+    if (r.arrival_time)
+        return String(r.arrival_time).slice(0, 5);
+    const scan = parseUtc(r.check_in_at);
+    if (!scan)
+        return null;
+    const p = zonedParts(scan);
+    return `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+}
+function lateMinutesOf(r) {
+    const arrival = arrivalOf(r);
+    if (!arrival || !WORKED.includes(r.eff_status))
+        return 0;
+    return Math.max(0, parseMinutes(arrival, '10:00') - parseMinutes(r.shift_start_time, '10:00'));
 }
 function parseMinutes(hhmm, fallback) {
     const raw = hhmm && /^\d{2}:\d{2}/.test(hhmm) ? hhmm.slice(0, 5) : fallback;
@@ -235,6 +260,7 @@ function emptySummary() {
     return {
         total: 0,
         presentCount: 0,
+        holidayPresentCount: 0,
         halfDayCount: 0,
         morningHalfCount: 0,
         afternoonHalfCount: 0,
@@ -288,7 +314,7 @@ export class AttendanceRegisterService {
         const allowed = await allowedLocationIds(user);
         const inList = (col) => allowed === null ? '' : allowed.length ? ` AND (${col} IS NULL OR ${col} IN (${allowed.map(() => '?').join(',')}))` : ` AND ${col} IS NULL`;
         const p = allowed ?? [];
-        const [locations, floors, sections, departments, designations] = await Promise.all([
+        const [locations, floors, sections, departments, designations, shifts] = await Promise.all([
             query(`SELECT id, code, name FROM locations WHERE is_active = 1${allowed === null ? '' : allowed.length ? ` AND id IN (${allowed.map(() => '?').join(',')})` : ' AND 1 = 0'} ORDER BY name`, p),
             query(`SELECT f.id, f.name, f.location_id FROM mall_floors f WHERE f.is_active = 1${inList('f.location_id')} ORDER BY f.sort_order, f.name`, p),
             query(`SELECT s.id, s.name, s.floor_id, COALESCE(s.location_id, f.location_id) AS location_id
@@ -296,6 +322,7 @@ export class AttendanceRegisterService {
          WHERE s.is_active = 1${inList('COALESCE(s.location_id, f.location_id)')} ORDER BY s.name`, p),
             query(`SELECT d.id, d.name, d.location_id FROM departments d WHERE d.is_active = 1${inList('d.location_id')} ORDER BY d.name`, p).catch(() => []),
             query('SELECT id, title FROM designations WHERE is_active = 1 ORDER BY title'),
+            ShiftChangeService.shiftNames(),
         ]);
         return {
             locations: locations.map((l) => ({ id: Number(l.id), code: l.code, name: l.name })),
@@ -307,6 +334,7 @@ export class AttendanceRegisterService {
             })),
             departments: departments.map((d) => ({ id: Number(d.id), name: d.name, locationId: d.location_id === null ? null : Number(d.location_id) })),
             designations: designations.map((d) => ({ id: Number(d.id), title: d.title })),
+            shifts,
         };
     }
     // ------------------------------------------------------------ daily register
@@ -322,8 +350,7 @@ export class AttendanceRegisterService {
         const [summaryRows, lateRow, groomStatsRows, countRow] = await Promise.all([
             query(`SELECT t.eff_status, t.eff_session, COUNT(*) AS n FROM (${derived.sql}) t GROUP BY t.eff_status, t.eff_session`, derived.params),
             queryOne(`SELECT COUNT(*) AS n FROM (${derived.sql}) t
-         WHERE t.eff_status IN ('present','half_day','on_duty')
-           AND TIME_TO_SEC(COALESCE(t.arrival_time, DATE_FORMAT(t.check_in_at, '%H:%i'), '10:00')) > TIME_TO_SEC(COALESCE(t.shift_start_time, '10:00')) + (? * 60)`, [...derived.params, graceMinutes]),
+         WHERE ${LATE_SQL}`, [...derived.params, graceMinutes]),
             query(`SELECT t.employee_id, t.gender, t.location_id, t.department_id, t.section_id, t.designation_id
          FROM (${derived.sql}) t
          WHERE t.eff_status NOT IN ('absent','on_leave','weekly_off','holiday')`, derived.params).catch(() => []),
@@ -337,6 +364,9 @@ export class AttendanceRegisterService {
             switch (r.eff_status) {
                 case 'present':
                     summary.presentCount += n;
+                    break;
+                case 'holiday_present':
+                    summary.holidayPresentCount += n;
                     break;
                 case 'half_day':
                     summary.halfDayCount += n;
@@ -395,6 +425,7 @@ export class AttendanceRegisterService {
             isFuture: date > today(),
             canEdit: canEditAttendance(user),
             canOverride: canOverrideHoliday(user),
+            shiftMode: await ShiftChangeService.mode(user),
             canManageHolidays: canManageHolidays(user),
             sessionTimes: await AttendanceRegisterService.getSessionSettings(),
             holidays,
@@ -425,13 +456,8 @@ export class AttendanceRegisterService {
                     designationTitle: r.designation_title ? String(r.designation_title) : 'Staff',
                     gender: r.gender ? String(r.gender) : null,
                     shiftCode: r.shift_code ? String(r.shift_code) : null,
-                    arrivalTime: r.arrival_time ? String(r.arrival_time) : '10:00',
-                    shiftStartTime: r.shift_start_time ? String(r.shift_start_time) : '10:00',
-                    scheduledClosingTime: r.scheduled_closing_time
-                        ? String(r.scheduled_closing_time)
-                        : r.gender === 'female'
-                            ? '20:00'
-                            : '21:00',
+                    pendingShift: r.shift_request_id ? { id: Number(r.shift_request_id), toShift: String(r.shift_request_to) } : null,
+                    arrivalTime: arrivalOf(r),
                     groomingChecklist: (() => {
                         if (!r.grooming_checklist_json)
                             return {};
@@ -448,20 +474,8 @@ export class AttendanceRegisterService {
                     })(),
                     isQrVerified: r.raw_source === 'qr' || Boolean(r.check_in_at),
                     qrCheckInAt: r.check_in_at ? String(r.check_in_at) : null,
-                    isLateArrival: (() => {
-                        if (!['present', 'half_day', 'on_duty'].includes(effStatus))
-                            return false;
-                        const arr = r.arrival_time ?? (r.check_in_at ? String(r.check_in_at).slice(11, 16) : null) ?? '10:00';
-                        const shiftStart = r.shift_start_time ?? '10:00';
-                        return parseMinutes(arr, '10:00') > parseMinutes(shiftStart, '10:00') + graceMinutes;
-                    })(),
-                    lateMinutes: (() => {
-                        if (!['present', 'half_day', 'on_duty'].includes(effStatus))
-                            return 0;
-                        const arr = r.arrival_time ?? (r.check_in_at ? String(r.check_in_at).slice(11, 16) : null) ?? '10:00';
-                        const shiftStart = r.shift_start_time ?? '10:00';
-                        return Math.max(0, parseMinutes(arr, '10:00') - parseMinutes(shiftStart, '10:00'));
-                    })(),
+                    isLateArrival: lateMinutesOf(r) > graceMinutes,
+                    lateMinutes: lateMinutesOf(r),
                     status: effStatus,
                     halfDaySession: r.eff_session ?? null,
                     statusLabel: statusLabel(effStatus, r.eff_session, r.holiday_type),
@@ -542,7 +556,7 @@ export class AttendanceRegisterService {
                 arrivalTime: e.arrivalTime ?? null,
                 shiftStartTime: e.shiftStartTime ?? null,
                 scheduledClosingTime: e.scheduledClosingTime ?? null,
-                shiftCode: e.shiftCode ?? null,
+                // The shift is changed only through ShiftChangeService, which asks for approval.
                 // Grooming is saved item by item (GroomingService). A status save never
                 // overwrites checklist items completed elsewhere, e.g. in the Daily Checklist.
                 groomingChecklistJson: null,
@@ -590,7 +604,7 @@ export class AttendanceRegisterService {
         const source = input.source ?? 'register';
         const result = await transaction(async (conn) => {
             // Lock existing rows so concurrent saves for the same employees serialise cleanly.
-            const existing = await txQuery(conn, `SELECT employee_id, status, half_day_session, arrival_time, shift_start_time, scheduled_closing_time, grooming_checklist_json, updated_at
+            const existing = await txQuery(conn, `SELECT employee_id, status, holiday_work, half_day_session, arrival_time, shift_start_time, scheduled_closing_time, grooming_checklist_json, updated_at
          FROM attendance
          WHERE work_date = ? AND session_number = 1 AND employee_id IN (${placeholders}) FOR UPDATE`, [input.date, ...ids]);
             const before = new Map(existing.map((r) => [Number(r.employee_id), r]));
@@ -600,7 +614,7 @@ export class AttendanceRegisterService {
             let unchanged = 0;
             for (const e of entries) {
                 const prev = before.get(e.employeeId);
-                const prevStatus = normalizeStatus(prev?.status);
+                const prevStatus = normalizeStatus(prev?.status, prev?.holiday_work);
                 const prevSession = prevStatus === 'half_day' ? prev?.half_day_session ?? null : null;
                 if (e.expectedMarkedAt !== undefined) {
                     const seen = e.expectedMarkedAt ?? null;
@@ -610,15 +624,16 @@ export class AttendanceRegisterService {
                         continue;
                     }
                 }
-                const hasExtra = Boolean(e.arrivalTime || e.shiftStartTime || e.scheduledClosingTime || e.shiftCode || e.groomingChecklistJson || e.groomingItems?.length);
+                const hasExtra = Boolean(e.arrivalTime || e.shiftStartTime || e.scheduledClosingTime || e.groomingChecklistJson || e.groomingItems?.length);
                 if (prev && prevStatus === e.status && prevSession === e.session && (e.notes === null || e.notes === undefined) && !hasExtra) {
                     unchanged += 1;
                     continue;
                 }
-                await txExecute(conn, `INSERT INTO attendance (employee_id, work_date, session_number, status, half_day_session, source, notes, arrival_time, shift_start_time, scheduled_closing_time, grooming_checklist_json, marked_by)
-           VALUES (?, ?, 1, ?, ?, 'register', ?, ?, ?, ?, ?, ?)
+                await txExecute(conn, `INSERT INTO attendance (employee_id, work_date, session_number, status, holiday_work, half_day_session, source, notes, arrival_time, shift_start_time, scheduled_closing_time, grooming_checklist_json, marked_by)
+           VALUES (?, ?, 1, ?, ?, ?, 'register', ?, ?, ?, ?, ?, ?)
            ON DUPLICATE KEY UPDATE
              status = VALUES(status),
+             holiday_work = VALUES(holiday_work),
              half_day_session = VALUES(half_day_session),
              source = IF(source = 'qr', 'qr', 'register'),
              notes = COALESCE(VALUES(notes), notes),
@@ -629,7 +644,8 @@ export class AttendanceRegisterService {
              marked_by = VALUES(marked_by)`, [
                     e.employeeId,
                     input.date,
-                    e.status,
+                    e.status === 'holiday_present' ? 'present' : e.status,
+                    e.status === 'holiday_present' ? 1 : 0,
                     e.session,
                     e.notes,
                     e.arrivalTime ?? null,
@@ -638,16 +654,13 @@ export class AttendanceRegisterService {
                     e.groomingChecklistJson ?? null,
                     user.id,
                 ]);
-                if (e.shiftCode) {
-                    await txExecute(conn, 'UPDATE employees SET shift_code = ? WHERE id = ?', [e.shiftCode, e.employeeId]);
-                }
                 const empLocId = empMap.get(e.employeeId)?.location_id ?? null;
                 const prevTimes = prev ? JSON.stringify({ arrivalTime: prev.arrival_time, shiftStartTime: prev.shift_start_time, scheduledClosingTime: prev.scheduled_closing_time }) : null;
                 const newTimes = JSON.stringify({ arrivalTime: e.arrivalTime ?? prev?.arrival_time ?? null, shiftStartTime: e.shiftStartTime ?? prev?.shift_start_time ?? null, scheduledClosingTime: e.scheduledClosingTime ?? prev?.scheduled_closing_time ?? null });
                 const prevGroom = prev?.grooming_checklist_json ?? null;
                 const newGroom = e.groomingItems ? JSON.stringify(e.groomingItems) : (e.groomingChecklistJson ?? prevGroom);
                 logRows.push([
-                    e.employeeId, empLocId, input.date, prev?.status ?? null, prevSession, e.status, e.session, source, batchId,
+                    e.employeeId, empLocId, input.date, prevStatus === 'holiday_present' ? prevStatus : prev?.status ?? null, prevSession, e.status, e.session, source, batchId,
                     overrideIds.has(e.employeeId) ? 1 : 0, overrideIds.has(e.employeeId) ? overrideReason : e.notes,
                     prevTimes, newTimes, prevGroom, newGroom, user.id, ip ?? null,
                 ]);
@@ -671,7 +684,9 @@ export class AttendanceRegisterService {
             broadcastEvent('mall:updated', { module: 'attendance', date: input.date });
             broadcastEvent('attendance:updated', { date: input.date });
         }
-        return { ok: true, date: input.date, batchId, ...result };
+        // The new version of each row, so the page can change it again without a reload.
+        const marked = await query(`SELECT employee_id, updated_at FROM attendance WHERE work_date = ? AND session_number = 1 AND employee_id IN (${placeholders})`, [input.date, ...ids]);
+        return { ok: true, date: input.date, batchId, ...result, marked: marked.map((r) => ({ employeeId: Number(r.employee_id), markedAt: String(r.updated_at) })) };
     }
     /** Change history for one employee/day (audit trail shown in the UI). */
     static async history(user, employeeId, date) {
@@ -931,7 +946,7 @@ export class AttendanceRegisterService {
         const ids = employees.map((e) => e.id);
         const [attRows, holRows, leaveRows] = ids.length
             ? await Promise.all([
-                query(`SELECT employee_id, DATE_FORMAT(work_date, '%Y-%m-%d') AS d, status, half_day_session FROM attendance
+                query(`SELECT employee_id, DATE_FORMAT(work_date, '%Y-%m-%d') AS d, status, holiday_work, half_day_session FROM attendance
              WHERE work_date BETWEEN ? AND ? AND session_number = 1 AND employee_id IN (${ids.map(() => '?').join(',')})`, [start, end, ...ids]),
                 query(`SELECT DATE_FORMAT(holiday_date, '%Y-%m-%d') AS d, name, holiday_type, location_id FROM holidays
              WHERE holiday_date BETWEEN ? AND ? ORDER BY location_id IS NULL, id`, [start, end]),
@@ -943,7 +958,7 @@ export class AttendanceRegisterService {
             : [[], [], []];
         const att = new Map();
         for (const r of attRows) {
-            const status = normalizeStatus(r.status);
+            const status = normalizeStatus(r.status, r.holiday_work);
             att.set(`${r.employee_id}|${r.d}`, { status, session: status === 'half_day' ? r.half_day_session : null });
         }
         const holidayFor = (locationId, d) => holRows.find((h) => h.d === d && h.location_id !== null && Number(h.location_id) === locationId) ?? holRows.find((h) => h.d === d && h.location_id === null) ?? null;
@@ -955,7 +970,7 @@ export class AttendanceRegisterService {
         }
         return employees.map((emp) => {
             const totals = {
-                present: 0, morningHalf: 0, afternoonHalf: 0, absent: 0, leave: 0, onDuty: 0,
+                present: 0, holidayPresent: 0, morningHalf: 0, afternoonHalf: 0, absent: 0, leave: 0, onDuty: 0,
                 weeklyOff: 0, holidays: 0, notMarked: 0, workingDays: 0, attendedDays: 0,
                 unpaidHalfDays: 0, lwpDays: 0, preJoiningDays: 0,
             };
@@ -981,6 +996,12 @@ export class AttendanceRegisterService {
                     if (s === 'present') {
                         totals.present += 1;
                         days[day] = { code: 'P', auto: false };
+                    }
+                    // Part of `present`, so payroll and the attended days count it; holidayPresent shows how many.
+                    else if (s === 'holiday_present') {
+                        totals.present += 1;
+                        totals.holidayPresent += 1;
+                        days[day] = { code: 'HP', auto: false, holiday: hol?.name };
                     }
                     else if (s === 'half_day') {
                         if (rec.session === 'afternoon') {
@@ -1081,7 +1102,7 @@ export class AttendanceRegisterService {
         for (const c of computed) {
             for (const [dayStr, cell] of Object.entries(c.days)) {
                 const t = dailyTotals[Number(dayStr) - 1];
-                if (cell.code === 'P')
+                if (cell.code === 'P' || cell.code === 'HP')
                     t.present += 1;
                 else if (cell.code === 'MH' || cell.code === 'AH')
                     t.half += 1;
@@ -1127,7 +1148,7 @@ export class AttendanceRegisterService {
         const byId = new Map(computed.map((c) => [c.employeeId, c]));
         const days = computed[0]?.daysInMonth ?? datesInMonth(Number(month.slice(0, 4)), Number(month.slice(5, 7))).length;
         const dayHeaders = Array.from({ length: days }, (_, i) => String(i + 1));
-        const totalHeaders = ['P', 'MH', 'AH', 'A', 'L', 'OD', 'WO', 'Hol', 'NM', 'Attended', 'Working', '%'];
+        const totalHeaders = ['P', 'HP', 'MH', 'AH', 'A', 'L', 'OD', 'WO', 'Hol', 'NM', 'Attended', 'Working', '%'];
         const lines = rows.map((r) => {
             const c = byId.get(Number(r.id));
             const t = c.totals;
@@ -1135,7 +1156,7 @@ export class AttendanceRegisterService {
             return {
                 code: r.employee_code, name: r.full_name, loc: r.location_code ?? '', floor: r.floor_name ?? '', section: r.section_name ?? '',
                 cells: dayHeaders.map((_, i) => c.days[i + 1]?.code ?? ''),
-                totals: [t.present, t.morningHalf, t.afternoonHalf, t.absent, t.leave, t.onDuty, t.weeklyOff, t.holidays, t.notMarked, t.attendedDays, t.workingDays, pct],
+                totals: [t.present - t.holidayPresent, t.holidayPresent, t.morningHalf, t.afternoonHalf, t.absent, t.leave, t.onDuty, t.weeklyOff, t.holidays, t.notMarked, t.attendedDays, t.workingDays, pct],
             };
         });
         await recordAudit({ actorId: user.id, action: 'attendance.monthly_exported', entityType: 'attendance', after: { month, format, rows: rows.length }, ip });
@@ -1144,7 +1165,7 @@ export class AttendanceRegisterService {
             const wb = new ExcelJS.Workbook();
             const ws = wb.addWorksheet(`Attendance ${month}`);
             ws.addRow([`BSC Textiles — Monthly Attendance Sheet ${month}`]).font = { bold: true, size: 13 };
-            ws.addRow(['P = Full Day, MH = Morning Half, AH = Afternoon Half, A = Absent, L = Leave, OD = On Duty, WO = Weekly Off, GH = Government Holiday, CH = Company Holiday, NM = Not Marked']);
+            ws.addRow(['P = Present, HP = Holiday Present, MH = Morning Half, AH = Afternoon Half, A = Absent, L = Leave, OD = On Duty, WO = Weekly Off, GH = Government Holiday, CH = Company Holiday, NM = Not Marked']);
             const header = ws.addRow(['Emp ID', 'Employee', 'Loc', 'Floor', 'Section', ...dayHeaders, ...totalHeaders]);
             header.font = { bold: true };
             header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
@@ -1165,7 +1186,7 @@ export class AttendanceRegisterService {
         const heads = ['Emp ID', 'Employee', 'Loc', ...dayHeaders, ...totalHeaders];
         const drawHeader = () => {
             doc.font('Helvetica-Bold').fontSize(12).text(`BSC Textiles — Monthly Attendance Sheet ${month}`, 24, 24);
-            doc.font('Helvetica').fontSize(7).text('P Full Day · MH Morning Half · AH Afternoon Half · A Absent · L Leave · OD On Duty · WO Weekly Off · GH Govt Holiday · CH Company Holiday · NM Not Marked', 24, 42);
+            doc.font('Helvetica').fontSize(7).text('P Present · HP Holiday Present · MH Morning Half · AH Afternoon Half · A Absent · L Leave · OD On Duty · WO Weekly Off · GH Govt Holiday · CH Company Holiday · NM Not Marked', 24, 42);
             let x = 24;
             doc.font('Helvetica-Bold').fontSize(6.5);
             heads.forEach((h, i) => { doc.text(h, x + 1, 58, { width: widths[i] - 2, align: i < 2 ? 'left' : 'center' }); x += widths[i]; });
@@ -1212,16 +1233,12 @@ export class AttendanceRegisterService {
             ws.addRow([`BSC Textiles — Daily Attendance & Grooming Report (${date})`]).font = { bold: true, size: 13 };
             const header = ws.addRow([
                 'Emp ID', 'Employee', 'Loc', 'Department', 'Floor', 'Section', 'Designation', 'Gender', 'Shift',
-                'Arrival', 'Shift Start', 'Closing', 'Late', 'Hairline', 'Grooming Items', 'Grooming Status',
+                'Arrival', 'Late', 'Hairline', 'Grooming Items', 'Grooming Status',
                 'Attendance Status', 'Marked By', 'Last Updated',
             ]);
             header.font = { bold: true };
             for (const r of rows) {
                 const eff = r.eff_status;
-                const arr = r.arrival_time ?? (r.check_in_at ? String(r.check_in_at).slice(11, 16) : '10:00');
-                const shiftStart = r.shift_start_time ?? '10:00';
-                const closing = r.scheduled_closing_time ?? (r.gender === 'female' ? '20:00' : '21:00');
-                const isLate = ['present', 'half_day', 'on_duty'].includes(eff) && parseMinutes(arr, '10:00') > parseMinutes(shiftStart, '10:00') + graceMinutes;
                 const items = buildItems(applicableItems(policies, r), savedGroom.get(Number(r.employee_id)));
                 const comp = computeCompliance(items);
                 const hairlineItem = items.find((i) => i.key === 'hairline' || i.key === 'hair_tied');
@@ -1236,11 +1253,9 @@ export class AttendanceRegisterService {
                     r.section_name ?? 'General',
                     r.designation_title ?? 'Staff',
                     r.gender ?? 'Missing',
-                    r.shift_code ?? (r.gender === 'female' ? 'FEM2' : 'MEN2'),
-                    arr,
-                    shiftStart,
-                    closing,
-                    isLate ? 'Late' : 'On Time',
+                    r.shift_code,
+                    arrivalOf(r) ?? '—',
+                    !arrivalOf(r) || !WORKED.includes(eff) ? '—' : lateMinutesOf(r) > graceMinutes ? 'Late' : 'On Time',
                     hairlineStr,
                     itemSummary || '—',
                     comp.label,
@@ -1269,8 +1284,7 @@ export class AttendanceRegisterService {
             const comp = computeCompliance(items);
             const hairlineItem = items.find((i) => i.key === 'hairline' || i.key === 'hair_tied');
             const hairlineStr = r.gender === 'female' ? (hairlineItem?.status ?? 'pending') : 'N/A';
-            const arr = r.arrival_time ?? (r.check_in_at ? String(r.check_in_at).slice(11, 16) : '10:00');
-            const line = `${r.employee_code} | ${r.full_name} | ${r.location_code ?? '—'} | ${r.department_name ?? '—'} | ${r.floor_name ?? 'Unassigned'}/${r.section_name ?? 'General'} | ${r.gender ?? 'Missing'} | ${r.shift_code ?? (r.gender === 'female' ? 'FEM2' : 'MEN2')} | ${arr} | ${hairlineStr} | ${comp.label} | ${statusLabel(r.eff_status, r.eff_session, r.holiday_type)}`;
+            const line = `${r.employee_code} | ${r.full_name} | ${r.location_code ?? '—'} | ${r.department_name ?? '—'} | ${r.floor_name ?? 'Unassigned'}/${r.section_name ?? 'General'} | ${r.gender ?? 'Missing'} | ${r.shift_code} | ${arrivalOf(r) ?? '—'} | ${hairlineStr} | ${comp.label} | ${statusLabel(r.eff_status, r.eff_session, r.holiday_type)}`;
             doc.text(line, 24, y, { width: doc.page.width - 48, lineBreak: false });
             y += 11;
         }

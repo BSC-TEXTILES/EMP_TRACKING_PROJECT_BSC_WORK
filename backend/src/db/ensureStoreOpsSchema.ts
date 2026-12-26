@@ -832,4 +832,25 @@ async function ensureTaskAssignment(): Promise<void> {
   await safeAlter('ALTER TABLE tasks ADD COLUMN template_id BIGINT UNSIGNED NULL, ADD KEY idx_tasks_template (template_id)');
   await safeAlter('ALTER TABLE tasks ADD COLUMN generated_key VARCHAR(64) NULL, ADD UNIQUE KEY uq_tasks_generated (generated_key)');
   await safeAlter('ALTER TABLE tasks ADD KEY idx_tasks_location_start (location_id, start_date)');
+
+  // 093: Holiday Present, and shift changes that need approval.
+  await safeAlter('ALTER TABLE attendance ADD COLUMN holiday_work TINYINT(1) NOT NULL DEFAULT 0');
+  await safeExec(`CREATE TABLE IF NOT EXISTS shift_change_requests (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    employee_id BIGINT UNSIGNED NOT NULL,
+    location_id BIGINT UNSIGNED NULL,
+    from_shift VARCHAR(24) NULL,
+    to_shift VARCHAR(24) NOT NULL,
+    reason VARCHAR(255) NULL,
+    status ENUM('pending','approved','rejected','cancelled') NOT NULL DEFAULT 'pending',
+    pending_key BIGINT UNSIGNED NULL,
+    requested_by BIGINT UNSIGNED NOT NULL,
+    reviewed_by BIGINT UNSIGNED NULL,
+    reviewed_at DATETIME(3) NULL,
+    review_note VARCHAR(255) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_scr_pending (pending_key),
+    KEY idx_scr_employee (employee_id, created_at),
+    KEY idx_scr_status (status, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 }

@@ -282,7 +282,7 @@ export default function EmployeeRecords() {
       )}
 
       {tab === 'import' && options && canManage && (
-        <ImportTab options={options} onImported={() => { void loadSummary(); void loadOptions(); }} onOpenUnfilled={() => openList('unfilled', {})} />
+        <ImportTab options={options} onImported={() => { void loadSummary(); void loadOptions(); }} onOptionsChanged={loadOptions} onOpenUnfilled={() => openList('unfilled', {})} />
       )}
 
       {profileId !== null && (

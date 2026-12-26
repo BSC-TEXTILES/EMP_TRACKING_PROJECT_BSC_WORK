@@ -14,15 +14,39 @@ import {
   subtreeIds,
 } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
+import { normalizeStatus } from './AttendanceRegisterService.js';
 import type { AuthUser } from './AuthService.js';
+import { SHIFT_SQL, ShiftChangeService } from './ShiftChangeService.js';
 
 export type DepartmentAttendanceStatus =
   | 'present'
+  | 'holiday_present'
   | 'absent'
   | 'half_day'
   | 'weekly_off'
   | 'holiday'
   | 'leave';
+
+/** The status words of this page: leave is 'leave' here and 'on_leave' in the store register. */
+function pageStatus(raw: unknown, holidayWork: unknown): DepartmentAttendanceStatus | null {
+  const status = normalizeStatus(raw ? String(raw) : null, Boolean(Number(holidayWork ?? 0)));
+  if (status === 'on_leave') return 'leave';
+  return status === 'on_duty' ? 'present' : status;
+}
+
+/** Holiday Present is 'present' with a flag, so reports that count present keep working. */
+const stored = (status: DepartmentAttendanceStatus) => ({ status: status === 'holiday_present' ? 'present' : status, holidayWork: status === 'holiday_present' ? 1 : 0 });
+
+/** Employees who have a holiday in their own store on this day. */
+async function employeesOnHoliday(employeeIds: number[], date: string): Promise<Set<number>> {
+  if (employeeIds.length === 0) return new Set();
+  const rows = await query<{ id: number }>(
+    `SELECT e.id FROM employees e WHERE e.id IN (${employeeIds.map(() => '?').join(',')})
+       AND EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = ? AND (h.location_id IS NULL OR h.location_id = e.location_id))`,
+    [...employeeIds, date],
+  );
+  return new Set(rows.map((r) => Number(r.id)));
+}
 
 function hasAttendanceManage(user: AuthUser): boolean {
   const perms = user.permissions ?? [];
@@ -30,7 +54,7 @@ function hasAttendanceManage(user: AuthUser): boolean {
     user.roleSlug === 'super_admin' ||
     perms.includes('*') ||
     perms.includes('attendance.manage') ||
-    (user.roleLevel ?? 0) >= 50
+    ((user.roleLevel ?? 0) >= 50 && user.roleSlug !== 'software_manager')
   );
 }
 
@@ -292,7 +316,10 @@ export class DepartmentAttendanceService {
               e.department_id, d.name AS department_name,
               e.section_id, ms.name AS section_name,
               e.designation_id, dg.title AS designation_title,
-              a.id AS attendance_id, a.status AS attendance_status, a.notes AS attendance_notes,
+              ${SHIFT_SQL} AS shift_code, scr.id AS shift_request_id, scr.to_shift AS shift_request_to,
+              (SELECT h.name FROM holidays h WHERE h.holiday_date = ? AND (h.location_id IS NULL OR h.location_id = e.location_id) ORDER BY h.location_id IS NULL, h.id LIMIT 1) AS holiday_name,
+              (DAYOFWEEK(?) - 1) = COALESCE(e.weekly_off_day, 0) AS is_off_day,
+              a.id AS attendance_id, a.status AS attendance_status, a.holiday_work, a.half_day_session, a.notes AS attendance_notes,
               a.check_in_at, a.check_out_at, a.source, a.marked_by, mb.full_name AS marked_by_name, a.updated_at AS marked_at
        FROM employees e
        LEFT JOIN locations l ON l.id = e.location_id
@@ -300,16 +327,18 @@ export class DepartmentAttendanceService {
        LEFT JOIN departments d ON d.id = e.department_id
        LEFT JOIN mall_sections ms ON ms.id = e.section_id
        LEFT JOIN designations dg ON dg.id = e.designation_id
-       LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ?
+       LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ? AND a.session_number = 1
        LEFT JOIN employees mb ON mb.id = a.marked_by
+       LEFT JOIN shift_change_requests scr ON scr.pending_key = e.id
        WHERE ${clauses.join(' AND ')}
        ORDER BY e.full_name ASC`,
-      [workDate, ...params],
+      [workDate, workDate, workDate, ...params],
     );
 
     const summary = {
       total: rows.length,
       present: 0,
+      holidayPresent: 0,
       absent: 0,
       halfDay: 0,
       onLeave: 0,
@@ -319,12 +348,14 @@ export class DepartmentAttendanceService {
     };
 
     const records = rows.map((r, idx) => {
-      const raw = r.attendance_status ? String(r.attendance_status) : 'not_marked';
-      const status = (['present', 'absent', 'half_day', 'weekly_off', 'holiday', 'leave'].includes(raw)
-        ? raw
-        : 'not_marked') as DepartmentAttendanceStatus | 'not_marked';
+      const marked = pageStatus(r.attendance_status, r.holiday_work);
+      // A store holiday needs no marking: everyone is off unless someone says they worked.
+      const status: DepartmentAttendanceStatus | 'not_marked' = marked ?? (r.holiday_name ? 'holiday' : 'not_marked');
 
-      if (status === 'present') summary.present++;
+      if (status === 'present' || status === 'holiday_present') {
+        summary.present++;
+        if (status === 'holiday_present') summary.holidayPresent++;
+      }
       else if (status === 'absent') summary.absent++;
       else if (status === 'half_day') summary.halfDay++;
       else if (status === 'leave') summary.onLeave++;
@@ -350,6 +381,11 @@ export class DepartmentAttendanceService {
         designationTitle: r.designation_title ? String(r.designation_title) : null,
         attendanceId: r.attendance_id ? Number(r.attendance_id) : null,
         status,
+        halfDaySession: status === 'half_day' ? (r.half_day_session === 'afternoon' ? 'afternoon' : 'morning') : null,
+        holidayName: r.holiday_name ? String(r.holiday_name) : null,
+        isOffDay: Boolean(Number(r.is_off_day)),
+        shiftCode: String(r.shift_code),
+        pendingShift: r.shift_request_id ? { id: Number(r.shift_request_id), toShift: String(r.shift_request_to) } : null,
         notes: r.attendance_notes ? String(r.attendance_notes) : null,
         source: r.source ? String(r.source) : null,
         markedByName: r.marked_by_name ? String(r.marked_by_name) : null,
@@ -387,6 +423,7 @@ export class DepartmentAttendanceService {
         isStoreWide: scope.isStoreWide,
         canEdit: scope.canEdit,
         canApproveCorrections: scope.canApproveCorrections,
+        shiftMode: await ShiftChangeService.mode(user),
         locations: scope.locations,
         floors: scope.floors,
         departments: scope.departments,
@@ -410,7 +447,7 @@ export class DepartmentAttendanceService {
     user: AuthUser,
     input: {
       date: string;
-      entries: Array<{ employeeId: number; status: DepartmentAttendanceStatus; notes?: string | null }>;
+      entries: Array<{ employeeId: number; status: DepartmentAttendanceStatus; halfDaySession?: 'morning' | 'afternoon' | null; notes?: string | null }>;
       isBulk?: boolean;
     },
     ip?: string,
@@ -425,9 +462,17 @@ export class DepartmentAttendanceService {
       }
     }
 
+    const future = input.date > today();
+    if (future && input.entries.some((e) => ['present', 'holiday_present', 'absent', 'half_day'].includes(e.status))) {
+      throw ApiError.badRequest('Present, absent and half day cannot be marked for a future date.');
+    }
+    // Working on a store holiday is Holiday Present, whichever Present was tapped.
+    const onHoliday = await employeesOnHoliday(input.entries.filter((e) => e.status === 'present').map((e) => e.employeeId), input.date);
+    const entries = input.entries.map((e) => (onHoliday.has(e.employeeId) ? { ...e, status: 'holiday_present' as const } : e));
+
     const beforeSnapshots: Array<{ employeeId: number; status: string | null; notes: string | null }> = [];
     await transaction(async (conn) => {
-      for (const entry of input.entries) {
+      for (const entry of entries) {
         const [prevRows] = await conn.query<import('mysql2').RowDataPacket[]>(
           'SELECT status, notes FROM attendance WHERE employee_id = ? AND work_date = ?',
           [entry.employeeId, input.date],
@@ -440,15 +485,16 @@ export class DepartmentAttendanceService {
         });
 
         await conn.query(
-          `INSERT INTO attendance (employee_id, work_date, status, source, notes, marked_by)
-           VALUES (?, ?, ?, 'register', ?, ?)
+          `INSERT INTO attendance (employee_id, work_date, status, holiday_work, half_day_session, source, notes, marked_by)
+           VALUES (?, ?, ?, ?, ?, 'register', ?, ?)
            ON DUPLICATE KEY UPDATE
+             half_day_session = IF(VALUES(status) = 'half_day', COALESCE(VALUES(half_day_session), half_day_session, 'morning'), NULL),
              status = VALUES(status),
-             half_day_session = NULL,
+             holiday_work = VALUES(holiday_work),
              source = 'register',
              notes = VALUES(notes),
              marked_by = VALUES(marked_by)`,
-          [entry.employeeId, input.date, entry.status, entry.notes ?? null, user.id],
+          [entry.employeeId, input.date, stored(entry.status).status, stored(entry.status).holidayWork, entry.status === 'half_day' ? entry.halfDaySession ?? null : null, entry.notes ?? null, user.id],
         );
       }
     });
@@ -458,7 +504,7 @@ export class DepartmentAttendanceService {
       action: input.isBulk ? 'department_attendance.bulk_marked' : 'department_attendance.marked',
       entityType: 'attendance',
       before: beforeSnapshots,
-      after: { date: input.date, entries: input.entries },
+      after: { date: input.date, entries },
       ip,
     });
     broadcastEvent('mall:updated', { module: 'attendance', date: input.date });
@@ -659,14 +705,16 @@ export class DepartmentAttendanceService {
       );
       if (input.approve && row.requested_status) {
         await conn.execute(
-          `INSERT INTO attendance (employee_id, work_date, status, source, notes, marked_by)
-           VALUES (?, ?, ?, 'correction', ?, ?)
+          `INSERT INTO attendance (employee_id, work_date, status, holiday_work, source, notes, marked_by)
+           VALUES (?, ?, ?, ?, 'correction', ?, ?)
            ON DUPLICATE KEY UPDATE
+             half_day_session = IF(VALUES(status) = 'half_day', COALESCE(half_day_session, 'morning'), NULL),
              status = VALUES(status),
+             holiday_work = VALUES(holiday_work),
              source = 'correction',
              notes = COALESCE(VALUES(notes), notes),
              marked_by = VALUES(marked_by)`,
-          [row.employee_id, row.work_date, row.requested_status, input.note ?? row.reason, user.id],
+          [row.employee_id, row.work_date, stored(row.requested_status as DepartmentAttendanceStatus).status, stored(row.requested_status as DepartmentAttendanceStatus).holidayWork, input.note ?? row.reason, user.id],
         );
       }
     });
@@ -727,7 +775,7 @@ export class DepartmentAttendanceService {
       `SELECT a.id, DATE_FORMAT(a.work_date, '%Y-%m-%d') AS work_date,
               a.employee_id, e.employee_code, e.full_name,
               d.name AS department_name, ms.name AS section_name,
-              a.status, a.notes, a.source, mb.full_name AS marked_by_name, a.updated_at
+              a.status, a.holiday_work, a.notes, a.source, mb.full_name AS marked_by_name, a.updated_at
        FROM attendance a
        JOIN employees e ON e.id = a.employee_id
        LEFT JOIN departments d ON d.id = e.department_id
@@ -750,7 +798,7 @@ export class DepartmentAttendanceService {
         fullName: String(r.full_name),
         departmentName: r.department_name ? String(r.department_name) : null,
         sectionName: r.section_name ? String(r.section_name) : null,
-        status: String(r.status),
+        status: pageStatus(r.status, r.holiday_work),
         notes: r.notes ? String(r.notes) : null,
         source: String(r.source),
         markedByName: r.marked_by_name ? String(r.marked_by_name) : null,
@@ -784,17 +832,17 @@ export class DepartmentAttendanceService {
               COALESCE(d.name, 'Unassigned') AS department_name,
               l.name AS location_name,
               COUNT(e.id) AS total,
-              SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) AS present_cnt,
+              SUM(CASE WHEN a.status IN ('present', 'late', 'remote', 'on_duty') THEN 1 ELSE 0 END) AS present_cnt,
               SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END) AS absent_cnt,
               SUM(CASE WHEN a.status = 'half_day' THEN 1 ELSE 0 END) AS half_day_cnt,
-              SUM(CASE WHEN a.status = 'leave' THEN 1 ELSE 0 END) AS leave_cnt,
+              SUM(CASE WHEN a.status IN ('leave', 'on_leave') THEN 1 ELSE 0 END) AS leave_cnt,
               SUM(CASE WHEN a.status = 'weekly_off' THEN 1 ELSE 0 END) AS weekly_off_cnt,
               SUM(CASE WHEN a.status = 'holiday' THEN 1 ELSE 0 END) AS holiday_cnt,
               SUM(CASE WHEN a.status IS NULL THEN 1 ELSE 0 END) AS not_marked_cnt
        FROM employees e
        LEFT JOIN departments d ON d.id = e.department_id
        LEFT JOIN locations l ON l.id = e.location_id
-       LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ?
+       LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ? AND a.session_number = 1
        WHERE ${clauses.join(' AND ')}
        GROUP BY COALESCE(d.id, 0), COALESCE(d.name, 'Unassigned'), l.name
        ORDER BY l.name ASC, department_name ASC`,

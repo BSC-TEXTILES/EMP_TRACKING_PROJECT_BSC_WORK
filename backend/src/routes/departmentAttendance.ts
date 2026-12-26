@@ -8,7 +8,7 @@ export const departmentAttendanceRouter = Router();
 departmentAttendanceRouter.use(authenticate);
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
-const statusEnum = z.enum(['present', 'absent', 'half_day', 'weekly_off', 'holiday', 'leave']);
+const statusEnum = z.enum(['present', 'holiday_present', 'absent', 'half_day', 'weekly_off', 'holiday', 'leave']);
 const optInt = (v: unknown) => (v === undefined || v === '' || v === 'all' ? undefined : Number(v));
 
 departmentAttendanceRouter.get(
@@ -39,6 +39,7 @@ departmentAttendanceRouter.post(
             z.object({
               employeeId: z.coerce.number().int().positive(),
               status: statusEnum,
+              halfDaySession: z.enum(['morning', 'afternoon']).nullable().optional(),
               notes: z.string().max(255).nullable().optional(),
             }),
           )

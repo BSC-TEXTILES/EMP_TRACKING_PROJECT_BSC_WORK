@@ -10,6 +10,7 @@ import { ChatService } from './ChatService.js';
 import { GroupService } from './GroupService.js';
 import { HierarchyService } from './HierarchyService.js';
 import { broadcastEvent, emitToEmployee, getIO } from '../realtime/io.js';
+import { assertSingleSuperAdmin } from '../lib/superAdmin.js';
 async function employeeScope(user) {
     if (user.permissions.includes('employees.view.all') || user.roleLevel >= 90)
         return locationEmployeeClause(user, 'e.id');
@@ -28,7 +29,7 @@ const SELF_LOCATION_MIN_LEVEL = 50;
  * Role hierarchy guard: you may only manage people whose role ranks strictly
  * below your own (Super Admin may manage anyone except themselves).
  */
-async function assertCanManageEmployee(actor, employeeId, verb) {
+export async function assertCanManageEmployee(actor, employeeId, verb) {
     const unrestricted = isUnrestrictedAdmin(actor);
     if (employeeId === actor.id && !unrestricted) {
         throw ApiError.badRequest(`You cannot ${verb} your own account.`);
@@ -41,9 +42,10 @@ async function assertCanManageEmployee(actor, employeeId, verb) {
     }
 }
 /** You can only hand out roles at or below your own level, so nobody can escalate privileges. */
-async function assertCanAssignRole(actor, roleId) {
+export async function assertCanAssignRole(actor, roleId, employeeIds = []) {
     if (!roleId)
         return;
+    await assertSingleSuperAdmin(roleId, employeeIds);
     const role = await queryOne('SELECT level, name, slug FROM roles WHERE id = ?', [roleId]);
     if (!role)
         throw ApiError.badRequest('That role does not exist.');
@@ -88,8 +90,8 @@ function assertCanGrantPermissions(actor, codes) {
     throw ApiError.forbidden(`You cannot grant permissions you do not hold: ${missing.slice(0, 4).join(', ')}${missing.length > 4 ? '…' : ''}.`);
 }
 function assertValidRoleLevel(level) {
-    if (!Number.isInteger(level) || level < 1 || level > 100) {
-        throw ApiError.badRequest('Role level must be a whole number between 1 and 100.');
+    if (!Number.isInteger(level) || level < 1 || level > 99) {
+        throw ApiError.badRequest('Role level must be a whole number between 1 and 99. Level 100 is the Super Admin.');
     }
 }
 export class EmployeeService {
@@ -394,7 +396,7 @@ export class EmployeeService {
             fields.push('gender = ?');
             params.push(input.gender || null);
         }
-        if (input.shiftCode !== undefined) {
+        if (input.shiftCode !== undefined && canManageEmployees) {
             fields.push('shift_code = ?');
             params.push(input.shiftCode ? input.shiftCode.trim().toUpperCase() : null);
         }
@@ -447,7 +449,7 @@ export class EmployeeService {
         if (employeeId === actor.id && input.roleId && input.roleId !== actor.roleId) {
             throw ApiError.badRequest('Administrators cannot change their own role.');
         }
-        await assertCanAssignRole(actor, input.roleId);
+        await assertCanAssignRole(actor, input.roleId, [employeeId]);
         if (input.managerId === employeeId)
             throw ApiError.badRequest('An employee cannot report to themselves.');
         if (input.teamLeaderId === employeeId)
@@ -1670,7 +1672,7 @@ export class EmployeeService {
         const role = await queryOne('SELECT id, name, slug, level FROM roles WHERE id = ?', [roleId]);
         if (!role)
             throw ApiError.notFound('Role not found');
-        await assertCanAssignRole(actor, roleId);
+        await assertCanAssignRole(actor, roleId, [employeeId]);
         if (employeeId === actor.id && !isUnrestrictedAdmin(actor)) {
             throw ApiError.badRequest('You cannot change your own role.');
         }

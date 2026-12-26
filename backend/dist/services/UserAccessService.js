@@ -488,8 +488,10 @@ export class UserAccessService {
             roleModuleCountCache.set(rid, countRoleDefaultModules(set));
         }
         const employees = rows.map((r) => {
-            const mode = r.permission_mode ?? 'role_default';
-            const full = Boolean(r.full_project_access);
+            const saved = r.permission_mode ?? 'role_default';
+            const mode = saved === 'full_access' && r.role_slug !== 'super_admin' ? 'role_default' : saved;
+            const isSuper = r.role_slug === 'super_admin';
+            const full = isSuper && Boolean(r.full_project_access);
             const roleId = Number(r.role_id);
             return {
                 id: Number(r.id),
@@ -560,9 +562,8 @@ export class UserAccessService {
         const savedMap = new Map(savedModules.map((r) => [String(r.module_key), r]));
         const userPermRows = await query('SELECT p.code, up.effect FROM user_permissions up JOIN permissions p ON p.id = up.permission_id WHERE up.employee_id = ?', [targetEmployeeId]);
         const grantedUserPerms = new Set(userPermRows.filter((r) => r.effect === 'grant').map((r) => r.code));
-        const permissionMode = profile?.full_project_access
-            ? 'full_access'
-            : (profile?.permission_mode ?? 'role_default');
+        const savedMode = profile?.full_project_access ? 'full_access' : (profile?.permission_mode ?? 'role_default');
+        const permissionMode = savedMode === 'full_access' && emp.role_slug !== 'super_admin' ? 'role_default' : savedMode;
         const roleDefaultModules = MODULE_CATALOG.map((mod) => {
             const hasAny = (codes) => Boolean(codes?.some((c) => rolePermSet.has(c)));
             const create = hasAny(mod.actions.create);
@@ -768,9 +769,9 @@ export class UserAccessService {
                     throw ApiError.forbidden('This employee belongs to a location outside your access.');
                 }
             }
-            if (input.permissionMode === 'full_access' || input.fullProjectAccess) {
-                throw ApiError.forbidden('Only Super Admin or Full Access Administrators can grant Full Project Access.');
-            }
+        }
+        if ((input.permissionMode === 'full_access' || input.fullProjectAccess) && emp.role_slug !== 'super_admin') {
+            throw ApiError.forbidden('Full access belongs to the Super Admin only. Choose the role default or custom permissions.');
         }
         const prevProfile = await queryOne('SELECT * FROM user_access_profiles WHERE employee_id = ?', [targetEmployeeId]);
         if (input.allLocations && !fullAdmin && !Boolean(prevProfile?.all_locations)) {

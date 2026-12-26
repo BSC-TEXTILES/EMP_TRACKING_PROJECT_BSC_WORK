@@ -8,7 +8,9 @@ import { allowedLocationIds, assertEmployeeAccess, canViewAll, headUnitEmployeeI
 import { broadcastEvent } from '../realtime/io.js';
 import type { AuthUser } from './AuthService.js';
 import { departmentNameKey } from './DepartmentImportService.js';
+import { EmployeeService } from './EmployeeService.js';
 import { MAX_IMPORT_ROWS, readSpreadsheetTable } from './SectionImportService.js';
+import { StoreOrgService } from './StoreOrgService.js';
 
 /**
  * Employee master: the 18 employee fields, completeness ("Unfilled Data"),
@@ -311,6 +313,43 @@ function assertManage(user: AuthUser) {
   if (!canManage(user)) throw ApiError.forbidden('Only HR and authorized administrators can change employee records.');
 }
 
+/** Creating floors, sections, departments or designations needs the structure permission, not only HR's. */
+function canCreateMasters(user: AuthUser): boolean {
+  const p = user.permissions ?? [];
+  return user.roleSlug === 'super_admin' || p.includes('*') || p.includes('org.manage');
+}
+
+/** A free code such as SHI-HOME-FURNISHING (then -2, -3 …), at most `max` characters. */
+async function freeCode(table: 'departments' | 'mall_sections' | 'mall_floors' | 'designations', base: string, max: number, locationId?: number): Promise<string> {
+  const stem = base.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'NEW';
+  for (let i = 1; ; i += 1) {
+    const tag = i === 1 ? '' : `-${i}`;
+    const code = `${stem.slice(0, max - tag.length).replace(/-+$/, '')}${tag}`;
+    const taken = await queryOne<{ id: number }>(`SELECT id FROM ${table} WHERE code = ?${locationId ? ' AND location_id = ?' : ''}`, locationId ? [code, locationId] : [code]);
+    if (!taken) return code;
+  }
+}
+
+async function createMaster(user: AuthUser, it: { field: MatchField; name: string; code?: string | null; locationId?: number | null; floorId?: number | null }, ip?: string): Promise<number> {
+  const store = it.locationId ? await queryOne<{ code: string }>('SELECT code FROM locations WHERE id = ? AND is_active = 1', [it.locationId]) : null;
+  if (it.locationId && !store) throw ApiError.badRequest('Choose an active location.');
+  const locationId = Number(it.locationId);
+  switch (it.field) {
+    case 'location':
+      if (!it.code?.trim()) throw ApiError.badRequest('Enter a short code for the new location, e.g. BEL.');
+      return Number(await EmployeeService.createLocation(user, { name: it.name, code: it.code }));
+    case 'floor':
+      return Number((await StoreOrgService.createFloor(user, { locationId, name: it.name, code: it.code?.trim() || await freeCode('mall_floors', it.name, 24, locationId), sortOrder: 99 }, ip)).id);
+    case 'section':
+      if (!it.floorId) throw ApiError.badRequest('Choose the floor of the new section.');
+      return Number((await StoreOrgService.createSection(user, { locationId, floorId: it.floorId, name: it.name, code: it.code?.trim() || await freeCode('mall_sections', `${store!.code}-${it.name}`, 24) }, ip)).id);
+    case 'department':
+      return Number((await StoreOrgService.createDepartment(user, { locationId, name: it.name, code: it.code?.trim() || await freeCode('departments', `${store!.code}-${it.name}`, 24) }, ip)).id);
+    case 'designation':
+      return Number(await EmployeeService.createDesignation(user, { title: it.name, code: it.code?.trim() || await freeCode('designations', `GEN-${it.name}`, 32) }));
+  }
+}
+
 /** WHERE fragment limiting employees (alias e) to what the user may see. */
 async function scopeClause(user: AuthUser): Promise<{ clause: string; params: unknown[] }> {
   if (!canView(user)) throw ApiError.forbidden('You do not have permission to view employee records.');
@@ -423,8 +462,12 @@ async function loadMasters(): Promise<Masters> {
 const byActive = <T extends { is_active: number }>(list: T[]) => [...list].sort((a, b) => Number(b.is_active) - Number(a.is_active));
 
 function findLocation(m: Masters, raw: string) {
-  const k = lc(raw);
-  return byActive(m.locations).find((l) => lc(l.code) === k || lc(l.name) === k);
+  const list = byActive(m.locations);
+  // The same city is written both ways.
+  const city = (v: string) => v.replace('davangere', 'davanagere');
+  const named = (k: string) => (k ? list.find((l) => lc(l.code) === k || city(lc(l.name)) === city(k)) : undefined);
+  // "Shivamogga (S1)" is Shivamogga: HR exports add their own store number in brackets.
+  return named(lc(raw)) ?? named(lc(raw.replace(/\s*[([][^)\]]*[)\]]\s*$/, '')));
 }
 function findFloor(m: Masters, locationId: number | null, raw: string) {
   const k = lc(raw);
@@ -449,6 +492,55 @@ function findDepartment(m: Masters, locationId: number | null, raw: string) {
 function findDesignation(m: Masters, raw: string) {
   const k = lc(raw);
   return byActive(m.designations).find((d) => lc(d.title) === k || (d.code && lc(d.code) === k));
+}
+
+// ---------------------------------------------------- values not in the masters
+
+/** The fields whose value must be one of the store's own records. */
+export const MATCH_FIELDS = ['location', 'floor', 'section', 'department', 'designation'] as const;
+export type MatchField = (typeof MATCH_FIELDS)[number];
+/** Field, then the key of an unmatched value, then the id the user chose for it. */
+export type ValueMatches = Partial<Record<MatchField, Record<string, number>>>;
+
+export interface UnmatchedValue {
+  field: MatchField;
+  key: string;
+  value: string;
+  locationId: number | null;
+  /** For a section: the floor of the rows, when known. */
+  floorId: number | null;
+  rows: number;
+  /** The id the user chose, or null while the value is not used. */
+  chosenId: number | null;
+  /** One record that contains every word of the value, offered but never applied by itself. */
+  suggestedId: number | null;
+}
+
+/** Floors, sections and departments differ per store, so the store is part of the key. */
+function matchKey(field: MatchField, value: string, locationId: number | null, floorId: number | null): string {
+  if (field === 'location' || field === 'designation') return lc(value);
+  return field === 'section' ? `${locationId ?? 0}|${floorId ?? 0}|${lc(value)}` : `${locationId ?? 0}|${lc(value)}`;
+}
+
+/** Active records that may be used for a field in this store and floor. */
+function candidates(m: Masters, field: MatchField, locationId: number | null, floorId: number | null): { id: number; name: string }[] {
+  const here = (x: { location_id: number | null; is_active: number }) => Number(x.is_active) === 1 && (x.location_id === null || Number(x.location_id) === locationId);
+  const pick = <T extends { id: number }>(list: T[], name: (x: T) => string) => list.map((x) => ({ id: Number(x.id), name: name(x) }));
+  switch (field) {
+    case 'location': return pick(m.locations.filter((l) => Number(l.is_active)), (l) => l.name);
+    case 'floor': return pick(m.floors.filter(here), (f) => f.name);
+    case 'section': return pick(m.sections.filter((s) => here(s) && (floorId === null || s.floor_id === null || Number(s.floor_id) === floorId)), (s) => s.name);
+    case 'department': return pick(m.departments.filter(here), (d) => d.name);
+    case 'designation': return pick(m.designations.filter((d) => Number(d.is_active)), (d) => d.title);
+  }
+}
+
+const words = (v: string) => lc(v).split(/[^a-z0-9]+/).filter(Boolean);
+function suggestionFor(list: { id: number; name: string }[], value: string): number | null {
+  const wanted = words(value);
+  if (wanted.length === 0) return null;
+  const hits = list.filter((c) => { const have = new Set(words(c.name)); return wanted.every((w) => have.has(w)); });
+  return hits.length === 1 ? hits[0].id : null;
 }
 
 // ------------------------------------------------------------- import types
@@ -476,7 +568,16 @@ export interface ImportRowInput {
 }
 
 export type ImportMode = 'skip' | 'fill';
-export type RowStatus = 'new' | 'update' | 'exists' | 'duplicate' | 'error' | 'created' | 'updated';
+export interface ImportInput {
+  rows: ImportRowInput[];
+  defaultLocationId?: number | null;
+  mode?: ImportMode;
+  /** What the user chose for values that are not in the masters. */
+  matches?: ValueMatches;
+  /** Bring back employees that were removed earlier, with the details in the file. */
+  restoreRemoved?: boolean;
+}
+export type RowStatus = 'restore' | 'restored' | 'new' | 'update' | 'exists' | 'duplicate' | 'error' | 'created' | 'updated';
 
 interface Resolved {
   phone: string | null; bloodGroup: string | null; division: string | null; shift: string | null;
@@ -502,6 +603,8 @@ export interface ImportPreviewRow {
   reason: string | null;
   hints: Partial<Record<FieldKey, string>>;
   employeeId: number | null;
+  /** The Emp ID belongs to an employee who was removed. */
+  removed: boolean;
 }
 
 export interface ImportSummary {
@@ -510,6 +613,9 @@ export interface ImportSummary {
   newComplete: number;
   newIncomplete: number;
   updates: number;
+  restores: number;
+  /** Rows left out because the employee was removed earlier. */
+  removedSkipped: number;
   alreadyExisting: number;
   duplicatesInFile: number;
   errors: number;
@@ -548,10 +654,12 @@ function summarize(rows: ImportPreviewRow[]): ImportSummary {
     newComplete: newRows.filter((r) => r.complete).length,
     newIncomplete: newRows.filter((r) => !r.complete).length,
     updates: n(['update', 'updated']),
+    restores: n(['restore', 'restored']),
+    removedSkipped: rows.filter((r) => r.removed && r.status === 'error').length,
     alreadyExisting: n(['exists']),
     duplicatesInFile: n(['duplicate']),
     errors: n(['error']),
-    readyToImport: n(['new', 'update']),
+    readyToImport: n(['new', 'update', 'restore']),
     withWarnings: rows.filter((r) => r.warnings.length > 0).length,
   };
 }
@@ -970,14 +1078,44 @@ export class EmployeeMasterService {
     return { fileName, hasHeader: headerIdx >= 0, headerRow: headerIdx + 1, headers, rows, rowCount: rows.length, mapping };
   }
 
-  static async preview(user: AuthUser, input: { rows: ImportRowInput[]; defaultLocationId?: number | null; mode?: ImportMode }) {
+  static async preview(user: AuthUser, input: ImportInput) {
     assertManage(user);
     await ensureEmployeeMasterSchema();
-    const rows = await EmployeeMasterService.classify(user, await loadMasters(), input);
-    return { rows, summary: summarize(rows) };
+    const found = new Map<string, UnmatchedValue>();
+    const rows = await EmployeeMasterService.classify(user, await loadMasters(), input, undefined, found);
+    const order = (f: MatchField) => MATCH_FIELDS.indexOf(f);
+    const unmatched = [...found.values()].sort((a, b) => order(a.field) - order(b.field) || b.rows - a.rows || a.value.localeCompare(b.value));
+    return { rows, summary: summarize(rows), unmatched, canCreate: canCreateMasters(user) };
   }
 
-  private static async classify(user: AuthUser, m: Masters, input: { rows: ImportRowInput[]; defaultLocationId?: number | null; mode?: ImportMode }, conn?: PoolConnection) {
+  /**
+   * Creates floors, sections, departments, designations or a store from values of the file.
+   * Each item goes through the normal create function, so its checks and audit apply.
+   */
+  static async createImportValues(
+    user: AuthUser,
+    items: { field: MatchField; key: string; name: string; code?: string | null; locationId?: number | null; floorId?: number | null }[],
+    ip?: string,
+  ) {
+    assertManage(user);
+    if (!canCreateMasters(user)) throw ApiError.forbidden('Only an administrator of the store structure can create new records. Choose an existing one instead.');
+    const created: { field: MatchField; key: string; id: number; name: string }[] = [];
+    const failed: { field: MatchField; key: string; name: string; reason: string }[] = [];
+    for (const it of items) {
+      const name = clean(it.name, 120) ?? '';
+      try {
+        if (name.length < 2) throw ApiError.badRequest('Enter a name of at least 2 letters.');
+        if (['floor', 'section', 'department'].includes(it.field) && !it.locationId) throw ApiError.badRequest('Match the location of these rows first.');
+        created.push({ field: it.field, key: it.key, name, id: await createMaster(user, { ...it, name }, ip) });
+      } catch (err) {
+        if (!(err instanceof ApiError)) throw err;
+        failed.push({ field: it.field, key: it.key, name, reason: err.message });
+      }
+    }
+    return { created, failed };
+  }
+
+  private static async classify(user: AuthUser, m: Masters, input: ImportInput, conn?: PoolConnection, unmatched?: Map<string, UnmatchedValue>) {
     if (input.rows.length > MAX_IMPORT_ROWS) throw ApiError.badRequest(`At most ${MAX_IMPORT_ROWS} employees can be imported at once.`);
     const mode: ImportMode = input.mode === 'fill' ? 'fill' : 'skip';
     const allowed = await allowedLocationIds(user);
@@ -1013,6 +1151,26 @@ export class EmployeeMasterService {
       for (const f of found) emailOwner.set(f.email.toLowerCase(), f.employee_code.toUpperCase());
     }
 
+    /**
+     * The id for a value: the user's choice, else the record with that name. When there is
+     * no such record the value is listed so the user can choose or create one.
+     */
+    const match = (field: MatchField, value: string, locationId: number | null, floorId: number | null, find: () => { id: number } | undefined): number | null => {
+      const key = matchKey(field, value, locationId, floorId);
+      const chosen = input.matches?.[field]?.[key];
+      const list = chosen !== undefined || unmatched ? candidates(m, field, locationId, floorId) : [];
+      const chosenId = chosen !== undefined && list.some((c) => c.id === Number(chosen)) ? Number(chosen) : null;
+      const hit = chosenId === null ? find() : undefined;
+      if (hit) return Number(hit.id);
+      if (unmatched) {
+        const id = `${field}:${key}`;
+        const entry = unmatched.get(id);
+        if (entry) entry.rows += 1;
+        else unmatched.set(id, { field, key, value, locationId, floorId, rows: 1, chosenId, suggestedId: suggestionFor(list, value) });
+      }
+      return chosenId;
+    };
+
     const seenEmails = new Map<string, number>();
     const seenCodes = new Map<string, number>();
     const seenPhones = new Map<string, number>();
@@ -1029,7 +1187,7 @@ export class EmployeeMasterService {
         resolved: { phone: null, bloodGroup: null, division: null, shift: null, locationId: null, floorId: null, sectionId: null, departmentId: null, designationId: null,
           joiningDate: null, gender: null, dateOfBirth: null, panNumber: null, uanNumber: null },
         email: null, accountStatus: 'active',
-        status: 'new', complete: false, missingFields: [], fillFields: [], warnings: [], reason: null, hints: {}, employeeId: null,
+        status: 'new', complete: false, missingFields: [], fillFields: [], warnings: [], reason: null, hints: {}, employeeId: null, removed: false,
       };
       out.push(row);
       const fail = (reason: string) => { row.status = 'error'; row.reason = reason; };
@@ -1092,9 +1250,8 @@ export class EmployeeMasterService {
       if (!isBlank(values.shift)) r.shift = clean(values.shift, 24)?.toUpperCase() ?? null;
 
       if (!isBlank(values.location)) {
-        const l = findLocation(m, values.location);
-        if (l) r.locationId = Number(l.id);
-        else { row.warnings.push(`Location "${values.location}" was not found.`); row.hints.location = values.location; }
+        r.locationId = match('location', values.location, null, null, () => findLocation(m, values.location));
+        if (r.locationId === null) { row.warnings.push(`Location "${values.location}" was not found.`); row.hints.location = values.location; }
       }
       if (r.locationId === null && defaultLoc && isBlank(values.location)) r.locationId = Number(defaultLoc.id);
       if (r.locationId !== null && allowed !== null && !allowed.includes(r.locationId)) {
@@ -1104,33 +1261,51 @@ export class EmployeeMasterService {
       if (r.locationId === null && allowed !== null) return fail('Location is missing or unknown. Choose a default location you manage for rows without one.');
 
       if (!isBlank(values.floor)) {
-        const f = findFloor(m, r.locationId, values.floor);
-        if (f) r.floorId = Number(f.id);
-        else { row.warnings.push(`Floor "${values.floor}" was not found${r.locationId ? ' in this location' : ''}.`); row.hints.floor = values.floor; }
+        r.floorId = match('floor', values.floor, r.locationId, null, () => findFloor(m, r.locationId, values.floor));
+        if (r.floorId === null) { row.warnings.push(`Floor "${values.floor}" was not found${r.locationId ? ' in this location' : ''}.`); row.hints.floor = values.floor; }
       }
       if (!isBlank(values.section)) {
-        const s = findSection(m, r.locationId, r.floorId, values.section);
+        r.sectionId = match('section', values.section, r.locationId, r.floorId, () => findSection(m, r.locationId, r.floorId, values.section));
+        const s = m.sections.find((x) => Number(x.id) === r.sectionId);
         if (s) {
-          r.sectionId = Number(s.id);
           // The section's own floor fills an empty Floor (it is the floor the section is on).
           if (r.floorId === null && s.floor_id !== null && !row.hints.floor) r.floorId = Number(s.floor_id);
         } else { row.warnings.push(`Section "${values.section}" was not found${r.locationId ? ' in this location' : ''}.`); row.hints.section = values.section; }
       }
       if (!isBlank(values.department)) {
-        const d = findDepartment(m, r.locationId, values.department);
-        if (d) r.departmentId = Number(d.id);
-        else { row.warnings.push(`Department "${values.department}" was not found.`); row.hints.department = values.department; }
+        r.departmentId = match('department', values.department, r.locationId, null, () => findDepartment(m, r.locationId, values.department));
+        if (r.departmentId === null) { row.warnings.push(`Department "${values.department}" was not found.`); row.hints.department = values.department; }
       }
       if (!isBlank(values.designation)) {
-        const d = findDesignation(m, values.designation);
-        if (d) r.designationId = Number(d.id);
-        else { row.warnings.push(`Designation "${values.designation}" was not found.`); row.hints.designation = values.designation; }
+        r.designationId = match('designation', values.designation, null, null, () => findDesignation(m, values.designation));
+        if (r.designationId === null) { row.warnings.push(`Designation "${values.designation}" was not found.`); row.hints.designation = values.designation; }
       }
 
       if (ex) {
         row.employeeId = Number(ex.id);
-        if (['deleted', 'rejected'].includes(ex.status)) return fail(`Emp ID ${code} belongs to a removed employee record. Use a different Emp ID or restore that employee.`);
         if (ex.location_id !== null && allowed !== null && !allowed.includes(Number(ex.location_id))) return fail(`Emp ID ${code} belongs to an employee of another location.`);
+        if (ex.status === 'rejected') return fail(`Emp ID ${code} belongs to a rejected registration. Use a different Emp ID.`);
+        if (ex.status === 'deleted') {
+          row.removed = true;
+          if (!input.restoreRemoved) return fail(`Emp ID ${code} belongs to an employee who was removed earlier. Choose "Bring back removed employees" to add them again.`);
+          if (statusGiven && !fileStatus) return fail(`Employment Status "${values.employmentStatus}" was not recognised. Use Active or Inactive.`);
+          // The old floor, section and department belong to the old store.
+          const moved = r.locationId !== null && r.locationId !== Number(ex.location_id ?? 0);
+          r.bloodGroup ??= ex.blood_group; r.division ??= ex.division; r.shift ??= ex.shift_code;
+          r.joiningDate ??= isoDate(ex.joining_date); r.gender ??= ex.gender; r.dateOfBirth ??= isoDate(ex.date_of_birth);
+          r.panNumber ??= ex.pan_number; r.uanNumber ??= ex.uan_number;
+          r.designationId ??= ex.designation_id; r.locationId ??= ex.location_id;
+          if (!moved) {
+            if (!row.hints.floor) r.floorId ??= ex.floor_id;
+            if (!row.hints.section && r.floorId !== null && Number(r.floorId) === Number(ex.floor_id)) r.sectionId ??= ex.section_id;
+            if (!row.hints.department) r.departmentId ??= ex.department_id;
+          }
+          row.status = 'restore';
+          row.reason = 'Removed earlier; will be brought back with the details in this file.';
+          row.missingFields = missingOf({ mobile: r.phone, blood_group: r.bloodGroup, section_id: r.sectionId, location_id: r.locationId, division: r.division, designation_id: r.designationId, floor_id: r.floorId, department_id: r.departmentId, shift_code: r.shift });
+          row.complete = row.missingFields.length === 0;
+          return;
+        }
         if (fileStatus && fileStatus !== ex.status) {
           row.warnings.push(`Employment Status in the file is ${statusLabel(fileStatus)}, but this employee is ${statusLabel(ex.status)}. The import does not change it.`);
         }
@@ -1157,7 +1332,7 @@ export class EmployeeMasterService {
 
   static async importRows(
     user: AuthUser,
-    input: { rows: ImportRowInput[]; defaultLocationId?: number | null; mode?: ImportMode; fileName?: string | null },
+    input: ImportInput & { fileName?: string | null },
     ip?: string,
   ) {
     assertManage(user);
@@ -1181,7 +1356,7 @@ export class EmployeeMasterService {
           for (const row of classified) {
             const r = row.resolved;
             const hints = Object.keys(row.hints).length ? JSON.stringify(row.hints) : null;
-            if (row.status === 'new') {
+            if (row.status === 'new' || row.status === 'restore') {
               const local = generatedLocal(row.employeeCode);
               let email = row.email ?? '';
               for (let i = 0; i < 100 && !email; i += 1) {
@@ -1192,6 +1367,28 @@ export class EmployeeMasterService {
               }
               if (!email) { row.status = 'error'; row.reason = 'Could not create a login e-mail for this employee.'; continue; }
               usedEmails.add(email);
+              const saved = { ...r, employeeCode: row.employeeCode, fullName: row.fullName, email, status: row.accountStatus };
+              const values = EMPLOYEE_FIELDS.map((f) => ({ field: f.key as FieldKey, oldValue: null as string | null, newValue: displayOf(m, f.key, saved) })).filter((c) => c.newValue !== null);
+              if (row.status === 'restore') {
+                // Removal blanked the phone, e-mail and own permissions, so the person starts again as an
+                // ordinary employee with the first password. Attendance, leave and other history was never removed.
+                const res = await txExecute(
+                  conn,
+                  `UPDATE employees SET full_name = ?, email = ?, mobile = ?, password_hash = ?, role_id = ?, blood_group = ?, division = ?, shift_code = ?,
+                     location_id = ?, floor_id = ?, section_id = ?, department_id = ?, designation_id = ?, import_hints_json = ?,
+                     joining_date = ?, gender = ?, date_of_birth = ?, pan_number = ?, uan_number = ?, status = ?,
+                     deactivated_at = IF(? = 'inactive', NOW(3), NULL), must_change_password = 1, failed_login_attempts = 0, locked_until = NULL
+                   WHERE id = ? AND status = 'deleted'`,
+                  [row.fullName, email, r.phone, pwd, role.id, r.bloodGroup, r.division, r.shift,
+                    r.locationId, r.floorId, r.sectionId, r.departmentId, r.designationId, hints,
+                    r.joiningDate, r.gender, r.dateOfBirth, r.panNumber, r.uanNumber, row.accountStatus, row.accountStatus, row.employeeId],
+                );
+                if (res.affectedRows === 0) { row.status = 'error'; row.reason = 'This employee was changed by someone else. Import the file again.'; continue; }
+                await txExecute(conn, "UPDATE user_access_profiles SET permission_mode = 'role_default', full_project_access = 0, all_locations = 0 WHERE employee_id = ?", [row.employeeId]);
+                await EmployeeMasterService.writeHistory(conn, row.employeeId!, values.map((c) => (c.field === 'employmentStatus' ? { ...c, oldValue: 'Removed' } : c)), 'import', user.id);
+                row.status = 'restored';
+                continue;
+              }
               const res = await txExecute(
                 conn,
                 `INSERT INTO employees (employee_code, full_name, email, mobile, password_hash, role_id, blood_group, division, shift_code,
@@ -1204,9 +1401,7 @@ export class EmployeeMasterService {
               );
               row.employeeId = Number(res.insertId);
               row.status = 'created';
-              const changes = EMPLOYEE_FIELDS.map((f) => ({ field: f.key, oldValue: null, newValue: displayOf(m, f.key, { ...r, employeeCode: row.employeeCode, fullName: row.fullName, email, status: row.accountStatus }) }))
-                .filter((c) => c.newValue !== null);
-              await EmployeeMasterService.writeHistory(conn, row.employeeId, changes, 'import', user.id);
+              await EmployeeMasterService.writeHistory(conn, row.employeeId, values, 'import', user.id);
             } else if (row.status === 'update' && row.employeeId) {
               const sets: string[] = [];
               const params: unknown[] = [];
@@ -1240,7 +1435,7 @@ export class EmployeeMasterService {
             conn,
             `INSERT INTO employee_master_imports (file_name, total_rows, created_count, updated_count, incomplete_count, duplicate_count, skipped_count, error_count, report_json, created_by)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [input.fileName?.slice(0, 255) ?? null, summary.totalRows, summary.newRecords, summary.updates, summary.newIncomplete,
+            [input.fileName?.slice(0, 255) ?? null, summary.totalRows, summary.newRecords, summary.updates + summary.restores, summary.newIncomplete,
               summary.duplicatesInFile, summary.alreadyExisting, summary.errors, JSON.stringify(report), user.id],
           );
           return { rows: classified, importId: Number(run.insertId) };
@@ -1254,7 +1449,7 @@ export class EmployeeMasterService {
 
     const summary = summarize(rows);
     await recordAudit({ actorId: user.id, action: 'employee_master.imported', entityType: 'employee_master_import', entityId: importId, after: { fileName: input.fileName ?? null, summary }, ip });
-    if (summary.newRecords + summary.updates > 0) {
+    if (summary.newRecords + summary.updates + summary.restores > 0) {
       broadcastEvent('employees:updated', { importId });
       broadcastEvent('mall:updated', { module: 'employees' });
     }
@@ -1262,6 +1457,7 @@ export class EmployeeMasterService {
       `${summary.newRecords} employee${summary.newRecords === 1 ? '' : 's'} added`,
       summary.newIncomplete ? `${summary.newIncomplete} of them with missing details (see Unfilled Data)` : null,
       summary.updates ? `${summary.updates} existing employee${summary.updates === 1 ? '' : 's'} completed` : null,
+      summary.restores ? `${summary.restores} removed employee${summary.restores === 1 ? '' : 's'} brought back` : null,
       summary.alreadyExisting ? `${summary.alreadyExisting} already existed` : null,
       summary.duplicatesInFile ? `${summary.duplicatesInFile} duplicate row${summary.duplicatesInFile === 1 ? '' : 's'} skipped` : null,
       summary.errors ? `${summary.errors} row${summary.errors === 1 ? '' : 's'} need correction` : null,
@@ -1292,7 +1488,7 @@ export class EmployeeMasterService {
     const run = await queryOne<{ report_json: string | null; file_name: string | null }>('SELECT report_json, file_name FROM employee_master_imports WHERE id = ?', [importId]);
     if (!run) throw ApiError.notFound('Import not found.');
     const report = JSON.parse(run.report_json || '[]') as { row: number; values: Record<FieldKey, string>; status: RowStatus; missing: string[]; reason: string | null; warnings: string[] }[];
-    const RESULT: Record<string, string> = { created: 'Added', updated: 'Completed (existing)', exists: 'Skipped – already exists', duplicate: 'Skipped – duplicate in file', error: 'Not imported – needs correction', new: 'Not imported', update: 'Not imported' };
+    const RESULT: Record<string, string> = { created: 'Added', updated: 'Completed (existing)', restored: 'Brought back (removed earlier)', restore: 'Not imported', exists: 'Skipped – already exists', duplicate: 'Skipped – duplicate in file', error: 'Not imported – needs correction', new: 'Not imported', update: 'Not imported' };
     const header = ['Excel Row', ...EMPLOYEE_FIELDS.map((f) => f.label), 'Result', 'Missing Fields', 'Messages'];
     const lines = report.map((r) => [
       String(r.row), ...EMPLOYEE_FIELDS.map((f) => r.values[f.key] ?? ''), RESULT[r.status] ?? r.status, r.missing.join(', '),

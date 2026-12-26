@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
 import { todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useToast } from '../contexts/ToastContext';
 import { useSocketEvent } from '../contexts/RealtimeContext';
-import { Badge, Card, Field, Modal, PageHeader, Skeleton, Tabs, StatCard } from '../components/ui';
+import { Avatar, Badge, Card, ConfirmDialog, EmptyState, Field, Modal, PageHeader, Skeleton, Tabs, StatCard } from '../components/ui';
+import { StatusButtons, StatusSelect } from '../components/attendance/StatusControls';
+import { ShiftName, ShiftRequests, useShiftWaiting, type PendingShift, type ShiftMode } from '../components/attendance/ShiftChange';
+import { CHOICES, choiceLabel, type AnyStatus, type HalfSession } from '../components/attendance/attendanceShared';
 
-type AttStatus = 'present' | 'absent' | 'half_day' | 'weekly_off' | 'holiday' | 'leave';
-type TabKey = 'register' | 'corrections' | 'history' | 'management';
+type AttStatus = 'present' | 'holiday_present' | 'absent' | 'half_day' | 'weekly_off' | 'holiday' | 'leave';
+type TabKey = 'register' | 'shifts' | 'corrections' | 'history' | 'management';
 
 interface ScopeOption {
   id: number;
@@ -28,7 +32,13 @@ interface RegisterRecord {
   departmentName: string | null;
   sectionName: string | null;
   designationTitle: string | null;
+  photoUrl: string | null;
   status: AttStatus | 'not_marked';
+  halfDaySession: HalfSession | null;
+  holidayName: string | null;
+  isOffDay: boolean;
+  shiftCode: string | null;
+  pendingShift: PendingShift | null;
   notes: string | null;
   markedByName: string | null;
 }
@@ -40,6 +50,7 @@ interface RegisterResponse {
     isStoreWide: boolean;
     canEdit: boolean;
     canApproveCorrections: boolean;
+    shiftMode: ShiftMode;
     locations: ScopeOption[];
     floors: ScopeOption[];
     departments: ScopeOption[];
@@ -48,6 +59,7 @@ interface RegisterResponse {
   summary: {
     total: number;
     present: number;
+    holidayPresent: number;
     absent: number;
     halfDay: number;
     onLeave: number;
@@ -123,18 +135,9 @@ interface ManagementSummaryResponse {
   }>;
 }
 
-const STATUS_LABELS: Record<AttStatus | 'not_marked', string> = {
-  present: 'Present',
-  absent: 'Absent',
-  half_day: 'Half Day',
-  weekly_off: 'Weekly Off',
-  holiday: 'Holiday',
-  leave: 'Leave',
-  not_marked: 'Not Marked',
-};
-
 const STATUS_TONE: Record<AttStatus | 'not_marked', 'success' | 'danger' | 'warning' | 'brand' | 'neutral'> = {
   present: 'success',
+  holiday_present: 'success',
   absent: 'danger',
   half_day: 'warning',
   weekly_off: 'neutral',
@@ -147,7 +150,11 @@ export default function DepartmentAttendance() {
   useDocumentTitle('Department Attendance');
   const { toast } = useToast();
 
-  const [tab, setTab] = useState<TabKey>('register');
+  // Notifications about shift changes open that tab directly.
+  const [params, setParams] = useSearchParams();
+  const tab = (params.get('tab') ?? 'register') as TabKey;
+  const setTab = (next: TabKey) => setParams(next === 'register' ? {} : { tab: next }, { replace: true });
+  const waitingShifts = useShiftWaiting();
   const [date, setDate] = useState(() => todayDateString());
   const [locationId, setLocationId] = useState('');
   const [floorId, setFloorId] = useState('');
@@ -160,8 +167,10 @@ export default function DepartmentAttendance() {
   const [error, setError] = useState('');
 
   const [register, setRegister] = useState<RegisterResponse | null>(null);
-  const [draftStatus, setDraftStatus] = useState<Record<number, AttStatus>>({});
-  const [draftNotes, setDraftNotes] = useState<Record<number, string>>({});
+  const [savingIds, setSavingIds] = useState<number[]>([]);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const inFlight = useRef(0);
+  const seq = useRef(0);
 
   const [corrections, setCorrections] = useState<CorrectionItem[]>([]);
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -178,6 +187,7 @@ export default function DepartmentAttendance() {
   const [corrReason, setCorrReason] = useState('');
 
   const loadRegister = useCallback(async () => {
+    const mine = ++seq.current;
     setLoading(true);
     setError('');
     try {
@@ -189,13 +199,12 @@ export default function DepartmentAttendance() {
       if (search.trim()) qs.set('search', search.trim());
 
       const res = await api.get<RegisterResponse>(`/department-attendance/register?${qs.toString()}`);
-      setRegister(res);
-      setDraftStatus({});
-      setDraftNotes({});
+      // A newer request or a save that started meanwhile wins over this answer.
+      if (mine === seq.current) setRegister(res);
     } catch (err) {
-      setError(errorMessage(err));
+      if (mine === seq.current) setError(errorMessage(err));
     } finally {
-      setLoading(false);
+      if (mine === seq.current) setLoading(false);
     }
   }, [date, locationId, floorId, departmentId, sectionId, search]);
 
@@ -242,62 +251,27 @@ export default function DepartmentAttendance() {
     if (tab === 'management') void loadManagement();
   }, [tab, loadCorrections, loadHistory, loadManagement]);
 
-  useSocketEvent('mall:updated', () => {
-    if (Object.keys(draftStatus).length === 0) void loadRegister();
-  });
+  useSocketEvent('mall:updated', () => { if (inFlight.current === 0) void loadRegister(); });
 
-  const pendingChangesCount = useMemo(
-    () => new Set([...Object.keys(draftStatus), ...Object.keys(draftNotes)]).size,
-    [draftStatus, draftNotes],
-  );
-
-  const handleSaveDraft = async () => {
-    if (!register) return;
-    const changedIds = Array.from(new Set([...Object.keys(draftStatus).map(Number), ...Object.keys(draftNotes).map(Number)]));
-    if (changedIds.length === 0) return;
-
-    const entries = changedIds
-      .map((empId) => {
-        const rec = register.records.find((r) => r.employeeId === empId);
-        if (!rec) return null;
-        const status = draftStatus[empId] ?? (rec.status === 'not_marked' ? 'present' : rec.status);
-        const notes = draftNotes[empId] !== undefined ? draftNotes[empId] : rec.notes;
-        return { employeeId: empId, status, notes: notes || null };
-      })
-      .filter((x): x is { employeeId: number; status: AttStatus; notes: string | null } => x !== null);
-
-    setBusy(true);
+  /** Saves at once; the row goes back to what it was if the server refuses. */
+  const mark = async (rows: { rec: RegisterRecord; status: AttStatus; session: HalfSession | null; notes: string | null }[], isBulk = false) => {
+    const ids = rows.map((r) => r.rec.employeeId);
+    const next = new Map(rows.map((r) => [r.rec.employeeId, r]));
+    const put = (fn: (rec: RegisterRecord) => RegisterRecord) => setRegister((r) => r && { ...r, records: r.records.map((rec) => (next.has(rec.employeeId) ? fn(rec) : rec)) });
+    seq.current += 1;
+    inFlight.current += 1;
+    setSavingIds((p) => [...p, ...ids]);
+    put((rec) => { const n = next.get(rec.employeeId)!; return { ...rec, status: n.status, halfDaySession: n.session, notes: n.notes }; });
     try {
-      await api.post('/department-attendance/mark', { date, entries });
-      toast(`Saved attendance for ${entries.length} employee(s).`, 'success');
-      await loadRegister();
+      await api.post('/department-attendance/mark', { date, isBulk, entries: rows.map((r) => ({ employeeId: r.rec.employeeId, status: r.status, halfDaySession: r.session, notes: r.notes })) });
+      if (isBulk) toast(`${rows.length} marked Present.`, 'success');
     } catch (err) {
-      toast(errorMessage(err), 'error');
+      put((rec) => next.get(rec.employeeId)!.rec);
+      toast(`Not saved. ${errorMessage(err)}`, 'error');
     } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleBulkPresent = async () => {
-    if (!register) return;
-    const unmarked = register.records.filter((r) => r.status === 'not_marked');
-    if (unmarked.length === 0) {
-      toast('All employees in this scope already have attendance marked.', 'info');
-      return;
-    }
-    setBusy(true);
-    try {
-      await api.post('/department-attendance/mark', {
-        date,
-        isBulk: true,
-        entries: unmarked.map((r) => ({ employeeId: r.employeeId, status: 'present' as AttStatus, notes: r.notes })),
-      });
-      toast(`Marked ${unmarked.length} unmarked employee(s) as Present.`, 'success');
-      await loadRegister();
-    } catch (err) {
-      toast(errorMessage(err), 'error');
-    } finally {
-      setBusy(false);
+      inFlight.current -= 1;
+      setSavingIds((p) => p.filter((id) => !ids.includes(id)));
+      if (inFlight.current === 0) void loadRegister();
     }
   };
 
@@ -347,16 +321,35 @@ export default function DepartmentAttendance() {
 
   const tabs = [
     { value: 'register', label: 'Daily Register', count: summary?.total },
+    ...(scope && scope.shiftMode !== 'none' ? [{ value: 'shifts', label: 'Shift changes', count: waitingShifts || undefined }] : []),
     { value: 'corrections', label: 'Corrections', count: corrections.filter((c) => c.status === 'pending').length || undefined },
     { value: 'history', label: 'Date-wise History' },
     ...(scope?.isStoreWide || scope?.isGlobalAdmin ? [{ value: 'management', label: 'Management Summary' }] : []),
   ];
 
+  const unmarked = (register?.records ?? []).filter((r) => r.status === 'not_marked');
+  const isFuture = date > todayDateString();
+  const statusProps = (rec: RegisterRecord) => ({
+    name: rec.fullName, status: rec.status, session: rec.halfDaySession, offDay: rec.isOffDay, future: isFuture, disabled: savingIds.includes(rec.employeeId),
+    onChange: (status: AnyStatus, session: HalfSession | null) => void mark([{ rec, status: status as AttStatus, session, notes: rec.notes }]),
+  });
+  const remark = (rec: RegisterRecord, cls: string) => (
+    <input key={rec.notes ?? ''} type="text" className={`input ${cls}`} placeholder="Reason (optional)" aria-label={`Reason for ${rec.fullName}`} maxLength={255} defaultValue={rec.notes ?? ''}
+      disabled={rec.status === 'not_marked' || savingIds.includes(rec.employeeId)}
+      onBlur={(e) => { const notes = e.target.value.trim() || null; if (notes !== rec.notes && rec.status !== 'not_marked') void mark([{ rec, status: rec.status, session: rec.halfDaySession, notes }]); }} />
+  );
+  const shift = (rec: RegisterRecord, large = false) => (
+    <ShiftName large={large} employeeId={rec.employeeId} name={rec.fullName} shift={rec.shiftCode} pending={rec.pendingShift} mode={scope?.shiftMode ?? 'none'} onChanged={() => void loadRegister()} />
+  );
+  const correctionButton = (rec: RegisterRecord, cls: string) => (
+    <button type="button" className={cls} onClick={() => { setCorrTarget(rec); setCorrStatus(rec.status === 'not_marked' ? 'present' : rec.status); }}>Ask for a correction</button>
+  );
+
   return (
-    <div className="space-y-5">
+    <div className="touch space-y-5">
       <PageHeader
-        title="Department-Wise Attendance"
-        description="Mark daily attendance, review corrections, and monitor department-wise compliance within your authorized store scope."
+        title="Department attendance"
+        description="Choose a status and it is saved at once."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Attendance date" />
@@ -369,7 +362,7 @@ export default function DepartmentAttendance() {
 
       {/* Auto-detected Scope Banner */}
       {scope && (
-        <Card className="card-pad bg-ink-50">
+        <Card className="card-pad hidden bg-ink-50 sm:block">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold text-ink-800">Authorized Scope:</span>
@@ -400,11 +393,19 @@ export default function DepartmentAttendance() {
         </div>
       )}
 
+      <Tabs tabs={tabs} value={tab} onChange={(v) => setTab(v as TabKey)} />
+
       {/* Summary Cards */}
-      {summary && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+      {summary && tab === 'register' && (
+        <>
+        <p className="text-sm text-ink-700 sm:hidden">
+          <strong className="font-semibold text-ink-900">{summary.present + summary.holidayPresent} present</strong>, {summary.absent} absent, {summary.halfDay} half day, {summary.onLeave + summary.weeklyOff + summary.holiday} off or on leave.{' '}
+          <strong className={summary.notMarked ? 'font-semibold text-amber-800' : 'font-semibold text-emerald-700'}>{summary.notMarked ? `${summary.notMarked} of ${summary.total} left to mark.` : 'Everyone is marked.'}</strong>
+        </p>
+        <div className="hidden gap-3 sm:grid sm:grid-cols-3 lg:grid-cols-9">
           <StatCard label="Total" value={summary.total} />
           <StatCard label="Present" value={summary.present} tone="success" />
+          <StatCard label="Holiday Present" value={summary.holidayPresent} tone="success" />
           <StatCard label="Absent" value={summary.absent} tone="danger" />
           <StatCard label="Half Day" value={summary.halfDay} tone="warning" />
           <StatCard label="On Leave" value={summary.onLeave} />
@@ -412,9 +413,8 @@ export default function DepartmentAttendance() {
           <StatCard label="Holiday" value={summary.holiday} />
           <StatCard label="Not Marked" value={summary.notMarked} />
         </div>
+        </>
       )}
-
-      <Tabs tabs={tabs} value={tab} onChange={(v) => setTab(v as TabKey)} />
 
       {/* Tab 1: Daily Register */}
       {tab === 'register' && (
@@ -472,120 +472,83 @@ export default function DepartmentAttendance() {
 
             {scope?.canEdit && (
               <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-ink-100 pt-3">
-                <button type="button" className="btn-secondary" disabled={busy || loading} onClick={() => void handleBulkPresent()}>
-                  Bulk Mark Unmarked Present
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={busy || pendingChangesCount === 0}
-                  onClick={() => void handleSaveDraft()}
-                >
-                  Save Changes {pendingChangesCount > 0 ? `(${pendingChangesCount})` : ''}
-                </button>
+                {!isFuture && (
+                  <button type="button" className="btn-primary w-full sm:w-auto" disabled={unmarked.length === 0 || savingIds.length > 0} onClick={() => setBulkOpen(true)}>
+                    {unmarked.length ? `Mark the ${unmarked.length} not marked as Present` : 'Everyone is marked'}
+                  </button>
+                )}
                 <button type="button" className="btn-secondary" disabled={busy || loading} onClick={() => void handleSubmitRegister()}>
-                  Submit Attendance
+                  Submit attendance
                 </button>
               </div>
             )}
           </Card>
 
-          {loading ? (
+          {loading && !register ? (
             <Card className="card-pad">
               <Skeleton className="h-32 w-full" />
             </Card>
           ) : (
-            <Card className="overflow-x-auto">
-              <table className="table-base">
+            <Card className="overflow-hidden">
+              <ul className="divide-y divide-ink-100 lg:hidden">
+                {(register?.records ?? []).map((rec) => (
+                  <li key={rec.employeeId} className="space-y-2 p-3.5">
+                    <div className="flex items-center gap-3">
+                      <Avatar name={rec.fullName} src={rec.photoUrl} size={38} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-base font-medium text-ink-900">{rec.fullName}</p>
+                        <p className="text-xs text-ink-600">{[rec.employeeCode, rec.departmentName, rec.sectionName].filter(Boolean).join(' · ')}</p>
+                        {rec.holidayName && <p className="text-xs text-violet-800">{rec.holidayName}</p>}
+                      </div>
+                      {savingIds.includes(rec.employeeId) && <span className="text-xs text-ink-600">Saving…</span>}
+                    </div>
+                    {scope?.canEdit ? <StatusButtons {...statusProps(rec)} /> : <Badge tone={STATUS_TONE[rec.status]}>{choiceLabel(rec.status)}</Badge>}
+                    {scope?.canEdit && (rec.status === 'absent' || rec.status === 'half_day' || rec.notes) && remark(rec, 'h-11')}
+                    <div className="flex flex-wrap items-center justify-between gap-x-3">
+                      {shift(rec, true)}
+                      {!scope?.canEdit && correctionButton(rec, 'min-h-11 text-sm font-medium text-brand-700')}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              <table className="table-base hidden lg:table">
                 <thead>
                   <tr>
-                    <th>#</th>
                     <th>Employee</th>
-                    <th>Department / Section</th>
-                    <th>Status</th>
-                    <th>Remarks (Absent / Notes)</th>
-                    <th>Actions</th>
+                    <th>Department / section</th>
+                    <th>Attendance</th>
+                    <th>Shift</th>
+                    <th>Reason</th>
+                    <th><span className="sr-only">Correction</span></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {(register?.records ?? []).map((rec) => {
-                    const effectiveStatus: AttStatus | 'not_marked' = (draftStatus[rec.employeeId] as AttStatus | undefined) ?? rec.status;
-                    const effectiveNotes = draftNotes[rec.employeeId] !== undefined ? draftNotes[rec.employeeId] : (rec.notes ?? '');
-                    return (
-                      <tr key={rec.employeeId}>
-                        <td>{rec.sl}</td>
-                        <td className="font-medium">
-                          {rec.fullName}
-                          <div className="text-xs text-ink-500">
-                            {rec.employeeCode} · {rec.designationTitle ?? 'Staff'}
-                          </div>
-                        </td>
-                        <td className="text-xs">
-                          <div>{rec.departmentName ?? '—'}</div>
-                          <div className="text-ink-500">{rec.sectionName ?? rec.floorName ?? '—'}</div>
-                        </td>
-                        <td>
-                          {scope?.canEdit ? (
-                            <select
-                              className="input py-1 text-xs"
-                              value={effectiveStatus === 'not_marked' ? '' : effectiveStatus}
-                              onChange={(e) => {
-                                const val = e.target.value as AttStatus;
-                                if (!val) return;
-                                setDraftStatus((p) => ({ ...p, [rec.employeeId]: val }));
-                              }}
-                            >
-                              <option value="" disabled>
-                                Not Marked
-                              </option>
-                              <option value="present">Present</option>
-                              <option value="absent">Absent</option>
-                              <option value="half_day">Half Day</option>
-                              <option value="weekly_off">Weekly Off</option>
-                              <option value="holiday">Holiday</option>
-                              <option value="leave">Leave</option>
-                            </select>
-                          ) : (
-                            <Badge tone={STATUS_TONE[rec.status]}>{STATUS_LABELS[rec.status]}</Badge>
-                          )}
-                        </td>
-                        <td>
-                          {scope?.canEdit ? (
-                            <input
-                              type="text"
-                              className="input py-1 text-xs"
-                              placeholder={effectiveStatus === 'absent' ? 'Absent remark...' : 'Optional remark...'}
-                              value={effectiveNotes}
-                              onChange={(e) => setDraftNotes((p) => ({ ...p, [rec.employeeId]: e.target.value }))}
-                            />
-                          ) : (
-                            <span className="text-xs text-ink-600">{rec.notes ?? '—'}</span>
-                          )}
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="text-xs text-brand-700 hover:underline"
-                            onClick={() => {
-                              setCorrTarget(rec);
-                              setCorrStatus(rec.status === 'not_marked' ? 'present' : rec.status);
-                            }}
-                          >
-                            Request Correction
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {(register?.records ?? []).map((rec) => (
+                    <tr key={rec.employeeId}>
+                      <td className="font-medium">
+                        {rec.fullName}
+                        <div className="text-xs font-normal text-ink-600">{rec.employeeCode} · {rec.designationTitle ?? 'Staff'}</div>
+                        {rec.holidayName && <div className="text-xs font-normal text-violet-800">{rec.holidayName}</div>}
+                      </td>
+                      <td>
+                        {rec.departmentName ?? '—'}
+                        <div className="text-xs text-ink-600">{rec.sectionName ?? rec.floorName ?? '—'}</div>
+                      </td>
+                      <td>{scope?.canEdit ? <StatusSelect {...statusProps(rec)} /> : <Badge tone={STATUS_TONE[rec.status]}>{choiceLabel(rec.status)}</Badge>}</td>
+                      <td>{shift(rec)}</td>
+                      <td>{scope?.canEdit ? remark(rec, 'h-9 min-w-40') : rec.notes ?? '—'}</td>
+                      <td>{correctionButton(rec, 'whitespace-nowrap text-xs font-medium text-brand-700 hover:underline')}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
-              {(register?.records.length ?? 0) === 0 && (
-                <p className="p-5 text-sm text-ink-500">No employees found in your authorized scope.</p>
-              )}
+              {(register?.records.length ?? 0) === 0 && <EmptyState title="No employees found" description="Nobody in the places you look after matches." />}
             </Card>
           )}
         </div>
       )}
+
+      {tab === 'shifts' && <ShiftRequests />}
 
       {/* Tab 2: Corrections */}
       {tab === 'corrections' && (
@@ -611,7 +574,7 @@ export default function DepartmentAttendance() {
                       {c.employeeCode} · {c.departmentName ?? '—'}
                     </div>
                   </td>
-                  <td>{c.requestedStatus ? STATUS_LABELS[c.requestedStatus as AttStatus] ?? c.requestedStatus : '—'}</td>
+                  <td>{c.requestedStatus ? choiceLabel(c.requestedStatus as AnyStatus) : '—'}</td>
                   <td className="text-xs">{c.reason}</td>
                   <td>
                     <Badge tone={c.status === 'approved' ? 'success' : c.status === 'rejected' ? 'danger' : 'warning'}>
@@ -713,7 +676,7 @@ export default function DepartmentAttendance() {
                     </td>
                     <td>
                       <Badge tone={STATUS_TONE[h.status as AttStatus] ?? 'neutral'}>
-                        {STATUS_LABELS[h.status as AttStatus] ?? h.status}
+                        {choiceLabel(h.status as AnyStatus)}
                       </Badge>
                     </td>
                     <td className="text-xs text-ink-600">{h.notes ?? '—'}</td>
@@ -779,6 +742,9 @@ export default function DepartmentAttendance() {
         </div>
       )}
 
+      <ConfirmDialog open={bulkOpen} tone="brand" title={`Mark ${unmarked.length} people as Present?`} description="People who are already marked, on holiday or on their weekly off do not change." confirmLabel="Mark Present"
+        onConfirm={() => { setBulkOpen(false); void mark(unmarked.map((rec) => ({ rec, status: 'present' as const, session: null, notes: rec.notes })), true); }} onClose={() => setBulkOpen(false)} />
+
       {/* Request Correction Modal */}
       <Modal
         open={Boolean(corrTarget)}
@@ -788,12 +754,8 @@ export default function DepartmentAttendance() {
         <form onSubmit={handleRequestCorrection} className="space-y-3">
           <Field label="Requested Status" required>
             <select className="input" value={corrStatus} onChange={(e) => setCorrStatus(e.target.value as AttStatus)} required>
-              <option value="present">Present</option>
-              <option value="absent">Absent</option>
-              <option value="half_day">Half Day</option>
+              {CHOICES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
               <option value="weekly_off">Weekly Off</option>
-              <option value="holiday">Holiday</option>
-              <option value="leave">Leave</option>
             </select>
           </Field>
           <Field label="Reason" required>

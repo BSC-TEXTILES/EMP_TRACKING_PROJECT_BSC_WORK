@@ -56,6 +56,7 @@ export function TaskTable({
   onQuick,
   onEdit,
   onDelete,
+  canDelete,
 }: {
   items: TaskSummary[];
   sort: string;
@@ -68,6 +69,7 @@ export function TaskTable({
   onQuick: (task: TaskSummary, quick: QuickAction) => void;
   onEdit?: (task: TaskSummary) => void;
   onDelete?: (task: TaskSummary) => void;
+  canDelete?: (task: TaskSummary) => boolean;
 }) {
   const headerProps = { sort, dir, onSort };
 
@@ -217,7 +219,7 @@ export function TaskTable({
                         <Icon name="edit" size={13} />
                       </button>
                     )}
-                    {onDelete && (
+                    {onDelete && (!canDelete || canDelete(task)) && (
                       <button
                         type="button"
                         onClick={() => onDelete(task)}

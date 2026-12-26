@@ -5,6 +5,7 @@ import { recordAudit } from '../lib/audit.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, assertDepartmentAccess, assertLocationAccess, subtreeIds } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
+import { assertSingleSuperAdmin } from '../lib/superAdmin.js';
 import type { AuthUser } from './AuthService.js';
 import { HierarchyService } from './HierarchyService.js';
 
@@ -86,6 +87,7 @@ interface EmployeeSnapshotRow {
   designation_title: string | null;
   role_id: number | null;
   role_name: string | null;
+  role_slug: string | null;
   role_level: number | null;
   manager_id: number | null;
   manager_name: string | null;
@@ -99,7 +101,7 @@ const SNAPSHOT_SELECT = `
          e.floor_id, f.name AS floor_name,
          e.section_id, s.name AS section_name,
          e.designation_id, g.title AS designation_title,
-         e.role_id, r.name AS role_name, r.level AS role_level,
+         e.role_id, r.name AS role_name, r.slug AS role_slug, r.level AS role_level,
          e.manager_id, m.full_name AS manager_name
   FROM employees e
   LEFT JOIN locations l ON l.id = e.location_id
@@ -472,6 +474,12 @@ export class OrgAssignmentService {
     }
     if (target.roleId && Number(emp.id) === Number(user.id) && Number(target.roleId) !== Number(user.roleId)) {
       return 'Administrators cannot change their own role.';
+    }
+    if (labels.role && Number(labels.role.level) >= 100) {
+      return 'Only one person can be Super Admin. Choose another role.';
+    }
+    if (target.roleId && emp.role_slug === 'super_admin') {
+      return 'This is the only Super Admin account. Its role cannot be changed.';
     }
     if (labels.role && Number(labels.role.level) > Number(user.roleLevel ?? 0) && user.roleSlug !== 'super_admin') {
       return 'Cannot assign a role higher than your own role level.';
@@ -924,7 +932,9 @@ export class OrgAssignmentService {
         if (changedFields.includes('floor')) { sets.push('floor_id = ?'); params.push(log.previous_floor_id ?? null); }
         if (changedFields.includes('section')) { sets.push('section_id = ?'); params.push(log.previous_section_id ?? null); }
         if (changedFields.includes('designation')) { sets.push('designation_id = ?'); params.push(log.previous_designation_id ?? null); }
-        if (changedFields.includes('role')) { sets.push('role_id = ?'); params.push(log.previous_role_id ?? null); }
+        if (changedFields.includes('role')) {
+          await assertSingleSuperAdmin(log.previous_role_id ? Number(log.previous_role_id) : null, [empId]);
+          sets.push('role_id = ?'); params.push(log.previous_role_id ?? null); }
         if (changedFields.includes('manager')) { sets.push('manager_id = ?'); params.push(log.previous_manager_id ?? null); }
         if (changedFields.includes('status') && log.previous_status) { sets.push('status = ?'); params.push(log.previous_status); }
 

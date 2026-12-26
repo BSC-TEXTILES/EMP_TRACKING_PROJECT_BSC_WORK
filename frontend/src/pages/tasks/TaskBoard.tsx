@@ -18,6 +18,7 @@ export function TaskBoard({
   onQuick,
   onEdit,
   onDelete,
+  canDelete,
 }: {
   items: TaskSummary[];
   summary?: TaskListSummary;
@@ -31,6 +32,7 @@ export function TaskBoard({
   onQuick: (task: TaskSummary, quick: QuickAction) => void;
   onEdit?: (task: TaskSummary) => void;
   onDelete?: (task: TaskSummary) => void;
+  canDelete?: (task: TaskSummary) => boolean;
 }) {
   const [mobileStage, setMobileStage] = useState<StageId>('assigned');
 
@@ -128,7 +130,7 @@ export function TaskBoard({
                     onOpen={() => onOpen(task)}
                     onQuick={(quick) => onQuick(task, quick)}
                     onEdit={onEdit ? () => onEdit(task) : undefined}
-                    onDelete={onDelete ? () => onDelete(task) : undefined}
+                    onDelete={onDelete && (!canDelete || canDelete(task)) ? () => onDelete(task) : undefined}
                   />
                 ))}
               </div>

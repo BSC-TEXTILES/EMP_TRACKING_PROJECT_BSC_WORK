@@ -6,8 +6,11 @@ import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useSocketEvent } from '../contexts/RealtimeContext';
-import { Avatar, EmptyState, Field, Modal, Skeleton } from '../components/ui';
+import { Avatar, EmptyState, Field, Modal, Skeleton, Tabs } from '../components/ui';
 import { Icon } from '../components/icons';
+import { StatusButtons } from '../components/attendance/StatusControls';
+import { ShiftName, ShiftRequests, useShiftWaiting, type PendingShift, type ShiftMode } from '../components/attendance/ShiftChange';
+import type { AnyStatus, HalfSession } from '../components/attendance/attendanceShared';
 import { TasksStep, type DayTask } from './my-section/TasksStep';
 import { CancelModal, ReceiveModal, SendForm, TransferCard, parcelText, type Transfer } from './stock/transfers';
 
@@ -19,10 +22,12 @@ interface Unit {
 }
 interface Mine { ready: { attendance: boolean; stock: boolean }; units: Unit[] }
 
-type AttStatus = 'present' | 'absent' | 'half_day' | 'weekly_off' | 'holiday' | 'leave';
-interface Member { employeeId: number; employeeCode: string; fullName: string; photoUrl: string | null; designationTitle: string | null; status: AttStatus | 'not_marked'; notes: string | null }
+type AttStatus = 'present' | 'holiday_present' | 'absent' | 'half_day' | 'weekly_off' | 'holiday' | 'leave';
+interface Member { employeeId: number; employeeCode: string; fullName: string; photoUrl: string | null; designationTitle: string | null; status: AttStatus | 'not_marked'; notes: string | null; halfDaySession: HalfSession | null; holidayName: string | null; isOffDay: boolean; shiftCode: string | null; pendingShift: PendingShift | null }
+type MarkEntry = Pick<Member, 'employeeId' | 'notes'> & { status: AttStatus; halfDaySession?: HalfSession | null };
 interface Register {
-  summary: { total: number; present: number; absent: number; halfDay: number; onLeave: number; weeklyOff: number; holiday: number; notMarked: number };
+  scope: { shiftMode: ShiftMode };
+  summary: { total: number; present: number; holidayPresent: number; absent: number; halfDay: number; onLeave: number; weeklyOff: number; holiday: number; notMarked: number };
   submission: { submittedAt: string; submittedByName: string } | null;
   records: Member[];
 }
@@ -165,7 +170,7 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
       <div className="card divide-y divide-ink-100">
         <StepLink to="attendance" icon="userCheck" title="Attendance" done={Boolean(att.submission)}
           status={att.submission ? `Submitted at ${formatTime(att.submission.submittedAt)}` : att.summary.total === 0 ? 'No employees allocated yet' : att.summary.notMarked > 0 ? `${att.summary.notMarked} of ${att.summary.total} still to mark` : 'All marked. Submit to finish'}
-          detail={att.summary.total > 0 ? `${att.summary.present} present, ${att.summary.absent} absent${att.summary.halfDay ? `, ${att.summary.halfDay} half day` : ''}` : undefined} />
+          detail={att.summary.total > 0 ? `${att.summary.present + att.summary.holidayPresent} present, ${att.summary.absent} absent${att.summary.halfDay ? `, ${att.summary.halfDay} half day` : ''}` : undefined} />
         <StepLink to="stock" icon="inbox" title="Stock and parcels" done={t.entries > 0 && coming.length === 0}
           detail={coming.length > 0 ? `${parcelText(comingParcels)} coming to you${coming.some((c) => c.isLate) ? ', some late' : ''}` : undefined} urgent={coming.length > 0}
           status={!unit.departmentId ? 'This section has no department set' : t.entries === 0 ? 'Nothing entered yet' : `${t.received} parcel${t.received === 1 ? '' : 's'} received, ${t.opened} opened`} />
@@ -205,15 +210,6 @@ function StepLink({ to, icon, title, status, detail, done, urgent }: { to: strin
 
 // ------------------------------------------------------------------ Attendance
 
-const MAIN: { value: AttStatus; label: string; on: string }[] = [
-  { value: 'present', label: 'Present', on: 'border-emerald-700 bg-emerald-700 text-white' },
-  { value: 'absent', label: 'Absent', on: 'border-red-700 bg-red-700 text-white' },
-  { value: 'half_day', label: 'Half day', on: 'border-amber-700 bg-amber-700 text-white' },
-];
-const OTHER: { value: AttStatus; label: string }[] = [
-  { value: 'weekly_off', label: 'Week off' }, { value: 'leave', label: 'Leave' }, { value: 'holiday', label: 'Holiday' },
-];
-
 function AttendanceStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit: boolean }) {
   const { toast } = useToast();
   const [reg, setReg] = useState<Register | null>(null);
@@ -221,6 +217,8 @@ function AttendanceStep({ unit, date, canEdit }: { unit: Unit; date: string; can
   const [saving, setSaving] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
+  const [view, setView] = useState<'mark' | 'shifts'>('mark');
+  const waiting = useShiftWaiting();
   const inFlight = useRef(0);
 
   const load = useCallback(async () => {
@@ -236,7 +234,7 @@ function AttendanceStep({ unit, date, canEdit }: { unit: Unit; date: string; can
   useEffect(() => { void load(); }, [load]);
   useSocketEvent('mall:updated', () => { if (inFlight.current === 0) void load(); });
 
-  const mark = async (entries: { employeeId: number; status: AttStatus; notes: string | null }[], isBulk = false) => {
+  const mark = async (entries: MarkEntry[], isBulk = false) => {
     const before = reg;
     const ids = entries.map((e) => e.employeeId);
     const next = new Map(entries.map((e) => [e.employeeId, e]));
@@ -280,17 +278,22 @@ function AttendanceStep({ unit, date, canEdit }: { unit: Unit; date: string; can
   const q = search.trim().toLowerCase();
   const shown = q ? reg.records.filter((r) => r.fullName.toLowerCase().includes(q) || r.employeeCode.toLowerCase().includes(q)) : reg.records;
 
+  const views = reg.scope.shiftMode !== 'none' && (
+    <div className="touch"><Tabs ariaLabel="Attendance" value={view} onChange={(v) => setView(v as typeof view)} tabs={[{ value: 'mark', label: 'Mark attendance' }, { value: 'shifts', label: 'Shift changes', count: waiting || undefined }]} /></div>
+  );
+  if (view === 'shifts') return <>{views}<ShiftRequests /></>;
+
   return (
     <>
+      {views}
       <p className="text-sm text-ink-700" aria-live="polite">
-        <strong className="font-semibold text-ink-900">{count('present')} present</strong>, {count('absent')} absent, {count('half_day')} half day, {count('weekly_off') + count('leave') + count('holiday')} off or on leave.{' '}
+        <strong className="font-semibold text-ink-900">{count('present') + count('holiday_present')} present</strong>, {count('absent')} absent, {count('half_day')} half day, {count('weekly_off') + count('leave') + count('holiday')} off or on leave.{' '}
         <strong className={left.length ? 'font-semibold text-amber-800' : 'font-semibold text-emerald-700'}>{left.length ? `${left.length} left to mark.` : 'Everyone is marked.'}</strong>
       </p>
       {reg.records.length > 8 && <input type="search" className="input h-11 text-base" placeholder="Find by name or ID" aria-label="Find employee" value={search} onChange={(e) => setSearch(e.target.value)} />}
       <ul className="card divide-y divide-ink-100">
         {shown.map((m) => {
-          const set = (status: AttStatus) => { if (status !== m.status) void mark([{ employeeId: m.employeeId, status, notes: m.notes }]); };
-          const other = OTHER.some((o) => o.value === m.status);
+          const set = (status: AnyStatus, halfDaySession: HalfSession | null) => void mark([{ employeeId: m.employeeId, status: status as AttStatus, halfDaySession, notes: m.notes }]);
           const disabled = !canEdit || saving.includes(m.employeeId);
           return (
             <li key={m.employeeId} className="p-3.5">
@@ -302,20 +305,12 @@ function AttendanceStep({ unit, date, canEdit }: { unit: Unit; date: string; can
                 </div>
                 {saving.includes(m.employeeId) && <span className="text-xs text-ink-500">Saving…</span>}
               </div>
-              <div className="mt-2.5 grid grid-cols-4 gap-1.5" role="group" aria-label={`Attendance for ${m.fullName}`}>
-                {MAIN.map((o) => (
-                  <button key={o.value} type="button" disabled={disabled} aria-pressed={m.status === o.value} onClick={() => set(o.value)}
-                    className={cx('min-h-11 rounded-lg border px-1 text-sm font-medium', m.status === o.value ? o.on : 'border-ink-300 bg-surface text-ink-700 active:bg-ink-100')}>{o.label}</button>
-                ))}
-                <select disabled={disabled} aria-label={`Other status for ${m.fullName}`} value={other ? m.status : ''} onChange={(e) => set(e.target.value as AttStatus)}
-                  className={cx('min-h-11 min-w-0 rounded-lg border px-1.5 text-sm font-medium', other ? 'border-brand-700 bg-brand-700 text-white' : 'border-ink-300 bg-surface text-ink-700')}>
-                  <option value="" disabled>Other</option>
-                  {OTHER.map((o) => <option key={o.value} value={o.value} className="bg-surface text-ink-900">{o.label}</option>)}
-                </select>
-              </div>
+              <ShiftName large employeeId={m.employeeId} name={m.fullName} shift={m.shiftCode} pending={m.pendingShift} mode={reg.scope.shiftMode} onChanged={() => void load()} />
+              {m.holidayName && <p className="pb-1 text-xs text-violet-800">Store holiday: {m.holidayName}</p>}
+              <StatusButtons name={m.fullName} status={m.status} session={m.halfDaySession} offDay={m.isOffDay} disabled={disabled} onChange={set} />
               {(m.status === 'absent' || m.status === 'half_day' || m.notes) && canEdit && (
-                <input key={m.notes ?? ''} className="input mt-2 h-10 text-base" placeholder="Reason (optional)" aria-label={`Reason for ${m.fullName}`} maxLength={255} defaultValue={m.notes ?? ''}
-                  onBlur={(e) => { const notes = e.target.value.trim() || null; if (notes !== m.notes && m.status !== 'not_marked') void mark([{ employeeId: m.employeeId, status: m.status, notes }]); }} />
+                <input key={m.notes ?? ''} className="input mt-2 h-11 text-base" placeholder="Reason (optional)" aria-label={`Reason for ${m.fullName}`} maxLength={255} defaultValue={m.notes ?? ''}
+                  onBlur={(e) => { const notes = e.target.value.trim() || null; if (notes !== m.notes && m.status !== 'not_marked') void mark([{ employeeId: m.employeeId, status: m.status, halfDaySession: m.halfDaySession, notes }]); }} />
               )}
             </li>
           );

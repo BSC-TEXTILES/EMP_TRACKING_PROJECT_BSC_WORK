@@ -82,14 +82,13 @@ mallRouter.post('/attendance-register', asyncHandler(async (req, res) => {
         entries: z
             .array(z.object({
             employeeId: z.coerce.number().int().positive(),
-            status: z.enum(['present', 'half_day', 'absent', 'on_leave', 'leave', 'on_duty', 'weekly_off', 'holiday']),
+            status: z.enum(['present', 'holiday_present', 'half_day', 'absent', 'on_leave', 'leave', 'on_duty', 'weekly_off', 'holiday']),
             halfDaySession: z.enum(['morning', 'afternoon']).nullable().optional(),
             notes: z.string().max(255).nullable().optional(),
             expectedMarkedAt: z.string().max(40).nullable().optional(),
             arrivalTime: z.string().max(10).nullable().optional(),
             shiftStartTime: z.string().max(10).nullable().optional(),
             scheduledClosingTime: z.string().max(10).nullable().optional(),
-            shiftCode: z.string().max(24).nullable().optional(),
             groomingChecklist: z.record(z.string(), z.boolean()).nullable().optional(),
             groomingItems: z.array(z.object({
                 key: z.string().max(48),
