@@ -172,7 +172,7 @@ export class EmployeeService {
         })();
         const rows = await query(`SELECT e.id, e.employee_code, e.full_name, e.email, e.mobile, e.photo_url, e.status, e.employment_type, e.joining_date,
               e.exit_date, e.exit_reason, e.hr_representative_id, hr_rep.full_name AS hr_representative_name,
-              e.department_id, e.manager_id, e.created_at,
+              e.department_id, e.designation_id, e.role_id, e.manager_id, e.created_at,
               e.location_id, l.name AS location_name, l.code AS location_code,
               e.floor_id, mf.name AS floor_name,
               e.section_id, ms.name AS section_name,
@@ -216,7 +216,9 @@ export class EmployeeService {
                 hrRepresentativeName: r.hr_representative_name ?? null,
                 departmentId: r.department_id ? Number(r.department_id) : null,
                 departmentName: r.department_name,
+                designationId: r.designation_id ? Number(r.designation_id) : null,
                 designationTitle: r.designation_title,
+                roleId: Number(r.role_id),
                 roleName: r.role_name,
                 roleSlug: r.role_slug,
                 managerId: r.manager_id ? Number(r.manager_id) : null,

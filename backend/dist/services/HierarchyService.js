@@ -43,6 +43,11 @@ function deriveWorkState(row, presence) {
         return 'online_not_checked_in';
     return 'not_logged_in';
 }
+/**
+ * A store row that somebody chose, or that belongs to a store-management role. Assigning a section or
+ * department head also adds a store row (their access), which does not make them the store's manager.
+ */
+const LOCATION_MANAGER_SQL = '(el.granted_by IS NOT NULL OR r.level >= 40)';
 function inClause(ids) {
     return ids.map(() => '?').join(',');
 }
@@ -209,6 +214,26 @@ export class HierarchyService {
         return result;
     }
     // --------------------------------------------------------------- nodes
+    /**
+     * Who heads which department and section: the Heads screen, plus a department's own "head" field
+     * where that was filled in elsewhere. Read live, so a new head shows without copying anything.
+     */
+    static async unitHeads() {
+        const rows = await query(`SELECT e.id AS employee_id, e.full_name, e.employee_code, sa.scope_type AS scope, COALESCE(s.id, d.id) AS unit_id, COALESCE(s.name, d.name) AS unit_name, sa.location_id
+       FROM supervisor_assignments sa JOIN employees e ON e.id = sa.employee_id AND e.status = 'active'
+       LEFT JOIN departments d ON d.id = sa.department_id AND sa.scope_type = 'department' AND d.is_active = 1
+       LEFT JOIN mall_sections s ON s.id = sa.section_id AND sa.scope_type = 'section' AND s.is_active = 1
+       WHERE sa.is_active = 1 AND sa.scope_type IN ('department','section') AND COALESCE(s.id, d.id) IS NOT NULL
+       UNION
+       SELECT e.id, e.full_name, e.employee_code, 'department', d.id, d.name, COALESCE(d.location_id, e.location_id)
+       FROM departments d JOIN employees e ON e.id = d.head_employee_id AND e.status = 'active'
+       WHERE d.is_active = 1 AND NOT EXISTS (SELECT 1 FROM supervisor_assignments sa WHERE sa.employee_id = e.id AND sa.department_id = d.id AND sa.scope_type = 'department' AND sa.is_active = 1)
+       ORDER BY scope, unit_name, full_name`);
+        return rows.map((r) => ({
+            employeeId: Number(r.employee_id), name: r.full_name, employeeCode: r.employee_code, scope: r.scope,
+            id: Number(r.unit_id), unitName: r.unit_name, locationId: r.location_id ? Number(r.location_id) : null,
+        }));
+    }
     static async nodes(scope, filters = {}) {
         const day = today();
         const clauses = ["e.status = 'active'"];
@@ -236,8 +261,7 @@ export class HierarchyService {
               (SELECT COUNT(*) FROM employees c WHERE c.manager_id = e.id AND c.status = 'active') AS direct_reports,
               (SELECT COUNT(*) FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
                 WHERE ta.employee_id = e.id AND t.archived_at IS NULL AND t.status IN ('assigned','accepted','in_progress','on_hold','pending_approval')) AS open_tasks,
-              (SELECT GROUP_CONCAT(ml.code ORDER BY ml.code) FROM employee_locations el JOIN locations ml ON ml.id = el.location_id WHERE el.employee_id = e.id) AS managed_locations,
-              (SELECT GROUP_CONCAT(hd.name ORDER BY hd.name) FROM departments hd WHERE hd.head_employee_id = e.id) AS heads_departments,
+              (SELECT GROUP_CONCAT(ml.code ORDER BY ml.code) FROM employee_locations el JOIN locations ml ON ml.id = el.location_id WHERE el.employee_id = e.id AND ${LOCATION_MANAGER_SQL}) AS managed_locations,
               (SELECT COUNT(*) FROM leave_requests lr WHERE lr.employee_id = e.id AND lr.status = 'approved' AND lr.start_date <= ? AND lr.end_date >= ?) AS on_leave_today
        FROM employees e
        JOIN roles r ON r.id = e.role_id
@@ -248,7 +272,10 @@ export class HierarchyService {
        LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ?
        WHERE ${clauses.join(' AND ')}
        ORDER BY e.hierarchy_order ASC, r.level DESC, e.full_name`, params);
-        const rootId = await HierarchyService.rootId();
+        const [rootId, unitHeads] = await Promise.all([HierarchyService.rootId(), HierarchyService.unitHeads()]);
+        const headOf = new Map();
+        for (const u of unitHeads)
+            headOf.set(u.employeeId, [...(headOf.get(u.employeeId) ?? []), { scope: u.scope, id: u.id, name: u.unitName, locationId: u.locationId }]);
         const presence = new Map((rows.length ? await PresenceService.list(rows.map((r) => Number(r.id))) : []).map((p) => [p.employeeId, p]));
         return rows.map((row) => {
             const p = presence.get(Number(row.id));
@@ -258,8 +285,9 @@ export class HierarchyService {
                 responsibilities.push(`${row.direct_reports} direct report${Number(row.direct_reports) === 1 ? '' : 's'}`);
             if (row.managed_locations)
                 responsibilities.push(`Manages ${row.managed_locations.split(',').join(', ')}`);
-            if (row.heads_departments)
-                responsibilities.push(`Heads ${row.heads_departments}`);
+            const heads = headOf.get(Number(row.id)) ?? [];
+            if (heads.length)
+                responsibilities.push(`Heads ${heads.map((h) => h.name).join(', ')}`);
             if (Number(row.open_tasks) > 0)
                 responsibilities.push(`${row.open_tasks} open task${Number(row.open_tasks) === 1 ? '' : 's'}`);
             const attendanceStatus = row.check_in_at
@@ -287,6 +315,7 @@ export class HierarchyService {
                 isRoot: Number(row.id) === rootId,
                 directReports: Number(row.direct_reports),
                 responsibilities,
+                headOf: heads,
                 attendance: {
                     status: attendanceStatus,
                     checkInAt: toIso(row.check_in_at),
@@ -351,14 +380,17 @@ export class HierarchyService {
             managers: list.filter((n) => n.directReports > 0 && !n.isRoot).length,
         });
         const people = permittedLocations.length
-            ? await query(`SELECT el.location_id, 'manager' AS kind, e.id, e.full_name FROM employee_locations el JOIN employees e ON e.id = el.employee_id WHERE e.status = 'active'
+            ? await query(`SELECT el.location_id, 'manager' AS kind, e.id, e.full_name FROM employee_locations el JOIN employees e ON e.id = el.employee_id JOIN roles r ON r.id = e.role_id
+           WHERE e.status = 'active' AND ${LOCATION_MANAGER_SQL}
            UNION ALL
            SELECT lh.location_id, 'hr' AS kind, e.id, e.full_name FROM location_hr_assignments lh JOIN employees e ON e.id = lh.employee_id WHERE e.status = 'active'`)
             : [];
         const peopleAt = (locationId, kind) => people
             .filter((p) => Number(p.location_id) === locationId && p.kind === kind)
             .map((p) => ({ id: Number(p.id), name: p.full_name }));
+        const unitHeads = await HierarchyService.unitHeads();
         const locations = permittedLocations.map((l) => ({
+            heads: unitHeads.filter((h) => h.locationId === Number(l.id)),
             id: Number(l.id),
             code: l.code,
             name: l.name,
@@ -855,7 +887,7 @@ export class HierarchyService {
         await HierarchyService.requestedLocation(scope, locationId);
         const rows = await query(`SELECT e.id, e.full_name, e.employee_code, r.name AS role_name FROM employee_locations el
        JOIN employees e ON e.id = el.employee_id JOIN roles r ON r.id = e.role_id
-       WHERE el.location_id = ? AND e.status = 'active' ORDER BY e.full_name`, [locationId]);
+       WHERE el.location_id = ? AND e.status = 'active' AND ${LOCATION_MANAGER_SQL} ORDER BY e.full_name`, [locationId]);
         return rows.map((r) => ({ id: Number(r.id), name: r.full_name, employeeCode: r.employee_code, roleName: r.role_name }));
     }
     /** Sets which employees manage (and may track) a location, in addition to their own location. */
@@ -871,13 +903,15 @@ export class HierarchyService {
             if (valid.length !== unique.length)
                 throw ApiError.badRequest('Every location manager must be an active employee.');
         }
-        const before = (await query('SELECT employee_id FROM employee_locations WHERE location_id = ?', [locationId])).map((r) => Number(r.employee_id));
+        // Only people this list shows can be taken off it; everyone else keeps their access to the store.
+        const before = (await query(`SELECT el.employee_id FROM employee_locations el JOIN employees e ON e.id = el.employee_id JOIN roles r ON r.id = e.role_id
+       WHERE el.location_id = ? AND ${LOCATION_MANAGER_SQL}`, [locationId])).map((r) => Number(r.employee_id));
         await transaction(async (conn) => {
             const removed = before.filter((id) => !unique.includes(id));
             if (removed.length)
                 await txExecute(conn, `DELETE FROM employee_locations WHERE location_id = ? AND employee_id IN (${inClause(removed)})`, [locationId, ...removed]);
             for (const id of unique) {
-                await txExecute(conn, 'INSERT IGNORE INTO employee_locations (employee_id, location_id, granted_by) VALUES (?, ?, ?)', [id, locationId, actor.id]);
+                await txExecute(conn, 'INSERT INTO employee_locations (employee_id, location_id, granted_by) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE granted_by = COALESCE(granted_by, VALUES(granted_by))', [id, locationId, actor.id]);
             }
         });
         await recordAudit({ actorId: actor.id, action: 'hierarchy.location_managers_set', entityType: 'location', entityId: locationId, before: { employeeIds: before }, after: { employeeIds: unique }, ip });
