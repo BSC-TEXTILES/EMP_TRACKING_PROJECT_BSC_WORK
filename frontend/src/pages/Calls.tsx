@@ -239,7 +239,7 @@ export default function CallsPage() {
 
       <CallReadiness />
 
-      <div className="grid gap-5 lg:grid-cols-[1fr_360px]">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_360px]">
         <Card>
           <div className="border-b border-ink-100 px-4 pt-2">
             <Tabs

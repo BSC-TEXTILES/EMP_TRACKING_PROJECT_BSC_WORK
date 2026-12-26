@@ -44,11 +44,11 @@ export function MyEmployeeDetails() {
     if (!user) return;
     Promise.all([
       api.get<MyOverview>('/mall/overview'),
-      api.get<{ employee: EmployeeDetail }>(`/employees/${user.id}`),
+      api.get<EmployeeDetail>(`/employees/${user.id}`),
     ])
       .then(([ov, det]) => {
         setOverview(ov);
-        setDetail(det.employee);
+        setDetail(det);
       })
       .catch((err) => setError(errorMessage(err)));
   }, [user]);
