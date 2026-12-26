@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, errorMessage, fileUrl } from '../../lib/api';
-import { cx, formatDateTime, shiftDate, todayDateString } from '../../lib/format';
+import { cx, formatDate, formatDateTime, shiftDate, todayDateString } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { Badge, Card, EmptyState, Field, Modal, PageHeader, Skeleton, StatCard } from '../../components/ui';
@@ -21,7 +21,7 @@ interface Setup {
   floors: { id: number; name: string }[];
   locations: { id: number; name: string }[];
   departments: string[];
-  canManage: boolean;
+  canVerify: boolean;
 }
 
 interface Assignee { id: number; name: string; code: string }
@@ -43,7 +43,8 @@ const PRESETS: { label: string; from: number; to: number }[] = [
 ];
 
 export default function AuditIssues() {
-  const { user } = useAuth();
+  const { user, canAny } = useAuth();
+  const canAudit = canAny('*', 'audit.conduct', 'audit.verify');
   const toast = useToast();
   const [params] = useSearchParams();
   const focusItem = params.get('item');
@@ -62,14 +63,15 @@ export default function AuditIssues() {
   const [selected, setSelected] = useState<Issue | null>(null);
 
   useEffect(() => {
-    api.get<Setup>('/mall/audit/setup').then(setSetup).catch(() => setSetup({ floors: [], locations: [], departments: [], canManage: false }));
-  }, []);
+    if (!canAudit) return;
+    api.get<Setup>('/mall/audit/setup').then(setSetup).catch(() => setSetup({ floors: [], locations: [], departments: [], canVerify: false }));
+  }, [canAudit]);
   useEffect(() => {
-    if (!setup?.canManage) return;
+    if (!setup?.canVerify) return;
     const q = new URLSearchParams();
     if (locationId) q.set('locationId', locationId);
     api.get<{ assignees: Assignee[] }>(`/mall/audit/assignees?${q}`).then((r) => setAssignees(r.assignees)).catch(() => setAssignees([]));
-  }, [setup?.canManage, locationId]);
+  }, [setup?.canVerify, locationId]);
 
   const load = useCallback(() => {
     setError('');
@@ -113,11 +115,11 @@ export default function AuditIssues() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="touch space-y-4">
       <PageHeader
         title="Issues & Corrective Actions"
         description="Every Need Action raised in a submitted store audit, from assignment to verified closure."
-        actions={<Link to="/mall/checklist" className="btn-secondary btn-sm">Back to audits</Link>}
+        actions={canAudit ? <Link to="/mall/checklist" className="btn-secondary btn-sm">Back to audits</Link> : undefined}
       />
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Unresolved" value={counts.open} tone="warning" onClick={() => setStatus('unresolved')} />
@@ -176,7 +178,24 @@ export default function AuditIssues() {
         <Card>
           <div className="border-b border-ink-100 px-4 py-2.5 text-xs text-ink-500">{issues.length} issue(s)</div>
           {issues.length === 0 ? <EmptyState compact title="No issues match these filters" description="Need Action answers appear here once their audit is submitted." /> : (
-            <div className="overflow-x-auto">
+            <>
+            <ul className="divide-y divide-ink-100 md:hidden">
+              {issues.map((i) => (
+                <li key={i.id}>
+                  <button type="button" className="block w-full px-4 py-3 text-left" onClick={() => setSelected(i)}>
+                    <span className="block break-words text-sm font-medium text-ink-900">{i.title}</span>
+                    <span className="line-clamp-2 text-sm text-ink-600">{i.issue}</span>
+                    <span className="block text-xs text-ink-500">{i.locationName} · {i.floorName} · {i.responsibleName ?? i.assignedDepartment ?? 'Not assigned'}</span>
+                    <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <Badge tone={STATUS_TONE[i.actionStatus]}>{STATUS_LABEL[i.actionStatus]}</Badge>
+                      {i.priority && <Badge tone={PRIORITY_TONE[i.priority]}>{i.priority.toUpperCase()}</Badge>}
+                      {i.dueDate && <span className={cx('text-xs', i.isOverdue ? 'font-semibold text-red-700' : 'text-ink-600')}>{i.isOverdue ? 'Overdue since' : 'Due'} {formatDate(i.dueDate)}</span>}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-sm">
                 <thead className="bg-ink-50 text-left text-xs uppercase tracking-wide text-ink-500">
                   <tr>
@@ -199,6 +218,7 @@ export default function AuditIssues() {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </Card>
       )}
@@ -206,7 +226,7 @@ export default function AuditIssues() {
       {selected && (
         <IssueModal
           issue={selected}
-          canManage={Boolean(setup?.canManage)}
+          canManage={Boolean(setup?.canVerify)}
           isAssignee={selected.responsibleEmployeeId === user?.id}
           assignees={assignees}
           onClose={() => setSelected(null)}
@@ -261,7 +281,7 @@ function IssueModal({ issue, canManage, isAssignee, assignees, onClose, onChange
   const canWork = (isAssignee || canManage) && ['open', 'in_progress', 'reopened'].includes(issue.actionStatus);
 
   return (
-    <Modal open onClose={onClose} size="lg" title={issue.title}
+    <Modal className="touch" open onClose={onClose} size="lg" title={issue.title}
       description={`${issue.locationName} · ${issue.floorName} · ${issue.department} · raised ${issue.auditDateFormatted} by ${issue.reportedByName ?? '—'}`}>
       <div className="space-y-4 text-sm">
         <div className="grid gap-3 sm:grid-cols-2">

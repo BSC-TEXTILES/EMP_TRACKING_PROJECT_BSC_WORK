@@ -53,6 +53,7 @@ const MallOverview = lazyWithRetry(() => import('./pages/mall/MallOverview'), 'm
 const MallEmployees = lazyWithRetry(() => import('./pages/mall/MallEmployees'), 'mall-employees');
 const FloorSectionManagement = lazyWithRetry(() => import('./pages/FloorSectionManagement'), 'floor-section-management');
 const MallAttendanceRegister = lazyWithRetry(() => import('./pages/mall/MallAttendanceRegister'), 'mall-attendance');
+const StaffGrooming = lazyWithRetry(() => import('./pages/mall/StaffGrooming'), 'staff-grooming');
 const DailyChecklist = lazyWithRetry(() => import('./pages/mall/DailyChecklist'), 'mall-checklist');
 const AuditIssues = lazyWithRetry(() => import('./pages/mall/AuditIssues'), 'mall-audit-issues');
 const StockManagement = lazyWithRetry(() => import('./pages/mall/StockManagement'), 'mall-stock');
@@ -101,6 +102,14 @@ function RequireAdmin({ children }: { children: ReactNode }) {
     )
   );
   if (!isAuthorized) return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+/** Store audits are for the roles that conduct or verify them; the API refuses everyone else. */
+function RequireAudit({ children }: { children: ReactNode }) {
+  const { loading, canAny } = useAuth();
+  if (loading) return <FullPageLoader />;
+  if (!canAny('*', 'audit.conduct', 'audit.verify')) return <Navigate to="/" replace />;
   return <>{children}</>;
 }
 
@@ -180,7 +189,8 @@ export function App() {
           <Route path="mall/employees" element={<RequireAdmin><MallEmployees /></RequireAdmin>} />
           <Route path="mall/floor-sections" element={<RequireAdmin><FloorSectionManagement /></RequireAdmin>} />
           <Route path="mall/attendance" element={<RequireAdmin><MallAttendanceRegister /></RequireAdmin>} />
-          <Route path="mall/checklist" element={<DailyChecklist />} />
+          <Route path="mall/checklist" element={<RequireAudit><DailyChecklist /></RequireAudit>} />
+          <Route path="mall/grooming" element={<RequireAdmin><StaffGrooming /></RequireAdmin>} />
           <Route path="mall/audit-issues" element={<AuditIssues />} />
           <Route path="mall/stock" element={<RequireAdmin><StockManagement /></RequireAdmin>} />
           <Route path="mall/sales" element={<RequireAdmin><SalesManagement /></RequireAdmin>} />
@@ -190,7 +200,7 @@ export function App() {
           <Route path="mall/store-directory" element={<StoreDirectory />} />
           <Route path="my/details" element={<MyEmployeeDetails />} />
           <Route path="my/attendance" element={<Attendance />} />
-          <Route path="my/checklist" element={<DailyChecklist />} />
+          <Route path="my/checklist" element={<Navigate to="/role-sop" replace />} />
           <Route path="attendance" element={<Attendance />} />
           <Route path="department-attendance" element={<DepartmentAttendance />} />
           <Route path="department-stock" element={<DepartmentStock />} />

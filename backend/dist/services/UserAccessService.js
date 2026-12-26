@@ -64,14 +64,14 @@ export const MODULE_CATALOG = [
     },
     {
         key: 'daily_checklist',
-        label: 'Daily Checklist (SOP)',
+        label: 'Store Audit (SOP)',
         category: 'MALL OPERATIONS',
         actions: {
-            view: ['checklist.view.all', 'checklist.view.own'],
-            create: ['checklist.manage'],
+            view: ['audit.conduct'],
+            create: ['audit.conduct'],
             edit: ['checklist.manage'],
-            export: ['mall.reports.view'],
-            approve: ['checklist.manage'],
+            export: ['audit.conduct'],
+            approve: ['audit.verify'],
         },
     },
     {

@@ -9,6 +9,10 @@ export interface PermissionDefinition {
  * Canonical permission catalogue. The seed script persists these rows and maps
  * them onto roles; serverside guards reference the same strings.
  */
+/** Store operations audit. Given to named roles only, so roles built from ALL_PERMISSIONS must leave them out. */
+export const AUDIT_CONDUCT = 'audit.conduct';
+export const AUDIT_VERIFY = 'audit.verify';
+
 export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   { code: 'dashboard.view', module: 'dashboard', action: 'view', description: 'View personal dashboard' },
   { code: 'admin.dashboard', module: 'admin', action: 'dashboard', description: 'View company-wide admin dashboard' },
@@ -125,6 +129,8 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   { code: 'travel.manage', module: 'travel', action: 'manage', description: 'Create, update and manage travel bookings' },
   { code: 'reports.export', module: 'exports', action: 'export', description: 'Download CSV/Excel/PDF reports' },
   { code: 'audit.view', module: 'audit', action: 'view', description: 'View audit trail' },
+  { code: AUDIT_CONDUCT, module: 'store_audit', action: 'conduct', description: 'Conduct store operations audits in permitted stores' },
+  { code: AUDIT_VERIFY, module: 'store_audit', action: 'verify', description: 'Verify and reopen store operations audits (never your own)' },
   { code: 'settings.manage', module: 'settings', action: 'manage', description: 'Manage system settings' },
   { code: 'stock.view', module: 'stock', action: 'view', description: 'View department stock records' },
   { code: 'stock.manage', module: 'stock', action: 'manage', description: 'Submit and manage department stock entries' },
@@ -255,7 +261,7 @@ export const ROLE_DEFINITIONS: {
     category: 'executive',
     level: 95,
     description: 'Full organisational visibility and governance.',
-    permissions: ALL_PERMISSIONS.filter((c) => c !== 'settings.manage' || true),
+    permissions: ALL_PERMISSIONS.filter((c) => c !== AUDIT_CONDUCT && c !== AUDIT_VERIFY),
   },
   {
     slug: 'executive',
@@ -290,7 +296,7 @@ export const ROLE_DEFINITIONS: {
     category: 'executive',
     level: 80,
     description: 'Multi-department operational leadership.',
-    permissions: [...MANAGER_PERMISSIONS, 'employees.view.all', 'kpi.view.all', 'analytics.view.all', 'admin.dashboard', 'notifications.send', 'collections.view.all', 'collections.delete', 'issues.view.all'],
+    permissions: [...MANAGER_PERMISSIONS, 'employees.view.all', 'kpi.view.all', 'analytics.view.all', 'admin.dashboard', 'notifications.send', 'collections.view.all', 'collections.delete', 'issues.view.all', AUDIT_CONDUCT, AUDIT_VERIFY],
   },
   {
     slug: 'department_head',
@@ -355,7 +361,7 @@ export const ROLE_DEFINITIONS: {
     category: 'retail',
     level: 50,
     description: 'Retail location management with location-scoped access.',
-    permissions: [...MANAGER_PERMISSIONS, 'attendance.view.all', 'reports.view.all', 'hierarchy.view.all', 'groups.view.all', 'issues.view.all', 'stock.view', 'stock.manage', 'stock.verify', 'sop.manage', 'sop.verify'],
+    permissions: [...MANAGER_PERMISSIONS, 'attendance.view.all', 'reports.view.all', 'hierarchy.view.all', 'groups.view.all', 'issues.view.all', 'stock.view', 'stock.manage', 'stock.verify', 'sop.manage', 'sop.verify', AUDIT_CONDUCT, AUDIT_VERIFY],
   },
   {
     slug: 'software_manager',
@@ -396,6 +402,8 @@ export const ROLE_DEFINITIONS: {
       'hierarchy.view.all',
       'groups.view.all',
       'issues.view.all',
+      AUDIT_CONDUCT,
+      AUDIT_VERIFY,
     ],
   },
   {
@@ -421,7 +429,7 @@ export const ROLE_DEFINITIONS: {
     category: 'retail',
     level: 48,
     description: 'Assists Store Manager across the entire assigned store.',
-    permissions: [...STORE_SUPERVISOR_PERMISSIONS, 'attendance.view.all', 'reports.view.all', 'hierarchy.view.all', 'groups.view.all', 'issues.view.all', 'stock.verify', 'sop.verify'],
+    permissions: [...STORE_SUPERVISOR_PERMISSIONS, 'attendance.view.all', 'reports.view.all', 'hierarchy.view.all', 'groups.view.all', 'issues.view.all', 'stock.verify', 'sop.verify', AUDIT_CONDUCT],
   },
   {
     slug: 'floor_operations_manager',
@@ -517,7 +525,7 @@ export const ROLE_DEFINITIONS: {
     category: 'retail',
     level: 35,
     description: 'Central operations junior administrative management.',
-    permissions: STORE_SUPERVISOR_PERMISSIONS,
+    permissions: [...STORE_SUPERVISOR_PERMISSIONS, AUDIT_CONDUCT],
   },
   {
     slug: 'stock_inward_outward_manager',

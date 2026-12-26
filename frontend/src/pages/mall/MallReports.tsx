@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, downloadFile, errorMessage } from '../../lib/api';
 import { todayDateString } from '../../lib/format';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { Card, EmptyState, PageHeader, Skeleton } from '../../components/ui';
 
@@ -19,6 +20,7 @@ interface StructureData {
 
 export default function MallReports() {
   const toast = useToast();
+  const { canAny } = useAuth();
   const [structure, setStructure] = useState<StructureData | null>(null);
   const [reportType, setReportType] = useState<ReportType>('attendance');
   const [fromDate, setFromDate] = useState(() => todayDateString());
@@ -85,7 +87,7 @@ export default function MallReports() {
   };
 
   return (
-    <div className="w-full space-y-4">
+    <div className="touch w-full space-y-4">
       <PageHeader
         title="Reports & Exports"
         description="Generate filtered operational reports from MySQL and export in CSV, Excel, or PDF."
@@ -112,7 +114,7 @@ export default function MallReports() {
             <select className="input font-semibold" value={reportType} onChange={(e) => setReportType(e.target.value as ReportType)}>
               <option value="employee">Employee</option>
               <option value="attendance">Attendance</option>
-              <option value="checklist">Daily Checklist</option>
+              {canAny('*', 'audit.conduct', 'audit.verify') && <option value="checklist">Daily Checklist</option>}
               <option value="stock">Stock</option>
               <option value="sales">Sales</option>
               <option value="stock_vs_sales">Stock vs Sales</option>

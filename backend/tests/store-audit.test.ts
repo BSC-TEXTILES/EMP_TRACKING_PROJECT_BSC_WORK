@@ -3,6 +3,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { closePool, query, queryOne } from '../src/db/index.js';
 import { createApp } from '../src/index.js';
 import { addDays, today } from '../src/lib/dates.js';
+import { addEmployee, signIn } from './helpers.js';
 
 const app = createApp();
 afterAll(async () => {
@@ -184,8 +185,11 @@ describe('Store Operations Audit — 44-task SOP, autosave, submit, scoring, iss
     expect(csv.text).toContain('NEED ACTION');
 
     // 9. Verification and reopen are manager actions and keep the audit trail.
-    expect((await admin.post(`/api/mall/checklist/reports/${reportId}/verify`)).status).toBe(200);
-    expect((await admin.post(`/api/mall/checklist/reports/${reportId}/verify`)).status).toBe(409);
+    // The person who submitted the audit can never verify it, whatever their role.
+    expect((await admin.post(`/api/mall/checklist/reports/${reportId}/verify`)).status).toBe(403);
+    const second = await signIn(app, (await addEmployee('general_manager')).email);
+    expect((await second.post(`/api/mall/checklist/reports/${reportId}/verify`)).status).toBe(200);
+    expect((await second.post(`/api/mall/checklist/reports/${reportId}/verify`)).status).toBe(409);
     expect((await worker.post(`/api/mall/checklist/reports/${reportId}/reopen`).send({ reason: 'Recount needed' })).status).toBe(403);
     expect((await admin.post(`/api/mall/checklist/reports/${reportId}/reopen`).send({ reason: 'Recount needed' })).status).toBe(200);
     const reopened = await admin.get(`/api/mall/checklist?${ctx}`);

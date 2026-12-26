@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, errorMessage } from '../../lib/api';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { Badge, Card, EmptyState, Field, Modal, PageHeader, Skeleton } from '../../components/ui';
 import ExcelImportModal from '../../components/ExcelImportModal';
+import AddStockGrid, { type StockStructure } from './stock/AddStockGrid';
 
 interface StockItem {
   id: number;
@@ -11,9 +13,12 @@ interface StockItem {
   locationName: string;
   floorId: number | null;
   floorName: string;
+  departmentName: string | null;
+  sectionName: string | null;
   sku: string;
   name: string;
   category: string;
+  brand: string | null;
   unit: string;
   openingQty: number;
   receivedQty: number;
@@ -40,10 +45,8 @@ interface MovementRow {
   createdAt: string;
 }
 
-interface StructureData {
-  floors: { id: number; name: string }[];
-  locations: { id: number; code: string; name: string }[];
-}
+/** Store, floor, department and section, leaving out what is not set. */
+const placeOf = (item: StockItem) => [item.locationCode, item.floorName, item.departmentName, item.sectionName].filter(Boolean).join(' · ');
 
 function formatINR(val: number): string {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(val);
@@ -51,8 +54,10 @@ function formatINR(val: number): string {
 
 export default function StockManagement() {
   const toast = useToast();
+  const { has } = useAuth();
+  const canManage = has('stock.manage');
   const [tab, setTab] = useState<'items' | 'movements'>('items');
-  const [structure, setStructure] = useState<StructureData | null>(null);
+  const [structure, setStructure] = useState<StockStructure | null>(null);
   const [items, setItems] = useState<StockItem[]>([]);
   const [summary, setSummary] = useState({ totalItems: 0, totalQty: 0, totalValue: 0, lowStockCount: 0 });
   const [movements, setMovements] = useState<MovementRow[]>([]);
@@ -65,18 +70,6 @@ export default function StockManagement() {
 
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [newItem, setNewItem] = useState({
-    locationId: '',
-    floorId: '',
-    sku: '',
-    name: '',
-    category: 'Sarees & Ethnic',
-    unit: 'pcs',
-    openingQty: '0',
-    unitPrice: '0',
-    reorderLevel: '5',
-  });
-
   const [movTarget, setMovTarget] = useState<StockItem | null>(null);
   const [movForm, setMovForm] = useState({
     movementType: 'received' as 'received' | 'issued' | 'adjustment',
@@ -87,11 +80,8 @@ export default function StockManagement() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api.get<StructureData>('/mall/structure').then((res) => {
+    api.get<StockStructure>('/mall/structure').then((res) => {
       setStructure(res);
-      if (res.locations.length > 0) {
-        setNewItem((s) => ({ ...s, locationId: String(res.locations[0].id) }));
-      }
     }).catch(() => {});
   }, []);
 
@@ -122,32 +112,6 @@ export default function StockManagement() {
     return () => window.clearTimeout(t);
   }, [load]);
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      await api.post('/mall/stock', {
-        locationId: newItem.locationId ? Number(newItem.locationId) : undefined,
-        floorId: newItem.floorId ? Number(newItem.floorId) : null,
-        sku: newItem.sku,
-        name: newItem.name,
-        category: newItem.category,
-        unit: newItem.unit,
-        openingQty: Number(newItem.openingQty),
-        unitPrice: Number(newItem.unitPrice),
-        reorderLevel: Number(newItem.reorderLevel),
-      });
-      toast.success('Stock item created.');
-      setAddOpen(false);
-      setNewItem((s) => ({ ...s, sku: '', name: '', openingQty: '0', unitPrice: '0' }));
-      await load();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleMovement = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!movTarget) return;
@@ -170,38 +134,47 @@ export default function StockManagement() {
     }
   };
 
+  if (addOpen && structure) {
+    return (
+      <div className="touch w-full">
+        <PageHeader title="Add stock items" description="Enter or paste many items at once. They are saved together." />
+        <AddStockGrid structure={structure} onClose={() => setAddOpen(false)} onSaved={() => { setAddOpen(false); setTab('items'); void load(); }} />
+      </div>
+    );
+  }
+
   return (
-    <div className="w-full space-y-4">
+    <div className="touch w-full space-y-4">
       <PageHeader
         title="Stock Management"
         description="Real-time inventory tracking, stock valuation, movements, and low-stock alerts."
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button type="button" className={tab === 'items' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setTab('items')}>Stock Master</button>
             <button type="button" className={tab === 'movements' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setTab('movements')}>Movement History</button>
-            <button type="button" className="btn-secondary btn-sm" onClick={() => setImportOpen(true)}>Import Excel</button>
-            <button type="button" className="btn-primary btn-sm" onClick={() => setAddOpen(true)}>+ Add Stock Item</button>
+            {canManage && <button type="button" className="btn-secondary btn-sm" onClick={() => setImportOpen(true)}>Import Excel</button>}
+            {canManage && <button type="button" className="btn-primary btn-sm" disabled={!structure} onClick={() => setAddOpen(true)}>+ Add stock items</button>}
           </div>
         }
       />
 
       {/* Summary Cards */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card className="card-pad border-l-4 border-l-brand-700">
           <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Total SKUs</p>
-          <p className="mt-1 text-2xl font-bold text-brand-900">{summary.totalItems}</p>
+          <p className="mt-1 text-lg font-bold [overflow-wrap:anywhere] sm:text-2xl text-brand-900">{summary.totalItems}</p>
         </Card>
         <Card className="card-pad border-l-4 border-l-emerald-600">
           <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Total Quantity</p>
-          <p className="mt-1 text-2xl font-bold text-emerald-700">{summary.totalQty}</p>
+          <p className="mt-1 text-lg font-bold [overflow-wrap:anywhere] sm:text-2xl text-emerald-700">{summary.totalQty}</p>
         </Card>
         <Card className="card-pad border-l-4 border-l-[#c9a227]">
           <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Stock Valuation</p>
-          <p className="mt-1 text-2xl font-bold text-brand-900">{formatINR(summary.totalValue)}</p>
+          <p className="mt-1 text-lg font-bold [overflow-wrap:anywhere] sm:text-2xl text-brand-900">{formatINR(summary.totalValue)}</p>
         </Card>
         <Card className="card-pad border-l-4 border-l-red-500">
           <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Low-Stock Alerts</p>
-          <p className="mt-1 text-2xl font-bold text-red-600">{summary.lowStockCount}</p>
+          <p className="mt-1 text-lg font-bold [overflow-wrap:anywhere] sm:text-2xl text-red-600">{summary.lowStockCount}</p>
         </Card>
       </div>
 
@@ -209,7 +182,7 @@ export default function StockManagement() {
         <>
           <Card className="card-pad">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <input className="input" placeholder="Search SKU, product, or category…" value={search} onChange={(e) => setSearch(e.target.value)} />
+              <input className="input" placeholder="Search SKU, product, category or brand" value={search} onChange={(e) => setSearch(e.target.value)} />
               <select className="input" value={locationId} onChange={(e) => setLocationId(e.target.value)}>
                 <option value="">All Permitted Locations</option>
                 {structure?.locations.map((l) => <option key={l.id} value={l.id}>{l.code} · {l.name}</option>)}
@@ -231,14 +204,34 @@ export default function StockManagement() {
             ) : items.length === 0 ? (
               <EmptyState title="No stock items found" description="Add a stock item or adjust your filters." />
             ) : (
-              <div className="overflow-x-auto">
+              <>
+              <ul className="divide-y divide-ink-100 md:hidden">
+                {items.map((item) => (
+                  <li key={item.id} className="space-y-2 p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-ink-900 [overflow-wrap:anywhere]">{item.name}</p>
+                        <p className="font-mono text-xs text-brand-800 [overflow-wrap:anywhere]">{item.sku}</p>
+                      </div>
+                      {item.isLowStock && <Badge tone="danger" className="shrink-0">Low Stock</Badge>}
+                    </div>
+                    <p className="text-xs text-ink-500">{[item.category, item.brand].filter(Boolean).join(' · ')}</p>
+                    <p className="text-xs text-ink-500">{placeOf(item)}</p>
+                    <div className="flex items-end justify-between gap-3">
+                      <p className="text-sm tabular-nums"><span className="font-bold">{item.currentQty} {item.unit}</span><span className="block text-xs text-ink-500">{formatINR(item.stockValue)}</span></p>
+                      {canManage && <button type="button" className="btn-secondary btn-sm" onClick={() => setMovTarget(item)}>Adjust / Move</button>}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              <div className="hidden overflow-x-auto md:block">
                 <table className="table-base">
                   <thead>
                     <tr>
                       <th>SKU</th>
                       <th>Item Name</th>
                       <th>Category</th>
-                      <th>Location / Floor</th>
+                      <th>Location</th>
                       <th className="text-right">Opening</th>
                       <th className="text-right">Received</th>
                       <th className="text-right">Issued</th>
@@ -253,25 +246,29 @@ export default function StockManagement() {
                         <td className="font-mono font-semibold text-brand-800">{item.sku}</td>
                         <td>
                           <p className="font-semibold text-ink-900">{item.name}</p>
+                          {item.brand && <p className="text-xs text-ink-500">{item.brand}</p>}
                           {item.isLowStock && <Badge tone="danger" className="mt-0.5">Low Stock</Badge>}
                         </td>
                         <td>{item.category}</td>
-                        <td>{item.locationCode} · {item.floorName}</td>
+                        <td>{placeOf(item)}</td>
                         <td className="text-right">{item.openingQty}</td>
                         <td className="text-right text-emerald-700">+{item.receivedQty}</td>
                         <td className="text-right text-red-600">-{item.issuedQty}</td>
                         <td className="text-right font-bold">{item.currentQty} {item.unit}</td>
                         <td className="text-right font-semibold">{formatINR(item.stockValue)}</td>
                         <td className="text-right">
-                          <button type="button" className="btn-secondary btn-sm" onClick={() => setMovTarget(item)}>
-                            Adjust / Move
-                          </button>
+                          {canManage && (
+                            <button type="button" className="btn-secondary btn-sm" onClick={() => setMovTarget(item)}>
+                              Adjust / Move
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </Card>
         </>
@@ -280,7 +277,21 @@ export default function StockManagement() {
           {movements.length === 0 ? (
             <EmptyState title="No stock movements recorded" description="Stock receipts, issues, and adjustments appear here." />
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <ul className="divide-y divide-ink-100 md:hidden">
+              {movements.map((m) => (
+                <li key={m.id} className="space-y-1 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="min-w-0 font-semibold text-ink-900 [overflow-wrap:anywhere]">{m.itemName}</p>
+                    <Badge tone="neutral" className="shrink-0">{m.movementType}</Badge>
+                  </div>
+                  <p className="font-mono text-xs [overflow-wrap:anywhere]">{m.sku} · {m.locationCode}</p>
+                  <p className="text-sm tabular-nums">Quantity <b>{m.quantity}</b>, balance <b>{m.balanceAfter}</b></p>
+                  <p className="text-xs text-ink-500">{[m.referenceNo, m.createdByName].filter(Boolean).join(' · ')}</p>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto md:block">
               <table className="table-base">
                 <thead>
                   <tr>
@@ -310,56 +321,13 @@ export default function StockManagement() {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </Card>
       )}
 
-      {/* Add Stock Item Modal */}
-      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Stock Item">
-        <form onSubmit={handleCreate} className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Location" required>
-              <select className="input" value={newItem.locationId} onChange={(e) => setNewItem((s) => ({ ...s, locationId: e.target.value }))} required>
-                {structure?.locations.map((l) => <option key={l.id} value={l.id}>{l.code} · {l.name}</option>)}
-              </select>
-            </Field>
-            <Field label="Floor">
-              <select className="input" value={newItem.floorId} onChange={(e) => setNewItem((s) => ({ ...s, floorId: e.target.value }))}>
-                <option value="">All Floors</option>
-                {structure?.floors.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-              </select>
-            </Field>
-            <Field label="SKU" required>
-              <input className="input" value={newItem.sku} onChange={(e) => setNewItem((s) => ({ ...s, sku: e.target.value }))} required />
-            </Field>
-            <Field label="Product Name" required>
-              <input className="input" value={newItem.name} onChange={(e) => setNewItem((s) => ({ ...s, name: e.target.value }))} required />
-            </Field>
-            <Field label="Category" required>
-              <input className="input" value={newItem.category} onChange={(e) => setNewItem((s) => ({ ...s, category: e.target.value }))} required />
-            </Field>
-            <Field label="Unit">
-              <input className="input" value={newItem.unit} onChange={(e) => setNewItem((s) => ({ ...s, unit: e.target.value }))} />
-            </Field>
-            <Field label="Opening Quantity" required>
-              <input type="number" step="0.01" min="0" className="input" value={newItem.openingQty} onChange={(e) => setNewItem((s) => ({ ...s, openingQty: e.target.value }))} required />
-            </Field>
-            <Field label="Unit Price (INR)" required>
-              <input type="number" step="0.01" min="0" className="input" value={newItem.unitPrice} onChange={(e) => setNewItem((s) => ({ ...s, unitPrice: e.target.value }))} required />
-            </Field>
-            <Field label="Low-Stock Reorder Level">
-              <input type="number" step="0.01" min="0" className="input" value={newItem.reorderLevel} onChange={(e) => setNewItem((s) => ({ ...s, reorderLevel: e.target.value }))} />
-            </Field>
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" className="btn-secondary" onClick={() => setAddOpen(false)}>Cancel</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Create Item'}</button>
-          </div>
-        </form>
-      </Modal>
-
       {/* Stock Movement Modal */}
-      <Modal open={Boolean(movTarget)} onClose={() => setMovTarget(null)} title={movTarget ? `Stock Movement · ${movTarget.name}` : 'Stock Movement'}>
+      <Modal className="touch" open={Boolean(movTarget)} onClose={() => setMovTarget(null)} title={movTarget ? `Stock Movement · ${movTarget.name}` : 'Stock Movement'}>
         <form onSubmit={handleMovement} className="space-y-3">
           <Field label="Movement Type" required>
             <select className="input" value={movForm.movementType} onChange={(e) => setMovForm((s) => ({ ...s, movementType: e.target.value as 'received' | 'issued' | 'adjustment' }))}>
