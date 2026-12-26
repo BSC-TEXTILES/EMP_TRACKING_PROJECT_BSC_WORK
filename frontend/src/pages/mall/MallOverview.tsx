@@ -245,7 +245,7 @@ export default function MallOverview() {
     },
     {
       to: '/mall/checklist',
-      label: 'Daily Checklist',
+      label: 'Store Audit (SOP)',
       desc: 'Morning & Night Floor SOP audit',
       icon: 'tasks' as const,
       visible: canAudit,
@@ -274,7 +274,7 @@ export default function MallOverview() {
   ].filter((m) => m.visible);
 
   return (
-    <div className="w-full space-y-5">
+    <div className="touch w-full space-y-5">
       {/* Welcome & Operational Context Header */}
       <Card className="px-5 py-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -407,7 +407,7 @@ export default function MallOverview() {
             <Link
               key={action.to}
               to={action.to}
-              className="group flex items-center gap-3 rounded-xl border border-ink-200 bg-surface px-3.5 py-3 transition hover:border-brand-600 hover:bg-ink-50"
+              className="group flex min-w-0 items-center gap-3 rounded-xl border border-ink-200 bg-surface px-3.5 py-3 transition hover:border-brand-600 hover:bg-ink-50"
             >
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700 group-hover:bg-brand-700 group-hover:text-white">
                 <Icon name={action.icon} size={16} />

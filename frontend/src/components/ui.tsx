@@ -470,7 +470,7 @@ export function Tabs({
               }
             }}
             className={cx(
-              'whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium transition',
+              'shrink-0 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium transition',
               selected
                 ? 'border-brand-700 text-brand-700'
                 : 'border-transparent text-ink-500 hover:border-ink-300 hover:text-ink-700',

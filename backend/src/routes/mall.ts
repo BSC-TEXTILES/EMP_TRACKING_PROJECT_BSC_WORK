@@ -518,6 +518,48 @@ mallRouter.post(
   }),
 );
 
+mallRouter.get(
+  '/stock/categories',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json({ categories: await MallOperationsService.listStockCategories(currentUser(req)) });
+  }),
+);
+
+const optionalId = z.coerce.number().int().positive().nullable().optional();
+/** Amounts are stored with two decimals and at most ten digits before them. */
+const amount = (label: string) => z.number({ error: `${label} must be a number.` })
+  .min(0, `${label} cannot be negative.`)
+  .max(9_999_999_999.99, `${label} is too large.`)
+  .refine((n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6 * Math.max(1, n), `${label} can have at most 2 decimals.`);
+const text = (label: string, max: number) => z.string({ error: `Enter the ${label}.` }).trim()
+  .min(2, `The ${label} needs at least 2 characters.`).max(max, `The ${label} can have at most ${max} characters.`);
+
+mallRouter.post(
+  '/stock/bulk',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const { items, ...place } = parseBody(
+      z.object({
+        locationId: z.coerce.number({ error: 'Choose a store.' }).int().positive('Choose a store.'),
+        floorId: optionalId,
+        departmentId: optionalId,
+        sectionId: optionalId,
+        items: z.array(z.object({
+          sku: text('SKU', 64),
+          name: text('product name', 160),
+          category: text('category', 80),
+          brand: z.string().trim().max(120, 'The brand can have at most 120 characters.').nullable().optional(),
+          unit: z.enum(['pcs', 'mtr', 'set', 'box', 'kg'], { error: 'Choose pcs, mtr, set, box or kg.' }),
+          openingQty: amount('Opening quantity'),
+          unitPrice: amount('Unit price'),
+          reorderLevel: amount('Reorder level').optional(),
+        })).min(1, 'Add at least one item.').max(200, 'Save at most 200 items at a time.'),
+      }),
+      req.body,
+    );
+    res.status(201).json(await MallOperationsService.createStockItems(currentUser(req), place, items, clientIp(req)));
+  }),
+);
+
 mallRouter.post(
   '/stock/:id/movement',
   asyncHandler(async (req: AuthedRequest, res) => {
