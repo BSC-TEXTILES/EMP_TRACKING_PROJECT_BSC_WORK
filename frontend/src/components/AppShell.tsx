@@ -685,7 +685,9 @@ export function AppShell() {
   );
 
   return (
-    <div className="app-shell flex min-h-screen bg-ink-100">
+    <div className="app-shell relative flex min-h-screen bg-ink-100">
+      {/* Carries the menu colour to the end of a long page, for full-page captures; the menu itself stays fixed to the window. */}
+      <div aria-hidden className={cx('absolute inset-y-0 left-0 hidden bg-brand-800 lg:block', collapsed ? 'lg:w-[68px]' : 'lg:w-60')} />
       <div className={cx('hidden lg:fixed lg:inset-y-0 lg:left-0 lg:flex', collapsed ? 'lg:w-[68px]' : 'lg:w-60')}>
         {renderSidebar(collapsed)}
       </div>
