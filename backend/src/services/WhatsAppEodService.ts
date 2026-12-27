@@ -143,6 +143,7 @@ export class WhatsAppEodService {
     submittedDepts: number;
     totalDepts: number;
     totalPresent: number;
+    totalHalf: number;
     stockInward: number;
     cartonsOpened: number;
     stockOutward: number;
@@ -163,7 +164,7 @@ export class WhatsAppEodService {
       '',
       `Departments Submitted: ${params.submittedDepts}/${params.totalDepts}`,
       '',
-      `Total Staff Present: ${params.totalPresent}`,
+      `Total Staff Present: ${params.totalPresent}${params.totalHalf ? ` (and ${params.totalHalf} half day)` : ''}`,
       '',
       `Stock Inwarded: ${params.stockInward}`,
       `Cartons Opened: ${params.cartonsOpened}`,
@@ -326,6 +327,7 @@ export class WhatsAppEodService {
       submittedDepts: submittedCount,
       totalDepts: dash.storeSummary.totalDepartments,
       totalPresent: dash.storeSummary.totalPresent,
+      totalHalf: dash.storeSummary.totalHalf,
       stockInward: dash.storeSummary.totalStockInward,
       cartonsOpened: dash.storeSummary.totalCartonsOpened,
       stockOutward: dash.storeSummary.totalOutwardStock,
