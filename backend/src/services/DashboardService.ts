@@ -49,8 +49,8 @@ export class DashboardService {
         [user.id],
       ),
       queryOne<{ id: number; period: string; total_score: number; category: string; status: string }>(
-        'SELECT id, period, total_score, category, status FROM employee_kpi_records WHERE employee_id = ? ORDER BY period DESC LIMIT 1',
-        [user.id],
+        'SELECT id, period, total_score, category, status FROM employee_kpi_records WHERE employee_id = ? AND status = ? ORDER BY period DESC LIMIT 1',
+        [user.id, 'published'],
       ),
       MeetingService.upcoming(user, 5),
       NotificationService.unreadCount(user.id),

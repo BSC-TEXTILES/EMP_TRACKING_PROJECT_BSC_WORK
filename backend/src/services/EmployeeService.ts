@@ -412,8 +412,8 @@ export class EmployeeService {
         [employeeId, employeeId],
       ),
       queryOne<{ period: string; total_score: number; category: string; status: string }>(
-        `SELECT period, total_score, category, status FROM employee_kpi_records WHERE employee_id = ? ORDER BY period DESC LIMIT 1`,
-        [employeeId],
+        `SELECT period, total_score, category, status FROM employee_kpi_records WHERE employee_id = ? AND (status = 'published' OR employee_id <> ?) ORDER BY period DESC LIMIT 1`,
+        [employeeId, user.id],
       ),
       queryOne<{ submitted: number; approved: number }>(
         `SELECT COUNT(*) AS submitted, SUM(status = 'approved') AS approved
