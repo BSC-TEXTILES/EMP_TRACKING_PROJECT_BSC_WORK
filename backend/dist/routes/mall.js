@@ -527,6 +527,7 @@ mallRouter.put('/grooming/item', asyncHandler(async (req, res) => {
         itemKey: z.string().trim().min(1).max(48),
         status: z.enum(['completed', 'pending', 'not_applicable']),
         remarks: z.string().max(255).nullable().optional(),
+        offlineSeconds: z.number().int().min(0).max(30 * 86_400).optional(),
     }), req.body);
     res.json(await GroomingService.setItem(currentUser(req), { ...body, source: 'daily_checklist' }, clientIp(req)));
 }));
@@ -608,6 +609,12 @@ mallRouter.get('/attendance/monthly/export', asyncHandler(async (req, res) => {
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(buffer);
 }));
+mallRouter.get('/attendance/monthly/salary', asyncHandler(async (req, res) => {
+    const { buffer, filename, contentType } = await AttendanceRegisterService.exportSalary(currentUser(req), registerFilters(req.query), clientIp(req));
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
+}));
 // ---------------------------------------------- Store Directory & Product Media
 mallRouter.get('/directory', asyncHandler(async (req, res) => {
     res.json(await StoreDirectoryService.getDirectory(currentUser(req)));
@@ -632,8 +639,13 @@ mallRouter.post('/directory/sections', asyncHandler(async (req, res) => {
     const body = parseBody(z.object({
         floorId: z.coerce.number().int().positive(),
         name: z.string().trim().min(2).max(160),
+        department: z.string().trim().max(160).nullable().optional(),
     }), req.body);
-    res.status(201).json(await StoreDirectoryService.createSection(currentUser(req), body.floorId, body.name, clientIp(req)));
+    res.status(201).json(await StoreDirectoryService.createSection(currentUser(req), body.floorId, body.name, clientIp(req), body.department));
+}));
+mallRouter.patch('/directory/sections/:id', asyncHandler(async (req, res) => {
+    const { name, department } = parseBody(z.object({ name: z.string().trim().min(2).max(160), department: z.string().trim().max(160).nullable().optional() }), req.body);
+    res.json(await StoreDirectoryService.renameSection(currentUser(req), intParam(req.params.id, 'id'), name, clientIp(req), department));
 }));
 mallRouter.delete('/directory/sections/:id', asyncHandler(async (req, res) => {
     res.json(await StoreDirectoryService.deleteSection(currentUser(req), intParam(req.params.id, 'id'), clientIp(req)));

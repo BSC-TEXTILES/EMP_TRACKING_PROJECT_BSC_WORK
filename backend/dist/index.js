@@ -11,7 +11,7 @@ import { config, needsSetup } from './config.js';
 import { apiRouter } from './routes/index.js';
 import { initRealtime } from './realtime/io.js';
 import { mobileCors, originGuard, rateLimit, securityHeaders } from './middleware/security.js';
-import { catchUpDailyTasks, startJobs } from './jobs/scheduler.js';
+import { catchUpBackup, catchUpDailyTasks, startJobs } from './jobs/scheduler.js';
 import { closePool, queryOne } from './db/index.js';
 import { FileService } from './services/FileService.js';
 import { logEnvironmentReport, validateEnvironment } from './lib/envValidation.js';
@@ -411,6 +411,8 @@ async function ensureDatabaseReady() {
     catch (err) {
         console.error("[startup] Could not check today's store tasks:", err);
     }
+    // Not waited for: the website is open while the copy is made.
+    void catchUpBackup().catch(() => console.error('[startup] Could not check the nightly backup'));
 }
 export async function main() {
     process.on('unhandledRejection', (reason) => console.error('[process] unhandled promise rejection', reason));

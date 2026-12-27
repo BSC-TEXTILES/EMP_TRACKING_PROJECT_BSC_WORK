@@ -4,6 +4,7 @@ import { today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { assertLocationAccess, headUnitEmployeeIds } from '../lib/scope.js';
 import { generatedTaskKey } from './DailyTaskService.js';
+import { broadcastEvent } from '../realtime/io.js';
 import { NotificationService } from './NotificationService.js';
 import { TaskRuleService } from './TaskRuleService.js';
 /** Nothing more to do for the person who has the task. */
@@ -60,7 +61,7 @@ export class HeadTaskService {
             throw ApiError.forbidden('Only a department or section head can see this.');
         if (ids.length === 0)
             return { date, people: [] };
-        const rows = await query(`SELECT e.id, e.full_name, e.photo_url, dg.title AS designation, t.title, t.status, t.due_date
+        const rows = await query(`SELECT e.id, e.full_name, e.photo_url, e.app_access, dg.title AS designation, t.id AS task_id, t.title, t.status, t.due_date, t.requires_evidence, t.requires_metric
        FROM employees e LEFT JOIN designations dg ON dg.id = e.designation_id
        JOIN task_assignments ta ON ta.employee_id = e.id JOIN tasks t ON t.id = ta.task_id
        WHERE e.id IN (?) AND t.archived_at IS NULL AND t.status <> 'cancelled'
@@ -69,19 +70,43 @@ export class HeadTaskService {
         const people = new Map();
         for (const r of rows) {
             const id = Number(r.id);
-            const p = people.get(id) ?? { id, name: String(r.full_name), photoUrl: r.photo_url ? String(r.photo_url) : null, designation: r.designation ? String(r.designation) : null, total: 0, done: 0, overdue: 0, open: [] };
+            const p = people.get(id) ?? { id, name: String(r.full_name), photoUrl: r.photo_url ? String(r.photo_url) : null, designation: r.designation ? String(r.designation) : null, total: 0, done: 0, overdue: 0, open: [], openTasks: [] };
             const done = ['completed', 'verified', 'approved', 'pending_approval'].includes(String(r.status));
             p.total += 1;
             if (done)
                 p.done += 1;
             else {
                 p.open.push(String(r.title));
+                p.openTasks.push({ id: Number(r.task_id), title: String(r.title), canFinish: Number(r.app_access) !== 1 && Number(r.requires_evidence) !== 1 && Number(r.requires_metric) !== 1 });
                 if (r.due_date && String(r.due_date).slice(0, 10) < date)
                     p.overdue += 1;
             }
             people.set(id, p);
         }
         return { date, people: [...people.values()] };
+    }
+    /** Employees have no login, so their head ticks off what they did. */
+    static async finishForStaff(user, taskId, ip) {
+        const team = (await headUnitEmployeeIds(user))?.filter((id) => id !== user.id) ?? [];
+        const rows = await query(`SELECT ta.employee_id, t.title, t.status, e.app_access, t.requires_evidence, t.requires_metric
+       FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id JOIN employees e ON e.id = ta.employee_id WHERE t.id = ? AND t.archived_at IS NULL`, [taskId]);
+        if (rows.length === 0 || !rows.every((r) => team.includes(Number(r.employee_id))))
+            throw ApiError.forbidden('This is not a task of your own team.');
+        if (rows.some((r) => Number(r.app_access) === 1))
+            throw ApiError.forbidden('This person signs in and finishes the task themselves.');
+        if (Number(rows[0].requires_evidence) === 1 || Number(rows[0].requires_metric) === 1)
+            throw ApiError.badRequest('This task needs a photo or a number. Ask your store manager to close it.');
+        await transaction(async (conn) => {
+            const task = await txQueryOne(conn, 'SELECT status FROM tasks WHERE id = ? FOR UPDATE', [taskId]);
+            if (!task || ['completed', 'verified', 'approved', 'cancelled'].includes(task.status))
+                throw ApiError.conflict('This task is already finished.');
+            await conn.query(`UPDATE tasks SET status = 'completed', verification_status = 'verified', progress = 100, submitted_at = COALESCE(submitted_at, NOW(3)), completed_at = NOW(3), approved_at = NOW(3), approved_by = ? WHERE id = ?`, [user.id, taskId]);
+            await conn.query("UPDATE task_assignments SET status = 'completed', completed_at = COALESCE(completed_at, NOW(3)) WHERE task_id = ?", [taskId]);
+            await conn.query('INSERT INTO task_history (task_id, actor_id, event_type, from_status, to_status, notes) VALUES (?, ?, ?, ?, ?, ?)', [taskId, user.id, 'approve', task.status, 'completed', 'Ticked off by the head for their staff']);
+        });
+        await recordAudit({ actorId: user.id, action: 'task.finished_for_staff', entityType: 'task', entityId: taskId, after: { status: 'completed' }, ip });
+        broadcastEvent('task:updated', { id: taskId });
+        return { ok: true };
     }
     /** Today's unfinished head's tasks of this department that sit with someone who is not its head any more. */
     static async leftWithOldHead(user, locationId, departmentId) {

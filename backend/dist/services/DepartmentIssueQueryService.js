@@ -50,6 +50,13 @@ async function assigneeFor(actor, input) {
        AND (? NOT IN ('section_supervisor', 'department_head') OR e.department_id = ?) ORDER BY e.id LIMIT 1`, [input.locationId, input.targetRole, actor.id, input.targetRole, input.departmentId ?? 0]);
     return found ? Number(found.id) : (await storeManagerIds(input.locationId)).find((id) => id !== actor.id) ?? null;
 }
+/** The heads of the department or section an issue is about, besides the person raising it. */
+async function headsOf(actor, place) {
+    const rows = await query(`SELECT DISTINCT e.id FROM supervisor_assignments sa JOIN employees e ON e.id = sa.employee_id AND e.status = 'active'
+     WHERE sa.location_id = ? AND sa.is_active = 1 AND e.id <> ?
+       AND ((sa.scope_type = 'department' AND sa.department_id = ?) OR (sa.scope_type = 'section' AND sa.section_id = ?))`, [place.locationId, actor.id, place.departmentId ?? 0, place.sectionId ?? 0]);
+    return rows.map((r) => Number(r.id));
+}
 /** The store's managers besides the person raising it; the super admins when the store has none. */
 async function managersToTell(actor, locationId) {
     const managers = (await storeManagerIds(locationId)).filter((id) => id !== actor.id);
@@ -104,7 +111,7 @@ export class DepartmentIssueQueryService {
             ]);
             return Number(res.insertId);
         });
-        const recipients = input.assignedTo ? [input.assignedTo].filter((id) => id !== actor.id) : await managersToTell(actor, input.locationId);
+        const recipients = [...new Set([...(input.assignedTo ? [input.assignedTo].filter((id) => id !== actor.id) : await managersToTell(actor, input.locationId)), ...(await headsOf(actor, input))])];
         if (recipients.length > 0) {
             await NotificationService.notify({
                 employeeIds: recipients,

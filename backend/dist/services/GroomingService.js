@@ -287,9 +287,12 @@ export class GroomingService {
             throw ApiError.badRequest('Unknown grooming checklist item.');
         }
         const result = await transaction(async (conn) => {
-            const existing = await txQuery(conn, 'SELECT status FROM employee_grooming_checklists WHERE employee_id = ? AND work_date = ? AND item_key = ? FOR UPDATE', [input.employeeId, input.date, input.itemKey]);
+            const existing = await txQuery(conn, `SELECT status, COALESCE(checked_by <> ?, 0) AND updated_at > DATE_SUB(NOW(3), INTERVAL ? SECOND) AS newer
+           FROM employee_grooming_checklists WHERE employee_id = ? AND work_date = ? AND item_key = ? FOR UPDATE`, [user.id, input.offlineSeconds ?? 0, input.employeeId, input.date, input.itemKey]);
             const prevStatus = existing[0]?.status ?? 'pending';
-            const changed = existing.length === 0 ? input.status !== 'pending' : prevStatus !== input.status;
+            // A tick that waited on a phone never undoes what somebody else decided in the meantime.
+            const late = Boolean(input.offlineSeconds && existing[0]?.newer && prevStatus !== input.status);
+            const changed = late ? false : existing.length === 0 ? input.status !== 'pending' : prevStatus !== input.status;
             if (changed) {
                 await txExecute(conn, `INSERT INTO employee_grooming_checklists
              (employee_id, location_id, work_date, item_key, item_label, status, checked_by, checked_at, remarks, source)
@@ -312,7 +315,7 @@ export class GroomingService {
                     user.id, ip ?? null,
                 ]);
             }
-            return { changed, prevStatus };
+            return { changed, prevStatus, late };
         });
         const saved = await loadSavedItems([input.employeeId], input.date);
         const items = buildItems(applicable, saved.get(input.employeeId));
@@ -335,6 +338,7 @@ export class GroomingService {
         return {
             ok: true,
             changed: result.changed,
+            ...(result.late ? { skipped: [emp.full_name] } : {}),
             employeeId: input.employeeId,
             locationId: emp.location_id ?? null,
             date: input.date,
