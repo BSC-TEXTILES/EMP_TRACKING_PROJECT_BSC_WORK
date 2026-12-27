@@ -425,7 +425,7 @@ export default function RolesAdmin() {
       {!roles ? (
         <Card className="card-pad"><Skeleton lines={8} /></Card>
       ) : (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[320px_1fr]">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
           {/* Left Panel: Role List & Navigation */}
           <Card className="flex flex-col h-[750px] overflow-hidden">
             <div className="p-3 border-b border-ink-100 bg-ink-50/50">
