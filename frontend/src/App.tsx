@@ -66,8 +66,6 @@ const MySection = lazyWithRetry(() => import('./pages/MySection'), 'my-section')
 const EmployeeRequests = lazyWithRetry(() => import('./pages/EmployeeRequests'), 'employee-requests');
 const Approvals = lazyWithRetry(() => import('./pages/Approvals'), 'approvals');
 const PeopleLeaving = lazyWithRetry(() => import('./pages/PeopleLeaving'), 'people-leaving');
-const IdCards = lazyWithRetry(() => import('./pages/IdCards'), 'id-cards');
-const StoreComparison = lazyWithRetry(() => import('./pages/StoreComparison'), 'store-comparison');
 const Backups = lazyWithRetry(() => import('./pages/Backups'), 'backups');
 const AttendanceReport = lazyWithRetry(() => import('./pages/AttendanceReport'), 'attendance-report');
 const SupportRequests = lazyWithRetry(() => import('./pages/SupportRequests'), 'support-requests');
@@ -207,8 +205,6 @@ export function App() {
           <Route path="support-requests" element={<SupportRequests />} />
           {/* Everybody gets only the people they see in the attendance register. */}
           <Route path="attendance-report" element={<AttendanceReport />} />
-          <Route path="id-cards" element={<RequireAdmin><IdCards /></RequireAdmin>} />
-          <Route path="store-comparison" element={<RequireAdmin><StoreComparison /></RequireAdmin>} />
           <Route path="admin/backups" element={<RequireAdmin><Backups /></RequireAdmin>} />
           <Route path="employee-requests" element={<RequireFlag flag="decidesEmployeeRequests"><EmployeeRequests /></RequireFlag>} />
           <Route path="head-locations" element={<RequireFlag flag="seesHeadLocations"><HeadLocations /></RequireFlag>} />
@@ -220,6 +216,9 @@ export function App() {
           <Route path="mall/grooming" element={<RequireAdmin><StaffGrooming /></RequireAdmin>} />
           <Route path="mall/audit-issues" element={<AuditIssues />} />
           <Route path="mall/stock" element={<RequireAdmin><StockManagement /></RequireAdmin>} />
+          {/* Removed pages; old links still lead somewhere. */}
+          <Route path="id-cards" element={<Navigate to="/mall/overview" replace />} />
+          <Route path="store-comparison" element={<Navigate to="/mall/overview" replace />} />
           <Route path="mall/sales" element={<Navigate to="/mall/overview" replace />} />
           <Route path="mall/reports" element={<RequireAdmin><MallReports /></RequireAdmin>} />
           <Route path="mall/employee-records" element={<RequireAdmin><EmployeeRecords /></RequireAdmin>} />
