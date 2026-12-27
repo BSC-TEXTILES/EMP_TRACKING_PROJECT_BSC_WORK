@@ -1081,8 +1081,10 @@ export class StoreOrgService {
       isPrimary?: boolean;
     },
     ip?: string,
+    /** The caller has already checked who decides this. */
+    approved = false,
   ) {
-    assertMappingAdmin(user);
+    if (!approved) assertMappingAdmin(user);
     await assertLocationAccess(user, input.locationId);
 
     const emp = await this.assertValidActiveEmployee(input.employeeId, input.locationId);
@@ -1166,8 +1168,8 @@ export class StoreOrgService {
     return { id: assignmentId };
   }
 
-  static async removeSupervisor(user: AuthUser, assignmentId: number, ip?: string) {
-    assertMappingAdmin(user);
+  static async removeSupervisor(user: AuthUser, assignmentId: number, ip?: string, approved = false) {
+    if (!approved) assertMappingAdmin(user);
     const existing = await queryOne<{
       id: number;
       employee_id: number;
