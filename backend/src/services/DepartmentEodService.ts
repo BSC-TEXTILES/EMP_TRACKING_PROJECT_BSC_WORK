@@ -1,8 +1,8 @@
-import PDFDocument from 'pdfkit';
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
-import { dayBounds } from '../lib/dates.js';
+import { dayBounds, formatDateDDMMYYYY, formatDateTime24 } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
+import { pdfReport } from '../lib/pdfReport.js';
 import {
   allowedLocationIds,
   assertLocationAccess,
@@ -23,6 +23,13 @@ export const tasksOfDaySql = (t = '') => `${t}archived_at IS NULL AND ${t}status
   AND (${t}due_date = ? OR (COALESCE(${t}start_date, ${t}due_date, DATE(${t}created_at)) <= ? AND ${t}status <> 'completed')
     OR (${t}completed_at >= ? AND ${t}completed_at < ?))`;
 export const tasksOfDayParams = (date: string) => { const day = dayBounds(date); return [date, date, day.start, day.end]; };
+
+/** What a day counts as in the reports. Each person is counted once: a half day is not also a present day. */
+export type Mark = 'present' | 'half' | 'absent' | 'leave' | 'off' | 'notMarked';
+const MARKS: Record<string, Mark> = { absent: 'absent', half_day: 'half', leave: 'leave', on_leave: 'leave', weekly_off: 'off', holiday: 'off' };
+export const markOf = (status: string | null): Mark => (status ? MARKS[status] ?? 'present' : 'notMarked');
+export const AWAY: [Mark, string][] = [['absent', 'Absent'], ['leave', 'Leave'], ['half', 'Half day'], ['off', 'Weekly off or holiday']];
+const NOT_PRESENT: [Mark, string][] = [...AWAY, ['notMarked', 'Not marked']];
 
 function assertEodReviewer(user: AuthUser): void {
   const perms = user.permissions ?? [];
@@ -69,28 +76,26 @@ export class DepartmentEodService {
       secClause = 'AND e.section_id = ?';
       attParams.push(input.sectionId);
     }
-    const attRow = await queryOne<Record<string, unknown>>(
-      `SELECT COUNT(e.id) AS total,
-              SUM(CASE WHEN a.status IN ('present','late','remote','on_duty') THEN 1 ELSE 0 END) AS present_cnt,
-              SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END) AS absent_cnt,
-              SUM(CASE WHEN a.status = 'half_day' THEN 1 ELSE 0 END) AS half_day_cnt,
-              SUM(CASE WHEN a.status IN ('leave','on_leave') THEN 1 ELSE 0 END) AS leave_cnt,
-              SUM(CASE WHEN a.status IN ('weekly_off','holiday') THEN 1 ELSE 0 END) AS weekly_off_cnt,
-              SUM(CASE WHEN a.status IS NULL THEN 1 ELSE 0 END) AS not_marked_cnt
+    const staff = await query<{ full_name: string; status: string | null }>(
+      `SELECT e.full_name, a.status
        FROM employees e
        LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ? AND a.session_number = 1
-       WHERE e.status = 'active' AND e.location_id = ? AND e.department_id = ? ${secClause}`,
+       WHERE e.status = 'active' AND e.location_id = ? AND e.department_id = ? ${secClause}
+       ORDER BY e.full_name`,
       attParams,
     );
-
+    const people = staff.map((r) => ({ name: r.full_name, mark: markOf(r.status) }));
+    const count = (mark: Mark) => people.filter((p) => p.mark === mark).length;
     const attendance = {
-      totalStaff: Number(attRow?.total ?? 0),
-      present: Number(attRow?.present_cnt ?? 0),
-      absent: Number(attRow?.absent_cnt ?? 0),
-      halfDay: Number(attRow?.half_day_cnt ?? 0),
-      leave: Number(attRow?.leave_cnt ?? 0),
-      weeklyOff: Number(attRow?.weekly_off_cnt ?? 0),
-      notMarked: Number(attRow?.not_marked_cnt ?? 0),
+      totalStaff: people.length,
+      present: count('present'),
+      absent: count('absent'),
+      halfDay: count('half'),
+      leave: count('leave'),
+      weeklyOff: count('off'),
+      notMarked: count('notMarked'),
+      /** Everybody who was not there the whole day, by name. */
+      away: people.filter((p) => p.mark !== 'present'),
     };
 
     // C. Stock (distinguishes unsubmitted from zero!)
@@ -131,6 +136,15 @@ export class DepartmentEodService {
        WHERE sop_date = ? AND location_id = ? AND department_id = ?`,
       [input.businessDate, input.locationId, input.departmentId],
     );
+    const openSops = await query<Record<string, unknown>>(
+      `SELECT s.id, t.title, s.status, e.full_name AS person
+       FROM role_sop_submissions s
+       JOIN role_sop_templates t ON t.id = s.template_id
+       JOIN employees e ON e.id = s.employee_id
+       WHERE s.sop_date = ? AND s.location_id = ? AND s.department_id = ? AND s.status IN ('pending','not_completed')
+       ORDER BY e.full_name, t.title LIMIT 50`,
+      [input.businessDate, input.locationId, input.departmentId],
+    );
     const sopTotal = Number(sopRow?.total ?? 0);
     const sopCompleted = Number(sopRow?.completed ?? 0);
     const sopNa = Number(sopRow?.not_applicable ?? 0);
@@ -143,6 +157,7 @@ export class DepartmentEodService {
       notApplicable: sopNa,
       pending: Number(sopRow?.pending ?? 0),
       completionPercent: sopApp > 0 ? Math.round((sopCompleted / sopApp) * 1000) / 10 : sopTotal > 0 ? 100 : 0,
+      open: openSops.map((x) => ({ id: Number(x.id), title: String(x.title), status: String(x.status), person: String(x.person) })),
     };
 
     // E. Task Report
@@ -156,12 +171,21 @@ export class DepartmentEodService {
        WHERE ${tasksOfDaySql()} AND location_id = ? AND department_id = ?`,
       [input.businessDate, input.businessDate, ...tasksOfDayParams(input.businessDate), input.locationId, input.departmentId],
     );
+    const taskList = await query<Record<string, unknown>>(
+      `SELECT t.id, t.title, t.status, DATE_FORMAT(t.due_date, '%Y-%m-%d') AS due,
+              (SELECT GROUP_CONCAT(a.full_name ORDER BY a.full_name SEPARATOR ', ') FROM task_assignments ta JOIN employees a ON a.id = ta.employee_id WHERE ta.task_id = t.id) AS people
+       FROM tasks t
+       WHERE ${tasksOfDaySql('t.')} AND t.location_id = ? AND t.department_id = ?
+       ORDER BY t.status = 'completed', t.due_date, t.id LIMIT 50`,
+      [...tasksOfDayParams(input.businessDate), input.locationId, input.departmentId],
+    );
     const tasks = {
       total: Number(taskRow?.total ?? 0),
       completed: Number(taskRow?.completed ?? 0),
       pending: Number(taskRow?.pending ?? 0),
       overdue: Number(taskRow?.overdue ?? 0),
       carriedForward: Number(taskRow?.carried_forward ?? 0),
+      items: taskList.map((t) => ({ id: Number(t.id), title: String(t.title), status: String(t.status), due: t.due ? String(t.due) : null, people: t.people ? String(t.people) : null })),
     };
 
     // F. Issues
@@ -537,71 +561,58 @@ export class DepartmentEodService {
     if (!row) throw ApiError.notFound('EOD report not found.');
     if (Number(row.supervisor_id) !== user.id) await assertReportAccess(user, { locationId: Number(row.location_id), departmentId: Number(row.department_id) });
 
-    const snap = JSON.parse(String(row.snapshot_json));
+    const snap = JSON.parse(String(row.snapshot_json)) as Awaited<ReturnType<typeof DepartmentEodService.collectData>>;
+    const info = snap.departmentInfo;
+    const words = (value: unknown) => String(value).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+    const when = (value: unknown) => formatDateTime24(value as string).slice(0, 16);
+    const amount = (value: number | null) => value ?? 0;
 
-    return new Promise((resolve, reject) => {
-      const doc = new PDFDocument({ margin: 40, size: 'A4' });
-      const chunks: Buffer[] = [];
-      doc.on('data', (c: Buffer) => chunks.push(c));
-      doc.on('end', () => resolve(Buffer.concat(chunks)));
-      doc.on('error', reject);
+    return pdfReport('portrait', (pdf) => {
+      pdf.title(`End of Day Report: ${info.departmentName}`, [
+        `${info.storeName} (${info.storeCode})   |   ${formatDateDDMMYYYY(String(row.bdate))}   |   ${[info.sectionId ? `Section ${info.sectionName}` : 'All sections', info.floorId ? info.floorName : ''].filter(Boolean).join(', ')}`,
+        `${words(row.status)}   |   By ${info.supervisorName}${row.submitted_at ? `, sent ${when(row.submitted_at)}` : ', not sent yet'}   |   ${row.eod_no}${Number(row.revision_no) > 1 ? `, version ${row.revision_no}` : ''}`,
+      ]);
 
-      doc.fontSize(16).text('BSC TEXTILES - DEPARTMENT END-OF-DAY (EOD) REPORT', { align: 'center' });
-      doc.moveDown(0.5);
-      doc.fontSize(10).text(`Report No: ${row.eod_no}   |   Status: ${String(row.status).toUpperCase()}   |   Revision: ${row.revision_no}`);
-      doc.text(`Store: ${snap.departmentInfo.storeName} (${snap.departmentInfo.storeCode})   |   Date: ${row.bdate}`);
-      doc.text(`Floor: ${snap.departmentInfo.floorName}   |   Department: ${snap.departmentInfo.departmentName}   |   Section: ${snap.departmentInfo.sectionName}`);
-      doc.text(`Supervisor: ${snap.departmentInfo.supervisorName}   |   Submitted At: ${row.submitted_at ?? 'Draft'}`);
-      doc.moveDown(0.75);
+      const a = snap.attendance;
+      pdf.heading('Attendance');
+      pdf.figures([['Employees', a.totalStaff], ['Present', a.present], ['Half day', a.halfDay], ['Absent', a.absent], ['Leave', a.leave], ['Weekly off or holiday', a.weeklyOff], ['Not marked', a.notMarked]]);
+      // Reports sent before the names were kept only have the numbers.
+      const away = NOT_PRESENT.map(([mark, label]) => [label, (a.away ?? []).filter((p) => p.mark === mark).map((p) => p.name).join(', ')]).filter(([, names]) => names);
+      if (away.length > 0) pdf.table([['', 1], ['Names', 5]], away);
 
-      doc.fontSize(11).text('1. Staff Attendance', { underline: true });
-      doc.fontSize(9).text(
-        `Total: ${snap.attendance.totalStaff} | Present: ${snap.attendance.present} | Absent: ${snap.attendance.absent} | Half Day: ${snap.attendance.halfDay} | Leave: ${snap.attendance.leave} | Weekly Off: ${snap.attendance.weeklyOff} | Not Marked: ${snap.attendance.notMarked}`,
-      );
-      doc.moveDown(0.5);
+      const k = snap.stock;
+      pdf.heading('Stock');
+      if (k.hasRecord) {
+        pdf.figures([['Opening', amount(k.openingBalance)], ['In', amount(k.inwardQty)], ['Out', amount(k.outwardQty)], ['Damaged', amount(k.damagedQty)], ['Closing', amount(k.closingStock)], ['Cartons received', amount(k.cartonsReceived)], ['Cartons opened', amount(k.cartonsOpened)]]);
+      } else pdf.text('No stock entry for this day.');
 
-      doc.fontSize(11).text('2. Department Stock', { underline: true });
-      if (!snap.stock.hasRecord) {
-        doc.fontSize(9).text('Status: Not Submitted for this business date.');
-      } else {
-        doc.fontSize(9).text(
-          `Opening: ${snap.stock.openingBalance} | Inward: ${snap.stock.inwardQty} | Cartons Recv: ${snap.stock.cartonsReceived} | Cartons Opened: ${snap.stock.cartonsOpened} | Outward: ${snap.stock.outwardQty} | Damaged: ${snap.stock.damagedQty} | Closing: ${snap.stock.closingStock}`,
-        );
-      }
-      doc.moveDown(0.5);
+      const s = snap.sop;
+      pdf.heading('Daily SOPs');
+      if (s.hasSubmissions) {
+        pdf.figures([['Total', s.total], ['Done', s.completed], ['Not done', s.notCompleted], ['Pending', s.pending], ['Not applicable', s.notApplicable], ['Finished', `${s.completionPercent}%`]]);
+        if (s.open?.length) pdf.table([['Still open', 4], ['Employee', 2], ['Status', 1.2]], s.open.map((x) => [x.title, x.person, words(x.status)]));
+      } else pdf.text('No SOPs were filled in for this day.');
 
-      doc.fontSize(11).text('3. Role-Wise SOPs', { underline: true });
-      doc.fontSize(9).text(
-        `Total: ${snap.sop.total} | Completed: ${snap.sop.completed} | Not Completed: ${snap.sop.notCompleted} | N/A: ${snap.sop.notApplicable} | Pending: ${snap.sop.pending} | Completion: ${snap.sop.completionPercent}%`,
-      );
-      doc.moveDown(0.5);
+      const t = snap.tasks;
+      pdf.heading('Tasks');
+      if (t.total > 0) {
+        pdf.figures([['Total', t.total], ['Done', t.completed], ['Pending', t.pending], ['Late', t.overdue], ['From earlier days', t.carriedForward]]);
+        if (t.items?.length) pdf.table([['Task', 4], ['Employee', 2], ['Status', 1.2]], t.items.map((x) => [x.title, x.people ?? '', words(x.status)]));
+      } else pdf.text('No tasks for this day.');
 
-      doc.fontSize(11).text('4. Tasks', { underline: true });
-      doc.fontSize(9).text(
-        `Total: ${snap.tasks.total} | Completed: ${snap.tasks.completed} | Pending: ${snap.tasks.pending} | Overdue: ${snap.tasks.overdue} | Carried Forward: ${snap.tasks.carriedForward}`,
-      );
-      doc.moveDown(0.5);
+      pdf.heading('Issues and queries');
+      pdf.figures([['Open issues', snap.issues.openIssues], ['Critical', snap.issues.criticalIssues], ['New today', snap.issues.newIssues], ['Solved today', snap.issues.resolvedIssues], ['Open queries', snap.queries.pendingQueries], ['Answered queries', snap.queries.answeredQueries]]);
+      const raised = [...(snap.issues.items ?? []).map((x) => ['Issue', x] as const), ...(snap.queries.items ?? []).map((x) => ['Query', x] as const)];
+      if (raised.length > 0) pdf.table([['', 0.7], ['Subject', 4], ['Raised by', 2], ['Status', 1.2]], raised.map(([kind, x]) => [kind, x.title, x.raisedBy, words(x.status)]));
 
-      doc.fontSize(11).text('5. Issues & Queries', { underline: true });
-      doc.fontSize(9).text(
-        `Issues -> Total: ${snap.issues.total} | New: ${snap.issues.newIssues} | Resolved: ${snap.issues.resolvedIssues} | Open: ${snap.issues.openIssues} | Critical: ${snap.issues.criticalIssues}`,
-      );
-      doc.text(
-        `Queries -> New: ${snap.queries.newQueries} | Answered: ${snap.queries.answeredQueries} | Pending: ${snap.queries.pendingQueries}`,
-      );
-      for (const [name, items] of [['Issue', snap.issues.items], ['Query', snap.queries.items]] as const) {
-        for (const item of (items ?? []) as { no: string; title: string; status: string; raisedBy: string }[]) {
-          doc.text(`${name} ${item.no}: ${item.title} (${item.status.replace(/_/g, ' ')}, by ${item.raisedBy})`, { indent: 10 });
-        }
-      }
-      doc.moveDown(0.5);
-
-      doc.fontSize(11).text('6. Supervisor Remarks & Approval', { underline: true });
-      doc.fontSize(9).text(`Remarks: ${row.supervisor_remarks ?? '—'}`);
-      if (row.exception_reason) doc.text(`Exception Reason: ${row.exception_reason}`);
-      if (row.reviewed_by_name) doc.text(`Reviewed By: ${row.reviewed_by_name} (${row.reviewed_at}) — ${row.review_note ?? ''}`);
-
-      doc.end();
+      const remarks = [
+        ['Remarks', row.supervisor_remarks],
+        ['Why some work is still open', row.exception_reason],
+        ['Checked by', row.reviewed_by_name && `${row.reviewed_by_name}, ${when(row.reviewed_at)}${row.review_note ? `: ${row.review_note}` : ''}`],
+      ].filter(([, value]) => value).map(([label, value]) => [String(label), String(value)]);
+      pdf.heading('Remarks');
+      if (remarks.length > 0) pdf.table([['', 1.4], ['', 5]], remarks);
+      else pdf.text('No remarks.');
     });
   }
 }

@@ -1,9 +1,9 @@
-import PDFDocument from 'pdfkit';
 import { query, queryOne } from '../db/index.js';
 import { today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
+import { pdfReport } from '../lib/pdfReport.js';
 import { allowedLocationIds, assertLocationAccess, assertReportAccess, rawAllowedLocationIds, reportScope } from '../lib/scope.js';
-import { DepartmentEodService, tasksOfDayParams, tasksOfDaySql } from './DepartmentEodService.js';
+import { AWAY, DepartmentEodService, markOf, tasksOfDayParams, tasksOfDaySql, type Mark } from './DepartmentEodService.js';
 import type { AuthUser } from './AuthService.js';
 
 /** Managers and everyone who reviews reports. */
@@ -26,13 +26,8 @@ function assertConsolidatedAccess(user: AuthUser): void {
   throw ApiError.forbidden('You do not have permission to access the Consolidated Store EOD Dashboard.');
 }
 
-/** Each person is counted once: a half day is not also a present day. */
-type Mark = 'present' | 'half' | 'absent' | 'leave' | 'off' | 'notMarked';
 interface Team extends Record<Mark, number> { totalStaff: number; groomingChecked: number; people: { id: number; code: string; name: string; designation: string | null; mark: Mark }[] }
 const noAttendance = () => ({ totalStaff: 0, present: 0, half: 0, absent: 0, leave: 0, off: 0, notMarked: 0 });
-const MARKS: Record<string, Mark> = { absent: 'absent', half_day: 'half', leave: 'leave', on_leave: 'leave', weekly_off: 'off', holiday: 'off' };
-const markOf = (status: string | null): Mark => (status ? MARKS[status] ?? 'present' : 'notMarked');
-const AWAY: [Mark, string][] = [['absent', 'Absent'], ['leave', 'Leave'], ['half', 'Half day'], ['off', 'Weekly off or holiday']];
 
 export class ConsolidatedEodService {
   static async getDashboard(user: AuthUser, filters: { date?: string; locationId?: number } = {}) {
@@ -417,7 +412,7 @@ export class ConsolidatedEodService {
     const dept = await queryOne<{ location_id: number | null }>('SELECT location_id FROM departments WHERE id = ?', [departmentId]);
     const locationId = dept?.location_id ? Number(dept.location_id) : null;
 
-    const [reports, revisions, live, tasks, sops] = await Promise.all([
+    const [reports, revisions, live] = await Promise.all([
       query<Record<string, unknown>>(
         `SELECT e.id, e.eod_no, e.status, e.supervisor_remarks, e.review_note, e.submitted_at, DATE_FORMAT(e.business_date, '%Y-%m-%d') AS bdate,
                 e.snapshot_json, sup.full_name AS supervisor_name, sec.name AS section_name
@@ -438,23 +433,6 @@ export class ConsolidatedEodService {
         [departmentId, businessDate],
       ),
       locationId ? DepartmentEodService.collectData(user, { businessDate, locationId, departmentId }) : null,
-      query<Record<string, unknown>>(
-        `SELECT t.id, t.task_no, t.title, t.status, DATE_FORMAT(t.due_date, '%Y-%m-%d') AS due,
-                (SELECT GROUP_CONCAT(a.full_name ORDER BY a.full_name SEPARATOR ', ') FROM task_assignments ta JOIN employees a ON a.id = ta.employee_id WHERE ta.task_id = t.id) AS people
-         FROM tasks t
-         WHERE ${tasksOfDaySql('t.')} AND t.department_id = ? AND t.location_id = ?
-         ORDER BY t.status = 'completed', t.due_date LIMIT 50`,
-        [...tasksOfDayParams(businessDate), departmentId, locationId],
-      ),
-      query<Record<string, unknown>>(
-        `SELECT s.id, t.title, s.status, e.full_name AS person
-         FROM role_sop_submissions s
-         JOIN role_sop_templates t ON t.id = s.template_id
-         JOIN employees e ON e.id = s.employee_id
-         WHERE s.sop_date = ? AND s.department_id = ? AND s.location_id = ? AND s.status IN ('pending','not_completed')
-         ORDER BY e.full_name, t.title LIMIT 50`,
-        [businessDate, departmentId, locationId],
-      ),
     ]);
 
     const text = (v: unknown) => (v ? String(v) : null);
@@ -472,8 +450,6 @@ export class ConsolidatedEodService {
       eod: reports[0] ? { ...report(reports[0]), snapshot: JSON.parse(String(reports[0].snapshot_json)) } : null,
       reports: reports.map(report),
       live,
-      tasks: tasks.map((t) => ({ id: Number(t.id), no: String(t.task_no), title: String(t.title), status: String(t.status), due: text(t.due), people: text(t.people) })),
-      openSops: sops.map((x) => ({ id: Number(x.id), title: String(x.title), status: String(x.status), person: String(x.person) })),
       revisions: revisions.map((r) => ({
         id: Number(r.id),
         eodNo: String(r.eod_no),
@@ -492,57 +468,13 @@ export class ConsolidatedEodService {
     const store = filters.locationId ? dash.authorizedLocations.find((l) => l.id === filters.locationId)?.name ?? 'Store' : 'All stores';
     const [y, m, d] = dash.date.split('-');
 
-    return new Promise((resolve, reject) => {
-      const doc = new PDFDocument({ margin: 30, size: 'A4', layout: 'landscape' });
-      const chunks: Buffer[] = [];
-      doc.on('data', (c: Buffer) => chunks.push(c));
-      doc.on('end', () => resolve(Buffer.concat(chunks)));
-      doc.on('error', reject);
+    return pdfReport('landscape', ({ title, heading, table, figures }) => {
+      title('BSC Textiles: End of Day Report', [`${store}   |   ${d}-${m}-${y}   |   Reports sent: ${dash.departments.length - dash.missingReports.notSubmitted.length} of ${s.totalDepartments}`]);
 
-      const left = 30;
-      const width = doc.page.width - 60;
-      const bottom = doc.page.height - 34;
-      const heading = (title: string) => {
-        if (doc.y + 50 > bottom) doc.addPage();
-        doc.moveDown(0.8);
-        doc.font('Helvetica-Bold').fontSize(11).fillColor('#1f2f2e').text(title, left, doc.y, { width });
-        doc.moveDown(0.3);
-      };
-      /** Rows grow with their text and the heading row comes back on every page. */
-      const table = (columns: [string, number][], rows: string[][]) => {
-        const unit = width / columns.reduce((sum, c) => sum + c[1], 0);
-        const row = (cells: string[], look: 'head' | 'plain' | 'striped') => {
-          doc.font(look === 'head' ? 'Helvetica-Bold' : 'Helvetica').fontSize(8);
-          const height = Math.max(...cells.map((cell, i) => doc.heightOfString(cell || ' ', { width: columns[i][1] * unit - 8 }))) + 8;
-          if (look !== 'head' && doc.y + height > bottom) {
-            doc.addPage();
-            row(columns.map((c) => c[0]), 'head');
-            doc.font('Helvetica').fontSize(8);
-          }
-          const top = doc.y;
-          if (look !== 'plain') doc.rect(left, top, width, height).fill(look === 'head' ? '#435b59' : '#f3f6f5');
-          doc.fillColor(look === 'head' ? '#ffffff' : '#1f2f2e');
-          let x = left;
-          cells.forEach((cell, i) => {
-            doc.text(cell, x + 4, top + 4, { width: columns[i][1] * unit - 8 });
-            x += columns[i][1] * unit;
-          });
-          doc.x = left;
-          doc.y = top + height;
-        };
-        row(columns.map((c) => c[0]), 'head');
-        rows.forEach((cells, i) => row(cells, i % 2 ? 'striped' : 'plain'));
-      };
-
-      doc.font('Helvetica-Bold').fontSize(16).fillColor('#1f2f2e').text('BSC Textiles: End of Day Report', left, 30, { width });
-      doc.font('Helvetica').fontSize(10).text(`${store}   |   ${d}/${m}/${y}   |   Reports sent: ${dash.departments.length - dash.missingReports.notSubmitted.length} of ${s.totalDepartments}`, { width });
-
-      heading('Totals');
-      table([['Attendance', 1], ['Stock', 1], ['Work', 1]], [[
-        `Employees ${s.totalAssignedEmployees}\nPresent ${s.totalPresent}\nHalf day ${s.totalHalf}\nAbsent ${s.totalAbsent}\nLeave ${s.totalLeave}\nWeekly off or holiday ${s.totalOff}\nNot marked ${s.totalNotMarked}\nGrooming checked ${s.groomingChecked}`,
-        `Inward ${s.totalStockInward}\nCartons received ${s.totalCartonsReceived}\nCartons opened ${s.totalCartonsOpened}\nOutward ${s.totalOutwardStock}\nDamaged ${s.totalDamagedStock}`,
-        `SOP done ${s.averageSopCompletion}%\nTasks ${s.totalTasks}, pending ${s.pendingTasks}, late ${s.overdueTasks}\nOpen issues ${s.totalOpenIssues}\nOpen queries ${s.totalUnresolvedQueries}`,
-      ]]);
+      heading('Attendance');
+      figures([['Employees', s.totalAssignedEmployees], ['Present', s.totalPresent], ['Half day', s.totalHalf], ['Absent', s.totalAbsent], ['Leave', s.totalLeave], ['Weekly off or holiday', s.totalOff], ['Not marked', s.totalNotMarked], ['Grooming checked', s.groomingChecked]]);
+      heading('Stock and work');
+      figures([['Stock in', s.totalStockInward], ['Stock out', s.totalOutwardStock], ['Damaged', s.totalDamagedStock], ['Cartons received', s.totalCartonsReceived], ['Cartons opened', s.totalCartonsOpened], ['SOPs done', `${s.averageSopCompletion}%`], ['Tasks', s.totalTasks], ['Pending tasks', s.pendingTasks], ['Late tasks', s.overdueTasks], ['Open issues', s.totalOpenIssues], ['Open queries', s.totalUnresolvedQueries]]);
 
       const attendance = (t: Record<Mark, number> & { totalStaff: number }) => [t.totalStaff, t.present, t.half, t.absent, t.leave, t.off, t.notMarked].map(String);
       const oneStore = new Set([...dash.departments, ...dash.otherStaff].map((t) => t.locationId)).size === 1;
@@ -574,8 +506,6 @@ export class ConsolidatedEodService {
         heading('Remarks');
         table([['Department', 1.4], ['From', 1.2], ['Remarks', 5]], remarks);
       }
-
-      doc.end();
     });
   }
 }

@@ -1,80 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, downloadFile, errorMessage } from '../lib/api';
-import { todayDateString } from '../lib/format';
+import { formatDate, todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { Block, EodWork, Facts, type EodFigures } from '../components/EodFigures';
 import { Badge, Card, Field, PageHeader, Skeleton, Tabs } from '../components/ui';
 
 type TabKey = 'generate' | 'history';
 
-interface OpenItem { no: string; title: string; status: string; raisedBy: string }
-
-interface CollectedPayload {
-  departmentInfo: {
-    storeName: string;
-    storeCode: string;
-    businessDate: string;
-    floorName: string;
-    departmentName: string;
-    sectionName: string;
-    supervisorName: string;
-  };
-  attendance: {
-    totalStaff: number;
-    present: number;
-    absent: number;
-    halfDay: number;
-    leave: number;
-    weeklyOff: number;
-    notMarked: number;
-  };
-  stock: {
-    hasRecord: boolean;
-    openingBalance: number | null;
-    inwardQty: number | null;
-    cartonsReceived: number | null;
-    cartonsOpened: number | null;
-    outwardQty: number | null;
-    damagedQty: number | null;
-    closingStock: number | null;
-  };
-  sop: {
-    hasSubmissions: boolean;
-    total: number;
-    completed: number;
-    notCompleted: number;
-    notApplicable: number;
-    pending: number;
-    completionPercent: number;
-  };
-  tasks: {
-    total: number;
-    completed: number;
-    pending: number;
-    overdue: number;
-    carriedForward: number;
-  };
-  issues: {
-    items?: OpenItem[];
-    total: number;
-    newIssues: number;
-    resolvedIssues: number;
-    openIssues: number;
-    criticalIssues: number;
-  };
-  queries: {
-    items?: OpenItem[];
-    newQueries: number;
-    answeredQueries: number;
-    pendingQueries: number;
-  };
-  validation: {
-    isValid: boolean;
-    warnings: string[];
-  };
+interface CollectedPayload extends EodFigures {
+  departmentInfo: { storeName: string; businessDate: string; departmentName: string; sectionId: number | null; sectionName: string };
+  attendance: Record<'totalStaff' | 'present' | 'absent' | 'halfDay' | 'leave' | 'weeklyOff' | 'notMarked', number> & { away: { name: string; mark: string }[] };
+  validation: { isValid: boolean; warnings: string[] };
 }
+
+const AWAY: [string, string][] = [['absent', 'Absent'], ['half', 'Half day'], ['leave', 'Leave'], ['off', 'Off'], ['notMarked', 'Not marked']];
 
 interface EodHistoryItem {
   id: number;
@@ -213,7 +155,7 @@ export default function DepartmentEod() {
     }
   };
   const statusBadge = (status: string) => (
-    <Badge tone={status === 'approved' ? 'success' : status === 'rejected' ? 'danger' : status === 'submitted' || status === 'under_review' ? 'brand' : 'warning'}>{status.replace('_', ' ')}</Badge>
+    <Badge tone={status === 'approved' ? 'success' : status === 'rejected' ? 'danger' : status === 'submitted' || status === 'under_review' ? 'brand' : 'warning'}>{status.replace(/_/g, ' ')}</Badge>
   );
   const actions = (h: EodHistoryItem) => (
     <div className="flex flex-wrap gap-2">
@@ -298,97 +240,48 @@ export default function DepartmentEod() {
 
           {collected && (
             <div className="space-y-4">
-              {!collected.validation.isValid && (
-                <Card className="card-pad border-amber-300 bg-amber-50 text-xs text-amber-800 space-y-1">
-                  <div className="font-semibold">EOD Validation Warnings</div>
-                  <ul className="list-disc pl-4">
-                    {collected.validation.warnings.map((w, i) => <li key={i}>{w}</li>)}
-                  </ul>
-                </Card>
-              )}
-
-              <div className="grid gap-4 md:grid-cols-2">
-                <Card className="card-pad space-y-1 text-sm text-ink-700">
-                  <h4 className="text-sm font-semibold text-ink-900">A. Department Information</h4>
-                  <div>Store: {collected.departmentInfo.storeName} ({collected.departmentInfo.storeCode})</div>
-                  <div>Date: {collected.departmentInfo.businessDate} · Floor: {collected.departmentInfo.floorName}</div>
-                  <div>Department: {collected.departmentInfo.departmentName} · Section: {collected.departmentInfo.sectionName}</div>
-                  <div>Supervisor: {collected.departmentInfo.supervisorName}</div>
-                </Card>
-
-                <Card className="card-pad space-y-1 text-sm text-ink-700">
-                  <h4 className="text-sm font-semibold text-ink-900">B. Staff Attendance</h4>
-                  <div>Total Assigned: {collected.attendance.totalStaff}</div>
-                  <div>Present: {collected.attendance.present} · Absent: {collected.attendance.absent} · Half Day: {collected.attendance.halfDay}</div>
-                  <div>Leave: {collected.attendance.leave} · Weekly Off: {collected.attendance.weeklyOff} · Not Marked: {collected.attendance.notMarked}</div>
-                </Card>
-
-                <Card className="card-pad space-y-1 text-sm text-ink-700">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-sm font-semibold text-ink-900">C. Stock Report</h4>
-                    {!collected.stock.hasRecord && <Badge tone="warning">Not Submitted</Badge>}
-                  </div>
-                  {collected.stock.hasRecord ? (
-                    <>
-                      <div>Opening Balance: {collected.stock.openingBalance} · Inward: {collected.stock.inwardQty}</div>
-                      <div>Cartons Received: {collected.stock.cartonsReceived} · Cartons Opened: {collected.stock.cartonsOpened}</div>
-                      <div>Outward: {collected.stock.outwardQty} · Damaged: {collected.stock.damagedQty} · Closing: {collected.stock.closingStock}</div>
-                    </>
-                  ) : (
-                    <p className="text-amber-700">No daily stock entry has been submitted for this date (kept distinct from 0).</p>
-                  )}
-                </Card>
-
-                <Card className="card-pad space-y-1 text-sm text-ink-700">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-sm font-semibold text-ink-900">D. SOP Report</h4>
-                    {!collected.sop.hasSubmissions && <Badge tone="warning">No Submissions</Badge>}
-                  </div>
-                  <div>Total: {collected.sop.total} · Completed: {collected.sop.completed} · Pending: {collected.sop.pending}</div>
-                  <div>Not Completed: {collected.sop.notCompleted} · N/A: {collected.sop.notApplicable} · Completion: {collected.sop.completionPercent}%</div>
-                </Card>
-
-                <Card className="card-pad space-y-1 text-sm text-ink-700">
-                  <h4 className="text-sm font-semibold text-ink-900">E. Task Report</h4>
-                  <div>Total: {collected.tasks.total} · Completed: {collected.tasks.completed} · Pending: {collected.tasks.pending}</div>
-                  <div>Overdue: {collected.tasks.overdue} · Carried Forward: {collected.tasks.carriedForward}</div>
-                </Card>
-
-                <Card className="card-pad space-y-1 text-sm text-ink-700">
-                  <h4 className="text-sm font-semibold text-ink-900">F & G. Issues & Queries</h4>
-                  <div>Issues — Total: {collected.issues.total} · New: {collected.issues.newIssues} · Resolved: {collected.issues.resolvedIssues} · Open: {collected.issues.openIssues} · Critical: {collected.issues.criticalIssues}</div>
-                  <div>Queries — New: {collected.queries.newQueries} · Answered: {collected.queries.answeredQueries} · Pending: {collected.queries.pendingQueries}</div>
-                </Card>
-              </div>
-
-              {((collected.issues.items?.length ?? 0) > 0 || (collected.queries.items?.length ?? 0) > 0) && (
-                <Card className="card-pad space-y-2">
-                  <h4 className="text-sm font-semibold text-ink-900">Open issues and queries of the department</h4>
-                  <ul className="divide-y divide-ink-100 text-sm">
-                    {[...(collected.issues.items ?? []).map((x) => ({ ...x, kind: 'Issue' })), ...(collected.queries.items ?? []).map((x) => ({ ...x, kind: 'Query' }))].map((x) => (
-                      <li key={x.no} className="flex items-start justify-between gap-3 py-2">
-                        <span className="min-w-0"><span className="block break-words text-ink-900">{x.title}</span><span className="block text-xs text-ink-500">{x.kind} {x.no} · by {x.raisedBy}</span></span>
-                        <Badge tone={x.status === 'answered' || x.status === 'resolved' || x.status === 'closed' ? 'success' : 'warning'}>{x.status.replace('_', ' ')}</Badge>
-                      </li>
+              <Card className="card-pad space-y-5">
+                <div>
+                  <h2 className="text-base font-semibold text-ink-900">{collected.departmentInfo.departmentName}{collected.departmentInfo.sectionId ? `, ${collected.departmentInfo.sectionName}` : ''}</h2>
+                  <p className="text-sm text-ink-600">{collected.departmentInfo.storeName}, {formatDate(collected.departmentInfo.businessDate)}</p>
+                </div>
+                <Block title="Attendance">
+                  <Facts items={[
+                    ['Employees', collected.attendance.totalStaff], ['Present', collected.attendance.present], ['Half day', collected.attendance.halfDay], ['Absent', collected.attendance.absent],
+                    ['Leave', collected.attendance.leave], ['Off', collected.attendance.weeklyOff], ['Not marked', collected.attendance.notMarked],
+                  ]} />
+                  <dl className="mt-3 space-y-1 text-sm">
+                    {AWAY.map(([mark, label]) => [label, collected.attendance.away.filter((p) => p.mark === mark).map((p) => p.name).join(', ')]).filter(([, names]) => names).map(([label, names]) => (
+                      <div key={label} className="[overflow-wrap:anywhere]"><dt className="inline font-medium text-ink-900">{label}: </dt><dd className="inline text-ink-700">{names}</dd></div>
                     ))}
+                  </dl>
+                </Block>
+                <EodWork data={collected} />
+              </Card>
+
+              {!collected.validation.isValid && (
+                <Card className="card-pad border-amber-300 bg-amber-50 text-sm text-amber-800">
+                  <h2 className="font-semibold">Still open</h2>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                    {collected.validation.warnings.map((w) => <li key={w}>{w}</li>)}
                   </ul>
                 </Card>
               )}
 
               <Card className="card-pad space-y-3">
-                <Field label="H. Supervisor Remarks" required>
-                  <textarea className="input min-h-20" value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Enter final end-of-day remarks..." required />
+                <Field label="Remarks" required>
+                  <textarea className="input min-h-20" value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="How was the day?" required />
                 </Field>
                 {!collected.validation.isValid && (
-                  <Field label="Exception Reason (required if submitting with warnings)">
-                    <input className="input" value={exceptionReason} onChange={(e) => setExceptionReason(e.target.value)} placeholder="Explain why incomplete items are being submitted..." />
+                  <Field label="Why is some work still open?" required>
+                    <input className="input" value={exceptionReason} onChange={(e) => setExceptionReason(e.target.value)} />
                   </Field>
                 )}
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     className="btn-primary"
-                    disabled={busy || !draftId || !remarks.trim()}
+                    disabled={busy || !draftId || !remarks.trim() || (!collected.validation.isValid && !exceptionReason.trim())}
                     onClick={async () => {
                       if (!draftId) return;
                       setBusy(true);
@@ -397,7 +290,7 @@ export default function DepartmentEod() {
                           supervisorRemarks: remarks,
                           exceptionReason: exceptionReason || null,
                         });
-                        toast('EOD Report submitted and locked.', 'success');
+                        toast('Report sent.', 'success');
                         setTab('history');
                       } catch (err) {
                         toast(errorMessage(err), 'error');
@@ -406,7 +299,7 @@ export default function DepartmentEod() {
                       }
                     }}
                   >
-                    Submit & Lock EOD Report
+                    {busy ? 'Sending…' : 'Send report'}
                   </button>
                 </div>
               </Card>
@@ -460,7 +353,7 @@ export default function DepartmentEod() {
                     <p className="min-w-0 text-sm font-medium text-ink-900">{h.departmentName}{h.sectionName ? ` · ${h.sectionName}` : ''}</p>
                     {statusBadge(h.status)}
                   </div>
-                  <p className="text-xs text-ink-600">{h.businessDate} · {h.locationName} · {h.supervisorName}</p>
+                  <p className="text-xs text-ink-600">{formatDate(h.businessDate)} · {h.locationName} · {h.supervisorName}</p>
                   {actions(h)}
                 </li>
               ))}
@@ -480,7 +373,7 @@ export default function DepartmentEod() {
                 {history.map((h) => (
                   <tr key={h.id}>
                     <td className="font-mono text-xs">{h.eodNo} (v{h.revisionNo})</td>
-                    <td>{h.businessDate}</td>
+                    <td>{formatDate(h.businessDate)}</td>
                     <td>
                       <div className="font-medium">{h.departmentName}{h.sectionName ? ` · ${h.sectionName}` : ''}</div>
                       <div className="text-xs text-ink-500">{h.locationName}</div>

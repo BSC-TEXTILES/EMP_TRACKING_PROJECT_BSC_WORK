@@ -4,6 +4,7 @@ import { api, downloadFile, errorMessage } from '../lib/api';
 import { cx, todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useToast } from '../contexts/ToastContext';
+import { Block, EodWork, Lines, type EodFigures } from '../components/EodFigures';
 import { Badge, Card, EmptyState, Field, Modal, PageHeader, Skeleton, StatCard, StatusBadge } from '../components/ui';
 
 type Mark = 'present' | 'half' | 'absent' | 'leave' | 'off' | 'notMarked';
@@ -52,17 +53,9 @@ interface Payload {
   storeComparison: { locationId: number; locationName: string; totalDepartments: number; submittedCount: number; totalStaff: number; present: number; inward: number; openIssues: number }[];
 }
 
-interface Listed { no: string; title: string; status: string; raisedBy: string }
 interface Details {
   reports: { id: number; eodNo: string; status: string; section: string | null; supervisorName: string; supervisorRemarks: string | null; reviewNote: string | null }[];
-  live: {
-    stock: { hasRecord: boolean } & Record<'openingBalance' | 'inwardQty' | 'cartonsReceived' | 'cartonsOpened' | 'outwardQty' | 'damagedQty' | 'closingStock', number | null>;
-    sop: { hasSubmissions: boolean; total: number; completed: number; notCompleted: number; pending: number; completionPercent: number };
-    issues: { items: Listed[] };
-    queries: { items: Listed[] };
-  } | null;
-  tasks: { id: number; no: string; title: string; status: string; due: string | null; people: string | null }[];
-  openSops: { id: number; title: string; status: string; person: string }[];
+  live: EodFigures | null;
   revisions: { id: number; eodNo: string; revisionNo: number; action: string; actorName: string; reason: string | null }[];
 }
 
@@ -88,39 +81,6 @@ const rowKey = (t: Team) => (isDepartment(t) ? `d${t.departmentId}` : `o${t.loca
 
 function ReportStatus({ status }: { status: string }) {
   return status === 'not_submitted' ? <Badge tone="danger" className="shrink-0 whitespace-nowrap">Not sent</Badge> : <StatusBadge status={status} className="shrink-0 whitespace-nowrap" />;
-}
-
-function Block({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section>
-      <h3 className="mb-2 text-sm font-semibold text-ink-900">{title}</h3>
-      {children}
-    </section>
-  );
-}
-
-function Facts({ items }: { items: [string, React.ReactNode][] }) {
-  return (
-    <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
-      {items.map(([label, value]) => (
-        <div key={label}><dt className="text-xs text-ink-600">{label}</dt><dd className="font-medium tabular-nums text-ink-900">{value}</dd></div>
-      ))}
-    </dl>
-  );
-}
-
-function Lines({ items, empty }: { items: { key: string | number; title: string; note: string; status: string }[]; empty: string }) {
-  if (items.length === 0) return <p className="text-sm text-ink-600">{empty}</p>;
-  return (
-    <ul className="divide-y divide-ink-100 rounded-lg border border-ink-200">
-      {items.map((i) => (
-        <li key={i.key} className="flex items-start justify-between gap-3 px-3 py-2 text-sm">
-          <span className="min-w-0 [overflow-wrap:anywhere]"><span className="text-ink-900">{i.title}</span>{i.note && <span className="block text-xs text-ink-600">{i.note}</span>}</span>
-          <StatusBadge status={i.status} className="shrink-0" />
-        </li>
-      ))}
-    </ul>
-  );
 }
 
 export default function ConsolidatedEodDashboard() {
@@ -351,30 +311,7 @@ export default function ConsolidatedEodDashboard() {
             {targetId && !details && <Skeleton lines={5} />}
             {targetId && details && (
               <>
-                {details.live && (
-                  <>
-                    <Block title="Stock">
-                      {details.live.stock.hasRecord ? (
-                        <Facts items={[
-                          ['Opening', details.live.stock.openingBalance], ['In', details.live.stock.inwardQty], ['Out', details.live.stock.outwardQty], ['Closing', details.live.stock.closingStock],
-                          ['Damaged', details.live.stock.damagedQty], ['Cartons received', details.live.stock.cartonsReceived], ['Cartons opened', details.live.stock.cartonsOpened],
-                        ]} />
-                      ) : <p className="text-sm text-ink-600">No stock entry for this day.</p>}
-                    </Block>
-                    <Block title={details.live.sop.hasSubmissions ? `SOPs: ${details.live.sop.completed} of ${details.live.sop.total} done (${details.live.sop.completionPercent}%)` : 'SOPs'}>
-                      <Lines empty={details.live.sop.hasSubmissions ? 'Nothing left to do.' : 'No SOPs were filled in for this day.'} items={details.openSops.map((x) => ({ key: x.id, title: x.title, note: x.person, status: x.status }))} />
-                    </Block>
-                  </>
-                )}
-                <Block title="Tasks">
-                  <Lines empty="No tasks for this day." items={details.tasks.map((t) => ({ key: t.id, title: t.title, note: [t.people, t.due && `due ${t.due.split('-').reverse().join('/')}`].filter(Boolean).join(', '), status: t.status }))} />
-                </Block>
-                {details.live && (
-                  <>
-                    <Block title="Issues"><Lines empty="No open issues." items={details.live.issues.items.map((i) => ({ key: i.no, title: i.title, note: i.raisedBy, status: i.status }))} /></Block>
-                    <Block title="Queries"><Lines empty="No open queries." items={details.live.queries.items.map((i) => ({ key: i.no, title: i.title, note: i.raisedBy, status: i.status }))} /></Block>
-                  </>
-                )}
+                {details.live && <EodWork data={details.live} />}
                 <Block title="Report of the department">
                   {details.reports.length === 0 && <p className="text-sm text-ink-600">No report was sent for this day.</p>}
                   {details.reports.some((r) => r.status !== 'draft') && (

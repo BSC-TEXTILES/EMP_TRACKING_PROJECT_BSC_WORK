@@ -76,7 +76,11 @@ describe('end of day shows everything', () => {
     expect(drill.status).toBe(200);
     expect(drill.body.reports).toHaveLength(2);
     expect(drill.body.live.attendance).toMatchObject({ totalStaff: row.totalStaff, present: row.present, halfDay: row.half, absent: row.absent, leave: row.leave, weeklyOff: row.off, notMarked: row.notMarked });
-    expect(Array.isArray(drill.body.tasks)).toBe(true);
+    expect(Array.isArray(drill.body.live.tasks.items)).toBe(true);
+    expect(drill.body.live.attendance.away.map((p: { mark: string }) => p.mark)).not.toContain('present');
+    expect(drill.body.live.attendance.away).toHaveLength(row.totalStaff - row.present);
+    const pdf = await admin.get(`/api/department-eod/${drill.body.reports[0].id}/pdf`);
+    expect(pdf.body.subarray(0, 4).toString()).toBe('%PDF');
     expect((await admin.get(`/api/consolidated-eod/pdf?date=${day}`)).body.subarray(0, 4).toString()).toBe('%PDF');
   });
 
