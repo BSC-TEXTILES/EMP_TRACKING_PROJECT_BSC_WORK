@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import ExcelJS from 'exceljs';
 import { closePool, execute, query, queryOne } from '../src/db/index.js';
 import { today } from '../src/lib/dates.js';
 import { syncRbac } from '../src/lib/rbacSync.js';
@@ -178,6 +179,30 @@ describe('attendance reports', () => {
     expect(month).toMatchObject({ to: day, from: `${day.slice(0, 7)}-01` });
     expect(month.groups.length).toBeGreaterThan(1);
     expect((await as.head.get('/api/attendance-reports?month=2099-01')).status).toBe(400);
+  });
+
+  it('show a head every day of the month so far for each of the own people', async () => {
+    const r = (await as.head.get('/api/attendance-reports')).body;
+    const people = r.groups.flatMap((g: { people: { id: number; days: string[]; share: number | null; totals: Record<string, number> }[] }) => g.people);
+    const at = Number(day.slice(8)) - 1;
+    const b = people.find((p: { id: number }) => p.id === who.b.id);
+    expect(b.days).toHaveLength(at + 1);
+    expect(b.days[at]).toBe('A');
+    expect(people.find((p: { id: number }) => p.id === who.a.id).days[at]).toBe('P');
+    for (const p of people) {
+      // The marks and the totals say the same, for every person.
+      expect(p.days.filter((c: string) => c === 'A').length).toBe(p.totals.absent);
+      expect(p.days.filter((c: string) => c === 'NM').length).toBe(p.totals.notMarked);
+    }
+    expect(people.some((p: { id: number }) => p.id === who.stranger.id)).toBe(false);
+    // One day has no sheet.
+    expect((await as.head.get(`/api/attendance-reports?date=${day}`)).body.groups[0].people[0].days).toBeNull();
+    const file = await as.head.get('/api/attendance-reports/export?format=xlsx').buffer(true).parse((res, done) => { const c: Buffer[] = []; res.on('data', (d: Buffer) => c.push(d)); res.on('end', () => done(null, Buffer.concat(c))); });
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(file.body);
+    const sheet = JSON.stringify(book.getWorksheet('Day by day')!.getSheetValues());
+    expect(sheet).toContain(who.b.name);
+    expect(sheet).not.toContain(who.stranger.name);
   });
 
   it('come as PDF and Excel', async () => {

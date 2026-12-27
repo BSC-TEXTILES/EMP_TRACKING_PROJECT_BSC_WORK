@@ -40,7 +40,7 @@ export function pdfReport(layout, build) {
         };
         const initials = (name) => name.split(/[\s.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
         build({
-            title(text, details, status) {
+            title(text, details, status, kind = 'END OF DAY REPORT') {
                 font(true, 21, '#ffffff');
                 const x = LEFT + 66;
                 const w = page - x - LEFT - (status ? 104 : 0);
@@ -54,7 +54,7 @@ export function pdfReport(layout, build) {
                 doc.rect(0, height, page, 3).fill(GOLD);
                 doc.roundedRect(LEFT, 22, 50, 50, 9).fill('#ffffff');
                 doc.image(LOGO_PNG, LEFT + 3, 25, { width: 44 });
-                font(true, 8, '#e3c885').text('END OF DAY REPORT', x, 19, { characterSpacing: 1.4, lineBreak: false });
+                font(true, 8, '#e3c885').text(kind, x, 19, { characterSpacing: 1.4, lineBreak: false });
                 font(true, 21, '#ffffff').text(text, x, 31, { width: w });
                 let y = 35 + top;
                 font(false, 9.5, '#d5e5dd');

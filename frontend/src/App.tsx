@@ -67,6 +67,7 @@ const EmployeeRequests = lazyWithRetry(() => import('./pages/EmployeeRequests'),
 const Approvals = lazyWithRetry(() => import('./pages/Approvals'), 'approvals');
 const PeopleLeaving = lazyWithRetry(() => import('./pages/PeopleLeaving'), 'people-leaving');
 const Backups = lazyWithRetry(() => import('./pages/Backups'), 'backups');
+const HealthReport = lazyWithRetry(() => import('./pages/HealthReport'), 'health-report');
 const AttendanceReport = lazyWithRetry(() => import('./pages/AttendanceReport'), 'attendance-report');
 const SupportRequests = lazyWithRetry(() => import('./pages/SupportRequests'), 'support-requests');
 const HeadLocations = lazyWithRetry(() => import('./pages/HeadLocations'), 'head-locations');
@@ -205,6 +206,7 @@ export function App() {
           <Route path="support-requests" element={<SupportRequests />} />
           {/* Everybody gets only the people they see in the attendance register. */}
           <Route path="attendance-report" element={<AttendanceReport />} />
+          <Route path="health-report" element={<HealthReport />} />
           <Route path="admin/backups" element={<RequireAdmin><Backups /></RequireAdmin>} />
           <Route path="employee-requests" element={<RequireFlag flag="decidesEmployeeRequests"><EmployeeRequests /></RequireFlag>} />
           <Route path="head-locations" element={<RequireFlag flag="seesHeadLocations"><HeadLocations /></RequireFlag>} />

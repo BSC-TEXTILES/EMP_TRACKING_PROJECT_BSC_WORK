@@ -130,6 +130,7 @@ export default function MySection() {
       )}
       {active === 'team' && <TeamStep key={unit.id} unit={unit} registerUrl={registerPath(unit, todayDateString())} />}
       {active === 'documents' && <EmployeeDocumentList key={unit.id} unit={{ id: unit.id, locationId: unit.locationId, departmentId: unit.departmentId, sectionId: unit.scopeType === 'section' ? unit.sectionId : null }} />}
+      {active === 'attendance' && <Link to="/attendance-report" className="btn-secondary min-h-11 w-full justify-center">Month to date report</Link>}
       {active === 'attendance' && <AttendanceStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.attendance} />}
       {active === 'stock' && <StockStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.stock} />}
       {active === 'sections' && <SectionsStep key={unit.id} unit={unit} registerUrl={registerPath(unit, todayDateString())} />}
@@ -236,6 +237,7 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
       </section>
       <div className="grid grid-cols-2 gap-3">
         <Link to="/attendance-report" className="btn-secondary min-h-11 justify-center">Attendance report</Link>
+        <Link to="/health-report" className="btn-secondary min-h-11 justify-center">Health report</Link>
         <Link to="/mall/store-directory" className="btn-secondary min-h-11 justify-center">Store directory</Link>
         <Link to="/department-issues?raise=query" className="btn-secondary min-h-11 justify-center">Raise a query</Link>
         <Link to="/department-issues?raise=issue" className="btn-secondary min-h-11 justify-center">Raise an issue</Link>

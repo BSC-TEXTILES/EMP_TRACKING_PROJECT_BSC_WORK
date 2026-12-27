@@ -317,7 +317,8 @@ function Preview({ doc }: { doc: Doc }) {
   );
 }
 
-function AddFile({ label, name, photoOnly, busy, disabled, onFiles }: { label: string; name: string; photoOnly: boolean; busy: boolean; disabled: boolean; onFiles: (files: File[]) => void }) {
+/** Takes a photo with the phone or the webcam, or chooses a file. */
+export function AddFile({ label, name, photoOnly, busy, disabled, onFiles }: { label: string; name: string; photoOnly: boolean; busy: boolean; disabled: boolean; onFiles: (files: File[]) => void }) {
   const camera = useRef<HTMLInputElement>(null);
   const chooser = useRef<HTMLInputElement>(null);
   const [webcam, setWebcam] = useState(false);

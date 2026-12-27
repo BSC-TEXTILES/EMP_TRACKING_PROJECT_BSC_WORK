@@ -1,8 +1,10 @@
+import ExcelJS from 'exceljs';
 import { execute, query, queryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { isValidIsoDate } from '../lib/calendar.js';
-import { today } from '../lib/dates.js';
+import { formatDateDDMMYYYY, formatDateTime24, formatTime24, toIso, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
+import { pdfReport } from '../lib/pdfReport.js';
 import { headUnitEmployeeIds } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
 import { EmployeeMasterService } from './EmployeeMasterService.js';
@@ -199,17 +201,98 @@ export class HeadUnitService {
     static async checklist(user, unitId, date) {
         if (!isValidIsoDate(date))
             throw ApiError.badRequest('Select a valid date.');
-        const list = HeadUnitService.listOf(await ownUnit(user, unitId));
+        const u = await ownUnit(user, unitId);
+        const list = HeadUnitService.listOf(u);
+        const submission = await HeadUnitService.submissionOf(u, date);
         const rows = await query(`SELECT i.id, i.title, i.is_active, m.done, m.note, m.marked_at, e.full_name AS marked_by
        FROM section_checklist_items i LEFT JOIN section_checklist_marks m ON m.item_id = i.id AND m.work_date = ? LEFT JOIN employees e ON e.id = m.marked_by
        WHERE ${list.clause} AND (i.is_active = 1 OR m.id IS NOT NULL) ORDER BY i.id`, [date, ...list.params]);
         return {
-            date, canMark: date === today(), usual: rows.length === 0 ? USUAL_CHECKS : [],
-            items: rows.map((r) => ({ id: Number(r.id), title: String(r.title), active: Number(r.is_active) === 1, done: Number(r.done ?? 0) === 1, note: r.note ? String(r.note) : null, markedBy: r.marked_by ? String(r.marked_by) : null })),
+            date, submission, canMark: date === today() && !submission, usual: rows.length === 0 ? USUAL_CHECKS : [],
+            items: rows.map((r) => ({ id: Number(r.id), title: String(r.title), active: Number(r.is_active) === 1, done: Number(r.done ?? 0) === 1, markedAt: Number(r.done ?? 0) === 1 ? toIso(r.marked_at) : null, note: r.note ? String(r.note) : null, markedBy: r.marked_by ? String(r.marked_by) : null })),
         };
+    }
+    /** One key for the list of a section or of a whole department in a store. */
+    static keyOf = (u) => (u.scope === 'section' ? `section:${u.sectionId}` : `department:${u.locationId}:${u.departmentId}`);
+    static async submissionOf(u, date) {
+        const row = await queryOne('SELECT d.remarks, d.submitted_at, e.full_name FROM section_checklist_days d LEFT JOIN employees e ON e.id = d.submitted_by WHERE d.unit_key = ? AND d.work_date = ? AND d.submitted_at IS NOT NULL', [HeadUnitService.keyOf(u), date]);
+        return row ? { at: toIso(row.submitted_at) ?? '', by: row.full_name ?? '', remarks: row.remarks } : null;
+    }
+    /** A submitted day stays as it was reported until its head opens it again. */
+    static async assertOpen(u) {
+        if (await HeadUnitService.submissionOf(u, today()))
+            throw ApiError.conflict("Today's checklist is already submitted. Open it again to change it.");
+    }
+    static async submitChecklist(user, unitId, remarks, ip) {
+        const u = await ownUnit(user, unitId);
+        await HeadUnitService.assertOpen(u);
+        const { items } = await HeadUnitService.checklist(user, unitId, today());
+        if (items.length === 0)
+            throw ApiError.badRequest('Your checklist is empty.');
+        await execute(`INSERT INTO section_checklist_days (unit_key, work_date, remarks, submitted_by, submitted_at) VALUES (?, ?, ?, ?, NOW(3))
+       ON DUPLICATE KEY UPDATE remarks = VALUES(remarks), submitted_by = VALUES(submitted_by), submitted_at = VALUES(submitted_at)`, [HeadUnitService.keyOf(u), today(), remarks?.trim() || null, user.id]);
+        await recordAudit({ actorId: user.id, action: 'section_checklist.submitted', entityType: 'supervisor_assignment', entityId: u.id, after: { date: today(), done: items.filter((i) => i.done).length, lines: items.length }, ip });
+        return HeadUnitService.checklist(user, unitId, today());
+    }
+    static async reopenChecklist(user, unitId, ip) {
+        const u = await ownUnit(user, unitId);
+        const done = await execute('UPDATE section_checklist_days SET submitted_at = NULL WHERE unit_key = ? AND work_date = ? AND submitted_at IS NOT NULL', [HeadUnitService.keyOf(u), today()]);
+        if (done.affectedRows === 0)
+            throw ApiError.conflict('This checklist is not submitted.');
+        await recordAudit({ actorId: user.id, action: 'section_checklist.reopened', entityType: 'supervisor_assignment', entityId: u.id, after: { date: today() }, ip });
+        return HeadUnitService.checklist(user, unitId, today());
+    }
+    /** Today's list has to be submitted first; an earlier day can always be downloaded and says whether it was. */
+    static async exportChecklist(user, unitId, date, format, ip) {
+        const u = await ownUnit(user, unitId);
+        const day = await HeadUnitService.checklist(user, unitId, date);
+        if (date > today())
+            throw ApiError.badRequest('Choose today or a day before.');
+        if (date === today() && !day.submission)
+            throw ApiError.conflict('Submit the checklist first.');
+        if (day.items.length === 0)
+            throw ApiError.badRequest('Nothing was ticked on this day.');
+        const place = await queryOne('SELECT l.name AS store, (SELECT name FROM departments WHERE id = ?) AS department, (SELECT name FROM mall_sections WHERE id = ?) AS section FROM locations l WHERE l.id = ?', [u.departmentId, u.sectionId, u.locationId]);
+        const name = place?.section ?? place?.department ?? 'Checklist';
+        const done = day.items.filter((i) => i.done);
+        const open = day.items.filter((i) => !i.done);
+        const { submission } = day;
+        const sent = submission ? `Submitted by ${submission.by}, ${formatDateTime24(submission.at)}` : 'Not submitted';
+        const time = (at) => (at ? formatTime24(at).slice(0, 5) : '');
+        const filename = `BSC-checklist-${name.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${date}.${format}`;
+        await recordAudit({ actorId: user.id, action: 'section_checklist.exported', entityType: 'supervisor_assignment', entityId: u.id, after: { date, format }, ip });
+        if (format === 'xlsx') {
+            const wb = new ExcelJS.Workbook();
+            const ws = wb.addWorksheet('Checklist');
+            ws.addRow([`BSC Textiles, daily checklist: ${name}, ${place?.store ?? ''}`]).font = { bold: true, size: 13 };
+            ws.addRow([`${formatDateDDMMYYYY(date)}. ${done.length} of ${day.items.length} done. ${sent}`]);
+            if (submission?.remarks)
+                ws.addRow([`Remarks: ${submission.remarks}`]);
+            ws.addRow([]);
+            ws.addRow(['No.', 'What to check', 'Result', 'Time', 'By']).font = { bold: true };
+            day.items.forEach((i, n) => ws.addRow([n + 1, i.title, i.done ? 'Done' : 'Not done', time(i.markedAt), i.done ? i.markedBy ?? '' : '']));
+            [6, 60, 12, 10, 30].forEach((w, n) => { ws.getColumn(n + 1).width = w; });
+            return { buffer: Buffer.from(await wb.xlsx.writeBuffer()), filename, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+        }
+        const buffer = await pdfReport('portrait', (r) => {
+            r.title(name, [[place?.store, place?.section ? place.department : null].filter(Boolean).join('   ·   '), `${formatDateDDMMYYYY(date)}   ·   ${sent}`], submission ? 'Submitted' : 'Not submitted', 'DAILY CHECKLIST');
+            r.rings([{ label: 'Checklist done', percent: (done.length / day.items.length) * 100, note: `${done.length} of ${day.items.length}` }]);
+            if (submission?.remarks)
+                r.quote('Remarks', submission.remarks);
+            if (open.length > 0) {
+                r.heading('Not done', `${open.length} open`);
+                r.table([['What to check', 80], ['Result', 20]], open.map((i) => [i.title, { chip: 'Not done', tone: 'bad' }]));
+            }
+            if (done.length > 0) {
+                r.heading('Done', `${done.length} done`);
+                r.table([['What to check', 50], ['Result', 14], ['Time', 10], ['By', 26]], done.map((i) => [i.title, { chip: 'Done', tone: 'good' }, time(i.markedAt), i.markedBy ?? '']));
+            }
+        });
+        return { buffer, filename, contentType: 'application/pdf' };
     }
     static async addChecks(user, unitId, titles, ip) {
         const u = await ownUnit(user, unitId);
+        await HeadUnitService.assertOpen(u);
         const list = HeadUnitService.listOf(u);
         const have = new Set((await query(`SELECT i.title FROM section_checklist_items i WHERE ${list.clause} AND i.is_active = 1`, list.params)).map((r) => r.title.toLowerCase()));
         const fresh = [...new Set(titles.map((t) => t.replace(/\s+/g, ' ').trim()))].filter((t) => t && !have.has(t.toLowerCase()));
@@ -221,7 +304,9 @@ export class HeadUnitService {
         return { added: fresh.length };
     }
     static async check(user, unitId, itemId) {
-        const list = HeadUnitService.listOf(await ownUnit(user, unitId));
+        const u = await ownUnit(user, unitId);
+        await HeadUnitService.assertOpen(u);
+        const list = HeadUnitService.listOf(u);
         const item = await queryOne(`SELECT i.id, i.title FROM section_checklist_items i WHERE i.id = ? AND i.is_active = 1 AND ${list.clause}`, [itemId, ...list.params]);
         if (!item)
             throw ApiError.notFound('This is no longer in your checklist.');

@@ -347,6 +347,7 @@ export function AppShell() {
               { to: '/mall/grooming', label: 'Staff Grooming', icon: 'userCheck', show: headFirst && !canAudit },
               { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: headFirst && canAudit },
               { to: '/attendance-report', label: 'Attendance Report', icon: 'chart', show: headFirst },
+              { to: '/health-report', label: 'Health Report', icon: 'chart', show: headFirst },
               { ...support, show: headFirst },
               { to: '/department-issues', label: 'Issues and Queries', icon: 'report', show: headFirst },
               { to: '/department-eod', label: 'End-of-day Report', icon: 'report', show: headFirst },
@@ -435,6 +436,7 @@ export function AppShell() {
               { to: '/department-stock', label: 'By department', show: canAny('stock.view', 'stock.manage', 'stock.verify') || level >= 80 },
             ]),
             combined('Reports', 'chart', [
+              { to: '/health-report', label: 'Store health', show: viewAttendance },
               { to: '/mall/reports', label: 'Store reports', show: canAny('mall.reports.view', 'reports.view.all', 'admin.dashboard') || isAdministrative },
               { to: '/analytics', label: 'Analytics', show: isAdministrative && canAny('analytics.view', 'analytics.view.all', 'admin.dashboard') },
             ]),

@@ -1,11 +1,12 @@
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { today } from '../lib/dates.js';
 import { asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser, type AuthedRequest } from '../middleware/auth.js';
 import { AttendanceReportService, GROUPS } from '../services/AttendanceReportService.js';
+import { HEALTH_GROUPS, HealthReportService } from '../services/HealthReportService.js';
 import { HeadUnitService } from '../services/HeadUnitService.js';
-import { SUPPORT_ANSWERS, SUPPORT_KINDS, SupportRequestService } from '../services/SupportRequestService.js';
+import { MAX_PHOTOS, PROBLEMS, SUPPORT_ANSWERS, SUPPORT_KINDS, SupportRequestService, type Problem } from '../services/SupportRequestService.js';
 
 /** What a head changes in their own department or section. The service checks that it is theirs. */
 export const myUnitRouter = Router();
@@ -13,6 +14,11 @@ myUnitRouter.use(authenticate);
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const text = (max: number) => z.string().trim().max(max).nullable().optional();
+const sendFile = (res: Response, file: { buffer: Buffer; filename: string; contentType: string }) => {
+  res.setHeader('Content-Type', file.contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+  res.send(file.buffer);
+};
 const sectionName = z.string().trim().min(2).max(120);
 
 myUnitRouter.get('/employees/:id', asyncHandler(async (req: AuthedRequest, res) => {
@@ -55,6 +61,17 @@ myUnitRouter.patch('/:unitId/checklist/:id', asyncHandler(async (req: AuthedRequ
   const body = parseBody(z.object({ title: z.string().trim().min(2).max(160).optional(), active: z.boolean().optional() }), req.body);
   res.json(await HeadUnitService.changeCheck(currentUser(req), intParam(req.params.unitId), intParam(req.params.id), body, clientIp(req)));
 }));
+myUnitRouter.post('/:unitId/checklist/submit', asyncHandler(async (req: AuthedRequest, res) => {
+  const { remarks } = parseBody(z.object({ remarks: text(1000) }), req.body);
+  res.json(await HeadUnitService.submitChecklist(currentUser(req), intParam(req.params.unitId), remarks ?? null, clientIp(req)));
+}));
+myUnitRouter.post('/:unitId/checklist/reopen', asyncHandler(async (req: AuthedRequest, res) => {
+  res.json(await HeadUnitService.reopenChecklist(currentUser(req), intParam(req.params.unitId), clientIp(req)));
+}));
+myUnitRouter.get('/:unitId/checklist/export', asyncHandler(async (req: AuthedRequest, res) => {
+  const { date, format } = parseBody(z.object({ date: day.optional(), format: z.enum(['pdf', 'xlsx']).default('pdf') }), req.query);
+  sendFile(res, await HeadUnitService.exportChecklist(currentUser(req), intParam(req.params.unitId), date ?? today(), format, clientIp(req)));
+}));
 myUnitRouter.put('/:unitId/checklist/:id/mark', asyncHandler(async (req: AuthedRequest, res) => {
   const body = parseBody(z.object({ done: z.boolean(), note: text(255) }), req.body);
   res.json(await HeadUnitService.markCheck(currentUser(req), intParam(req.params.unitId), intParam(req.params.id), body));
@@ -73,10 +90,7 @@ attendanceReportsRouter.get('/', asyncHandler(async (req: AuthedRequest, res) =>
 }));
 attendanceReportsRouter.get('/export', asyncHandler(async (req: AuthedRequest, res) => {
   const { format, ...f } = parseBody(filters, req.query);
-  const { buffer, filename, contentType } = await AttendanceReportService.export(currentUser(req), f, format, clientIp(req));
-  res.setHeader('Content-Type', contentType);
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-  res.send(buffer);
+  sendFile(res, await AttendanceReportService.export(currentUser(req), f, format, clientIp(req)));
 }));
 attendanceReportsRouter.get('/alerts', asyncHandler(async (req: AuthedRequest, res) => {
   res.json(await AttendanceReportService.alerts(currentUser(req)));
@@ -86,16 +100,49 @@ attendanceReportsRouter.post('/alerts/:employeeId/query', asyncHandler(async (re
   res.status(201).json(await AttendanceReportService.askAbout(currentUser(req), intParam(req.params.employeeId), note ?? null, clientIp(req)));
 }));
 
+/** How well a store, floor, department or section is doing: one day, or a month up to today. */
+export const healthReportsRouter = Router();
+healthReportsRouter.use(authenticate);
+const healthFilters = z.object({ groupBy: z.enum(HEALTH_GROUPS).optional(), month: z.string().regex(/^\d{4}-\d{2}$/).optional(), date: day.optional(), format: z.enum(['pdf', 'xlsx']).default('pdf') });
+healthReportsRouter.get('/', asyncHandler(async (req: AuthedRequest, res) => {
+  res.json(await HealthReportService.report(currentUser(req), parseBody(healthFilters, req.query)));
+}));
+healthReportsRouter.get('/export', asyncHandler(async (req: AuthedRequest, res) => {
+  const { format, ...f } = parseBody(healthFilters, req.query);
+  sendFile(res, await HealthReportService.export(currentUser(req), f, format, clientIp(req)));
+}));
+
 /** Requests to HR, the maintenance head and, for stationery, the Junior Admin Manager. */
 export const supportRequestsRouter = Router();
 supportRequestsRouter.use(authenticate);
 supportRequestsRouter.get('/', asyncHandler(async (req: AuthedRequest, res) => {
   res.json(await SupportRequestService.list(currentUser(req)));
 }));
+const idList = (max: number) => z.array(z.number().int().positive()).max(max).optional();
+const oneId = z.number().int().positive().nullable().optional();
+supportRequestsRouter.get('/form', asyncHandler(async (req: AuthedRequest, res) => {
+  const { unitId } = parseBody(z.object({ unitId: z.coerce.number().int().positive().optional() }), req.query);
+  res.json(await SupportRequestService.form(currentUser(req), unitId));
+}));
+/** What the Junior Admin Manager has in the store. */
+const many = z.number().int().min(0).max(99_999);
+supportRequestsRouter.get('/stationery', asyncHandler(async (req: AuthedRequest, res) => {
+  const { locationId } = parseBody(z.object({ locationId: z.coerce.number().int().positive().optional() }), req.query);
+  res.json(await SupportRequestService.stationery(currentUser(req), locationId));
+}));
+supportRequestsRouter.post('/stationery', asyncHandler(async (req: AuthedRequest, res) => {
+  const body = parseBody(z.object({ locationId: z.number().int().positive(), items: z.array(z.object({ name: z.string().trim().min(2).max(80), quantity: many })).min(1).max(60) }), req.body);
+  res.status(201).json(await SupportRequestService.addStationery(currentUser(req), body.locationId, body.items, clientIp(req)));
+}));
+supportRequestsRouter.patch('/stationery/:id', asyncHandler(async (req: AuthedRequest, res) => {
+  const body = parseBody(z.object({ quantity: many.optional(), active: z.boolean().optional() }), req.body);
+  res.json(await SupportRequestService.changeStationery(currentUser(req), intParam(req.params.id), body, clientIp(req)));
+}));
 supportRequestsRouter.post('/', asyncHandler(async (req: AuthedRequest, res) => {
   const body = parseBody(z.object({
     kind: z.enum(SUPPORT_KINDS), unitId: z.number().int().positive().nullable().optional(), subject: text(200), details: text(2000), urgent: z.boolean().optional(),
-    items: z.array(z.object({ name: z.string().trim().min(1).max(80), quantity: z.number().int().min(1).max(9999) })).max(30).optional(),
+    items: z.array(z.object({ name: z.string().trim().max(80).optional(), itemId: oneId, quantity: z.number().int().min(1).max(9999) })).max(60).optional(),
+    employeeIds: idList(200), floorId: oneId, sectionId: oneId, photoIds: idList(MAX_PHOTOS), problem: z.enum(Object.keys(PROBLEMS) as [Problem, ...Problem[]]).nullable().optional(),
   }), req.body);
   res.status(201).json(await SupportRequestService.create(currentUser(req), body, clientIp(req)));
 }));
