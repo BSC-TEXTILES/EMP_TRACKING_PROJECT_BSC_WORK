@@ -1021,6 +1021,9 @@ async function ensureTaskAssignment(): Promise<void> {
   await safeAlter('ALTER TABLE support_requests ADD COLUMN employee_ids JSON NULL');
   await safeAlter('ALTER TABLE support_requests ADD COLUMN photo_ids JSON NULL');
   await safeAlter('ALTER TABLE support_requests ADD COLUMN is_purchase TINYINT(1) NOT NULL DEFAULT 0');
+  // 102 (also in 102_checklist_answers.sql): the answers of a head's own checklist.
+  await safeAlter("ALTER TABLE section_checklist_items ADD COLUMN answer_type VARCHAR(16) NOT NULL DEFAULT 'done'");
+  await safeAlter('ALTER TABLE section_checklist_marks ADD COLUMN answer VARCHAR(255) NULL');
   // 097: bank details typed in by the head, HR or an administrator. Optional.
   await safeExec(`CREATE TABLE IF NOT EXISTS employee_bank_details (
     employee_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
