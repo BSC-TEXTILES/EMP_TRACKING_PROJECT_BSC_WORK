@@ -59,6 +59,7 @@ export async function syncRbac(): Promise<{ newPermissions: string[]; newRoles: 
   }
   await linkDefaultSops(roleIds);
   await raiseDataAnalyst(roleIds.get('data_analyst'), permissionIds);
+  await openStoreToJuniorAdmin(roleIds.get('junior_admin_manager'), permissionIds.get('attendance.view.all'));
   return { newPermissions, newRoles };
 }
 
@@ -80,6 +81,22 @@ async function raiseDataAnalyst(roleId: number | undefined, permissionIds: Map<s
     await execute("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, 'true')", [KEY]);
   } catch (err) {
     console.warn('[rbac] Data Analyst role not updated:', err);
+  }
+}
+
+/**
+ * A Junior Admin Manager works for the whole store but saw only people who report to them, which is
+ * nobody. The role gets the right once; an administrator who takes it away again is not overridden.
+ */
+async function openStoreToJuniorAdmin(roleId: number | undefined, permissionId: number | undefined): Promise<void> {
+  const KEY = 'junior_admin_sees_store';
+  if (!roleId || !permissionId) return;
+  try {
+    if ((await query('SELECT 1 FROM system_settings WHERE setting_key = ?', [KEY])).length > 0) return;
+    await execute('INSERT IGNORE INTO role_permissions (role_id, permission_id) VALUES (?, ?)', [roleId, permissionId]);
+    await execute("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, 'true')", [KEY]);
+  } catch (err) {
+    console.warn('[rbac] Junior Admin Manager role not updated:', err);
   }
 }
 

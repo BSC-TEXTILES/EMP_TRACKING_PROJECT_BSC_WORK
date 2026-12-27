@@ -537,8 +537,8 @@ export const ROLE_DEFINITIONS: {
     name: 'Junior Admin Manager',
     category: 'retail',
     level: 35,
-    description: 'Central operations junior administrative management.',
-    permissions: [...STORE_SUPERVISOR_PERMISSIONS, AUDIT_CONDUCT],
+    description: 'Central operations junior administrative management: sees the people and the attendance of the whole store.',
+    permissions: [...STORE_SUPERVISOR_PERMISSIONS, 'attendance.view.all', AUDIT_CONDUCT],
   },
   {
     slug: 'stock_inward_outward_manager',
