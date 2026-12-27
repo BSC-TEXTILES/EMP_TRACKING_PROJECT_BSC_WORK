@@ -1,3 +1,4 @@
+import { assertNoSuperAdmin, withoutSuperAdmin } from '../lib/superAdmin.js';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { execute, nextSequence, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
@@ -89,6 +90,16 @@ function isManagerRole(user: AuthUser): boolean {
 
 export class StoreTaskService {
   private static async resolveGroups(actor: AuthUser, input: TargetInput): Promise<RecipientGroup[]> {
+    if (input.targetType === 'employee') await assertNoSuperAdmin(input.assigneeIds ?? []);
+    const groups = await this.everyoneIn(actor, input);
+    for (const group of groups) {
+      group.employeeIds = await withoutSuperAdmin(group.employeeIds);
+      if (group.employeeIds.length === 0) throw ApiError.badRequest('Only the Super Admin was found for this choice, and they get no tasks. Choose someone else.');
+    }
+    return groups;
+  }
+
+  private static async everyoneIn(actor: AuthUser, input: TargetInput): Promise<RecipientGroup[]> {
     const departmentIds = [...new Set(input.departmentIds ?? [])];
     if (input.targetType === 'designation') {
       const title = input.designation?.trim();

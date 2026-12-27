@@ -171,6 +171,7 @@ employeesRouter.post(
         address: z.string().trim().max(255).nullable().optional(),
         employmentType: z.string().max(32).optional(),
         password: z.string().min(10).max(200),
+        giveAccess: z.boolean().optional(),
       }),
       req.body,
     );
@@ -244,6 +245,27 @@ employeesRouter.post(
     const id = intParam(req.params.id);
     res.set('Cache-Control', 'no-store');
     res.json(await EmployeeService.adminResetPassword(currentUser(req), id, clientIp(req), req.get('user-agent') ?? null));
+  }),
+);
+
+employeesRouter.post(
+  '/:id/reset-password-mail',
+  requireAny('employees.manage'),
+  rateLimit({ windowMs: 15 * 60_000, max: 40, keyPrefix: 'admin-password-mail' }),
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json(await EmployeeService.sendPasswordResetMail(currentUser(req), intParam(req.params.id), clientIp(req), req.get('user-agent') ?? null));
+  }),
+);
+
+employeesRouter.post(
+  '/resigned',
+  requireAny('employees.manage'),
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(
+      z.object({ employeeIds: z.array(z.number().int().positive()).min(1).max(200), lastDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), note: z.string().trim().max(200).optional() }),
+      req.body,
+    );
+    res.json(await EmployeeService.markResigned(body.employeeIds, currentUser(req), body.lastDay, body.note));
   }),
 );
 

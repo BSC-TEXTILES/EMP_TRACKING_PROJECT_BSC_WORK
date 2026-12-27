@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
 import { useToast } from '../contexts/ToastContext';
@@ -7,11 +7,17 @@ import { Field } from '../components/ui';
 import { Icon } from '../components/icons';
 import { cx } from '../lib/format';
 
-export default function ForgotPassword() {
+/** `link`: opened from the mail an administrator sent; the address carries the one-time token after the #. */
+export default function ForgotPassword({ link = false }: { link?: boolean }) {
   useDocumentTitle('Reset password');
   const toast = useToast();
   const navigate = useNavigate();
-  const [step, setStep] = useState<'request' | 'reset'>('request');
+  // Kept in memory and taken out of the address, so it does not stay in the browser history.
+  const [linkToken] = useState(() => (link ? window.location.hash.slice(1) : ''));
+  useEffect(() => {
+    if (link && window.location.hash) window.history.replaceState(window.history.state, '', window.location.pathname);
+  }, [link]);
+  const [step, setStep] = useState<'request' | 'reset'>(linkToken ? 'reset' : 'request');
   const [identifier, setIdentifier] = useState('');
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
@@ -64,6 +70,14 @@ export default function ForgotPassword() {
     setSubmitting(true);
     setError(null);
     try {
+      if (linkToken) {
+        await api.post('/auth/password/reset-link', { token: linkToken, password });
+        // A full load: somebody else may still be signed in on this device.
+        toast.success('Password updated. Please sign in.');
+        await api.post('/auth/logout').catch(() => undefined);
+        window.location.replace('/login');
+        return;
+      }
       await api.post('/auth/password/reset', { identifier, code, password });
       toast.success('Password updated. Please sign in.');
       navigate('/login', { replace: true });
@@ -86,9 +100,10 @@ export default function ForgotPassword() {
           <p className="mt-1 text-sm text-ink-500">
             {step === 'request'
               ? 'We will send a verification code to your registered email address or mobile number.'
-              : 'Enter the code we sent, then set a strong new password. All other devices will be signed out.'}
+              : linkToken ? 'Set a strong new password for your account. Other devices are signed out.'
+                : 'Enter the code we sent, then set a strong new password. All other devices will be signed out.'}
           </p>
-          {step === 'reset' && !devCode && (
+          {step === 'reset' && !devCode && !linkToken && (
             <p className="mt-2 text-xs text-ink-500">
               No code after a few minutes? Ask HR or your administrator to reset your password from your employee record.
             </p>
@@ -128,7 +143,7 @@ export default function ForgotPassword() {
             </form>
           ) : (
             <form onSubmit={reset} className="mt-5 space-y-4">
-              <Field label="Verification code" required>
+              {!linkToken && <Field label="Verification code" required>
                 <input
                   className="input tracking-[0.4em]"
                   value={code}
@@ -137,7 +152,7 @@ export default function ForgotPassword() {
                   inputMode="numeric"
                   required
                 />
-              </Field>
+              </Field>}
               <Field label="New password" hint="Minimum 10 characters with upper, lower, number and symbol." required>
                 <div className="relative">
                   <input

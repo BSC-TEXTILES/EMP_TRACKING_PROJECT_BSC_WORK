@@ -568,7 +568,7 @@ export async function processEmailQueue(limit = 10): Promise<{ sent: number; fai
     // Backlog is marked skipped so it cannot flood out later when sending is switched back on.
     const result = await execute(
       `UPDATE email_deliveries SET status = 'skipped', attempts = attempts + 1, last_error = ?
-        WHERE status IN ('queued', 'failed') AND template <> 'otp'`,
+        WHERE status IN ('queued', 'failed') AND template NOT IN ('otp', 'password_reset')`,
       [EMAIL_OFF_REASON],
     );
     return { sent: 0, failed: 0, skipped: result.affectedRows };
@@ -585,7 +585,7 @@ export async function processEmailQueue(limit = 10): Promise<{ sent: number; fai
     `SELECT id, recipient_email, recipient_name, subject, template, payload
        FROM email_deliveries
       WHERE status IN ('queued', 'failed')
-        AND template <> 'otp'
+        AND template NOT IN ('otp', 'password_reset')
         AND attempts < max_attempts
         AND (next_attempt_at IS NULL OR next_attempt_at <= NOW(3))
       ORDER BY id
@@ -646,22 +646,32 @@ export async function sendOtpEmail(input: {
     appName: config.appName,
     appUrl: config.appUrl,
   };
-  const rendered = renderEmail('otp', data);
+  return sendPrivate({ to: input.to, name: input.name, template: 'otp', data, logged: { purpose: input.purpose, expiresMinutes: input.expiresMinutes } });
+}
+
+/** The link is a key to the account, so it is mailed at once and never written to the delivery log. */
+export async function sendPasswordResetEmail(input: { to: string; name: string; link: string }): Promise<boolean> {
+  return sendPrivate({ to: input.to, name: input.name, template: 'password_reset', data: { name: input.name, link: input.link, appName: config.appName, appUrl: config.appUrl }, logged: { purpose: 'password_reset_link' } });
+}
+
+/** Sends immediately and logs the attempt with `logged` only, never with the secret in `data`. */
+async function sendPrivate(input: { to: string; name: string; template: string; data: EmailTemplateData; logged: Record<string, unknown> }): Promise<boolean> {
+  const rendered = renderEmail(input.template, input.data);
   const transport = buildTransporter();
   if (!transport) {
-    console.warn('[mail] OTP delivery unavailable: SMTP is not configured');
+    console.warn(`[mail] ${input.template} not sent: SMTP is not configured`);
     await execute(
       `INSERT INTO email_deliveries (recipient_email, recipient_name, subject, template, payload, status, attempts, last_error)
-       VALUES (?, ?, ?, 'otp', ?, 'skipped', 1, ?)`,
-      [input.to.slice(0, 190), input.name.slice(0, 150), rendered.subject, JSON.stringify({ purpose: input.purpose, expiresMinutes: input.expiresMinutes }), 'SMTP is not configured'],
+       VALUES (?, ?, ?, ?, ?, 'skipped', 1, ?)`,
+      [input.to.slice(0, 190), input.name.slice(0, 150), rendered.subject, input.template, JSON.stringify(input.logged), 'SMTP is not configured'],
     ).catch(() => undefined);
     return false;
   }
 
   const delivery = await execute(
     `INSERT INTO email_deliveries (recipient_email, recipient_name, subject, template, payload, status, attempts)
-     VALUES (?, ?, ?, 'otp', ?, 'sending', 1)`,
-    [input.to.slice(0, 190), input.name.slice(0, 150), rendered.subject, JSON.stringify({ purpose: input.purpose, expiresMinutes: input.expiresMinutes })],
+     VALUES (?, ?, ?, ?, ?, 'sending', 1)`,
+    [input.to.slice(0, 190), input.name.slice(0, 150), rendered.subject, input.template, JSON.stringify(input.logged)],
   );
 
   try {
@@ -679,12 +689,12 @@ export async function sendOtpEmail(input: {
     );
     return true;
   } catch (error) {
-    const message = 'SMTP rejected the OTP delivery attempt';
+    const message = 'The mail server did not accept the message';
     await execute(
       "UPDATE email_deliveries SET status = 'failed', last_error = ?, next_attempt_at = DATE_ADD(NOW(3), INTERVAL 2 MINUTE) WHERE id = ?",
       [message, delivery.insertId],
     ).catch(() => undefined);
-    console.error('[mail] OTP delivery failed', message);
+    console.error(`[mail] ${input.template} not sent`, message);
     return false;
   }
 }
@@ -782,7 +792,7 @@ export async function retryDelivery(id: number): Promise<boolean> {
   const result = await execute(
     `UPDATE email_deliveries
         SET status = 'queued', attempts = 0, last_error = NULL, next_attempt_at = NOW(3)
-      WHERE id = ? AND template <> 'otp' AND status IN ('failed', 'skipped')`,
+      WHERE id = ? AND template NOT IN ('otp', 'password_reset') AND status IN ('failed', 'skipped')`,
     [id],
   );
   return result.affectedRows > 0;
@@ -796,7 +806,7 @@ export async function retryAllDeliveries(days = 7): Promise<number> {
   const result = await execute(
     `UPDATE email_deliveries
         SET status = 'queued', attempts = 0, last_error = NULL, next_attempt_at = NOW(3)
-      WHERE template NOT IN ('otp', 'test') AND status IN ('failed', 'skipped')
+      WHERE template NOT IN ('otp', 'password_reset', 'test') AND status IN ('failed', 'skipped')
         AND created_at >= DATE_SUB(NOW(3), INTERVAL ? DAY)`,
     [Math.max(1, Math.min(90, Math.floor(days)))],
   );

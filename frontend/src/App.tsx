@@ -183,6 +183,8 @@ export function App() {
             </GuestOnly>
           }
         />
+        {/* From a reset mail; also opens while somebody is signed in on this device. */}
+        <Route path="/reset-password" element={<ForgotPassword link />} />
 
         <Route
           element={

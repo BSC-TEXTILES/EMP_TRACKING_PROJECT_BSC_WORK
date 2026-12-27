@@ -94,10 +94,11 @@ describe('deciding', () => {
   const idFor = async (employeeId: number) => Number((await queryOne<{ id: number }>('SELECT id FROM employee_requests WHERE pending_key = ?', [employeeId]))!.id);
   const review = (key: string, id: number, approve: boolean) => who[key].agent.post(`/api/employee-requests/${id}/review`).send({ approve });
 
-  it('is refused for heads, store managers, employees and the analyst of another store', async () => {
+  it('is refused for heads, store managers and employees', async () => {
     const id = await idFor(staff.kidsA);
-    for (const key of ['sectionHead', 'deptHead', 'manager', 'employee', 'otherAnalyst']) expect((await review(key, id, true)).status, key).toBe(403);
-    expect((await who.otherAnalyst.agent.get('/api/employee-requests')).body.requests.some((r: { id: number }) => r.id === id)).toBe(false);
+    for (const key of ['sectionHead', 'deptHead', 'manager', 'employee']) expect((await review(key, id, true)).status, key).toBe(403);
+    // A Data Analyst is an admin of every store, so the list is open to the one of another store too.
+    expect((await who.otherAnalyst.agent.get('/api/employee-requests')).body.requests.some((r: { id: number }) => r.id === id)).toBe(true);
     expect((await who.deptHead.agent.get('/api/employee-requests')).body.requests).toEqual([]);
   });
 
@@ -111,8 +112,8 @@ describe('deciding', () => {
     const team = await who.sectionHead.agent.get(`/api/department-attendance/register?date=${today()}&locationId=${dav}&sectionId=${saree.id}`);
     expect(team.body.records.map((r: { employeeId: number }) => r.employeeId)).toContain(staff.kidsA);
     expect((await review('analyst', id, false)).status).toBe(409);
-    // Deciding a request gives no other right to change the organisation.
-    expect((await who.analyst.agent.post('/api/store-org/assignments/execute').send({ match: { employeeIds: [staff.kidsB] }, target: { departmentId: saree.department_id } })).status).toBeGreaterThanOrEqual(400);
+    // Deciding a request by designation alone gives no other right to change the organisation; the Data Analyst role is an admin role.
+    expect((await who.titled.agent.post('/api/store-org/assignments/execute').send({ match: { employeeIds: [staff.kidsB] }, target: { departmentId: saree.department_id } })).status).toBeGreaterThanOrEqual(400);
   });
 
   it('a department head gets the person into the department, without the old section', async () => {

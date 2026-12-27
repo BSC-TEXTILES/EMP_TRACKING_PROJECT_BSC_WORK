@@ -1478,6 +1478,7 @@ function CreateEmployee({
     groupId: '',
     employmentType: 'full_time',
     password: '',
+    giveAccess: false,
   });
   const [availableGroups, setAvailableGroups] = useState<Array<{ id: number; code: string; name: string }>>([]);
   const [busy, setBusy] = useState(false);
@@ -1525,7 +1526,7 @@ function CreateEmployee({
       onClose={onClose}
       title="Add employee"
       size="lg"
-      description="Creates an active account with the selected store location and role. Share the temporary password securely."
+      description="They can sign in only after access is given."
       footer={
         <>
           <button className="btn-secondary" onClick={onClose}>
@@ -1541,7 +1542,7 @@ function CreateEmployee({
     >
       {created ? (
         <div className="rounded-lg bg-emerald-50 p-4 text-sm text-emerald-800">
-          Employee created with code <strong>{created.employeeCode}</strong>. They can sign in with their email and the password you set.
+          Employee created with code <strong>{created.employeeCode}</strong>. {form.giveAccess ? 'They can sign in with their email and the password you set.' : 'They cannot sign in until you give access under User Access.'}
         </div>
       ) : (
         <form id="employee-form" onSubmit={submit} className="space-y-3">
@@ -1749,6 +1750,10 @@ function CreateEmployee({
               />
             </Field>
           </div>
+          <label className="flex min-h-11 items-center gap-2 text-sm text-ink-700">
+            <input type="checkbox" checked={form.giveAccess} onChange={(event) => setForm({ ...form, giveAccess: event.target.checked })} />
+            Give access to the app now (or later under User Access)
+          </label>
         </form>
       )}
     </Modal>

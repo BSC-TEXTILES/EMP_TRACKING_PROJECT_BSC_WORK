@@ -15,7 +15,20 @@ userAccessRouter.get(
     const sortBy = req.query.sortBy ? String(req.query.sortBy) : undefined;
     const page = req.query.page ? Number(req.query.page) : 1;
     const pageSize = req.query.pageSize ? Number(req.query.pageSize) : 50;
-    res.json(await UserAccessService.listEmployeesAccessSummary(currentUser(req), { search, sortBy, page, pageSize }));
+    res.json(await UserAccessService.listEmployeesAccessSummary(currentUser(req), {
+      search, sortBy, page, pageSize,
+      access: req.query.access ? String(req.query.access) : undefined,
+      state: req.query.state ? String(req.query.state) : undefined,
+      neverSignedIn: req.query.neverSignedIn === '1',
+    }));
+  }),
+);
+
+userAccessRouter.post(
+  '/app-access',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(z.object({ employeeIds: z.array(z.number().int().positive()).min(1).max(5000), give: z.boolean() }), req.body);
+    res.json(await UserAccessService.setAppAccess(currentUser(req), body.employeeIds, body.give, clientIp(req)));
   }),
 );
 

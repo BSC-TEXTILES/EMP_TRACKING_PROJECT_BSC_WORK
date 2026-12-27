@@ -23,7 +23,8 @@ export interface SopTarget {
  * `source` is the table holding the targets; the preview passes unsaved ones.
  */
 export function sopAppliesSql(source = 'role_sop_targets'): string {
-  return `(t.audience = 'everyone'
+  // The Super Admin only follows the work, so no SOP applies to them.
+  return `(e.role_id NOT IN (SELECT sr.id FROM roles sr WHERE sr.slug = 'super_admin') AND (t.audience = 'everyone'
     OR EXISTS (SELECT 1 FROM ${source} n WHERE n.template_id = t.id AND n.target_type = 'employee' AND n.target_id = e.id)
     OR (EXISTS (SELECT 1 FROM ${source} g WHERE g.template_id = t.id AND g.target_type <> 'employee')
       AND NOT EXISTS (
@@ -40,7 +41,7 @@ export function sopAppliesSql(source = 'role_sop_targets'): string {
               OR (m.target_type = 'section' AND (m.target_id = e.section_id OR EXISTS (
                 SELECT 1 FROM supervisor_assignments sa WHERE sa.employee_id = e.id AND sa.is_active = 1
                   AND sa.scope_type = 'section' AND sa.section_id = m.target_id)))
-            )))))`;
+            ))))))`;
 }
 
 /** Active employees who would get an SOP with this audience, by the same rule, before it is saved. */

@@ -39,6 +39,7 @@ interface AccessResponse {
   };
   catalog: ModuleDef[];
   idCardCatalog: { code: string; label: string }[];
+  hasAccess: boolean;
   permissionMode: PermissionMode;
   fullProjectAccess: boolean;
   idCardMode: IdCardMode;
@@ -550,6 +551,7 @@ export default function ManageAccessModal({
           </div>
         </div>
 
+        {data && !data.hasAccess && <p role="status" className="border-b border-amber-200 bg-amber-50 px-5 py-2 text-sm text-amber-900">{data.employee.fullName} has no access yet. Saving here gives access.</p>}
         <div className="flex overflow-x-auto border-b border-ink-200 bg-surface px-4" role="tablist">
           {([
             ['modules', 'Module permissions'],

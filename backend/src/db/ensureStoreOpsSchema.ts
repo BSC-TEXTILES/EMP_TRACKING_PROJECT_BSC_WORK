@@ -854,6 +854,9 @@ async function ensureTaskAssignment(): Promise<void> {
     KEY idx_scr_status (status, created_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
+  // 095: people added from now on get into the app only when an administrator gives access.
+  await safeAlter('ALTER TABLE employees ADD COLUMN app_access TINYINT(1) NOT NULL DEFAULT 1');
+
   // 094: employee requests of heads, and where heads are while on duty.
   await safeExec(`CREATE TABLE IF NOT EXISTS employee_requests (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
