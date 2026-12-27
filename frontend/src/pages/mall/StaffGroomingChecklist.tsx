@@ -3,7 +3,7 @@ import { api, errorMessage } from '../../lib/api';
 import { cx, todayDateString } from '../../lib/format';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Icon } from '../../components/icons';
-import { Badge, Card, EmptyState, Field, Skeleton, StatCard } from '../../components/ui';
+import { Badge, Card, ConfirmDialog, EmptyState, Field, Skeleton, StatCard } from '../../components/ui';
 
 /**
  * Daily Checklist → Staff Grooming. Ticking an item here saves it straight
@@ -45,6 +45,7 @@ type CellState = { state: 'saving' } | { state: 'failed'; status: GroomStatus; m
 const ATT_LABEL: Record<string, { label: string; tone: string }> = {
   present: { label: 'Present', tone: 'success' },
   late: { label: 'Present', tone: 'success' },
+  holiday_present: { label: 'Holiday Present', tone: 'success' },
   half_day: { label: 'Half Day', tone: 'brand' },
   absent: { label: 'Absent', tone: 'danger' },
   on_leave: { label: 'On Leave', tone: 'neutral' },
@@ -54,6 +55,9 @@ const ATT_LABEL: Record<string, { label: string; tone: string }> = {
   holiday: { label: 'Holiday', tone: 'neutral' },
   not_marked: { label: 'Not Marked', tone: 'warning' },
 };
+
+/** Nobody checks the grooming of somebody who is not at work; the server leaves them out too. */
+const AWAY = new Set(['absent', 'leave', 'on_leave', 'weekly_off', 'holiday']);
 
 const cellKey = (employeeId: number, itemKey: string) => `${employeeId}:${itemKey}`;
 
@@ -146,6 +150,28 @@ export default function StaffGroomingChecklist({ setup, teams }: { setup: SetupL
 
   const tickAll = async (emp: RosterEmployee) => {
     for (const item of emp.items) if (item.status === 'pending') await save(emp, item.key, 'completed');
+  };
+
+  // Many people at once: everything, or one item. Whoever is not in order is unticked afterwards.
+  const [many, setMany] = useState<{ key?: string; label?: string } | null>(null);
+  const [manyBusy, setManyBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const pendingFor = (key?: string) => (roster?.employees ?? []).filter((e) => !AWAY.has(e.attendanceStatus) && e.items.some((i) => i.status === 'pending' && (!key || i.key === key)));
+  const checkMany = async () => {
+    if (!many) return;
+    setManyBusy(true);
+    try {
+      const res = await api.post<{ people: number }>('/mall/grooming/check-many', { locationId: Number(locationId), date, employeeIds: pendingFor(many.key).map((e) => e.employeeId), itemKey: many.key });
+      setNotice(`${res.people} ${res.people === 1 ? 'person' : 'people'} ticked. Now untick whoever is not in order.`);
+      setLastSaved(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      await load();
+    } catch (e) {
+      setNotice('');
+      setError(errorMessage(e));
+    } finally {
+      setManyBusy(false);
+      setMany(null);
+    }
   };
 
   const failed = useMemo(() => Object.entries(cells).filter(([, v]) => v.state === 'failed') as [string, Extract<CellState, { state: 'failed' }>][], [cells]);
@@ -261,6 +287,12 @@ export default function StaffGroomingChecklist({ setup, teams }: { setup: SetupL
           </div>
           {saveState}
         </div>
+        {editable && (pendingFor().length > 0 || notice) && (
+          <div className="flex flex-wrap items-center gap-3 border-b border-ink-100 px-4 py-3">
+            {pendingFor().length > 0 && <button type="button" className="btn-primary min-h-11 w-full sm:min-h-0 sm:w-auto" onClick={() => setMany({})}>Tick everything for all {pendingFor().length}</button>}
+            <p className="text-sm text-ink-700" aria-live="polite">{notice || 'Then untick only the people who are not in order.'}</p>
+          </div>
+        )}
         {error && <div className="px-4 py-3 text-sm text-red-700">{error}</div>}
         {!roster && !error && <div className="p-4"><Skeleton lines={6} /></div>}
         {roster && roster.isFuture && <div className="px-4 py-3 text-sm text-amber-700">Grooming cannot be recorded for a future date.</div>}
@@ -313,7 +345,12 @@ export default function StaffGroomingChecklist({ setup, teams }: { setup: SetupL
                   <th>Gender</th>
                   <th>Floor / Section</th>
                   <th>Attendance</th>
-                  {itemColumns.map((c) => <th key={c.key} className="text-center">{c.label}</th>)}
+                  {itemColumns.map((c) => (
+                    <th key={c.key} className="text-center">
+                      {c.label}
+                      {editable && pendingFor(c.key).length > 0 && <button type="button" className="mx-auto mt-1 block text-xs font-semibold text-brand-700 hover:underline" aria-label={`Tick ${c.label} for all`} onClick={() => setMany(c)}>Tick all</button>}
+                    </th>
+                  ))}
                   <th>Compliance</th>
                 </tr>
               </thead>
@@ -363,6 +400,7 @@ export default function StaffGroomingChecklist({ setup, teams }: { setup: SetupL
                       })}
                       <td>
                         <Badge tone={emp.compliance.isCompliant ? 'success' : 'warning'}>{emp.compliance.label}</Badge>
+                        {editable && emp.compliance.pending > 1 && <button type="button" className="mt-1 block text-xs font-semibold text-brand-700 hover:underline" aria-label={`Tick everything for ${emp.fullName}`} onClick={() => void tickAll(emp)}>All good</button>}
                       </td>
                     </tr>
                   );
@@ -372,6 +410,9 @@ export default function StaffGroomingChecklist({ setup, teams }: { setup: SetupL
           </div>
         )}
       </Card>
+      <ConfirmDialog open={many !== null} title={many?.label ? `Tick ${many.label} for everyone?` : 'Tick everything for everyone?'}
+        description={`${pendingFor(many?.key).length} people in this list are marked as in order. People who are absent, on leave or off are left out. Untick anyone who is not in order afterwards.`}
+        confirmLabel="Tick all" tone="brand" busy={manyBusy} onClose={() => setMany(null)} onConfirm={() => void checkMany()} />
     </div>
   );
 }
