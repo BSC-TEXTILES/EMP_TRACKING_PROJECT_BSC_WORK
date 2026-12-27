@@ -536,6 +536,39 @@ You asked for = ನೀವು ಕೇಳಿದ್ದು
 Being worked on = ಕೆಲಸ ನಡೆಯುತ್ತಿದೆ
 Not accepted = ಒಪ್ಪಿಲ್ಲ
 Add or edit = ಸೇರಿಸಿ ಅಥವಾ ಬದಲಿಸಿ
+Which employees? (optional) = ಯಾವ ಉದ್ಯೋಗಿಗಳು? (ಬೇಕಿದ್ದರೆ)
+Search by name or ID = ಹೆಸರು ಅಥವಾ ಸಂಖ್ಯೆಯಿಂದ ಹುಡುಕಿ
+Nobody found. = ಯಾರೂ ಸಿಗಲಿಲ್ಲ.
+What kind of problem? = ಯಾವ ರೀತಿಯ ತೊಂದರೆ?
+Choose = ಆಯ್ಕೆ ಮಾಡಿ
+Whole floor or shared place = ಇಡೀ ಮಹಡಿ ಅಥವಾ ಎಲ್ಲರ ಜಾಗ
+Choose a photo = ಫೋಟೋ ಆಯ್ಕೆ ಮಾಡಿ
+Lights = ದೀಪಗಳು
+Electrical, switch or socket = ವಿದ್ಯುತ್, ಸ್ವಿಚ್ ಅಥವಾ ಸಾಕೆಟ್
+AC or fan = AC ಅಥವಾ ಫ್ಯಾನ್
+Water or plumbing = ನೀರು ಅಥವಾ ಪೈಪ್
+Rack, furniture or display = ರ‍್ಯಾಕ್, ಪೀಠೋಪಕರಣ ಅಥವಾ ಡಿಸ್‌ಪ್ಲೇ
+Door, lock or shutter = ಬಾಗಿಲು, ಬೀಗ ಅಥವಾ ಶಟರ್
+Lift or escalator = ಲಿಫ್ಟ್ ಅಥವಾ ಎಸ್ಕಲೇಟರ್
+Floor, wall or ceiling = ನೆಲ, ಗೋಡೆ ಅಥವಾ ಮೇಲ್ಛಾವಣಿ
+Computer, printer or billing = ಕಂಪ್ಯೂಟರ್, ಪ್ರಿಂಟರ್ ಅಥವಾ ಬಿಲ್ಲಿಂಗ್
+CCTV or alarm = CCTV ಅಥವಾ ಅಲಾರಂ
+Cleaning = ಸ್ವಚ್ಛತೆ
+Something else = ಬೇರೆ ಏನೋ
+None left = ಯಾವುದೂ ಉಳಿದಿಲ್ಲ
+Ask to buy = ಖರೀದಿಸಲು ಕೇಳಿ
+Ask to buy something = ಖರೀದಿಸಲು ಕೇಳಿ
+Not in the list, or not enough? = ಪಟ್ಟಿಯಲ್ಲಿ ಇಲ್ಲವೇ, ಸಾಕಾಗುವುದಿಲ್ಲವೇ?
+Purchase = ಖರೀದಿ
+Submit checklist = ಚೆಕ್‌ಲಿಸ್ಟ್ ಸಲ್ಲಿಸಿ
+Submit today's checklist? = ಇಂದಿನ ಚೆಕ್‌ಲಿಸ್ಟ್ ಸಲ್ಲಿಸಬೇಕೇ?
+Open again to change it = ಬದಲಿಸಲು ಮತ್ತೆ ತೆರೆಯಿರಿ
+Health report = ಸ್ಥಿತಿ ವರದಿ
+Health Report = ಸ್ಥಿತಿ ವರದಿ
+Good = ಚೆನ್ನಾಗಿದೆ
+Needs attention = ಗಮನ ಬೇಕು
+Poor = ಚೆನ್ನಾಗಿಲ್ಲ
+No figures yet = ಇನ್ನೂ ಅಂಕಿಗಳಿಲ್ಲ
 `;
 
 export const words = new Map(WORDS.trim().split('\n').map((line) => {
@@ -572,6 +605,7 @@ export const patterns: [RegExp, string][] = [
   [/^All changes saved · (.+)$/, 'ಎಲ್ಲ ಉಳಿದಿದೆ · $1'],
   [/^Waiting (\d+) days$/, '$1 ದಿನಗಳಿಂದ ಕಾಯುತ್ತಿದೆ'],
   [/^(\d+) changes are$/, '$1 ಬದಲಾವಣೆಗಳು'],
+  [/^(\d+) left$/, '$1 ಉಳಿದಿದೆ'],
   [/^(\d+) of (\d+)$/, '$1 / $2'],
   [/^Asked by (.+)$/, 'ಕೇಳಿದವರು: $1'], [/^Last day (.+)$/, 'ಕೊನೆಯ ದಿನ $1'],
   [/^Documents of (.+)$/, '$1 ಅವರ ದಾಖಲೆಗಳು'], [/^Leave for (.+)$/, '$1 ಅವರಿಗೆ ರಜೆ'],

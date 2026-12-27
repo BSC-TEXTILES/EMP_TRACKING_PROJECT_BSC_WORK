@@ -995,6 +995,32 @@ async function ensureTaskAssignment(): Promise<void> {
     marked_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     UNIQUE KEY uq_scm_day (item_id, work_date)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  // 101 (also in 101_request_forms_and_checklist_reports.sql): more about a request, the stationery of a store, submitted checklists.
+  await safeExec(`CREATE TABLE IF NOT EXISTS stationery_items (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    location_id BIGINT UNSIGNED NOT NULL,
+    name VARCHAR(80) NOT NULL,
+    quantity INT UNSIGNED NOT NULL DEFAULT 0,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    updated_by BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_sti_name (location_id, name)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await safeExec(`CREATE TABLE IF NOT EXISTS section_checklist_days (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    unit_key VARCHAR(48) NOT NULL,
+    work_date DATE NOT NULL,
+    remarks VARCHAR(1000) NULL,
+    submitted_by BIGINT UNSIGNED NULL,
+    submitted_at DATETIME(3) NULL,
+    UNIQUE KEY uq_scd_day (unit_key, work_date)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await safeAlter('ALTER TABLE support_requests ADD COLUMN floor_id BIGINT UNSIGNED NULL');
+  await safeAlter('ALTER TABLE support_requests ADD COLUMN problem VARCHAR(24) NULL');
+  await safeAlter('ALTER TABLE support_requests ADD COLUMN employee_ids JSON NULL');
+  await safeAlter('ALTER TABLE support_requests ADD COLUMN photo_ids JSON NULL');
+  await safeAlter('ALTER TABLE support_requests ADD COLUMN is_purchase TINYINT(1) NOT NULL DEFAULT 0');
   // 097: bank details typed in by the head, HR or an administrator. Optional.
   await safeExec(`CREATE TABLE IF NOT EXISTS employee_bank_details (
     employee_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
