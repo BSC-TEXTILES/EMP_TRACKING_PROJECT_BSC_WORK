@@ -69,6 +69,22 @@ describe('sections of a department', () => {
     expect((await as.sect.get(`/api/my-unit/${deptUnit}/sections`)).status).toBe(403);
     expect((await as.hr.get(`/api/my-unit/${deptUnit}/sections`)).status).toBe(403);
   });
+
+  it('are listed when people of the department work there, even if nobody linked the section to it', async () => {
+    const loose = Number((await execute("INSERT INTO mall_sections (location_id, name, code, is_active) VALUES (?, 'Loose Counter', 'T-LOOSE', 1)", [dav])).insertId);
+    const find = async (agent: Agent, id: number) => (await agent.get(`/api/my-unit/${id}/sections`)).body.sections.find((s: { id: number }) => s.id === loose);
+    expect(await find(as.head, deptUnit), 'nobody of the department is in it').toBeUndefined();
+    await execute('UPDATE employees SET section_id = ? WHERE id = ?', [loose, who.d.id]);
+    expect(await find(as.head, deptUnit)).toMatchObject({ name: 'Loose Counter', people: 1, linked: false });
+    expect(await find(as.sect, sectUnit), 'a section head sees the own section only').toBeUndefined();
+    expect((await as.head.patch(`/api/my-unit/${deptUnit}/sections/${loose}`).send({ name: 'Mine now' })).status).toBe(403);
+    // The section filter of the documents page finds the same person.
+    const docs = (await as.head.get(`/api/employee-documents?locationId=${dav}&departmentId=${unit.department_id}&sectionId=${loose}`)).body;
+    expect(docs.employees.map((e: { id: number }) => e.id)).toEqual([who.d.id]);
+    await execute('UPDATE mall_sections SET department_id = ? WHERE id = ?', [unit.department_id, loose]);
+    expect(await find(as.head, deptUnit)).toMatchObject({ people: 1, linked: true });
+    await execute('UPDATE employees SET section_id = ? WHERE id = ?', [unit.id, who.d.id]);
+  });
 });
 
 describe('information of an employee', () => {

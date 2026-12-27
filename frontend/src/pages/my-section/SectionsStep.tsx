@@ -6,7 +6,7 @@ import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { EmptyState, Field, Modal, Skeleton } from '../../components/ui';
 import { Icon } from '../../components/icons';
 
-interface Section { id: number; name: string; floorId: number | null; floorName: string | null; people: number; heads: string | null }
+interface Section { id: number; name: string; linked: boolean; floorId: number | null; floorName: string | null; people: number; heads: string | null }
 interface Person { employeeId: number; employeeCode: string; fullName: string; sectionId: number | null; sectionName: string | null }
 interface Data { canAdd: boolean; floors: { id: number; name: string }[]; sections: Section[] }
 
@@ -38,10 +38,10 @@ export function SectionsStep({ unit, registerUrl }: { unit: { id: number; name: 
                 <span className="block text-sm text-ink-600">{s.people === 1 ? '1 person' : `${s.people} people`}</span>
                 {s.heads && <span className="block text-sm text-ink-600">Head: {s.heads}</span>}
               </Link>
-              <div className="mt-2 flex gap-2">
+              {!s.linked ? <p className="mt-1 text-sm text-amber-800">Not linked to your department yet. An administrator can link it.</p> : <div className="mt-2 flex gap-2">
                 {data.canAdd && <button type="button" className="btn-secondary min-h-11 flex-1" aria-label={`Add people to ${s.name}`} onClick={() => setFilling(s)}>Add people</button>}
                 <button type="button" className="btn-secondary min-h-11 flex-1" aria-label={`Change the name of ${s.name}`} onClick={() => setEditing(s)}>Edit name</button>
-              </div>
+              </div>}
             </li>
           ))}
         </ul>
