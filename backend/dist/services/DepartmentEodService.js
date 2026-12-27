@@ -1,6 +1,6 @@
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
-import { dayBounds, formatDateDDMMYYYY, formatDateTime24 } from '../lib/dates.js';
+import { dayBounds, formatDateDDMMYYYY, formatDateTime24, formatTime24, localDate, parseUtc } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { pdfReport } from '../lib/pdfReport.js';
 import { allowedLocationIds, assertLocationAccess, assertReportAccess, reportScope, storeManagerIds, } from '../lib/scope.js';
@@ -16,7 +16,35 @@ export const tasksOfDayParams = (date) => { const day = dayBounds(date); return 
 const MARKS = { absent: 'absent', half_day: 'half', leave: 'leave', on_leave: 'leave', weekly_off: 'off', holiday: 'off' };
 export const markOf = (status) => (status ? MARKS[status] ?? 'present' : 'notMarked');
 export const AWAY = [['absent', 'Absent'], ['leave', 'Leave'], ['half', 'Half day'], ['off', 'Weekly off or holiday']];
-const NOT_PRESENT = [...AWAY, ['notMarked', 'Not marked']];
+const ALL_MARKS = [
+    ['present', 'Present', 'good'], ['half', 'Half day', 'warn'], ['absent', 'Absent', 'bad'], ['leave', 'Leave', 'info'], ['off', 'Weekly off or holiday', 'quiet'], ['notMarked', 'Not marked', 'none'],
+];
+const WORK_TONE = { SOP: 'good', Checklist: 'info', Task: 'warn', Stock: 'quiet' };
+/** Up to six names; of more people the number and the first five. */
+const someNames = (names) => (names.length > 6 ? `${names.length} people: ${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', '));
+/** The day in parts, in order of time. The same work done by several people is one line with their names. */
+export function dayInParts(work) {
+    const partOf = (at) => (!at ? 'Time not known' : at < '12:00' ? 'Morning' : at < '16:00' ? 'Afternoon' : 'Evening');
+    const parts = new Map();
+    for (const w of [...work].sort((a, b) => (a.at ?? '99').localeCompare(b.at ?? '99'))) {
+        const part = partOf(w.at);
+        if (!parts.has(part))
+            parts.set(part, new Map());
+        const lines = parts.get(part);
+        const key = `${w.kind}|${w.title}`;
+        const found = lines.get(key) ?? { first: w, people: [] };
+        if (w.person && !found.people.includes(w.person))
+            found.people.push(w.person);
+        lines.set(key, found);
+    }
+    return [...parts].map(([part, lines]) => ({
+        part,
+        entries: [...lines.values()].map(({ first, people }) => ({
+            time: first.at ?? '-', kind: first.kind, tone: WORK_TONE[first.kind], title: first.title,
+            people: someNames(people),
+        })),
+    }));
+}
 function assertEodReviewer(user) {
     const perms = user.permissions ?? [];
     if (user.roleSlug === 'super_admin' ||
@@ -54,11 +82,15 @@ export class DepartmentEodService {
             secClause = 'AND e.section_id = ?';
             attParams.push(input.sectionId);
         }
-        const staff = await query(`SELECT e.full_name, a.status
+        const staff = await query(`SELECT e.id, e.full_name, g.title AS designation, a.status, a.arrival_time, a.check_in_at,
+              -- The last time out, and only when nobody is still inside after a break.
+              (SELECT IF(SUM(x.check_in_at IS NOT NULL AND x.check_out_at IS NULL) > 0, NULL, MAX(x.check_out_at)) FROM attendance x WHERE x.employee_id = e.id AND x.work_date = a.work_date) AS check_out_at
        FROM employees e
+       LEFT JOIN designations g ON g.id = e.designation_id
        LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ? AND a.session_number = 1
        WHERE e.status = 'active' AND e.location_id = ? AND e.department_id = ? ${secClause}
        ORDER BY e.full_name`, attParams);
+        const clock = (value) => (value ? formatTime24(value).slice(0, 5) : null);
         const people = staff.map((r) => ({ name: r.full_name, mark: markOf(r.status) }));
         const count = (mark) => people.filter((p) => p.mark === mark).length;
         const attendance = {
@@ -103,12 +135,13 @@ export class DepartmentEodService {
               SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending
        FROM role_sop_submissions
        WHERE sop_date = ? AND location_id = ? AND department_id = ?`, [input.businessDate, input.locationId, input.departmentId]);
-        const openSops = await query(`SELECT s.id, t.title, s.status, e.full_name AS person
+        const daySops = await query(`SELECT s.id, s.employee_id, t.title, s.status, s.completed_at, e.full_name AS person
        FROM role_sop_submissions s
        JOIN role_sop_templates t ON t.id = s.template_id
        JOIN employees e ON e.id = s.employee_id
-       WHERE s.sop_date = ? AND s.location_id = ? AND s.department_id = ? AND s.status IN ('pending','not_completed')
-       ORDER BY e.full_name, t.title LIMIT 50`, [input.businessDate, input.locationId, input.departmentId]);
+       WHERE s.sop_date = ? AND s.location_id = ? AND s.department_id = ?
+       ORDER BY e.full_name, t.title`, [input.businessDate, input.locationId, input.departmentId]);
+        const openSops = daySops.filter((x) => x.status === 'pending' || x.status === 'not_completed').slice(0, 50);
         const sopTotal = Number(sopRow?.total ?? 0);
         const sopCompleted = Number(sopRow?.completed ?? 0);
         const sopNa = Number(sopRow?.not_applicable ?? 0);
@@ -131,19 +164,60 @@ export class DepartmentEodService {
               SUM(CASE WHEN status NOT IN ('completed','cancelled') AND start_date < ? THEN 1 ELSE 0 END) AS carried_forward
        FROM tasks
        WHERE ${tasksOfDaySql()} AND location_id = ? AND department_id = ?`, [input.businessDate, input.businessDate, ...tasksOfDayParams(input.businessDate), input.locationId, input.departmentId]);
-        const taskList = await query(`SELECT t.id, t.title, t.status, DATE_FORMAT(t.due_date, '%Y-%m-%d') AS due,
+        const taskList = await query(`SELECT t.id, t.title, t.status, t.completed_at, DATE_FORMAT(t.due_date, '%Y-%m-%d') AS due,
               (SELECT GROUP_CONCAT(a.full_name ORDER BY a.full_name SEPARATOR ', ') FROM task_assignments ta JOIN employees a ON a.id = ta.employee_id WHERE ta.task_id = t.id) AS people
        FROM tasks t
        WHERE ${tasksOfDaySql('t.')} AND t.location_id = ? AND t.department_id = ?
-       ORDER BY t.status = 'completed', t.due_date, t.id LIMIT 50`, [...tasksOfDayParams(input.businessDate), input.locationId, input.departmentId]);
+       ORDER BY t.status = 'completed', t.due_date, t.id LIMIT 200`, [...tasksOfDayParams(input.businessDate), input.locationId, input.departmentId]);
         const tasks = {
             total: Number(taskRow?.total ?? 0),
             completed: Number(taskRow?.completed ?? 0),
             pending: Number(taskRow?.pending ?? 0),
             overdue: Number(taskRow?.overdue ?? 0),
             carriedForward: Number(taskRow?.carried_forward ?? 0),
-            items: taskList.map((t) => ({ id: Number(t.id), title: String(t.title), status: String(t.status), due: t.due ? String(t.due) : null, people: t.people ? String(t.people) : null })),
+            items: taskList.map((t) => ({ id: Number(t.id), title: String(t.title), status: String(t.status), due: t.due ? String(t.due) : null, doneAt: t.completed_at ? String(t.completed_at) : null, people: t.people ? String(t.people) : null })),
         };
+        // What was finished during the day, by whom and when.
+        const at = (value) => {
+            const date = parseUtc(value);
+            return date && localDate(date) === input.businessDate ? formatTime24(date).slice(0, 5) : null;
+        };
+        const [checks, moves, finished] = await Promise.all([
+            query(`SELECT i.title, m.marked_at, e.full_name AS person
+         FROM section_checklist_marks m JOIN section_checklist_items i ON i.id = m.item_id
+         LEFT JOIN mall_sections s ON s.id = i.section_id LEFT JOIN employees e ON e.id = m.marked_by
+         WHERE m.work_date = ? AND m.done = 1 AND i.location_id = ? AND COALESCE(i.department_id, s.department_id) = ? AND (? IS NULL OR i.section_id = ?)`, [input.businessDate, input.locationId, input.departmentId, section, section]),
+            // An entry that was corrected later is left to the totals.
+            query(`SELECT x.tx_type, x.quantity, x.cartons_count, x.unit, x.tx_timestamp, e.full_name AS person
+         FROM department_stock_transactions x LEFT JOIN employees e ON e.id = x.created_by
+         WHERE x.stock_date = ? AND x.location_id = ? AND x.department_id = ? AND (? IS NULL OR x.section_id = ?)
+           AND x.tx_type IN ('inward','opened','outward','damaged') AND x.is_correction = 0
+           AND NOT EXISTS (SELECT 1 FROM department_stock_transactions c WHERE c.correction_of_tx_id = x.id)`, [input.businessDate, input.locationId, input.departmentId, section, section]),
+            query(`SELECT ta.employee_id, COUNT(DISTINCT t.id) AS n FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id
+         WHERE ${tasksOfDaySql('t.')} AND t.status = 'completed' AND t.location_id = ? AND t.department_id = ? GROUP BY ta.employee_id`, [...tasksOfDayParams(input.businessDate), input.locationId, input.departmentId]),
+        ]);
+        const moved = (m) => {
+            const cartons = Number(m.cartons_count ?? 0);
+            const parcels = cartons > 0 ? `${cartons} carton${cartons === 1 ? '' : 's'}` : '';
+            const pieces = Number(m.quantity) > 0 ? `${Number(m.quantity)} ${m.unit ?? 'pieces'}` : '';
+            const label = { inward: 'Stock received', opened: 'Cartons opened', outward: 'Stock sent out', damaged: 'Damaged stock noted' }[m.tx_type];
+            return `${label}: ${[pieces, parcels].filter(Boolean).join(', ') || 'no quantity'}`;
+        };
+        const work = [
+            ...daySops.filter((x) => x.status === 'completed').map((x) => ({ at: at(x.completed_at), kind: 'SOP', title: String(x.title), person: String(x.person) })),
+            ...checks.map((x) => ({ at: at(x.marked_at), kind: 'Checklist', title: x.title, person: x.person })),
+            ...tasks.items.filter((x) => x.status === 'completed' && at(x.doneAt)).map((x) => ({ at: at(x.doneAt), kind: 'Task', title: x.title, person: x.people })),
+            ...moves.map((x) => ({ at: at(x.tx_timestamp), kind: 'Stock', title: moved(x), person: x.person })),
+        ];
+        const tasksDone = new Map(finished.map((x) => [Number(x.employee_id), Number(x.n)]));
+        const staffDay = staff.map((r) => {
+            const own = daySops.filter((x) => Number(x.employee_id) === Number(r.id) && x.status !== 'not_applicable');
+            return {
+                name: r.full_name, designation: r.designation, mark: markOf(r.status), late: r.status === 'late',
+                in: r.arrival_time ? String(r.arrival_time).slice(0, 5) : clock(r.check_in_at), out: clock(r.check_out_at),
+                sops: own.length, sopsDone: own.filter((x) => x.status === 'completed').length, tasksDone: tasksDone.get(Number(r.id)) ?? 0,
+            };
+        });
         // F. Issues
         const issRow = await queryOne(`SELECT COUNT(*) AS total,
               SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END) AS new_today,
@@ -208,10 +282,11 @@ export class DepartmentEodService {
                 supervisorId: user.id,
                 supervisorName: supRow?.full_name ?? user.fullName,
             },
-            attendance,
+            attendance: { ...attendance, staff: staffDay },
             stock,
             sop,
             tasks,
+            work,
             issues,
             queries,
             validation: {
@@ -451,58 +526,99 @@ export class DepartmentEodService {
         const words = (value) => String(value).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
         const when = (value) => formatDateTime24(value).slice(0, 16);
         const amount = (value) => value ?? 0;
+        const a = snap.attendance;
+        const s = snap.sop;
+        const t = snap.tasks;
+        const k = snap.stock;
+        // Reports sent before these lists were kept only have the numbers.
+        const staff = a.staff ?? [];
+        const work = snap.work ?? [];
+        const items = t.items ?? [];
+        const chip = (status) => ({
+            chip: words(status),
+            tone: ['completed', 'resolved', 'closed', 'answered'].includes(status) ? 'good' : ['overdue', 'not_completed', 'rejected'].includes(status) ? 'bad' : 'warn',
+        });
+        const due = a.totalStaff - a.weeklyOff;
+        const came = a.present + a.halfDay;
         return pdfReport('portrait', (pdf) => {
-            pdf.title(`End of Day Report: ${info.departmentName}`, [
-                `${info.storeName} (${info.storeCode})   |   ${formatDateDDMMYYYY(String(row.bdate))}   |   ${[info.sectionId ? `Section ${info.sectionName}` : 'All sections', info.floorId ? info.floorName : ''].filter(Boolean).join(', ')}`,
-                `${words(row.status)}   |   By ${info.supervisorName}${row.submitted_at ? `, sent ${when(row.submitted_at)}` : ', not sent yet'}   |   ${row.eod_no}${Number(row.revision_no) > 1 ? `, version ${row.revision_no}` : ''}`,
+            pdf.title(info.departmentName, [
+                [`${info.storeName} (${info.storeCode})`, info.sectionId ? `Section ${info.sectionName}` : 'All sections', info.floorId ? info.floorName : ''].filter(Boolean).join('   ·   '),
+                `${formatDateDDMMYYYY(String(row.bdate))}   ·   By ${info.supervisorName}${row.submitted_at ? `   ·   Sent ${when(row.submitted_at)}` : ''}`,
+            ], row.submitted_at ? words(row.status) : 'Not sent yet');
+            pdf.rings([
+                { label: 'Staff at work', percent: due > 0 ? (came / due) * 100 : null, note: due > 0 ? `${came} of ${due} came${a.weeklyOff ? `, ${a.weeklyOff} had the day off` : ''}` : 'Nobody was due' },
+                { label: 'Tasks done', percent: t.total > 0 ? (t.completed / t.total) * 100 : null, note: t.total > 0 ? `${t.completed} of ${t.total}${t.overdue ? `, ${t.overdue} late` : ''}` : 'No tasks this day' },
+                { label: 'SOPs done', percent: s.hasSubmissions ? s.completionPercent : null, note: s.hasSubmissions ? `${s.completed} of ${s.total - s.notApplicable}` : 'None filled in' },
             ]);
-            const a = snap.attendance;
-            pdf.heading('Attendance');
-            pdf.figures([['Employees', a.totalStaff], ['Present', a.present], ['Half day', a.halfDay], ['Absent', a.absent], ['Leave', a.leave], ['Weekly off or holiday', a.weeklyOff], ['Not marked', a.notMarked]]);
-            // Reports sent before the names were kept only have the numbers.
-            const away = NOT_PRESENT.map(([mark, label]) => [label, (a.away ?? []).filter((p) => p.mark === mark).map((p) => p.name).join(', ')]).filter(([, names]) => names);
-            if (away.length > 0)
-                pdf.table([['', 1], ['Names', 5]], away);
-            const k = snap.stock;
+            if (row.supervisor_remarks)
+                pdf.quote('Remarks', String(row.supervisor_remarks));
+            if (row.exception_reason)
+                pdf.quote('Why some work is still open', String(row.exception_reason));
+            pdf.heading('Staff attendance', `${a.totalStaff} employees`);
+            const counts = { present: a.present, half: a.halfDay, absent: a.absent, leave: a.leave, off: a.weeklyOff, notMarked: a.notMarked };
+            pdf.bar(ALL_MARKS.map(([mark, label, tone]) => ({ label, value: counts[mark], tone })));
+            if (staff.length > 0) {
+                const order = ALL_MARKS.map(([mark]) => mark);
+                // A column nobody has anything in is left out.
+                const columns = [
+                    ['Employee', 4, (p) => ({ name: p.name, sub: p.designation })],
+                    ['Attendance', 1.9, (p) => { const [, label, tone] = ALL_MARKS[order.indexOf(p.mark)]; return { chip: p.late ? 'Present, late' : p.mark === 'off' ? 'Day off' : label, tone: p.late ? 'warn' : tone }; }],
+                    ['In', 0.9, (p) => p.in ?? '-', (p) => p.in],
+                    ['Out', 0.9, (p) => p.out ?? '-', (p) => p.out],
+                    ['SOPs done', 1.3, (p) => (p.sops ? `${p.sopsDone} of ${p.sops}` : '-'), (p) => p.sops],
+                    ['Tasks done', 1.3, (p) => (p.tasksDone ? String(p.tasksDone) : '-'), (p) => p.tasksDone],
+                ].filter(([, , , has]) => !has || staff.some(has));
+                pdf.table(columns.map(([name, width]) => [name, width]), [...staff].sort((x, y) => order.indexOf(x.mark) - order.indexOf(y.mark)).map((p) => columns.map(([, , cell]) => cell(p))));
+            }
+            else {
+                const away = ALL_MARKS.slice(1).map(([mark, label]) => [label, (a.away ?? []).filter((p) => p.mark === mark).map((p) => p.name).join(', ')]).filter(([, names]) => names);
+                if (away.length > 0)
+                    pdf.table([['Who was away', 1.4], ['Names', 5]], away);
+            }
+            const parts = dayInParts(work);
+            pdf.heading('Work done today', parts.length ? 'From the morning to the close' : undefined);
+            if (parts.length === 0)
+                pdf.text('Nothing was marked as finished on this day.');
+            for (const { part, entries } of parts)
+                pdf.timeline(part, entries);
+            const done = items.filter((x) => x.status === 'completed');
+            const open = items.filter((x) => x.status !== 'completed');
+            pdf.heading('Tasks', t.total ? `${t.completed} done, ${t.total - t.completed} still open` : undefined);
+            if (t.total === 0)
+                pdf.text('No tasks for this day.');
+            if (done.length > 0)
+                pdf.table([['Done', 4], ['Employee', 2.2], ['Finished', 1.6]], done.map((x) => [x.title, x.people ?? '-', x.doneAt ? when(x.doneAt) : '-']));
+            if (open.length > 0)
+                pdf.table([['Still open', 4], ['Employee', 2.2], ['Status', 1.6]], open.map((x) => [x.title, x.people ?? '-', chip(x.status)]));
+            if (items.length < t.total)
+                pdf.text(`${t.total - items.length} more tasks are in the app.`);
+            if (s.open?.length) {
+                pdf.heading('SOPs still open', `${s.pending + s.notCompleted} open`);
+                const byTitle = new Map();
+                for (const x of s.open)
+                    byTitle.set(x.title, [...(byTitle.get(x.title) ?? []), x.person]);
+                pdf.table([['SOP', 3], ['Employees', 4.8]], [...byTitle].map(([name, people]) => [name, someNames([...new Set(people)])]));
+                if (s.open.length < s.pending + s.notCompleted)
+                    pdf.text('Only the first ones are named here; all of them are in the app.');
+            }
             pdf.heading('Stock');
             if (k.hasRecord) {
-                pdf.figures([['Opening', amount(k.openingBalance)], ['In', amount(k.inwardQty)], ['Out', amount(k.outwardQty)], ['Damaged', amount(k.damagedQty)], ['Closing', amount(k.closingStock)], ['Cartons received', amount(k.cartonsReceived)], ['Cartons opened', amount(k.cartonsOpened)]]);
+                pdf.figures([['Opening', amount(k.openingBalance)], ['Received', amount(k.inwardQty)], ['Sent out', amount(k.outwardQty)], ['Damaged', amount(k.damagedQty)], ['Closing', amount(k.closingStock)]]);
+                if (k.cartonsReceived || k.cartonsOpened)
+                    pdf.text(`Cartons: ${amount(k.cartonsReceived)} received, ${amount(k.cartonsOpened)} opened.`);
             }
             else
                 pdf.text('No stock entry for this day.');
-            const s = snap.sop;
-            pdf.heading('Daily SOPs');
-            if (s.hasSubmissions) {
-                pdf.figures([['Total', s.total], ['Done', s.completed], ['Not done', s.notCompleted], ['Pending', s.pending], ['Not applicable', s.notApplicable], ['Finished', `${s.completionPercent}%`]]);
-                if (s.open?.length)
-                    pdf.table([['Still open', 4], ['Employee', 2], ['Status', 1.2]], s.open.map((x) => [x.title, x.person, words(x.status)]));
-            }
-            else
-                pdf.text('No SOPs were filled in for this day.');
-            const t = snap.tasks;
-            pdf.heading('Tasks');
-            if (t.total > 0) {
-                pdf.figures([['Total', t.total], ['Done', t.completed], ['Pending', t.pending], ['Late', t.overdue], ['From earlier days', t.carriedForward]]);
-                if (t.items?.length)
-                    pdf.table([['Task', 4], ['Employee', 2], ['Status', 1.2]], t.items.map((x) => [x.title, x.people ?? '', words(x.status)]));
-            }
-            else
-                pdf.text('No tasks for this day.');
-            pdf.heading('Issues and queries');
-            pdf.figures([['Open issues', snap.issues.openIssues], ['Critical', snap.issues.criticalIssues], ['New today', snap.issues.newIssues], ['Solved today', snap.issues.resolvedIssues], ['Open queries', snap.queries.pendingQueries], ['Answered queries', snap.queries.answeredQueries]]);
+            pdf.heading('Issues and queries', `${snap.issues.openIssues} open issues, ${snap.queries.pendingQueries} open queries`);
             const raised = [...(snap.issues.items ?? []).map((x) => ['Issue', x]), ...(snap.queries.items ?? []).map((x) => ['Query', x])];
             if (raised.length > 0)
-                pdf.table([['', 0.7], ['Subject', 4], ['Raised by', 2], ['Status', 1.2]], raised.map(([kind, x]) => [kind, x.title, x.raisedBy, words(x.status)]));
-            const remarks = [
-                ['Remarks', row.supervisor_remarks],
-                ['Why some work is still open', row.exception_reason],
-                ['Checked by', row.reviewed_by_name && `${row.reviewed_by_name}, ${when(row.reviewed_at)}${row.review_note ? `: ${row.review_note}` : ''}`],
-            ].filter(([, value]) => value).map(([label, value]) => [String(label), String(value)]);
-            pdf.heading('Remarks');
-            if (remarks.length > 0)
-                pdf.table([['', 1.4], ['', 5]], remarks);
+                pdf.table([['Type', 0.8], ['Subject', 3.6], ['Raised by', 2], ['Status', 1.4]], raised.map(([kind, x]) => [kind, x.title, x.raisedBy, chip(x.status)]));
             else
-                pdf.text('No remarks.');
+                pdf.text('Nothing open and nothing new.');
+            if (row.reviewed_by_name)
+                pdf.quote(`Checked by ${row.reviewed_by_name}, ${when(row.reviewed_at)}`, String(row.review_note || words(row.status)));
+            pdf.text(' ');
+            pdf.text(`Report ${row.eod_no}${Number(row.revision_no) > 1 ? `, version ${row.revision_no}` : ''}`);
         });
     }
 }

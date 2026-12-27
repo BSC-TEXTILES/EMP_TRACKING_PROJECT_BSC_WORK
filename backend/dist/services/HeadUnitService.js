@@ -33,17 +33,22 @@ export class HeadUnitService {
     static async sections(user, unitId) {
         const u = await ownUnit(user, unitId);
         const own = unitSections(u);
-        const rows = await query(`SELECT s.id, s.name, s.floor_id, f.name AS floor_name,
-              (SELECT COUNT(*) FROM employees e WHERE e.section_id = s.id AND e.status = 'active') AS people,
+        // Sections where people of the department work but which were never linked to it (or to another one)
+        // are listed too, as My Team shows them. Only linked ones can be changed here.
+        const mine = "e.section_id = s.id AND e.status = 'active' AND e.department_id = ? AND e.location_id = ?";
+        const whole = u.scope === 'department';
+        const rows = await query(`SELECT s.id, s.name, s.floor_id, f.name AS floor_name, (${own.clause}) AS linked,
+              IF(${own.clause}, (SELECT COUNT(*) FROM employees e WHERE e.section_id = s.id AND e.status = 'active'), (SELECT COUNT(*) FROM employees e WHERE ${mine})) AS people,
               (SELECT GROUP_CONCAT(h.full_name ORDER BY h.full_name SEPARATOR ', ') FROM supervisor_assignments sa JOIN employees h ON h.id = sa.employee_id AND h.status = 'active'
                 WHERE sa.section_id = s.id AND sa.scope_type = 'section' AND sa.is_active = 1) AS heads
-       FROM mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id WHERE ${own.clause} AND s.is_active = 1 ORDER BY s.name`, own.params);
+       FROM mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id
+       WHERE s.is_active = 1 AND (${own.clause}${whole ? ` OR EXISTS (SELECT 1 FROM employees e WHERE ${mine})` : ''}) ORDER BY s.name`, [...own.params, ...own.params, u.departmentId, u.locationId, ...own.params, ...(whole ? [u.departmentId, u.locationId] : [])]);
         const floors = await query('SELECT id, name FROM mall_floors WHERE is_active = 1 AND (location_id = ? OR location_id IS NULL) ORDER BY sort_order, name', [u.locationId]);
         return {
             canAdd: u.scope === 'department' && u.departmentId !== null,
             floors: floors.map((f) => ({ id: Number(f.id), name: f.name })),
             sections: rows.map((r) => ({
-                id: Number(r.id), name: String(r.name), floorId: num(r.floor_id), floorName: r.floor_name ? String(r.floor_name) : null,
+                id: Number(r.id), name: String(r.name), linked: Number(r.linked) === 1, floorId: num(r.floor_id), floorName: r.floor_name ? String(r.floor_name) : null,
                 people: Number(r.people), heads: r.heads ? String(r.heads) : null,
             })),
         };
