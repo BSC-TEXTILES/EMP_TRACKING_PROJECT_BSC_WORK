@@ -485,10 +485,11 @@ export const api = {
   upload: <T>(file: File) => uploadFile(file) as Promise<T>,
   uploadFile,
   postForm: <T>(path: string, form: FormData) => request<T>(path, { method: 'POST', body: form }),
-  uploadPhoto: <T>(file: File) => {
+  /** Without an employee it is the signed-in person's own photo. */
+  uploadPhoto: <T>(file: File, employeeId?: number) => {
     const form = new FormData();
     form.append('file', file);
-    return request<T>('/me/photo', { method: 'POST', body: form });
+    return request<T>(employeeId ? `/me/photo/${employeeId}` : '/me/photo', { method: 'POST', body: form });
   },
 };
 

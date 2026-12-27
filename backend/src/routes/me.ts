@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { ApiError, asyncHandler, parseBody } from '../lib/http.js';
+import { ApiError, asyncHandler, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/security.js';
 import { StoreDashboardService } from '../services/StoreDashboardService.js';
@@ -50,6 +50,18 @@ meRouter.post(
     res.status(201).json(result);
   }),
 );
+
+const receivePhoto: import('express').RequestHandler = (req, res, next) => {
+  avatarUpload.single('file')(req, res, (error) => (error ? next(ApiError.badRequest(error instanceof Error ? error.message : 'Photo upload failed')) : next()));
+};
+/** The photo of an employee: their head, HR or an administrator (decided in ProfilePhotoService). */
+meRouter.post('/photo/:employeeId', rateLimit({ windowMs: 60000, max: 30, keyPrefix: 'employee-photo' }), receivePhoto, asyncHandler(async (req: AuthedRequest, res) => {
+  if (!req.file) throw ApiError.badRequest('Choose an image to upload.');
+  res.status(201).json(await ProfilePhotoService.setPhoto(intParam(req.params.employeeId), currentUser(req), req.file));
+}));
+meRouter.delete('/photo/:employeeId', asyncHandler(async (req: AuthedRequest, res) => {
+  res.json(await ProfilePhotoService.removePhoto(intParam(req.params.employeeId), currentUser(req)));
+}));
 
 meRouter.delete(
   '/photo',

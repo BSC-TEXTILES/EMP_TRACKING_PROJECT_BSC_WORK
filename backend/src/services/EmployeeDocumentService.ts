@@ -140,12 +140,27 @@ export class EmployeeDocumentService {
        WHERE ed.employee_id = ? AND ed.removed_at IS NULL ORDER BY ed.id`,
       [employeeId],
     );
+    const bank = await queryOne<{ bank_name: string | null; account_number: string | null; ifsc: string | null }>('SELECT bank_name, account_number, ifsc FROM employee_bank_details WHERE employee_id = ?', [employeeId]);
     return {
+      bank: { bankName: bank?.bank_name ?? null, accountNumber: bank?.account_number ?? null, ifsc: bank?.ifsc ?? null },
       employee: { id: Number(employee.id), employeeCode: employee.employee_code, fullName: employee.full_name, photoUrl: employee.photo_url },
       documents: rows.map((r) => present(r, user, access.manages)),
       canAdd: !access.own,
       canCheck: access.manages,
     };
+  }
+
+  /** Typed-in bank details, all optional. The audit history says what changed, never the numbers. */
+  static async saveBank(user: AuthUser, employeeId: number, input: { bankName: string | null; accountNumber: string | null; ifsc: string | null }) {
+    if ((await mayOpen(user, employeeId)).own) throw ApiError.forbidden('Give your bank details to your department head or HR; they add them.');
+    const before = await queryOne<{ bank_name: string | null; account_number: string | null; ifsc: string | null }>('SELECT bank_name, account_number, ifsc FROM employee_bank_details WHERE employee_id = ?', [employeeId]);
+    await execute(
+      `INSERT INTO employee_bank_details (employee_id, bank_name, account_number, ifsc, updated_by) VALUES (?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE bank_name = VALUES(bank_name), account_number = VALUES(account_number), ifsc = VALUES(ifsc), updated_by = VALUES(updated_by)`,
+      [employeeId, input.bankName, input.accountNumber, input.ifsc, user.id]);
+    const changed = [input.bankName !== (before?.bank_name ?? null) && 'bank name', input.accountNumber !== (before?.account_number ?? null) && 'account number', input.ifsc !== (before?.ifsc ?? null) && 'IFSC'].filter(Boolean);
+    if (changed.length > 0) await recordAudit({ actorId: user.id, action: 'employee_bank.saved', entityType: 'employee', entityId: employeeId, after: { changed } });
+    return { ok: true };
   }
 
   static async add(user: AuthUser, employeeId: number, documentType: DocumentType, file: { path: string; mimetype: string; size: number }) {
