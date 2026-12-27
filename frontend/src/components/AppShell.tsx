@@ -375,6 +375,7 @@ export function AppShell() {
           label: 'Mall Operations',
           items: [
             { to: '/mall/overview', label: 'Overview', icon: 'dashboard', show: true },
+            { to: '/store-comparison', label: 'Compare Stores', icon: 'chart', show: canAny('*', 'locations.view.all') },
             { to: '/mall/employees', label: 'Employees', icon: 'users', show: canAny('employees.view.team', 'employees.view.all', 'employees.manage') },
             { to: '/admin/employees', label: 'Employee Directory', icon: 'users', show: canAny('employees.view.team', 'employees.view.all') },
             { to: '/employee-documents', label: 'Employee Documents', icon: 'file', show: canAny('*', 'employees.manage') },
