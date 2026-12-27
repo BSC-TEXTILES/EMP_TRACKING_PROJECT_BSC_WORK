@@ -1,9 +1,10 @@
 /**
  * Reporting hierarchy, location-wise workforce tracking and attendance analytics.
  *
- * - The Software Manager (role `software_manager`) is the root of the reporting tree:
- *   every active employee's reporting chain ends at them. Existing manager relationships
- *   are kept; only employees whose chain does not reach the root are attached to it.
+ * - The Super Admin is the root of the reporting tree and there is one for all stores: every active
+ *   employee's reporting chain ends at them.
+ * - Inside a store the line is: employee, section head, department head, Assistant Store Manager,
+ *   Store Manager, Super Admin. A step nobody holds is skipped. See applyStoreLines.
  * - Visibility is enforced here, not in the UI:
  *     hierarchy.view.all + locations.view.all -> every location
  *     hierarchy.view.all                       -> the viewer's permitted locations
@@ -24,6 +25,9 @@ import { broadcastEvent } from '../realtime/io.js';
 export const ROOT_ROLE_SLUG = 'super_admin';
 export const COMPANY_LOCATION_CODES = ['ALL', 'BEL', 'DAV', 'SHI', 'HQ'] as const;
 const DEFAULT_LOCATION_CODE = 'HQ';
+/** Reporting lines the store rule made; they follow a new head or manager by themselves. */
+export const LINE_REASON = 'Next role in the store';
+export const HEAD_REMOVED_REASON = 'Head of the section / department removed';
 const MODULE_FRESH_MS = 10 * 60_000;
 const MAX_RANGE_DAYS = 93;
 
@@ -252,7 +256,7 @@ export class HierarchyService {
   }
 
   /**
-   * Makes the Software Manager the root of the tree and gives every employee a location.
+   * Makes the Super Admin the root of the tree, gives every employee a location and applies the store line.
    * Idempotent; safe to run on every start and after organisational changes.
    */
   static async ensureStructure(actorId: number | null = null): Promise<{ rootId: number | null; reassigned: number; locationsAssigned: number }> {
@@ -337,7 +341,7 @@ export class HierarchyService {
         await txExecute(conn, 'UPDATE employees SET manager_id = ? WHERE id = ?', [rootId, top]);
         await HierarchyService.recordManagerChange(conn, {
           employeeId: top, managerId: rootId, previousManagerId: previous, locationId: row?.location_id ?? null,
-          reason: previous === null ? 'Reporting line attached to the Software Manager' : 'Broken or circular reporting line attached to the Software Manager',
+          reason: previous === null ? 'Reporting line attached to the Super Admin' : 'Broken or circular reporting line attached to the Super Admin',
           source: 'auto', actorId,
         });
         reassigned += 1;
@@ -345,10 +349,114 @@ export class HierarchyService {
       if (reassigned) {
         audits.push({ actorId, action: 'hierarchy.attached_to_root', entityType: 'employee', entityId: rootId, after: { reassigned } });
       }
-      return { rootId, reassigned, locationsAssigned };
+      const lines = await HierarchyService.applyStoreLines(conn, rootId, managerOf, actorId);
+      if (lines) audits.push({ actorId, action: 'hierarchy.store_line_applied', entityType: 'employee', entityId: rootId, after: { changed: lines } });
+      return { rootId, reassigned: reassigned + lines, locationsAssigned };
     });
     for (const entry of audits) await recordAudit(entry);
     return result;
+  }
+
+  /**
+   * Puts everybody of a store under the next role: employee -> section head -> department head ->
+   * Assistant Store Manager -> Store Manager -> Super Admin. A step nobody holds is skipped.
+   * The first run sets it for all heads and store managers. After that only lines this rule made, or
+   * that still end directly at the Super Admin, follow a new head or manager; a manager somebody
+   * chose by hand stays.
+   */
+  private static async applyStoreLines(conn: PoolConnection, rootId: number, managerOf: Map<number, number | null>, actorId: number | null): Promise<number> {
+    const first = !(await txQueryOne(conn, "SELECT 1 AS done FROM system_settings WHERE setting_key = 'store_reporting_line'"));
+    const people = await txQuery<{ id: number; location_id: number | null; department_id: number | null; section_id: number | null; assigned_supervisor_id: number | null; slug: string; level: number; analyst: number; reason: string | null; source: string | null }>(
+      conn,
+      `SELECT e.id, e.location_id, e.department_id, COALESCE(e.section_id, 0) AS section_id, e.assigned_supervisor_id, r.slug, r.level,
+              COALESCE(LOWER(TRIM(dg.title)) = 'data analyst', 0) AS analyst,
+              (SELECT ra.reason FROM reporting_assignments ra WHERE ra.employee_id = e.id AND ra.effective_to IS NULL ORDER BY ra.id DESC LIMIT 1) AS reason,
+              (SELECT ra.source FROM reporting_assignments ra WHERE ra.employee_id = e.id AND ra.effective_to IS NULL ORDER BY ra.id DESC LIMIT 1) AS source
+       FROM employees e JOIN roles r ON r.id = e.role_id LEFT JOIN designations dg ON dg.id = e.designation_id WHERE e.status = 'active' ORDER BY e.id`,
+    );
+    const byId = new Map(people.map((p) => [Number(p.id), p]));
+    const heads = (await txQuery<{ employee_id: number; location_id: number; scope_type: 'department' | 'section'; department_id: number | null; section_id: number | null }>(
+      conn,
+      `SELECT sa.employee_id, sa.location_id, sa.scope_type, COALESCE(sa.department_id, s.department_id) AS department_id, sa.section_id
+       FROM supervisor_assignments sa LEFT JOIN mall_sections s ON s.id = sa.section_id
+       WHERE sa.is_active = 1 AND sa.scope_type IN ('department','section') ORDER BY sa.id`,
+    )).filter((h) => byId.has(Number(h.employee_id)));
+    const extra = await txQuery<{ employee_id: number; location_id: number }>(
+      conn,
+      `SELECT el.employee_id, el.location_id FROM employee_locations el JOIN employees e ON e.id = el.employee_id AND e.status = 'active'
+       JOIN roles r ON r.id = e.role_id AND r.slug IN ('store_manager','assistant_store_manager') ORDER BY el.employee_id`,
+    );
+    const holder = (slug: string, store: number) =>
+      Number(people.find((p) => p.slug === slug && Number(p.location_id) === store)?.id
+        ?? extra.find((x) => Number(x.location_id) === store && byId.get(Number(x.employee_id))?.slug === slug)?.employee_id ?? 0) || null;
+    const headOf = (scope: 'department' | 'section', unit: number | null, store: number, except: number) =>
+      unit ? Number(heads.find((h) => h.scope_type === scope && Number(scope === 'section' ? h.section_id : h.department_id) === Number(unit) && Number(h.location_id) === store && Number(h.employee_id) !== except)?.employee_id ?? 0) || null : null;
+    const above = (id: number, target: number): boolean => {
+      const seen = new Set<number>();
+      for (let at: number | null = target; at !== null && !seen.has(at); at = managerOf.get(at) ?? null) {
+        if (at === id) return true;
+        seen.add(at);
+      }
+      return false;
+    };
+
+    /** With two heads or two assistants on the same step, people stay with the one they have. */
+    const equal = (a: number, b: number, person: (typeof people)[number]): boolean => {
+      const [x, y] = [byId.get(a), byId.get(b)];
+      if (x && y && x.slug === y.slug && ['store_manager', 'assistant_store_manager'].includes(x.slug)) return Number(x.location_id) === Number(y.location_id);
+      const unit = (id: number, scope: 'department' | 'section') => heads.some((h) => Number(h.employee_id) === id && h.scope_type === scope && Number(h.location_id) === Number(person.location_id)
+        && Number(scope === 'section' ? h.section_id : h.department_id) === Number(scope === 'section' ? person.section_id : person.department_id));
+      return (['section', 'department'] as const).some((scope) => unit(a, scope) && unit(b, scope));
+    };
+
+    let changed = 0;
+    const put = async (person: (typeof people)[number], steps: (number | null)[], everyone: boolean) => {
+      const id = Number(person.id);
+      const current = managerOf.get(id) ?? null;
+      if (id === rootId) return;
+      // Made by this rule or by the Heads screen, or never chosen by anybody.
+      const free = person.reason === LINE_REASON || person.reason === HEAD_REMOVED_REASON || current === null || !byId.has(current) || (current === rootId && person.source !== 'manual');
+      if (!free && !(first && everyone)) return;
+      const target = [...steps, rootId].find((step): step is number => step !== null && step !== id && !above(id, step));
+      if (!target || target === current || (current !== null && equal(target, current, person))) return;
+      managerOf.set(id, target);
+      await txExecute(conn, 'UPDATE employees SET manager_id = ? WHERE id = ?', [target, id]);
+      await HierarchyService.recordManagerChange(conn, { employeeId: id, managerId: target, previousManagerId: current, locationId: person.location_id, departmentId: person.department_id, previousDepartmentId: person.department_id, reason: LINE_REASON, source: 'auto', actorId });
+      changed += 1;
+    };
+
+    // From the top down, so nobody is put under a line that still changes.
+    const done = new Set<number>();
+    for (const slug of ['store_manager', 'assistant_store_manager']) {
+      for (const p of people.filter((row) => row.slug === slug)) {
+        done.add(Number(p.id));
+        const boss = managerOf.get(Number(p.id)) ?? null;
+        // Somebody above the store, such as a General Manager, stays between the store and the Super Admin.
+        const senior = boss !== null && boss !== rootId && Number(byId.get(boss)?.level ?? 0) >= 80;
+        if (!senior) await put(p, slug === 'store_manager' || !p.location_id ? [] : [holder('store_manager', Number(p.location_id))], true);
+      }
+    }
+    for (const scope of ['department', 'section'] as const) {
+      for (const h of heads.filter((row) => row.scope_type === scope)) {
+        const id = Number(h.employee_id);
+        if (done.has(id)) continue;
+        done.add(id);
+        const store = Number(h.location_id);
+        await put(byId.get(id)!, [scope === 'section' ? headOf('department', h.department_id, store, id) : null, holder('assistant_store_manager', store), holder('store_manager', store)], true);
+      }
+    }
+    for (const p of people) {
+      const id = Number(p.id);
+      if (done.has(id) || !p.location_id || Number(p.analyst) === 1 || !(Number(p.level) < 40 || p.slug === 'floor_operations_manager')) continue;
+      const store = Number(p.location_id);
+      const head = headOf('section', p.section_id, store, id) ?? headOf('department', p.department_id, store, id);
+      const chosen = p.assigned_supervisor_id ? Number(p.assigned_supervisor_id) : null;
+      // Allocated by hand to another head who still is one: the Heads screen decides that.
+      if (chosen && chosen !== head && heads.some((h) => Number(h.employee_id) === chosen)) continue;
+      await put(p, [head, holder('assistant_store_manager', store), holder('store_manager', store)], false);
+    }
+    if (first) await txExecute(conn, "INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES ('store_reporting_line', 'true')");
+    return changed;
   }
 
   // --------------------------------------------------------------- nodes
@@ -536,7 +644,10 @@ export class HierarchyService {
     });
     const people = permittedLocations.length
       ? await query<{ location_id: number; kind: string; id: number; full_name: string }>(
-          `SELECT el.location_id, 'manager' AS kind, e.id, e.full_name FROM employee_locations el JOIN employees e ON e.id = el.employee_id JOIN roles r ON r.id = e.role_id
+          `SELECT e.location_id, 'manager' AS kind, e.id, e.full_name FROM employees e JOIN roles r ON r.id = e.role_id
+           WHERE e.status = 'active' AND r.slug IN ('store_manager','assistant_store_manager') AND e.location_id IS NOT NULL
+           UNION
+           SELECT el.location_id, 'manager' AS kind, e.id, e.full_name FROM employee_locations el JOIN employees e ON e.id = el.employee_id JOIN roles r ON r.id = e.role_id
            WHERE e.status = 'active' AND ${LOCATION_MANAGER_SQL}
            UNION ALL
            SELECT lh.location_id, 'hr' AS kind, e.id, e.full_name FROM location_hr_assignments lh JOIN employees e ON e.id = lh.employee_id WHERE e.status = 'active'`,
@@ -809,7 +920,7 @@ export class HierarchyService {
       }
 
       if (input.managerId !== undefined) {
-        if (employeeId === rootId) throw ApiError.badRequest('The Software Manager is the top of the hierarchy and does not report to anyone.');
+        if (employeeId === rootId) throw ApiError.badRequest('The Super Admin is the top of the hierarchy and does not report to anyone.');
         const managerId = input.managerId ?? rootId;
         if (!managerId) throw ApiError.badRequest('Choose a reporting manager.');
         if (managerId === employeeId) throw ApiError.badRequest('An employee cannot report to themselves.');
@@ -1110,7 +1221,7 @@ export class HierarchyService {
         escapeCsv(item.employeeCode),
         escapeCsv(item.employeeName),
         escapeCsv(item.previousManagerName ?? 'None'),
-        escapeCsv(item.managerName ?? 'Software Manager / Root'),
+        escapeCsv(item.managerName ?? 'Super Admin'),
         escapeCsv(item.locationName ? `${item.locationName} (${item.locationCode})` : '—'),
         escapeCsv(item.previousLocationName ? `${item.previousLocationName} (${item.previousLocationCode})` : '—'),
         escapeCsv(item.departmentName ?? '—'),

@@ -1484,7 +1484,7 @@ function OrganisationChangeHistory() {
                       <div className="flex items-center gap-1.5 font-medium text-brand-700">
                         <Icon name="arrowRight" size={13} className="text-brand-500 shrink-0" />
                         <div>
-                          <div className="font-semibold text-ink-900">{row.managerName ?? 'Software Manager / Root'}</div>
+                          <div className="font-semibold text-ink-900">{row.managerName ?? 'Super Admin'}</div>
                           {row.managerCode && <div className="font-mono text-[10px] text-ink-400">{row.managerCode}</div>}
                         </div>
                       </div>

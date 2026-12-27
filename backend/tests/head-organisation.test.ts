@@ -132,7 +132,9 @@ describe('One head for several departments, shown in the organisation', () => {
     expect(await managerOf('A')).toBe(emp.OTHER);
     expect(await managerOf('B')).toBe(emp.HEAD);
     await drop(dept[1]);
-    expect(await managerOf('B')).toBe(root);
+    // The next role of the store, not straight to the Super Admin.
+    const next = await queryOne<{ slug: string }>('SELECT r.slug FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.id = ?', [await managerOf('B')]);
+    expect(['assistant_store_manager', 'store_manager']).toContain(next!.slug);
     expect(await managerOf('CHOSEN')).toBe(emp.BOSS);
     const loc = await place();
     expect(loc.heads.filter((h: { employeeId: number }) => h.employeeId === emp.HEAD)).toHaveLength(1);
