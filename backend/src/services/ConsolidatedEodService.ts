@@ -165,7 +165,7 @@ export class ConsolidatedEodService {
     // Tasks grouped by department
     const taskRows = await query<Record<string, unknown>>(
       `SELECT t.department_id,
-              COUNT(*) AS total,
+              COUNT(*) AS total, SUM(t.status = 'completed') AS done_cnt,
               SUM(CASE WHEN t.status IN ('assigned','accepted','acknowledged','in_progress','on_hold','pending','pending_approval') THEN 1 ELSE 0 END) AS pending_cnt,
               SUM(CASE WHEN t.status = 'overdue' OR (t.status NOT IN ('completed','cancelled') AND t.due_date < ?) THEN 1 ELSE 0 END) AS overdue_cnt
        FROM tasks t
@@ -234,6 +234,7 @@ export class ConsolidatedEodService {
       averageSopCompletion: 0,
       totalTasks: 0,
       pendingTasks: 0,
+      completedTasks: 0,
       overdueTasks: 0,
       totalOpenIssues: 0,
       totalUnresolvedQueries: 0,
@@ -280,6 +281,7 @@ export class ConsolidatedEodService {
       storeSummary.totalDamagedStock += damaged;
       storeSummary.totalTasks += tasksTotal;
       storeSummary.pendingTasks += tasksPending;
+      storeSummary.completedTasks += Number(tsk?.done_cnt ?? 0);
       storeSummary.overdueTasks += tasksOverdue;
       storeSummary.totalOpenIssues += openIssues;
       storeSummary.totalUnresolvedQueries += pendingQueries;
@@ -313,7 +315,7 @@ export class ConsolidatedEodService {
         hasSopSubmissions: sopTotal > 0,
         sopPercent,
         tasksTotal,
-        tasksPending,
+        tasksPending, tasksCompleted: Number(tsk?.done_cnt ?? 0),
         tasksOverdue,
         openIssues,
         criticalIssues,
@@ -346,6 +348,7 @@ export class ConsolidatedEodService {
     if (wholeStore) {
       storeSummary.totalTasks += Number(taskByDept.get(0)?.total ?? 0);
       storeSummary.pendingTasks += Number(taskByDept.get(0)?.pending_cnt ?? 0);
+      storeSummary.completedTasks += Number(taskByDept.get(0)?.done_cnt ?? 0);
       storeSummary.overdueTasks += Number(taskByDept.get(0)?.overdue_cnt ?? 0);
       storeSummary.totalOpenIssues += Number(issueByDept.get(0)?.open_cnt ?? 0);
     }
@@ -468,26 +471,39 @@ export class ConsolidatedEodService {
     const store = filters.locationId ? dash.authorizedLocations.find((l) => l.id === filters.locationId)?.name ?? 'Store' : 'All stores';
     const [y, m, d] = dash.date.split('-');
 
-    return pdfReport('landscape', ({ title, heading, table, figures }) => {
-      title('BSC Textiles: End of Day Report', [`${store}   |   ${d}-${m}-${y}   |   Reports sent: ${dash.departments.length - dash.missingReports.notSubmitted.length} of ${s.totalDepartments}`]);
+    return pdfReport('landscape', ({ title, heading, table, figures, rings, bar }) => {
+      const sent = dash.departments.length - dash.missingReports.notSubmitted.length;
+      title(store, [`${d}-${m}-${y}   ·   ${s.totalDepartments} departments, ${s.totalAssignedEmployees} employees`]);
+      const due = s.totalAssignedEmployees - s.totalOff;
+      const came = s.totalPresent + s.totalHalf;
+      const done = s.completedTasks;
+      rings([
+        { label: 'Staff at work', percent: due > 0 ? (came / due) * 100 : null, note: `${came} of ${due} came` },
+        { label: 'Tasks done', percent: s.totalTasks > 0 ? (done / s.totalTasks) * 100 : null, note: s.totalTasks > 0 ? `${done} of ${s.totalTasks}` : 'No tasks this day' },
+        { label: 'SOPs done', percent: dash.departments.some((t) => t.hasSopSubmissions) ? s.averageSopCompletion : null, note: 'Of what was filled in' },
+        { label: 'Reports sent', percent: s.totalDepartments > 0 ? (sent / s.totalDepartments) * 100 : null, note: `${sent} of ${s.totalDepartments} departments` },
+      ]);
 
       heading('Attendance');
-      figures([['Employees', s.totalAssignedEmployees], ['Present', s.totalPresent], ['Half day', s.totalHalf], ['Absent', s.totalAbsent], ['Leave', s.totalLeave], ['Weekly off or holiday', s.totalOff], ['Not marked', s.totalNotMarked], ['Grooming checked', s.groomingChecked]]);
+      bar([
+        { label: 'Present', value: s.totalPresent, tone: 'good' }, { label: 'Half day', value: s.totalHalf, tone: 'warn' }, { label: 'Absent', value: s.totalAbsent, tone: 'bad' },
+        { label: 'Leave', value: s.totalLeave, tone: 'info' }, { label: 'Weekly off or holiday', value: s.totalOff, tone: 'quiet' }, { label: 'Not marked', value: s.totalNotMarked, tone: 'none' },
+      ]);
       heading('Stock and work');
-      figures([['Stock in', s.totalStockInward], ['Stock out', s.totalOutwardStock], ['Damaged', s.totalDamagedStock], ['Cartons received', s.totalCartonsReceived], ['Cartons opened', s.totalCartonsOpened], ['SOPs done', `${s.averageSopCompletion}%`], ['Tasks', s.totalTasks], ['Pending tasks', s.pendingTasks], ['Late tasks', s.overdueTasks], ['Open issues', s.totalOpenIssues], ['Open queries', s.totalUnresolvedQueries]]);
+      figures([['Stock in', s.totalStockInward], ['Stock out', s.totalOutwardStock], ['Damaged', s.totalDamagedStock], ['Cartons received', s.totalCartonsReceived], ['Cartons opened', s.totalCartonsOpened], ['Grooming checked', s.groomingChecked], ['Pending tasks', s.pendingTasks], ['Late tasks', s.overdueTasks], ['Open issues', s.totalOpenIssues], ['Open queries', s.totalUnresolvedQueries]]);
 
       const attendance = (t: Record<Mark, number> & { totalStaff: number }) => [t.totalStaff, t.present, t.half, t.absent, t.leave, t.off, t.notMarked].map(String);
       const oneStore = new Set([...dash.departments, ...dash.otherStaff].map((t) => t.locationId)).size === 1;
       const label = (t: { departmentName: string; locationCode: string }) => (oneStore ? t.departmentName : `${t.departmentName} (${t.locationCode})`);
       heading('Departments');
       table(
-        [['Department', 3], ['Staff', 0.9], ['Present', 1.1], ['Half', 0.8], ['Absent', 1.1], ['Leave', 0.95], ['Off', 0.75], ['Not marked', 1.1], ['Stock in / out / damaged', 1.9], ['SOP', 1], ['Tasks pending', 1.2], ['Issues / queries', 1.2], ['Report', 1.7]],
+        [['Department', 2.8], ['Staff', 0.9], ['Present', 1.1], ['Half', 0.8], ['Absent', 1.1], ['Leave', 0.95], ['Off', 0.75], ['Not marked', 1.1], ['Stock in / out / damaged', 1.9], ['SOP', 1], ['Tasks done', 1.2], ['Issues / queries', 1.2], ['Report', 1.7]],
         [
           ...dash.departments.map((t) => [
             label(t), ...attendance(t),
             t.hasStockEntry ? `${t.inward} / ${t.outward} / ${t.damaged}` : 'No entry',
             t.hasSopSubmissions ? `${t.sopPercent}%` : 'None',
-            `${t.tasksPending} of ${t.tasksTotal}`, `${t.openIssues} / ${t.pendingQueries}`,
+            `${t.tasksCompleted} of ${t.tasksTotal}`, `${t.openIssues} / ${t.pendingQueries}`,
             t.eodStatus.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()),
           ]),
           ...dash.otherStaff.map((t) => [label(t), ...attendance(t), '-', '-', '-', '-', '-']),

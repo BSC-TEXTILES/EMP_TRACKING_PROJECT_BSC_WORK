@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { closePool, execute } from '../src/db/index.js';
+import { closePool, execute, queryOne } from '../src/db/index.js';
 import { today } from '../src/lib/dates.js';
 import { syncRbac } from '../src/lib/rbacSync.js';
 import { createApp } from '../src/index.js';
+import { dayInParts } from '../src/services/DepartmentEodService.js';
 import { addEmployee, sectionOf, signIn, storeId, type Agent, type Unit } from './helpers.js';
 
 const app = createApp();
@@ -82,6 +83,44 @@ describe('end of day shows everything', () => {
     const pdf = await admin.get(`/api/department-eod/${drill.body.reports[0].id}/pdf`);
     expect(pdf.body.subarray(0, 4).toString()).toBe('%PDF');
     expect((await admin.get(`/api/consolidated-eod/pdf?date=${day}`)).body.subarray(0, 4).toString()).toBe('%PDF');
+  });
+
+  it('names every employee with their day, and the work done from the morning on', async () => {
+    const at = (time: string) => `${day} ${time}:00`; // stored in UTC, shown in India time
+    await execute('UPDATE attendance SET check_in_at = ?, check_out_at = ? WHERE employee_id = ? AND work_date = ?', [at('04:05'), at('14:30'), who.late.id, day]);
+    const task = Number((await execute(
+      "INSERT INTO tasks (task_no, title, status, due_date, start_date, assigned_date, location_id, department_id, created_by, completed_at) VALUES ('T-EOD-WORK', 'Dress the window', 'completed', ?, ?, ?, ?, ?, ?, ?)",
+      [day, day, day, dav, unit.department_id, who.sm.id, at('05:30')])).insertId);
+    await execute("INSERT INTO task_assignments (task_id, employee_id, assigned_by, status) VALUES (?, ?, ?, 'completed')", [task, who.late.id, who.sm.id]);
+    const item = Number((await execute("INSERT INTO section_checklist_items (location_id, department_id, title, created_by) VALUES (?, ?, 'Lights are on', ?)", [dav, unit.department_id, who.sm.id])).insertId);
+    await execute('INSERT INTO section_checklist_marks (item_id, work_date, done, marked_by, marked_at) VALUES (?, ?, 1, ?, ?)', [item, day, who.half.id, at('04:20')]);
+
+    const live = (await admin.get(`/api/consolidated-eod/department/${unit.department_id}?date=${day}`)).body.live;
+    expect(live.attendance.staff).toHaveLength(live.attendance.totalStaff);
+    const row = live.attendance.staff.find((p: { in: string | null; tasksDone: number }) => p.in === '09:35');
+    expect(row).toMatchObject({ mark: 'present', late: true, tasksDone: 1 });
+    expect(live.work).toEqual(expect.arrayContaining([
+      expect.objectContaining({ at: '11:00', kind: 'Task', title: 'Dress the window' }),
+      expect.objectContaining({ at: '09:50', kind: 'Checklist', title: 'Lights are on' }),
+    ]));
+  });
+
+  it('puts the same work of several people on one line, in order of time', () => {
+    const sop = (at: string | null, person: string) => ({ at, kind: 'SOP' as const, title: 'Counter ready', person });
+    const parts = dayInParts([sop('17:10', 'Late'), sop('10:05', 'Bhavya'), sop('09:40', 'Asha'), sop(null, 'Unknown')]);
+    expect(parts.map((p) => p.part)).toEqual(['Morning', 'Evening', 'Time not known']);
+    expect(parts[0].entries).toEqual([expect.objectContaining({ time: '09:40', people: 'Asha, Bhavya' })]);
+    expect(dayInParts([...'ABCDEFGH'].map((n) => sop('10:00', n)))[0].entries[0].people).toBe('8 people: A, B, C, D, E and 3 more');
+  });
+
+  it('a report saved before these lists were kept still opens as a PDF', async () => {
+    const saved = (await queryOne<{ id: number; snapshot_json: string }>('SELECT id, snapshot_json FROM department_eod_reports WHERE location_id = ? ORDER BY id DESC LIMIT 1', [dav]))!;
+    const old = JSON.parse(saved.snapshot_json);
+    for (const [part, key] of [[old.attendance, 'staff'], [old.attendance, 'away'], [old.tasks, 'items'], [old.sop, 'open'], [old, 'work']] as const) delete part[key];
+    await execute('UPDATE department_eod_reports SET snapshot_json = ? WHERE id = ?', [JSON.stringify(old), saved.id]);
+    const pdf = await admin.get(`/api/department-eod/${saved.id}/pdf`);
+    expect(pdf.status).toBe(200);
+    expect(pdf.body.subarray(0, 4).toString()).toBe('%PDF');
   });
 
   it('the removed pages no longer answer', async () => {

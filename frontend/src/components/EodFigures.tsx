@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { StatusBadge } from './ui';
 
 /** What the API collects for one department and day (DepartmentEodService.collectData). */
@@ -9,6 +9,8 @@ export interface EodFigures {
   tasks: { total: number; completed: number; pending: number; overdue: number; items: { id: number; title: string; status: string; due: string | null; people: string | null }[] };
   issues: { items: Listed[] };
   queries: { items: Listed[] };
+  /** Finished during the day; reports sent before this was kept have none. */
+  work?: { at: string | null; kind: string; title: string; person: string | null }[];
 }
 
 export function Block({ title, children }: { title: string; children: ReactNode }) {
@@ -46,10 +48,40 @@ export function Lines({ items, empty }: { items: { key: string | number; title: 
 
 const raised = (items: Listed[]) => items.map((i) => ({ key: i.no, title: i.title, note: i.raisedBy, status: i.status }));
 
+/** What was finished, from the morning on. The same work of several people is one line. */
+function WorkDone({ work }: { work: NonNullable<EodFigures['work']> }) {
+  const [all, setAll] = useState(false);
+  const lines = new Map<string, { at: string | null; kind: string; title: string; people: Set<string> }>();
+  for (const w of [...work].sort((a, b) => (a.at ?? '99').localeCompare(b.at ?? '99'))) {
+    const key = `${w.kind}|${w.title}`;
+    const line = lines.get(key) ?? { at: w.at, kind: w.kind, title: w.title, people: new Set<string>() };
+    if (w.person) line.people.add(w.person);
+    lines.set(key, line);
+  }
+  const shown = [...lines.values()].slice(0, all ? undefined : 8);
+  return (
+    <Block title="Work done today">
+      {lines.size === 0 ? <p className="text-sm text-ink-600">Nothing is marked as finished yet.</p> : (
+        <ul className="divide-y divide-ink-100 rounded-lg border border-ink-200">
+          {shown.map((l) => (
+            <li key={`${l.kind}|${l.title}`} className="flex items-start gap-3 px-3 py-2 text-sm">
+              <span className="w-11 shrink-0 font-medium tabular-nums text-ink-900">{l.at ?? '-'}</span>
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]"><span className="text-ink-900">{l.title}</span><span className="block text-xs text-ink-600">{l.people.size > 3 ? `${l.people.size} people` : [...l.people].join(', ')}</span></span>
+              <span className="shrink-0 text-xs text-ink-600">{l.kind}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {lines.size > shown.length && <button type="button" className="btn-ghost mt-1 min-h-11" onClick={() => setAll(true)}>Show all {lines.size}</button>}
+    </Block>
+  );
+}
+
 /** Stock, SOPs, tasks, issues and queries of one department for one day. */
-export function EodWork({ data: { stock, sop, tasks, issues, queries } }: { data: EodFigures }) {
+export function EodWork({ data: { stock, sop, tasks, issues, queries, work } }: { data: EodFigures }) {
   return (
     <>
+      {work && <WorkDone work={work} />}
       <Block title="Stock">
         {stock.hasRecord ? (
           <Facts items={[
