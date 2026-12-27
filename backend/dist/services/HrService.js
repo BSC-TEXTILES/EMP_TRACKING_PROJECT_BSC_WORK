@@ -64,7 +64,7 @@ export class HrService {
         const pendingDocs = await queryOne(`SELECT COUNT(*) AS pending
        FROM employee_documents ed
        JOIN employees e ON e.id = ed.employee_id
-       WHERE ed.status = 'pending'
+       WHERE ed.status = 'pending' AND ed.removed_at IS NULL
          ${locFilter}`, locParams);
         // Department Breakdown
         const deptRows = await query(`SELECT d.id, d.name, COUNT(e.id) AS count
@@ -141,122 +141,6 @@ export class HrService {
             })),
             travelSummary: await TravelService.getSummary(user, locationId),
         };
-    }
-    /** Employee Document management */
-    static async listDocuments(filters, user) {
-        const isSuperAdmin = user.roleSlug === 'super_admin' || (user.roleLevel ?? 0) >= 100;
-        const isHr = user.permissions.includes('employees.manage') || user.permissions.includes('employees.view.all');
-        const isManager = user.permissions.includes('employees.view.team');
-        if (filters.employeeId) {
-            await assertEmployeeAccess(user, filters.employeeId, 'employees');
-        }
-        const where = ['1=1'];
-        const params = [];
-        if (filters.employeeId) {
-            where.push('ed.employee_id = ?');
-            params.push(filters.employeeId);
-        }
-        else if (!isSuperAdmin && !isHr && !isManager) {
-            // Ordinary employee: strictly own documents
-            where.push('ed.employee_id = ?');
-            params.push(user.id);
-        }
-        else if (isManager && !isSuperAdmin && !isHr) {
-            // Manager: reporting subtree
-            const ids = await subtreeIds(user.id);
-            if (ids.length === 0)
-                return [];
-            where.push(`ed.employee_id IN (${ids.map(() => '?').join(',')})`);
-            params.push(...ids);
-        }
-        else if (isHr && !isSuperAdmin) {
-            // Location HR: allowed locations
-            const locClause = await locationEmployeeClause(user, 'ed.employee_id');
-            where.push(locClause.clause);
-            params.push(...locClause.params);
-        }
-        if (filters.locationId) {
-            const validLoc = await requestedLocation(user, filters.locationId);
-            if (validLoc) {
-                where.push('e.location_id = ?');
-                params.push(validLoc);
-            }
-        }
-        if (filters.status) {
-            where.push('ed.status = ?');
-            params.push(filters.status);
-        }
-        if (filters.documentType) {
-            where.push('ed.document_type = ?');
-            params.push(filters.documentType);
-        }
-        if (filters.search) {
-            where.push('(e.full_name LIKE ? OR e.employee_code LIKE ? OR ed.title LIKE ?)');
-            const s = `%${filters.search}%`;
-            params.push(s, s, s);
-        }
-        const rows = await query(`SELECT ed.id, ed.employee_id, e.employee_code, e.full_name, l.code AS location_code,
-              d.name AS department_name, ed.document_type, ed.title, ed.file_url,
-              ed.file_size_bytes, ed.file_type, ed.status, ed.verified_by,
-              v.full_name AS verifier_name, ed.verified_at, ed.notes, ed.created_at
-       FROM employee_documents ed
-       JOIN employees e ON e.id = ed.employee_id
-       LEFT JOIN locations l ON l.id = e.location_id
-       LEFT JOIN departments d ON d.id = e.department_id
-       LEFT JOIN employees v ON v.id = ed.verified_by
-       WHERE ${where.join(' AND ')}
-       ORDER BY ed.created_at DESC`, params);
-        return rows.map((r) => ({
-            id: Number(r.id),
-            employeeId: Number(r.employee_id),
-            employeeCode: r.employee_code,
-            fullName: r.full_name,
-            locationCode: r.location_code,
-            departmentName: r.department_name,
-            documentType: r.document_type,
-            title: r.title,
-            fileUrl: r.file_url,
-            fileSizeBytes: Number(r.file_size_bytes),
-            fileType: r.file_type,
-            status: r.status,
-            verifiedBy: r.verified_by ? Number(r.verified_by) : null,
-            verifierName: r.verifier_name,
-            verifiedAt: r.verified_at,
-            notes: r.notes,
-            createdAt: r.created_at,
-        }));
-    }
-    static async uploadDocument(actor, data) {
-        await assertEmployeeAccess(actor, data.employeeId, 'employees');
-        const res = await execute(`INSERT INTO employee_documents (employee_id, document_type, title, file_url, file_size_bytes, file_type, notes, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`, [
-            data.employeeId,
-            data.documentType,
-            data.title.trim(),
-            data.fileUrl.trim(),
-            data.fileSizeBytes ?? 0,
-            data.fileType ?? 'application/pdf',
-            data.notes?.trim() ?? null,
-        ]);
-        return { id: res.insertId };
-    }
-    static async verifyDocument(documentId, actor, status, notes) {
-        const doc = await queryOne('SELECT id, employee_id FROM employee_documents WHERE id = ?', [documentId]);
-        if (!doc)
-            throw ApiError.notFound('Document record not found');
-        await assertEmployeeAccess(actor, doc.employee_id, 'employees');
-        await execute(`UPDATE employee_documents
-       SET status = ?, verified_by = ?, verified_at = NOW(3), notes = COALESCE(?, notes)
-       WHERE id = ?`, [status, actor.id, notes?.trim() ?? null, documentId]);
-        return { ok: true };
-    }
-    static async deleteDocument(documentId, actor) {
-        const doc = await queryOne('SELECT id, employee_id FROM employee_documents WHERE id = ?', [documentId]);
-        if (!doc)
-            throw ApiError.notFound('Document record not found');
-        await assertEmployeeAccess(actor, doc.employee_id, 'employees');
-        await execute('DELETE FROM employee_documents WHERE id = ?', [documentId]);
-        return { ok: true };
     }
     /** Employee Salaries management */
     static async listSalaries(filters, user) {

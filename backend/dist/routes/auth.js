@@ -283,6 +283,11 @@ authRouter.post('/password/reset', rateLimit({ windowMs: 15 * 60 * 1000, max: 10
     await AuthService.resetPassword(body.identifier, body.code, body.password);
     res.json({ ok: true });
 }));
+authRouter.post('/password/reset-link', rateLimit({ windowMs: 15 * 60 * 1000, max: 10, keyPrefix: 'reset-link' }), asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({ token: z.string().min(20).max(1000), password: z.string().min(10).max(200) }), req.body);
+    await AuthService.resetPasswordByLink(body.token, body.password);
+    res.json({ ok: true });
+}));
 authRouter.post('/password/change', authenticate, asyncHandler(async (req, res) => {
     const user = currentUser(req);
     const body = parseBody(z.object({ currentPassword: z.string().min(1), newPassword: z.string().min(10).max(200) }), req.body);

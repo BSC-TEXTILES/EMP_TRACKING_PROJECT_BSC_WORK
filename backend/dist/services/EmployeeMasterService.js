@@ -727,8 +727,8 @@ export class EmployeeMasterService {
         const id = await transaction(async (conn) => {
             const res = await txExecute(conn, `INSERT INTO employees (employee_code, full_name, email, mobile, password_hash, role_id, blood_group, division, shift_code,
            location_id, floor_id, section_id, department_id, designation_id, joining_date, gender, date_of_birth, pan_number, uan_number,
-           status, must_change_password)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 1)`, [code, name, email, v.phone, pwd, role.id, v.bloodGroup, v.division, v.shift, v.locationId, v.floorId, v.sectionId, v.departmentId, v.designationId,
+           status, must_change_password, app_access)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, 0)`, [code, name, email, v.phone, pwd, role.id, v.bloodGroup, v.division, v.shift, v.locationId, v.floorId, v.sectionId, v.departmentId, v.designationId,
                 v.joiningDate, v.gender, v.dateOfBirth, v.panNumber, v.uanNumber]);
             const newId = Number(res.insertId);
             const changes = EMPLOYEE_FIELDS.map((f) => ({ field: f.key, oldValue: null, newValue: displayOf(m, f.key, { ...v, employeeCode: code, fullName: name, email, status: 'active' }) }))
@@ -1295,14 +1295,15 @@ export class EmployeeMasterService {
                                     continue;
                                 }
                                 await txExecute(conn, "UPDATE user_access_profiles SET permission_mode = 'role_default', full_project_access = 0, all_locations = 0 WHERE employee_id = ?", [row.employeeId]);
+                                await txExecute(conn, 'UPDATE employees SET app_access = 0 WHERE id = ?', [row.employeeId]);
                                 await EmployeeMasterService.writeHistory(conn, row.employeeId, values.map((c) => (c.field === 'employmentStatus' ? { ...c, oldValue: 'Removed' } : c)), 'import', user.id);
                                 row.status = 'restored';
                                 continue;
                             }
                             const res = await txExecute(conn, `INSERT INTO employees (employee_code, full_name, email, mobile, password_hash, role_id, blood_group, division, shift_code,
                    location_id, floor_id, section_id, department_id, designation_id, import_hints_json,
-                   joining_date, gender, date_of_birth, pan_number, uan_number, status, deactivated_at, must_change_password)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? = 'inactive', NOW(3), NULL), 1)`, [row.employeeCode, row.fullName, email, r.phone, pwd, role.id, r.bloodGroup, r.division, r.shift,
+                   joining_date, gender, date_of_birth, pan_number, uan_number, status, deactivated_at, must_change_password, app_access)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? = 'inactive', NOW(3), NULL), 1, 0)`, [row.employeeCode, row.fullName, email, r.phone, pwd, role.id, r.bloodGroup, r.division, r.shift,
                                 r.locationId, r.floorId, r.sectionId, r.departmentId, r.designationId, hints,
                                 r.joiningDate, r.gender, r.dateOfBirth, r.panNumber, r.uanNumber, row.accountStatus, row.accountStatus]);
                             row.employeeId = Number(res.insertId);

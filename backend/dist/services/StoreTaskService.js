@@ -1,3 +1,4 @@
+import { assertNoSuperAdmin, withoutSuperAdmin } from '../lib/superAdmin.js';
 import { execute, nextSequence, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { today } from '../lib/dates.js';
@@ -28,6 +29,17 @@ function isManagerRole(user) {
 }
 export class StoreTaskService {
     static async resolveGroups(actor, input) {
+        if (input.targetType === 'employee')
+            await assertNoSuperAdmin(input.assigneeIds ?? []);
+        const groups = await this.everyoneIn(actor, input);
+        for (const group of groups) {
+            group.employeeIds = await withoutSuperAdmin(group.employeeIds);
+            if (group.employeeIds.length === 0)
+                throw ApiError.badRequest('Only the Super Admin was found for this choice, and they get no tasks. Choose someone else.');
+        }
+        return groups;
+    }
+    static async everyoneIn(actor, input) {
         const departmentIds = [...new Set(input.departmentIds ?? [])];
         if (input.targetType === 'designation') {
             const title = input.designation?.trim();

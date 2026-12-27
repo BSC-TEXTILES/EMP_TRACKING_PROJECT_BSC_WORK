@@ -190,6 +190,18 @@ export const HR_PERMISSIONS = [
     'groups.view.all',
     'issues.view.all',
 ];
+/** Everything an administrator does with people and stores. Roles, system settings and the Super Admin stay with the Super Admin. */
+export const DATA_ANALYST_PERMISSIONS = [
+    ...HR_PERMISSIONS,
+    'admin.dashboard',
+    'locations.view.all',
+    'hierarchy.manage',
+    'groups.manage',
+    'tasks.view.all',
+    'stock.view',
+    'sop.manage',
+    'sop.verify',
+];
 export const IT_ADMIN_PERMISSIONS = [
     ...MANAGER_PERMISSIONS,
     'tickets.view.all',
@@ -525,9 +537,9 @@ export const ROLE_DEFINITIONS = [
         slug: 'data_analyst',
         name: 'Data Analyst',
         category: 'retail',
-        level: 25,
-        description: 'Store data analysis and reporting.',
-        permissions: [...EMPLOYEE_BASE_PERMISSIONS, 'analytics.view', 'reports.export'],
+        level: 85,
+        description: 'Works like an administrator: all employee records, access, attendance and reports of every store.',
+        permissions: DATA_ANALYST_PERMISSIONS,
     },
     {
         slug: 'tailors',

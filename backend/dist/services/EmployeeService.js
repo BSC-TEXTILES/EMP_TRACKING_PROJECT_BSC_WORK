@@ -2,7 +2,9 @@ import crypto from 'node:crypto';
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { hashPassword, passwordIssues } from '../lib/crypto.js';
-import { toIso } from '../lib/dates.js';
+import { toIso, today } from '../lib/dates.js';
+import { config } from '../config.js';
+import { isValidEmail, sendPasswordResetEmail } from '../lib/mailer.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, assertCanViewEmployee, assertEmployeeAccess, assertLocationAccess, locationEmployeeClause, rawAllowedLocationIds, requestedLocation, subtreeIds, visibleEmployeeIds } from '../lib/scope.js';
 import { NotificationService } from './NotificationService.js';
@@ -11,6 +13,7 @@ import { GroupService } from './GroupService.js';
 import { HierarchyService } from './HierarchyService.js';
 import { broadcastEvent, emitToEmployee, getIO } from '../realtime/io.js';
 import { assertSingleSuperAdmin } from '../lib/superAdmin.js';
+import { AuthService } from './AuthService.js';
 async function employeeScope(user) {
     if (user.permissions.includes('employees.view.all') || user.roleLevel >= 90)
         return locationEmployeeClause(user, 'e.id');
@@ -407,8 +410,9 @@ export class EmployeeService {
             if (!code) {
                 throw ApiError.badRequest('Employee number cannot be empty.');
             }
-            if (!/^[A-Z0-9]{2,6}(-[A-Z0-9]{1,6}){1,2}$/i.test(code)) {
-                throw ApiError.badRequest('Employee ID must follow a valid format such as S1-0253 or EMP-DVG-1604.');
+            // The same rule as Employee Records and the import, which also hold plain numbers.
+            if (!/^[A-Z0-9][A-Z0-9_\-/]{0,23}$/.test(code)) {
+                throw ApiError.badRequest('Employee ID may use letters, numbers, "-", "_" and "/" (at most 24 characters).');
             }
             const duplicate = await queryOne('SELECT id FROM employees WHERE employee_code = ? AND id <> ?', [code, employeeId]);
             if (duplicate)
@@ -676,8 +680,8 @@ export class EmployeeService {
         }
         const result = await execute(`INSERT INTO employees (employee_code, full_name, email, mobile, password_hash, role_id, department_id, designation_id, manager_id,
         hr_representative_id, location_id, floor_id, section_id, group_id, team_leader_id, employment_type, status, joining_date,
-        date_of_birth, gender, shift_code, emergency_contact, address, email_verified_at, mobile_verified_at, must_change_password)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', COALESCE(?, CURDATE()), ?, ?, ?, ?, ?, NOW(3), NOW(3), 1)`, [
+        date_of_birth, gender, shift_code, emergency_contact, address, email_verified_at, mobile_verified_at, must_change_password, app_access)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', COALESCE(?, CURDATE()), ?, ?, ?, ?, ?, NOW(3), NOW(3), 1, ?)`, [
             code,
             input.fullName.trim(),
             input.email.toLowerCase(),
@@ -700,6 +704,7 @@ export class EmployeeService {
             input.shiftCode?.trim() || null,
             input.emergencyContact?.trim() || null,
             input.address?.trim() || null,
+            input.giveAccess ? 1 : 0,
         ]);
         if (input.groupId) {
             await execute('INSERT INTO employee_group_members (group_id, employee_id, role, assigned_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE role = VALUES(role)', [input.groupId, result.insertId, 'member', actor.id]);
@@ -869,6 +874,25 @@ export class EmployeeService {
             return [];
         return query(`SELECT id, code, name, city FROM locations WHERE is_active = 1 AND id IN (${allowed.join(',')}) ORDER BY FIELD(code, 'ALL', 'HQ', 'BEL', 'DAV', 'SHI')`);
     }
+    /** Marks people as resigned: they keep their history, cannot sign in, and leave every active list. */
+    static async markResigned(employeeIds, actor, lastDay, note) {
+        if (lastDay > today())
+            throw ApiError.badRequest('The last working day cannot be in the future. Mark the person as resigned after that day.');
+        const ids = [...new Set(employeeIds)];
+        // Everyone is checked first, so nothing is half done.
+        for (const id of ids) {
+            if (id === actor.id)
+                throw ApiError.badRequest('You cannot mark yourself as resigned.');
+            await assertEmployeeAccess(actor, id, 'employees');
+            await assertCanManageEmployee(actor, id, 'mark as resigned');
+        }
+        for (const id of ids) {
+            await EmployeeService.setStatus(id, actor, 'inactive', 'Resigned');
+            await execute('UPDATE employees SET exit_date = ?, exit_reason = ?, app_access = 0 WHERE id = ?', [lastDay, note?.trim() ? `Resigned: ${note.trim()}` : 'Resigned', id]);
+        }
+        broadcastEvent('employees:updated', { resigned: ids.length });
+        return { count: ids.length };
+    }
     static async setStatus(employeeId, actor, status, reason) {
         if (!actor.permissions.includes('employees.manage'))
             throw ApiError.forbidden('You cannot change employee status.');
@@ -885,6 +909,9 @@ export class EmployeeService {
             status === 'inactive' ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null,
             employeeId,
         ]);
+        // Back at work: the leaving details no longer apply (they stay in the audit history).
+        if (status === 'active')
+            await execute('UPDATE employees SET exit_date = NULL, exit_reason = NULL WHERE id = ?', [employeeId]);
         if (status === 'inactive') {
             await execute('UPDATE employee_sessions SET revoked_at = NOW(3), revoked_reason = ? WHERE employee_id = ? AND revoked_at IS NULL', [
                 'account_deactivated',
@@ -1777,20 +1804,38 @@ export class EmployeeService {
      * the employee out everywhere. Scope and role-level rules prevent privilege escalation.
      */
     static async adminResetPassword(actor, targetId, ip, userAgent) {
-        if (targetId === actor.id)
-            throw ApiError.badRequest('Use "Update Password" to change your own password.');
-        await assertEmployeeAccess(actor, targetId, 'employees');
-        const target = await queryOne('SELECT e.id, e.status, r.level AS role_level FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.id = ?', [targetId]);
-        if (!target)
-            throw ApiError.notFound('Employee not found.');
-        if (actor.roleSlug !== 'super_admin' && Number(target.role_level) >= actor.roleLevel) {
-            throw ApiError.forbidden('You can only reset passwords for employees below your own role level.');
-        }
+        await EmployeeService.assertCanResetPassword(actor, targetId);
         const temporaryPassword = generateTemporaryPassword();
         await execute('UPDATE employees SET password_hash = ?, must_change_password = 2, failed_login_attempts = 0, locked_until = NULL WHERE id = ?', [await hashPassword(temporaryPassword), targetId]);
         await execute("UPDATE employee_sessions SET revoked_at = NOW(3), revoked_reason = 'admin_password_reset' WHERE employee_id = ? AND revoked_at IS NULL", [targetId]);
         await recordAudit({ actorId: actor.id, action: 'password.admin_reset', entityType: 'employee', entityId: targetId, ip, userAgent });
         return { temporaryPassword };
+    }
+    /** Mails the person a link to choose a new password. Their present password keeps working until they use it. */
+    static async sendPasswordResetMail(actor, targetId, ip, userAgent) {
+        const target = await EmployeeService.assertCanResetPassword(actor, targetId);
+        if (target.status !== 'active')
+            throw ApiError.badRequest('This person is not active, so no mail was sent.');
+        if (!isValidEmail(target.email))
+            throw ApiError.badRequest('This person has no valid e-mail address. Add one first, or make a temporary password.');
+        const link = `${config.appUrl.replace(/\/+$/, '')}/reset-password#${AuthService.passwordResetToken(targetId, target.password_hash)}`;
+        const sent = await sendPasswordResetEmail({ to: target.email, name: target.full_name, link });
+        await recordAudit({ actorId: actor.id, action: sent ? 'password.reset_mail_sent' : 'password.reset_mail_failed', entityType: 'employee', entityId: targetId, ip, userAgent });
+        if (!sent)
+            throw new ApiError(502, 'The mail could not be sent. Check Email delivery, or make a temporary password instead.', 'mail_failed');
+        return { sentTo: target.email };
+    }
+    static async assertCanResetPassword(actor, targetId) {
+        if (targetId === actor.id)
+            throw ApiError.badRequest('Use "Update Password" to change your own password.');
+        await assertEmployeeAccess(actor, targetId, 'employees');
+        const target = await queryOne('SELECT e.id, e.status, e.full_name, e.email, e.password_hash, r.level AS role_level FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.id = ?', [targetId]);
+        if (!target)
+            throw ApiError.notFound('Employee not found.');
+        if (actor.roleSlug !== 'super_admin' && Number(target.role_level) >= actor.roleLevel) {
+            throw ApiError.forbidden('You can only reset passwords for employees below your own role level.');
+        }
+        return target;
     }
     /**
      * Atomically soft-deletes multiple employees in a single transaction using the
