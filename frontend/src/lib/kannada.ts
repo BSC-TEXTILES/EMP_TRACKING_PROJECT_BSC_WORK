@@ -569,6 +569,8 @@ Good = ಚೆನ್ನಾಗಿದೆ
 Needs attention = ಗಮನ ಬೇಕು
 Poor = ಚೆನ್ನಾಗಿಲ್ಲ
 No figures yet = ಇನ್ನೂ ಅಂಕಿಗಳಿಲ್ಲ
+Month to date report = ಈ ತಿಂಗಳ ಹಾಜರಾತಿ ವರದಿ
+Every day = ಪ್ರತಿ ದಿನ
 `;
 
 export const words = new Map(WORDS.trim().split('\n').map((line) => {
