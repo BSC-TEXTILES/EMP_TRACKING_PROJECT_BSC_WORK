@@ -31,7 +31,7 @@ kpiRouter.get('/history', asyncHandler(async (req, res) => {
     const user = currentUser(req);
     const employeeId = req.query.employeeId ? intParam(String(req.query.employeeId), 'employeeId') : user.id;
     await assertEmployeeAccess(user, employeeId, 'kpi');
-    res.json({ history: await KpiService.history(employeeId), trend: await KpiService.trendFor(employeeId) });
+    res.json({ history: await KpiService.history(employeeId, employeeId === user.id), trend: await KpiService.trendFor(employeeId, employeeId === user.id) });
 }));
 kpiRouter.get('/comparison', requireAny('kpi.view.team', 'kpi.view.all'), asyncHandler(async (req, res) => {
     const user = currentUser(req);

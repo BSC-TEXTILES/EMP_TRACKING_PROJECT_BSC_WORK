@@ -1,11 +1,12 @@
 import { execute, query, queryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { ApiError } from '../lib/http.js';
-import { allowedLocationIds, assertLocationAccess } from '../lib/scope.js';
+import { allowedLocationIds, assertLocationAccess, storeManagerIds } from '../lib/scope.js';
 import { sopAppliesSql } from '../lib/sopAudience.js';
 import { broadcastEvent, emitToEmployee } from '../realtime/io.js';
 import { AuthService } from './AuthService.js';
 import { HEAD_REMOVED_REASON, HierarchyService, LINE_REASON } from './HierarchyService.js';
+import { NotificationService } from './NotificationService.js';
 import { OrgAssignmentService } from './OrgAssignmentService.js';
 import { StoreOrgService } from './StoreOrgService.js';
 /**
@@ -109,6 +110,10 @@ export class SectionHeadService {
     }
     static async assign(user, input, ip) {
         assertHeadAdmin(user);
+        return this.makeHead(user, input, ip);
+    }
+    /** Saves the assignment; who may do it is checked by the caller. */
+    static async makeHead(user, input, ip, approved = false) {
         await assertLocationAccess(user, input.locationId);
         const single = input.scopeType === 'department' ? input.departmentId : input.sectionId;
         const unitIds = [...new Set([...(input.unitIds ?? []), ...(single ? [single] : [])])];
@@ -145,12 +150,12 @@ export class SectionHeadService {
                 departmentId: input.scopeType === 'department' ? unitId : null,
                 sectionId: input.scopeType === 'section' ? unitId : null,
                 isPrimary: true,
-            }, ip);
+            }, ip, approved);
             ids.push(id);
         }
         await this.placeInUnit(input.employeeId, ids[0]);
         if (input.roleId)
-            await this.setRole(user, ids[0], input.roleId, ip);
+            await this.giveRole(user, ids[0], input.roleId, ip);
         else
             emitToEmployee(input.employeeId, 'permissions:updated', { employeeId: input.employeeId });
         let placed = 0;
@@ -211,7 +216,7 @@ export class SectionHeadService {
         return { placed: employeeIds.length };
     }
     /** People this screen put under the head go to the unit's other head, or one step up. */
-    static async releaseTeam(user, head, ip) {
+    static async releaseTeam(user, head, ip, approved = false) {
         const section = head.scope_type === 'section';
         const employeeIds = (await query(`SELECT DISTINCT e.id FROM employees e
        JOIN reporting_assignments ra ON ra.employee_id = e.id AND ra.effective_to IS NULL AND ra.manager_id = e.manager_id AND ra.reason IN (?, ?, ?, ?)
@@ -237,7 +242,7 @@ export class SectionHeadService {
         }
         const move = async (ids, managerId) => {
             if (ids.length > 0)
-                await OrgAssignmentService.executeAssignment(user, { match: { employeeIds: ids }, target: { managerId }, reason: HEAD_REMOVED_REASON }, ip);
+                await OrgAssignmentService.executeAssignment(user, { match: { employeeIds: ids }, target: { managerId }, reason: HEAD_REMOVED_REASON }, ip, approved);
         };
         await move(employeeIds.filter((id) => blocked.has(id)), above);
         await move(employeeIds.filter((id) => !blocked.has(id)), target);
@@ -254,6 +259,9 @@ export class SectionHeadService {
     }
     static async setRole(user, assignmentId, roleId, ip) {
         assertHeadAdmin(user);
+        return this.giveRole(user, assignmentId, roleId, ip);
+    }
+    static async giveRole(user, assignmentId, roleId, ip) {
         const head = await this.load(user, assignmentId);
         const { role, current } = await this.checkRole(user, head.employee_id, roleId);
         if (Number(current.role_id) === roleId)
@@ -291,8 +299,11 @@ export class SectionHeadService {
     }
     static async remove(user, assignmentId, ip) {
         assertHeadAdmin(user);
+        return this.takeAway(user, assignmentId, ip);
+    }
+    static async takeAway(user, assignmentId, ip, approved = false) {
         const head = await this.load(user, assignmentId);
-        await StoreOrgService.removeSupervisor(user, assignmentId, ip);
+        await StoreOrgService.removeSupervisor(user, assignmentId, ip, approved);
         const unit = head.scope_type === 'section' ? 'section_id' : 'department_id';
         await execute(`UPDATE employees SET assigned_supervisor_id = NULL WHERE assigned_supervisor_id = ? AND ${unit} = ?`, [
             head.employee_id, head.section_id ?? head.department_id,
@@ -315,11 +326,55 @@ export class SectionHeadService {
                 });
             }
         }
-        const released = await this.releaseTeam(user, head, ip);
+        const released = await this.releaseTeam(user, head, ip, approved);
         await this.updateLine(user);
         emitToEmployee(head.employee_id, 'permissions:updated', { employeeId: head.employee_id });
         this.structureChanged(assignmentId);
         return { ok: true, roleRestored, released };
+    }
+    /** The section of a department this person runs as a whole, in the store they run it in. */
+    static async ownSection(user, unitId, sectionId) {
+        const row = await queryOne(`SELECT sa.location_id, sa.department_id, s.name FROM supervisor_assignments sa JOIN mall_sections s ON s.id = ? AND s.is_active = 1 AND s.department_id = sa.department_id
+         AND (s.location_id = sa.location_id OR s.location_id IS NULL)
+       WHERE sa.id = ? AND sa.employee_id = ? AND sa.is_active = 1 AND sa.scope_type = 'department'`, [sectionId, unitId, user.id]);
+        if (!row)
+            throw ApiError.forbidden('Only the head of the whole department can choose the head of this section.');
+        return { locationId: Number(row.location_id), departmentId: Number(row.department_id), name: row.name };
+    }
+    /**
+     * A department head makes somebody of their own team head of a section of their department. The new
+     * head gets the plain section role and looks after that section only. Whether the person can sign in
+     * stays with the administrators, who are told.
+     */
+    static async assignInDepartment(user, unitId, sectionId, employeeId, ip) {
+        const section = await this.ownSection(user, unitId, sectionId);
+        if (employeeId === user.id)
+            throw ApiError.badRequest('You already look after the whole department.');
+        const person = await queryOne(`SELECT e.full_name, r.level, e.app_access FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.id = ? AND e.status = 'active' AND e.location_id = ? AND e.department_id = ?`, [employeeId, section.locationId, section.departmentId]);
+        if (!person)
+            throw ApiError.forbidden('Choose an active employee of your own department.');
+        if (Number(person.level) >= 39)
+            throw ApiError.forbidden('Managers are assigned by the administrators.');
+        // Somebody who already has a supervisor role keeps it.
+        const role = Number(person.level) >= 30 ? null : await queryOne("SELECT id FROM roles WHERE slug = 'section_supervisor'");
+        const { id } = await this.makeHead(user, { employeeId, locationId: section.locationId, scopeType: 'section', sectionId, roleId: role ? Number(role.id) : null }, ip, true);
+        const canSignIn = Number(person.app_access) === 1;
+        const admins = (await query("SELECT e.id FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.status = 'active' AND r.slug = 'super_admin'")).map((r) => Number(r.id));
+        const tell = (employeeIds, title, body, link) => NotificationService.notify({ employeeIds: employeeIds.filter((e) => e !== user.id), type: 'employee', actorId: user.id, title, body, link });
+        await tell([...new Set([...(await storeManagerIds(section.locationId)), ...admins])], `${person.full_name} is now head of ${section.name}`, `${user.fullName} chose them.${canSignIn ? '' : ' They cannot sign in yet: give them access under User Access.'}`, canSignIn ? '/heads-work' : '/admin/user-access');
+        if (canSignIn)
+            await tell([employeeId], `You are now head of ${section.name}`, 'Mark attendance, your checklist and your SOPs under My Section.', '/my-section');
+        return { id, canSignIn };
+    }
+    /** Takes back a section head this department head chose; others are changed by the administrators. */
+    static async removeInDepartment(user, unitId, sectionId, assignmentId, ip) {
+        const section = await this.ownSection(user, unitId, sectionId);
+        const row = await queryOne("SELECT assigned_by FROM supervisor_assignments WHERE id = ? AND section_id = ? AND location_id = ? AND scope_type = 'section' AND is_active = 1", [assignmentId, sectionId, section.locationId]);
+        if (!row)
+            throw ApiError.notFound('This person is no longer head of the section.');
+        if (Number(row.assigned_by) !== user.id)
+            throw ApiError.forbidden('This head was chosen by an administrator, who can also change it.');
+        return this.takeAway(user, assignmentId, ip, true);
     }
     /** Everyone active in the head's store, marked with whether they are in this head's team. */
     static async team(user, assignmentId) {

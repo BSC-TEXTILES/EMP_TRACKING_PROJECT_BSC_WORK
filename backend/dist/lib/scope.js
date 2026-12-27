@@ -57,6 +57,9 @@ export async function visibleEmployeeIds(user, module) {
         if (unit !== null)
             return unit;
     }
+    // A Junior Admin Manager keeps the records of the store, whoever the people report to.
+    if (module === 'employees' && user.roleSlug === 'junior_admin_manager' && user.permissions.includes('attendance.view.all'))
+        return locationEmployeeIds(user);
     if (user.permissions.includes(`${module}.view.team`))
         return restrictEmployeeIds(user, await subtreeIds(user.id));
     return [user.id];

@@ -192,7 +192,7 @@ export function startJobs() {
             const user = await import('../services/AuthService.js').then((m) => m.AuthService.buildUser(Number(admin.id)));
             if (!user)
                 return 'KPI administrator could not be loaded';
-            const result = await service.generate(period, user);
+            const result = await service.generate(period, user, undefined, true);
             return `generated ${result.generated} KPI record(s) for ${period}`;
         });
     }, { timezone: config.timezone });

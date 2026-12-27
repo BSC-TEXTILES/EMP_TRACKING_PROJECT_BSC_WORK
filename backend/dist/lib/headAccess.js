@@ -25,7 +25,9 @@ const HEAD_LEVEL = 39;
 export function headAccess(input) {
     const { roleSlug, roleLevel, permissions } = input;
     const departmentHead = roleSlug === 'department_head';
-    if (!input.isHead || !(roleLevel < 40 || departmentHead) || permissions.some((p) => ADMIN_PERMISSIONS.includes(p))) {
+    // The Junior Admin Manager role sees the attendance of its store; as head of a unit it works like every other head.
+    const administers = permissions.some((p) => ADMIN_PERMISSIONS.includes(p) && !(roleSlug === 'junior_admin_manager' && p === 'attendance.view.all'));
+    if (!input.isHead || !(roleLevel < 40 || departmentHead) || administers) {
         return { headView: false, roleLevel, permissions };
     }
     const allowed = permissions.filter((p) => HEAD_PERMISSIONS.has(p));
@@ -42,6 +44,9 @@ export const closedToHeads = (url) => CLOSED_TO_HEADS.test(url);
 const REQUEST_DECIDERS = new Set(['super_admin', 'data_analyst', 'store_manager', 'assistant_store_manager']);
 /** A head's requests go to the next roles: the store's managers, the Data Analyst (also by designation) and the Super Admin. */
 export const decidesEmployeeRequests = (user) => REQUEST_DECIDERS.has(user.roleSlug) || user.designationTitle?.trim().toLowerCase() === 'data analyst';
+const WORK_VIEWERS = new Set(['super_admin', 'company_owner', 'general_manager', 'store_manager', 'assistant_store_manager', 'floor_operations_manager', 'hr_manager', 'hr', 'data_analyst']);
+/** Who may follow what the heads and the Junior Admin Managers of their stores do. Department heads see their own section heads. */
+export const followsHeads = (user) => WORK_VIEWERS.has(user.roleSlug) || decidesEmployeeRequests(user) || user.permissions.includes('*');
 const LOCATION_VIEWERS = new Set(['super_admin', 'company_owner', 'general_manager', 'store_manager', 'assistant_store_manager', 'hr_manager']);
 /** Who may see where heads are while they are on duty. */
 export const seesHeadLocations = (user) => LOCATION_VIEWERS.has(user.roleSlug);
