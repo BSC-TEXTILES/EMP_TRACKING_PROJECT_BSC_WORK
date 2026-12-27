@@ -235,6 +235,7 @@ LR or vehicle number = LR ಅಥವಾ ವಾಹನ ಸಂಖ್ಯೆ
 Remarks = ಟಿಪ್ಪಣಿ
 Note = ಟಿಪ್ಪಣಿ
 Note (optional) = ಟಿಪ್ಪಣಿ (ಬೇಕಿದ್ದರೆ)
+Photo (optional) = ಫೋಟೋ (ಬೇಕಿದ್ದರೆ)
 Send to = ಯಾರಿಗೆ
 Another store or department = ಬೇರೆ ಅಂಗಡಿ ಅಥವಾ ವಿಭಾಗ
 Outside (supplier return, other) = ಹೊರಗೆ (ಸರಬರಾಜುದಾರ, ಇತರೆ)

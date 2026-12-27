@@ -427,7 +427,7 @@ describe('Assigning by hand', () => {
 });
 
 describe('Department heads', () => {
-  it('see their day, start and finish tasks with a photo or number, and see their staff', async () => {
+  it('see their day, finish tasks without a photo, and see their staff', async () => {
     const [head, cashier, stranger] = [await person(north, null, 'CASHIERS', 'cashier_supervisor'), await person(north, 'Cashier', 'CASHIERS'), await person(north, 'CRM', 'CRM TEAM')];
     await makeHead(head.id, north.id, { department: north.dept.CASHIERS });
     await generate(north);
@@ -443,10 +443,19 @@ describe('Department heads', () => {
       expect((await act(plain.id, { action: 'submit', completionNote: 'Completed' })).status).toBe(200);
       expect((await day()).find((t) => t.id === plain.id)!.done).toBe(true);
     }
-    const strict = tasks.find((t) => t.needsPhoto || t.needsNumber)!;
-    expect((await act(strict.id, { action: 'start' })).status).toBe(200);
-    expect((await act(strict.id, { action: 'submit', completionNote: 'Completed' })).status).toBe(400);
-    expect((await agent.post(`/api/store-tasks/${strict.id}/update`).send({ status: 'completed' })).status, 'no way around the photo or number').toBe(400);
+    // Fresh tasks the flow above has not touched.
+    const free = tasks.filter((t) => t.id !== plain?.id && t.id !== tasks[1].id);
+    // A photo is asked of staff who sign in, never of a head.
+    await execute('UPDATE tasks SET requires_evidence = 1, requires_metric = 0 WHERE id = ?', [free[0].id]);
+    expect((await act(free[0].id, { action: 'start' })).status).toBe(200);
+    expect((await act(free[0].id, { action: 'submit', completionNote: 'Completed' })).status, 'a head needs no photo').toBe(200);
+    await execute('UPDATE tasks SET requires_evidence = 0, requires_metric = 1 WHERE id = ?', [free[1].id]);
+    expect((await agent.post(`/api/store-tasks/${free[1].id}/update`).send({ status: 'completed' })).status, 'but the number is still needed').toBe(400);
+    const own = await signIn(app, cashier.email);
+    const [theirs] = await taskRows(cashier.id);
+    await execute('UPDATE tasks SET requires_evidence = 1 WHERE id = ?', [theirs.id]);
+    await own.post(`/api/tasks/${theirs.id}/action`).send({ action: 'start' });
+    expect((await own.post(`/api/tasks/${theirs.id}/action`).send({ action: 'submit', completionNote: 'Completed' })).status).toBe(400);
     // Yesterday's carried-forward task can still be started.
     await execute("UPDATE tasks SET status = 'delayed' WHERE id = ?", [tasks[1].id]);
     expect((await act(tasks[1].id, { action: 'start' })).status).toBe(200);
