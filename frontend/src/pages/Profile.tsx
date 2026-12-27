@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { SignInCode } from '../components/SignInCode';
 import { api, errorMessage } from '../lib/api';
 import { useDocumentTitle } from '../lib/hooks';
 import { mediaUrl } from '../lib/native';
@@ -280,7 +281,6 @@ export default function Profile() {
               <div className="flex justify-between gap-2"><dt className="text-ink-500">Email verified</dt><dd className="text-ink-800">{detail.emailVerifiedAt ? formatDateTime(detail.emailVerifiedAt) : 'Not verified'}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-ink-500">Mobile verified</dt><dd className="text-ink-800">{detail.mobileVerifiedAt ? formatDateTime(detail.mobileVerifiedAt) : 'Not verified'}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-ink-500">Last login</dt><dd className="text-ink-800">{formatDateTime(detail.lastLoginAt)}</dd></div>
-              <div className="flex justify-between gap-2"><dt className="text-ink-500">Multi-factor auth</dt><dd className="text-ink-800">{detail.mfaEnabled ? 'Enabled' : 'Not enabled'}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-ink-500">Permissions</dt><dd className="text-ink-800">{user.permissions.length} granted</dd></div>
             </dl>
           )}
@@ -289,6 +289,8 @@ export default function Profile() {
           </div>
         </Card>
       </div>
+
+      <SignInCode />
 
       <div>
         <Card className="card-pad">

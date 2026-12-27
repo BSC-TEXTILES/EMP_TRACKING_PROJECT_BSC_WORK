@@ -7,7 +7,9 @@
 // Every displayed push is acknowledged to /api/push/ack for the delivery log.
 /* eslint-disable no-restricted-globals */
 
-const SW_VERSION = '2026-12-27.1';
+const SW_VERSION = '2026-12-27.2';
+const SHELL = 'bsc-shell-v1';
+const SHELL_LIMIT = 220;
 const APP_NAME = 'BSC Textiles Workforce';
 const RING_VIBRATION = [900, 400, 900, 400, 900, 400, 900, 400, 900];
 const MESSAGE_VIBRATION = [180, 90, 180];
@@ -20,7 +22,50 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+// ------------------------------------------------------------------ opening the app without internet
+
+/** The website's own files. They carry their version in the name, so a kept one is never wrong. */
+async function assetFirst(request) {
+  const cache = await caches.open(SHELL);
+  const kept = await cache.match(request.url);
+  if (kept) return kept;
+  const answer = await fetch(request);
+  if (answer.ok && !(answer.headers.get('content-type') || '').includes('text/html')) await cache.put(request.url, answer.clone());
+  return answer;
+}
+
+/** Always the newest page from the server; the kept one only when the server does not answer. */
+async function pageFirst(request) {
+  try {
+    const answer = await fetch(request);
+    if (answer.ok && (answer.headers.get('content-type') || '').includes('text/html')) await (await caches.open(SHELL)).put('/', answer.clone());
+    if (answer.status < 502) return answer;
+    return (await (await caches.open(SHELL)).match('/')) || answer;
+  } catch (error) {
+    const kept = await (await caches.open(SHELL)).match('/');
+    if (kept) return kept;
+    throw error;
+  }
+}
+
+async function keepFiles(urls) {
+  const cache = await caches.open(SHELL);
+  for (const url of urls) if (!(await cache.match(url))) await cache.add(url).catch(() => undefined);
+  // Files of older versions go, oldest first; the start page always stays.
+  const keys = (await cache.keys()).filter((r) => new URL(r.url).pathname !== '/');
+  await Promise.all(keys.slice(0, Math.max(0, keys.length - SHELL_LIMIT)).map((r) => cache.delete(r)));
+}
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/assets/')) event.respondWith(assetFirst(request));
+  else if (request.mode === 'navigate' && !/^\/(api|uploads|socket\.io)\//.test(url.pathname)) event.respondWith(pageFirst(request));
+});
+
 self.addEventListener('message', (event) => {
+  if (event.data?.type === 'KEEP_FILES' && Array.isArray(event.data.urls)) event.waitUntil(keepFiles(event.data.urls));
   if (event.data?.type === 'GET_VERSION') event.source?.postMessage({ type: 'VERSION_READY', version: SW_VERSION });
   // The page tells the worker to drop a call notification (answered / ended in-app).
   if (event.data?.type === 'CLOSE_CALL_NOTIFICATION' && event.data.callId) {

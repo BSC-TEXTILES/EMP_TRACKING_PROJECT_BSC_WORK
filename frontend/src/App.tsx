@@ -64,6 +64,13 @@ const DepartmentStock = lazyWithRetry(() => import('./pages/DepartmentStock'), '
 const RoleSopManagement = lazyWithRetry(() => import('./pages/RoleSopManagement'), 'role-sop');
 const MySection = lazyWithRetry(() => import('./pages/MySection'), 'my-section');
 const EmployeeRequests = lazyWithRetry(() => import('./pages/EmployeeRequests'), 'employee-requests');
+const Approvals = lazyWithRetry(() => import('./pages/Approvals'), 'approvals');
+const PeopleLeaving = lazyWithRetry(() => import('./pages/PeopleLeaving'), 'people-leaving');
+const IdCards = lazyWithRetry(() => import('./pages/IdCards'), 'id-cards');
+const StoreComparison = lazyWithRetry(() => import('./pages/StoreComparison'), 'store-comparison');
+const Backups = lazyWithRetry(() => import('./pages/Backups'), 'backups');
+const AttendanceReport = lazyWithRetry(() => import('./pages/AttendanceReport'), 'attendance-report');
+const SupportRequests = lazyWithRetry(() => import('./pages/SupportRequests'), 'support-requests');
 const HeadLocations = lazyWithRetry(() => import('./pages/HeadLocations'), 'head-locations');
 const StoreTasks = lazyWithRetry(() => import('./pages/StoreTasks'), 'store-tasks');
 const DepartmentIssues = lazyWithRetry(() => import('./pages/DepartmentIssues'), 'department-issues');
@@ -194,6 +201,15 @@ export function App() {
           <Route index element={<Home />} />
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="my-section/:step?" element={<MySection />} />
+          {/* Lists only what the API says this person may decide. */}
+          <Route path="approvals" element={<Approvals />} />
+          <Route path="leaving" element={<PeopleLeaving />} />
+          <Route path="support-requests" element={<SupportRequests />} />
+          {/* Everybody gets only the people they see in the attendance register. */}
+          <Route path="attendance-report" element={<AttendanceReport />} />
+          <Route path="id-cards" element={<RequireAdmin><IdCards /></RequireAdmin>} />
+          <Route path="store-comparison" element={<RequireAdmin><StoreComparison /></RequireAdmin>} />
+          <Route path="admin/backups" element={<RequireAdmin><Backups /></RequireAdmin>} />
           <Route path="employee-requests" element={<RequireFlag flag="decidesEmployeeRequests"><EmployeeRequests /></RequireFlag>} />
           <Route path="head-locations" element={<RequireFlag flag="seesHeadLocations"><HeadLocations /></RequireFlag>} />
           <Route path="mall/overview" element={<RequireAdmin><MallOverview /></RequireAdmin>} />

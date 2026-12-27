@@ -758,7 +758,7 @@ export class StoreOrgService {
   }
 
   /** Same rule as the database key uq_mall_section_scope_name: store + floor + normalized name. */
-  private static async assertUniqueSectionName(locationId: number | null, floorId: number | null, name: string, excludeId: number | null) {
+  static async assertUniqueSectionName(locationId: number | null, floorId: number | null, name: string, excludeId: number | null) {
     const clean = normalizeSectionName(name);
     const dup = await queryOne<{ id: number }>(
       `SELECT id FROM mall_sections

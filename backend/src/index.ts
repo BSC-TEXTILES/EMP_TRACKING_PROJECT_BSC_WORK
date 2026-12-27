@@ -12,7 +12,7 @@ import { apiRouter } from './routes/index.js';
 import { initRealtime } from './realtime/io.js';
 import { mobileCors, originGuard, rateLimit, securityHeaders } from './middleware/security.js';
 import { ApiError } from './lib/http.js';
-import { catchUpDailyTasks, startJobs } from './jobs/scheduler.js';
+import { catchUpBackup, catchUpDailyTasks, startJobs } from './jobs/scheduler.js';
 import { closePool, query, queryOne } from './db/index.js';
 import { FileService } from './services/FileService.js';
 import { logEnvironmentReport, validateEnvironment } from './lib/envValidation.js';
@@ -444,6 +444,8 @@ async function ensureDatabaseReady(): Promise<void> {
   } catch (err) {
     console.error("[startup] Could not check today's store tasks:", err);
   }
+  // Not waited for: the website is open while the copy is made.
+  void catchUpBackup().catch(() => console.error('[startup] Could not check the nightly backup'));
 }
 
 export async function main(): Promise<void> {

@@ -925,8 +925,19 @@ export class EmployeeMasterService {
 
   static async update(user: AuthUser, id: number, input: Partial<Record<'employeeCode' | 'fullName' | keyof Resolved, unknown>>, ip?: string) {
     assertManage(user);
-    await ensureEmployeeMasterSchema();
     await assertEmployeeAccess(user, id);
+    return EmployeeMasterService.save(user, id, input, ip);
+  }
+
+  /** A head's team is the people of their unit, whoever those report to. Emp ID, store and department are not the head's to change. */
+  static async updateByHead(user: AuthUser, id: number, input: Partial<Record<string, unknown>>, ip?: string) {
+    const own = ['fullName', 'phone', 'joiningDate', 'gender', 'dateOfBirth', 'bloodGroup', 'panNumber', 'uanNumber', 'designationId', 'sectionId', 'floorId'];
+    if (!((await headUnitEmployeeIds(user)) ?? []).includes(id)) throw ApiError.forbidden('You can only do this for an employee of your own team.');
+    return EmployeeMasterService.save(user, id, Object.fromEntries(Object.entries(input).filter(([k]) => own.includes(k))), ip);
+  }
+
+  private static async save(user: AuthUser, id: number, input: Partial<Record<'employeeCode' | 'fullName' | keyof Resolved, unknown>>, ip?: string) {
+    await ensureEmployeeMasterSchema();
     const scope = await scopeClause(user);
     const current = await queryOne<RecordRow>(`${RECORD_SELECT} WHERE e.id = ? AND ${ACTIVE_RECORD_SQL} AND ${scope.clause}`, [id, ...scope.params]);
     if (!current) throw ApiError.notFound('Employee not found, or outside your permitted locations.');

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, errorMessage } from '../../lib/api';
+import { isQueued, SENT } from '../../lib/offline';
 import { cx, todayDateString } from '../../lib/format';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Icon } from '../../components/icons';
@@ -61,12 +62,16 @@ const AWAY = new Set(['absent', 'leave', 'on_leave', 'weekly_off', 'holiday']);
 
 const cellKey = (employeeId: number, itemKey: string) => `${employeeId}:${itemKey}`;
 
+const teamQuery = (t: GroomingTeam) => (t.scopeType === 'section' ? `&sectionId=${t.sectionId}` : `&departmentId=${t.departmentId}`);
+/** What this page asks first for a team; also fetched ahead so it opens without internet. */
+export const firstGroomingPath = (t: GroomingTeam, date: string) => `/mall/grooming?${new URLSearchParams({ locationId: String(t.locationId), date, compliance: 'all' })}${teamQuery(t)}`;
+
 export default function StaffGroomingChecklist({ setup, teams }: { setup: SetupLike; teams?: GroomingTeam[] }) {
   const [teamId, setTeamId] = useState(() => Number(sessionStorage.getItem(TEAM_KEY)) || 0);
   const team = teams && (teams.find((t) => t.id === teamId) ?? teams[0]);
   const [shopId, setLocationId] = useState(String(setup.defaultLocationId ?? setup.locations[0]?.id ?? ''));
   const locationId = team ? String(team.locationId) : shopId;
-  const teamFilter = !team ? '' : team.scopeType === 'section' ? `&sectionId=${team.sectionId}` : `&departmentId=${team.departmentId}`;
+  const teamFilter = team ? teamQuery(team) : '';
   const [date, setDate] = useState(todayDateString());
   const [floorId, setFloorId] = useState('');
   const [search, setSearch] = useState('');
@@ -99,6 +104,8 @@ export default function StaffGroomingChecklist({ setup, teams }: { setup: SetupL
     const t = window.setTimeout(() => void load(), search ? 300 : 0);
     return () => window.clearTimeout(t);
   }, [load, search]);
+
+  useEffect(() => { const again = () => void load(); window.addEventListener(SENT, again); return () => window.removeEventListener(SENT, again); }, [load]);
 
   const patchEmployee = useCallback((u: GroomingUpdate) => {
     setRoster((r) => {
@@ -139,14 +146,14 @@ export default function StaffGroomingChecklist({ setup, teams }: { setup: SetupL
       const res = await api.put<GroomingUpdate>('/mall/grooming/item', {
         employeeId: emp.employeeId, locationId: Number(locationId), date, itemKey, status,
       });
-      patchEmployee(res);
+      if (isQueued(res)) void load(); else patchEmployee(res);
       setCells((c) => { const n = { ...c }; delete n[key]; return n; });
       setLastSaved(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
     } catch (e) {
       // Keep the change pending so it can be retried; never pretend it saved.
       setCells((c) => ({ ...c, [key]: { state: 'failed', status, message: errorMessage(e) } }));
     }
-  }, [date, locationId, patchEmployee]);
+  }, [date, locationId, patchEmployee, load]);
 
   const tickAll = async (emp: RosterEmployee) => {
     for (const item of emp.items) if (item.status === 'pending') await save(emp, item.key, 'completed');
@@ -162,7 +169,8 @@ export default function StaffGroomingChecklist({ setup, teams }: { setup: SetupL
     setManyBusy(true);
     try {
       const res = await api.post<{ people: number }>('/mall/grooming/check-many', { locationId: Number(locationId), date, employeeIds: pendingFor(many.key).map((e) => e.employeeId), itemKey: many.key });
-      setNotice(`${res.people} ${res.people === 1 ? 'person' : 'people'} ticked. Now untick whoever is not in order.`);
+      const people = isQueued(res) ? pendingFor(many.key).length : res.people;
+      setNotice(`${people} ${people === 1 ? 'person' : 'people'} ticked. Now untick whoever is not in order.`);
       setLastSaved(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       await load();
     } catch (e) {

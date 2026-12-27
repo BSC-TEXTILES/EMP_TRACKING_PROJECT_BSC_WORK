@@ -136,6 +136,8 @@ export async function assertCanAllocateTo(user, targetId) {
         throw ApiError.forbidden('You cannot allocate tasks');
     if (targetId === user.id)
         return;
+    if (user.headView && (await headUnitEmployeeIds(user))?.includes(targetId))
+        return;
     if (await isInSubtree(user.id, targetId))
         return;
     throw ApiError.forbidden('You can only allocate work within your reporting structure');

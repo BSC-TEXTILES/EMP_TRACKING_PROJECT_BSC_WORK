@@ -8,9 +8,10 @@ import { useLocationScope } from '../contexts/LocationContext';
 import { useSocketEvent } from '../contexts/RealtimeContext';
 import { Card, EmptyState, PageHeader, SectionHeader, Skeleton, StatCard, Tabs } from '../components/ui';
 import { Icon } from '../components/icons';
+import { AttendanceAlerts } from '../components/AttendanceAlerts';
 import MyDay from './MyDay';
 
-interface Counts { staff: number; atWork: number; absent: number; leave: number; off: number; notMarked: number; reportsIn: number; departments: number }
+interface Counts { staff: number; atWork: number; half: number; absent: number; leave: number; off: number; notMarked: number; reportsIn: number; departments: number }
 interface StoreDashboard {
   date: string;
   waiting: { key: string; label: string; count: number; to: string; urgent: boolean }[];
@@ -44,6 +45,7 @@ function StoresToday({ tabs }: { tabs: React.ReactNode }) {
   const [data, setData] = useState<StoreDashboard | null>(null);
   const [error, setError] = useState('');
   const [showAll, setShowAll] = useState(false);
+  const [longAbsent, setLongAbsent] = useState<number | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const seq = useRef(0);
 
@@ -96,13 +98,22 @@ function StoresToday({ tabs }: { tabs: React.ReactNode }) {
     <div className="touch space-y-5">
       {header}
       {error && <p role="alert" className="text-sm text-red-700">These numbers may be old. {error}</p>}
+      {user?.roleSlug === 'super_admin' && !user.mfaEnabled && (
+        <Link to="/profile?tab=security#sign-in-code" className="card flex min-h-14 items-center gap-3 border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <Icon name="shield" size={20} className="shrink-0" /><span className="flex-1"><strong className="font-semibold">Protect your account.</strong> Anybody who learns your password can open everything. Add a code from your phone; it takes two minutes.</span><Icon name="chevronRight" size={18} className="shrink-0" />
+        </Link>
+      )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <StatCard label="At work" value={t.atWork} hint={`of ${t.staff} employees`} tone="success" to={register({})} />
+      <AttendanceAlerts onLong={setLongAbsent} />
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 2xl:grid-cols-7">
+        <StatCard label="Present" value={t.atWork} hint={`of ${t.staff} employees`} tone="success" to={register({})} />
         <StatCard label="Absent" value={t.absent} tone="danger" to={register({ status: 'absent' })} />
+        <StatCard label="Half day" value={t.half} hint="also counted as present" to={register({ status: 'half_day' })} />
+        <StatCard label="Long absent" value={longAbsent ?? '—'} hint="a week or more" tone={longAbsent ? 'danger' : 'neutral'} to="/attendance-report" />
         <StatCard label="On leave" value={t.leave} hint={`${t.off} on holiday or weekly off`} to={register({ status: 'on_leave' })} />
         <StatCard label="Attendance not marked" value={t.notMarked} tone={t.notMarked ? 'warning' : 'neutral'} to={register({ status: 'not_marked' })} />
-        <div className="col-span-2 lg:col-span-1"><StatCard label="End-of-day reports in" value={reports(t)} hint="departments with employees" to="/consolidated-eod" /></div>
+        <StatCard label="End-of-day reports in" value={reports(t)} hint="departments with employees" to="/consolidated-eod" />
       </div>
 
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">

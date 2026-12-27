@@ -117,6 +117,13 @@ storeTasksRouter.get(
   }),
 );
 
+storeTasksRouter.post(
+  '/team-tasks/:id/done',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    res.json(await HeadTaskService.finishForStaff(currentUser(req), intParam(req.params.id), clientIp(req)));
+  }),
+);
+
 storeTasksRouter.get(
   '/old-head-tasks',
   asyncHandler(async (req: AuthedRequest, res) => {

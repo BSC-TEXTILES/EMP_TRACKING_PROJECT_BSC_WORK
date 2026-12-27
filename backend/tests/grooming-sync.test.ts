@@ -9,7 +9,7 @@ import { today } from '../src/lib/dates.js';
 import { createApp } from '../src/index.js';
 
 /**
- * Shop Daily Checklist → Attendance grooming sync, women-only Hair Tied,
+ * Shop Daily Checklist → Attendance grooming sync, women-only Hairline,
  * shop-wise Not Marked, location isolation, persistence and bulk attendance.
  * (Mandatory workflows A–F of the mall management spec.)
  */
@@ -139,31 +139,31 @@ describe('Grooming checklist sync and shop-wise attendance', () => {
     expect(logs).toHaveLength(1);
   });
 
-  it('B: Hair Tied shows and counts for women only; men never see it or have it pending', async () => {
+  it('B: Hairline shows and counts for women only; men never see it or have it pending', async () => {
     const admin = await loginAs(ADMIN);
     const woman = await registerRow(admin, 'GRM-DAV-F1', loc.DAV);
-    expect(woman.groomingItems.map((i) => i.key)).toEqual(['hair_tied', 'shoes', 'decent_dress', 'no_phone', 'no_chocolate']);
+    expect(woman.groomingItems.map((i) => i.key)).toEqual(['hairline', 'shoes', 'decent_dress', 'no_phone', 'no_chocolate']);
     expect(woman.groomingCompliance.label).toBe('0/5 Pending');
 
-    const tick = await admin.put('/api/mall/grooming/item').send({ employeeId: emp['GRM-DAV-F1'], locationId: loc.DAV, date: day, itemKey: 'hair_tied', status: 'completed' });
+    const tick = await admin.put('/api/mall/grooming/item').send({ employeeId: emp['GRM-DAV-F1'], locationId: loc.DAV, date: day, itemKey: 'hairline', status: 'completed' });
     expect(tick.status, JSON.stringify(tick.body)).toBe(200);
     expect(tick.body.compliance.label).toBe('1/5 Pending');
 
     const man = await registerRow(admin, 'GRM-DAV-M1', loc.DAV);
-    expect(man.groomingItems.map((i) => i.key)).not.toContain('hair_tied');
+    expect(man.groomingItems.map((i) => i.key)).not.toContain('hairline');
     expect(man.groomingCompliance.applicable).toBe(4);
 
-    const refused = await admin.put('/api/mall/grooming/item').send({ employeeId: emp['GRM-DAV-M1'], locationId: loc.DAV, date: day, itemKey: 'hair_tied', status: 'completed' });
+    const refused = await admin.put('/api/mall/grooming/item').send({ employeeId: emp['GRM-DAV-M1'], locationId: loc.DAV, date: day, itemKey: 'hairline', status: 'completed' });
     expect(refused.status).toBe(400);
     // Also refused from the Attendance register side.
-    const refused2 = await admin.post('/api/mall/attendance-register/grooming-toggle').send({ employeeId: emp['GRM-DAV-M1'], date: day, itemKey: 'hair_tied', status: 'completed' });
+    const refused2 = await admin.post('/api/mall/attendance-register/grooming-toggle').send({ employeeId: emp['GRM-DAV-M1'], date: day, itemKey: 'hairline', status: 'completed' });
     expect(refused2.status).toBe(400);
 
-    // Gender not recorded: no gendered items, flagged for correction, Hair Tied refused.
+    // Gender not recorded: no gendered items, flagged for correction, Hairline refused.
     const x = await admin.get(`/api/mall/grooming?locationId=${loc.DAV}&date=${day}&search=GRM-DAV-X1`);
     expect(x.body.employees[0].genderMissing).toBe(true);
-    expect(x.body.employees[0].items.map((i: Item) => i.key)).not.toContain('hair_tied');
-    const xr = await admin.put('/api/mall/grooming/item').send({ employeeId: emp['GRM-DAV-X1'], locationId: loc.DAV, date: day, itemKey: 'hair_tied', status: 'completed' });
+    expect(x.body.employees[0].items.map((i: Item) => i.key)).not.toContain('hairline');
+    const xr = await admin.put('/api/mall/grooming/item').send({ employeeId: emp['GRM-DAV-X1'], locationId: loc.DAV, date: day, itemKey: 'hairline', status: 'completed' });
     expect(xr.status).toBe(400);
     expect(xr.body.error?.message ?? xr.body.message ?? JSON.stringify(xr.body)).toMatch(/gender/i);
   });
@@ -241,19 +241,19 @@ describe('Grooming checklist sync and shop-wise attendance', () => {
 
   it('E: saving attendance keeps checklist items; everything persists across reloads', async () => {
     const admin = await loginAs(ADMIN);
-    for (const itemKey of ['hair_tied', 'shoes', 'no_phone']) {
+    for (const itemKey of ['hairline', 'shoes', 'no_phone']) {
       await admin.put('/api/mall/grooming/item').send({ employeeId: emp['GRM-BEL-F1'], locationId: loc.BEL, date: day, itemKey, status: 'completed' });
     }
     // An attendance save from an older client that still sends grooming fields must not overwrite them.
     const save = await admin.post('/api/mall/attendance-register').send({
       date: day,
-      entries: [{ employeeId: emp['GRM-BEL-F1'], status: 'half_day', halfDaySession: 'morning', groomingChecklist: { hair_tied: false, shoes: false }, groomingItems: [{ key: 'no_phone', status: 'pending' }] }],
+      entries: [{ employeeId: emp['GRM-BEL-F1'], status: 'half_day', halfDaySession: 'morning', groomingChecklist: { hairline: false, shoes: false }, groomingItems: [{ key: 'no_phone', status: 'pending' }] }],
     });
     expect(save.status, JSON.stringify(save.body)).toBe(200);
 
     const row = await registerRow(admin, 'GRM-BEL-F1', loc.BEL);
     expect(row.status).toBe('half_day');
-    expect(statusOf(row, 'hair_tied')).toBe('completed');
+    expect(statusOf(row, 'hairline')).toBe('completed');
     expect(statusOf(row, 'shoes')).toBe('completed');
     expect(statusOf(row, 'no_phone')).toBe('completed');
     expect(row.groomingCompliance.label).toBe('3/5 Pending');

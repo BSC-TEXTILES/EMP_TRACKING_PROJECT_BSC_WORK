@@ -345,7 +345,7 @@ export class GroomingService {
    */
   static async setItem(
     user: AuthUser,
-    input: { employeeId: number; date: string; locationId?: number | null; itemKey: string; status: GroomStatus; remarks?: string | null; source: GroomSource },
+    input: { employeeId: number; date: string; locationId?: number | null; itemKey: string; status: GroomStatus; remarks?: string | null; source: GroomSource; offlineSeconds?: number },
     ip?: string,
   ) {
     if (!canEditGrooming(user)) throw ApiError.forbidden('You do not have permission to update grooming checklists.');
@@ -384,13 +384,16 @@ export class GroomingService {
     }
 
     const result = await transaction(async (conn) => {
-      const existing = await txQuery<{ status: GroomStatus }>(
+      const existing = await txQuery<{ status: GroomStatus; newer: number }>(
         conn,
-        'SELECT status FROM employee_grooming_checklists WHERE employee_id = ? AND work_date = ? AND item_key = ? FOR UPDATE',
-        [input.employeeId, input.date, input.itemKey],
+        `SELECT status, COALESCE(checked_by <> ?, 0) AND updated_at > DATE_SUB(NOW(3), INTERVAL ? SECOND) AS newer
+           FROM employee_grooming_checklists WHERE employee_id = ? AND work_date = ? AND item_key = ? FOR UPDATE`,
+        [user.id, input.offlineSeconds ?? 0, input.employeeId, input.date, input.itemKey],
       );
       const prevStatus: GroomStatus = existing[0]?.status ?? 'pending';
-      const changed = existing.length === 0 ? input.status !== 'pending' : prevStatus !== input.status;
+      // A tick that waited on a phone never undoes what somebody else decided in the meantime.
+      const late = Boolean(input.offlineSeconds && existing[0]?.newer && prevStatus !== input.status);
+      const changed = late ? false : existing.length === 0 ? input.status !== 'pending' : prevStatus !== input.status;
       if (changed) {
         await txExecute(
           conn,
@@ -421,7 +424,7 @@ export class GroomingService {
           ],
         );
       }
-      return { changed, prevStatus };
+      return { changed, prevStatus, late };
     });
 
     const saved = await loadSavedItems([input.employeeId], input.date);
@@ -447,6 +450,7 @@ export class GroomingService {
     return {
       ok: true,
       changed: result.changed,
+      ...(result.late ? { skipped: [emp.full_name] } : {}),
       employeeId: input.employeeId,
       locationId: emp.location_id ?? null,
       date: input.date,

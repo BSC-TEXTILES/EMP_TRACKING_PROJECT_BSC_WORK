@@ -415,7 +415,7 @@ describe('attendance timer and duplicate prevention', () => {
 
   it('returns a numeric attendance summary with a real percentage', async () => {
     const { agent } = await login('admin@workforce.test');
-    const summary = await agent.get('/api/attendance/summary?period=2026-11');
+    const summary = await agent.get(`/api/attendance/summary?period=${today().slice(0, 7)}`);
     expect(summary.status).toBe(200);
     expect(summary.body.presentDays).toBeGreaterThan(0);
     expect(summary.body.attendancePercent).toBeGreaterThan(0);

@@ -1,6 +1,6 @@
 import { useSendMyPlace } from '../lib/headLocation';
 import { isHeadView } from '../lib/headPages';
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useLocationScope } from '../contexts/LocationContext';
@@ -11,6 +11,9 @@ import { cx, formatTime, relativeTime } from '../lib/format';
 import { resolvedTheme, setThemePreference } from '../lib/theme';
 import { Avatar, Badge, EmptyState, Field, Modal, Skeleton } from './ui';
 import { ErrorBoundary } from './ErrorBoundary';
+import { saveLanguage } from '../lib/language';
+import { keepAppOnPhone } from '../lib/keepApp';
+import { OfflineBar } from './OfflineBar';
 import { Icon } from './icons';
 import { BottomNav, type BottomNavItem } from './mobile/BottomNav';
 import { PullToRefresh } from './mobile/NativeShell';
@@ -299,10 +302,26 @@ export function AppShell() {
   /** Section / department heads below store-manager level work mostly from the phone. */
   const isHead = Boolean(user?.isSectionHead);
   const headFirst = isHeadView(user);
+  useEffect(() => { if (headFirst) keepAppOnPhone(); }, [headFirst]);
+  useEffect(() => { if (user?.id) void saveLanguage(user.id).catch(() => undefined); }, [user?.id]);
   useSendMyPlace(isHead);
+  /** How many requests wait for this person, for the number next to Approvals. */
+  const decides = Boolean(user?.decidesEmployeeRequests) || canAny('leave.approve.manager', 'leave.approve.hr', 'attendance.corrections.approve');
+  const [approvals, setApprovals] = useState(0);
+  const countApprovals = useCallback(() => {
+    if (decides) void api.get<{ items: unknown[] }>('/approvals').then((r) => setApprovals(r.items.length)).catch(() => undefined);
+  }, [decides]);
+  useEffect(() => {
+    countApprovals();
+    const timer = window.setInterval(countApprovals, 5 * 60_000);
+    window.addEventListener('approvals:changed', countApprovals);
+    return () => { window.clearInterval(timer); window.removeEventListener('approvals:changed', countApprovals); };
+  }, [countApprovals, selectedLocationId]);
+  useSocketEvent('leave:updated', countApprovals);
 
   const nav: { label: string; items: NavItem[] }[] = useMemo(
     () => {
+      const support = { to: '/support-requests', label: 'Requests', icon: 'send', show: true };
       const mySection = isHead
         ? [{
             label: 'My Section',
@@ -311,17 +330,23 @@ export function AppShell() {
               { to: '/my-section/attendance', label: 'Team Attendance', icon: 'userCheck', show: true },
               { to: '/my-section/team', label: 'My Team and Requests', icon: 'users', show: true },
               { to: '/my-section/documents', label: 'Employee Documents', icon: 'file', show: true },
+              { to: '/my-section/sections', label: 'Sections', icon: 'building', show: true },
+              { to: '/my-section/checklist', label: 'Checklist', icon: 'check', show: true },
               { to: '/my-section/stock', label: 'Stock and Parcels', icon: 'inbox', show: true },
               { to: '/my-section/tasks', label: 'Tasks', icon: 'list', show: true },
               { to: '/my-section/sop', label: 'Daily SOPs', icon: 'tasks', show: true },
               { to: '/mall/grooming', label: 'Staff Grooming', icon: 'userCheck', show: headFirst && !canAudit },
               { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: headFirst && canAudit },
+              { to: '/attendance-report', label: 'Attendance Report', icon: 'chart', show: headFirst },
+              { ...support, show: headFirst },
               { to: '/department-issues', label: 'Issues and Queries', icon: 'report', show: headFirst },
               { to: '/department-eod', label: 'End-of-day Report', icon: 'report', show: headFirst },
+              { to: '/mall/store-directory', label: 'Store Directory', icon: 'building', show: headFirst },
             ],
           }]
         : [];
-      const requests = { to: '/employee-requests', label: 'Employee Requests', icon: 'arrowRightLeft', show: Boolean(user?.decidesEmployeeRequests) };
+      const requests = { to: '/approvals', label: 'Approvals', icon: 'check', show: decides, badge: approvals };
+      const leaving = { to: '/leaving', label: 'People Leaving', icon: 'logout', show: isHead || Boolean(user?.decidesEmployeeRequests) || canAny('*', 'employees.manage') };
       // A head gets their own work and their own things, nothing else.
       if (headFirst) {
         return [
@@ -334,6 +359,7 @@ export function AppShell() {
               { to: '/chat', label: 'Messages', icon: 'chat', show: has('chat.use') },
               { to: '/my/details', label: 'My Details', icon: 'user', show: true },
               requests,
+              leaving,
             ],
           },
         ];
@@ -349,6 +375,7 @@ export function AppShell() {
               { to: '/role-sop', label: 'My Daily SOPs', icon: 'tasks', show: !isHead },
               { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: canAudit },
               { to: '/mall/audit-issues', label: 'My Audit Issues', icon: 'report', show: true },
+              support,
               requests,
             ],
           },
@@ -360,6 +387,7 @@ export function AppShell() {
           label: 'Mall Operations',
           items: [
             { to: '/mall/overview', label: 'Overview', icon: 'dashboard', show: true },
+            { to: '/store-comparison', label: 'Compare Stores', icon: 'chart', show: canAny('*', 'locations.view.all') },
             { to: '/mall/employees', label: 'Employees', icon: 'users', show: canAny('employees.view.team', 'employees.view.all', 'employees.manage') },
             { to: '/admin/employees', label: 'Employee Directory', icon: 'users', show: canAny('employees.view.team', 'employees.view.all') },
             { to: '/employee-documents', label: 'Employee Documents', icon: 'file', show: canAny('*', 'employees.manage') },
@@ -371,7 +399,11 @@ export function AppShell() {
             },
             { to: '/mall/attendance', label: 'Attendance', icon: 'clock', show: true },
             { to: '/department-attendance', label: 'Dept. Attendance', icon: 'clock', show: canAny('attendance.view.team', 'attendance.view.all', 'attendance.manage') },
+            { to: '/attendance-report', label: 'Attendance Report', icon: 'chart', show: canAny('attendance.view.team', 'attendance.view.all', 'attendance.manage') },
             requests,
+            support,
+            leaving,
+            { to: '/id-cards', label: 'ID Cards', icon: 'user', show: canAny('*', 'employees.manage', 'id_card.print') },
             { to: '/head-locations', label: 'Head Locations', icon: 'mapPin', show: Boolean(user?.seesHeadLocations) },
             { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: canAudit },
             { to: '/mall/grooming', label: 'Staff Grooming', icon: 'userCheck', show: !canAudit },
@@ -456,6 +488,7 @@ export function AppShell() {
                 { to: '/admin/roles', label: 'Roles & Access', icon: 'shield', show: has('roles.manage') },
                 { to: '/admin/store-structure', label: 'Store Structure', icon: 'building', show: canAny('org.manage', 'locations.manage', 'hierarchy.manage', 'employees.manage') },
                 { to: '/admin/user-access', label: 'User Access & ID Card', icon: 'shield', show: canAny('roles.manage', 'employees.manage', 'admin.dashboard') },
+                { to: '/admin/backups', label: 'Backups', icon: 'folder', show: user?.roleSlug === 'super_admin' },
                 { to: '/admin/qr-codes', label: 'QR Code Management', icon: 'building', show: canAny('roles.manage', 'locations.manage', 'org.manage') },
                 {
                   to: '/admin/email',
@@ -469,7 +502,7 @@ export function AppShell() {
           : []),
       ];
     },
-    [has, canAny, user, isAdministrative, isHrOrAdmin, isHead, headFirst],
+    [has, canAny, user, isAdministrative, isHrOrAdmin, isHead, headFirst, canAudit, decides, approvals],
   );
 
   const activeTitle = useMemo(() => {
@@ -639,6 +672,7 @@ export function AppShell() {
                     >
                       <Icon name={item.icon} size={16} />
                       {!collapsedMode && <span className="flex-1 truncate" title={item.label}>{item.label}</span>}
+                      {!collapsedMode && Boolean(item.badge) && <span className="rounded-full bg-amber-400 px-1.5 text-[11px] font-semibold tabular-nums text-ink-900">{item.badge}</span>}
                       {!collapsedMode && item.to === '/chat' && user && (
                         <span className="text-[11px] tabular-nums text-white/75">{onlineIds.length}</span>
                       )}
@@ -1064,6 +1098,7 @@ export function AppShell() {
           </div>
         </header>
 
+        <OfflineBar />
         <NotificationPermissionBanner />
 
         <main className={cx('mx-auto w-full flex-1 px-4 py-4 sm:px-5 sm:py-5', location.pathname === '/mall/employee-records' ? 'max-w-[2200px]' : 'max-w-[1680px]', isNative ? 'pb-[calc(5rem+env(safe-area-inset-bottom))]' : headFirst && 'max-lg:pb-[calc(5rem+env(safe-area-inset-bottom))]')}>

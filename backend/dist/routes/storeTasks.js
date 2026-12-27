@@ -78,6 +78,9 @@ storeTasksRouter.get('/my-day', asyncHandler(async (req, res) => {
 storeTasksRouter.get('/team-progress', asyncHandler(async (req, res) => {
     res.json(await HeadTaskService.teamProgress(currentUser(req)));
 }));
+storeTasksRouter.post('/team-tasks/:id/done', asyncHandler(async (req, res) => {
+    res.json(await HeadTaskService.finishForStaff(currentUser(req), intParam(req.params.id), clientIp(req)));
+}));
 storeTasksRouter.get('/old-head-tasks', asyncHandler(async (req, res) => {
     const state = await HeadTaskService.leftWithOldHead(currentUser(req), intParam(String(req.query.locationId ?? ''), 'locationId'), intParam(String(req.query.departmentId ?? ''), 'departmentId'));
     res.json({ heads: state.heads, from: state.from.map((p) => ({ id: p.id, name: p.name, count: p.taskIds.length })) });

@@ -64,7 +64,7 @@ export function MonthlyAttendanceMatrix({ options }: { options: FilterOptions | 
   const [editCell, setEditCell] = useState<{ row: MatrixRow; day: number; date: string } | null>(null);
   const [editValue, setEditValue] = useState('present');
   const [saving, setSaving] = useState(false);
-  const [exporting, setExporting] = useState<'' | 'xlsx' | 'pdf'>('');
+  const [exporting, setExporting] = useState<'' | 'xlsx' | 'pdf' | 'salary'>('');
 
   useEffect(() => {
     const t = window.setTimeout(() => { setSearch(searchInput.trim()); setPage(1); }, 350);
@@ -146,6 +146,17 @@ export function MonthlyAttendanceMatrix({ options }: { options: FilterOptions | 
     }
   };
 
+  const salarySheet = async () => {
+    setExporting('salary');
+    try {
+      await downloadFile(`/mall/attendance/monthly/salary?${queryString({})}`, `BSC-salary-attendance-${month}.xlsx`);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setExporting('');
+    }
+  };
+
   const floors = (options?.floors ?? []).filter((f) => !locationId || f.locationId === null || String(f.locationId) === locationId);
   const sections = (options?.sections ?? []).filter(
     (s) => (!floorId || String(s.floorId) === floorId) && (!locationId || s.locationId === null || String(s.locationId) === locationId),
@@ -194,6 +205,9 @@ export function MonthlyAttendanceMatrix({ options }: { options: FilterOptions | 
             <input id="m-search" className="input" placeholder="Name or Employee ID" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
           </div>
           <div className="flex gap-2">
+            <button type="button" className="btn-primary btn-sm flex-1 whitespace-nowrap" title="One line per employee: present, absent, half days, leave, late days and days to pay" disabled={!data || data.total === 0 || Boolean(exporting)} onClick={() => void salarySheet()}>
+              {exporting === 'salary' ? '…' : 'Salary sheet'}
+            </button>
             <button type="button" className="btn-secondary btn-sm flex-1" disabled={!data || data.total === 0 || Boolean(exporting)} onClick={() => void doExport('xlsx')}>
               <Icon name="download" size={14} />
               <span>{exporting === 'xlsx' ? '…' : 'Excel'}</span>

@@ -807,6 +807,7 @@ mallRouter.put(
         itemKey: z.string().trim().min(1).max(48),
         status: z.enum(['completed', 'pending', 'not_applicable']),
         remarks: z.string().max(255).nullable().optional(),
+        offlineSeconds: z.number().int().min(0).max(30 * 86_400).optional(),
       }),
       req.body,
     );
@@ -940,6 +941,17 @@ mallRouter.get(
   }),
 );
 
+mallRouter.get(
+  '/attendance/monthly/salary',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const { buffer, filename, contentType } = await AttendanceRegisterService.exportSalary(
+      currentUser(req), registerFilters(req.query as Record<string, string | undefined>), clientIp(req));
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
+  }),
+);
+
 // ---------------------------------------------- Store Directory & Product Media
 mallRouter.get(
   '/directory',
@@ -986,10 +998,19 @@ mallRouter.post(
       z.object({
         floorId: z.coerce.number().int().positive(),
         name: z.string().trim().min(2).max(160),
+        department: z.string().trim().max(160).nullable().optional(),
       }),
       req.body,
     );
-    res.status(201).json(await StoreDirectoryService.createSection(currentUser(req), body.floorId, body.name, clientIp(req)));
+    res.status(201).json(await StoreDirectoryService.createSection(currentUser(req), body.floorId, body.name, clientIp(req), body.department));
+  }),
+);
+
+mallRouter.patch(
+  '/directory/sections/:id',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const { name, department } = parseBody(z.object({ name: z.string().trim().min(2).max(160), department: z.string().trim().max(160).nullable().optional() }), req.body);
+    res.json(await StoreDirectoryService.renameSection(currentUser(req), intParam(req.params.id, 'id'), name, clientIp(req), department));
   }),
 );
 

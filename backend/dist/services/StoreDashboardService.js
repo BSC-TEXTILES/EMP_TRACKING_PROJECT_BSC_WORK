@@ -11,7 +11,7 @@ import { LeaveService } from './LeaveService.js';
 import { ShiftChangeService } from './ShiftChangeService.js';
 import { canViewStock, StockTransferService } from './StockTransferService.js';
 import { TaskService } from './TaskService.js';
-const empty = () => ({ staff: 0, atWork: 0, absent: 0, leave: 0, off: 0, notMarked: 0 });
+const empty = () => ({ staff: 0, atWork: 0, half: 0, absent: 0, leave: 0, off: 0, notMarked: 0 });
 const COLUMN = {
     present: 'atWork', holiday_present: 'atWork', half_day: 'atWork', on_duty: 'atWork',
     absent: 'absent', on_leave: 'leave', weekly_off: 'off', holiday: 'off', not_marked: 'notMarked',
@@ -40,10 +40,10 @@ export class StoreDashboardService {
         const waiting = [
             { key: 'critical', label: 'Critical issues open', count: issues.escalations.critical, to: '/department-issues?tab=issues', urgent: true },
             { key: 'queries', label: 'Questions from departments', count: issues.escalations.openQueries, to: '/department-issues?tab=queries', urgent: false },
-            { key: 'leave', label: 'Leave requests to decide', count: leaveWaiting, to: `/leave?tab=${can('leave.view.all') ? 'all' : 'team'}`, urgent: false },
-            { key: 'shifts', label: 'Shift changes to approve', count: shifts.requests.filter((r) => r.canReview).length, to: '/department-attendance?tab=shifts', urgent: false },
-            { key: 'moves', label: 'Employee requests from heads', count: moves.requests.filter((r) => r.canDecide).length, to: '/employee-requests', urgent: false },
-            { key: 'corrections', label: 'Attendance corrections to approve', count: corrections, to: '/department-attendance?tab=corrections', urgent: false },
+            { key: 'leave', label: 'Leave requests to decide', count: leaveWaiting, to: '/approvals?kind=leave', urgent: false },
+            { key: 'shifts', label: 'Shift changes to approve', count: shifts.requests.filter((r) => r.canReview).length, to: '/approvals?kind=shift', urgent: false },
+            { key: 'moves', label: 'Employee requests from heads', count: moves.requests.filter((r) => r.canDecide).length, to: '/approvals?kind=employee', urgent: false },
+            { key: 'corrections', label: 'Attendance corrections to approve', count: corrections, to: '/approvals?kind=correction', urgent: false },
             { key: 'people', label: 'New employees to approve', count: people, to: '/admin/employees', urgent: false },
             { key: 'verify', label: 'Finished tasks to check', count: toVerify.total, to: '/tasks?view=all&status=pending_approval', urgent: false },
             { key: 'overdue', label: 'Tasks past their date', count: overdue.total, to: '/tasks?view=all&overdue=true', urgent: true },
@@ -67,9 +67,12 @@ export class StoreDashboardService {
                     byDepartment.set(r.departmentId, empty());
                 rows.push(byDepartment.get(r.departmentId));
             }
+            // A half day is also at work; it is shown on its own as well.
             for (const c of rows) {
                 c.staff += r.count;
                 c[column] += r.count;
+                if (r.status === 'half_day')
+                    c.half += r.count;
             }
         }
         // A department without employees has nobody to mark and nobody to write its report.

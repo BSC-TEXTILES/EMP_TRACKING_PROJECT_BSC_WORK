@@ -8,10 +8,11 @@ import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { ImageUpload } from '../../components/ImageUpload';
 import { Icon } from '../../components/icons';
 import { LeaveFor } from './LeaveFor';
+import { EditEmployee } from './EditEmployee';
 import { Avatar, EmptyState, Field, Modal, Skeleton, Tabs } from '../../components/ui';
 import { EmployeeRequestList, useEmployeeRequests, type EmployeeRequest } from '../../components/EmployeeRequestList';
 
-export interface TeamMemberRow { employeeId: number; employeeCode: string; fullName: string; photoUrl: string | null; designationTitle: string | null; shiftCode: string | null }
+export interface TeamMemberRow { employeeId: number; employeeCode: string; fullName: string; photoUrl: string | null; designationTitle: string | null; shiftCode: string | null; sectionId: number | null; sectionName: string | null }
 interface Person { id: number; fullName: string; employeeCode: string; photoUrl: string | null; designation: string | null; place: string | null; asked: 'mine' | 'other' | null }
 
 /** The head's own people, and asking for somebody who works in another department or floor. */
@@ -35,25 +36,44 @@ export function TeamStep({ unit, registerUrl }: { unit: { id: number; name: stri
 
 function Team({ unit, url, onAsk, open, onSent }: { unit: { id: number; name: string }; url: string; onAsk: () => void; open: EmployeeRequest[]; onSent: () => void }) {
   const { user } = useAuth();
-  const [chosen, setChosen] = useState<{ person: TeamMemberRow; what: 'menu' | 'leave' | 'resigned' } | null>(null);
+  const [chosen, setChosen] = useState<{ person: TeamMemberRow; what: 'menu' | 'edit' | 'leave' | 'resigned' } | null>(null);
   const close = () => setChosen(null);
   const [team, setTeam] = useState<TeamMemberRow[] | null>(null);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [params, setParams] = useSearchParams();
+  const section = params.get('section') ?? '';
   const load = useCallback(async () => {
     try { setTeam((await api.get<{ records: TeamMemberRow[] }>(url)).records); setError(''); } catch (err) { setError(errorMessage(err)); }
   }, [url]);
   useEffect(() => { void load(); }, [load]);
   useSocketEvent('employees:updated', () => void load());
+  // "Left the company" in the pop-up about long absences opens the resignation of that person.
+  const resigned = Number(params.get('resigned')) || null;
+  useEffect(() => {
+    const person = resigned && team?.find((m) => m.employeeId === resigned);
+    if (!person) return;
+    setChosen({ person, what: open.some((r) => r.employeeId === resigned) ? 'menu' : 'resigned' });
+    setParams({}, { replace: true });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resigned, team]);
   if (error && !team) return <p role="alert" className="card p-4 text-sm text-red-700">{error}</p>;
   if (!team) return <div className="card p-4"><Skeleton lines={6} /></div>;
   const request = (m: TeamMemberRow) => open.find((r) => r.employeeId === m.employeeId);
   const q = search.trim().toLowerCase();
-  const shown = team.filter((m) => !q || m.fullName.toLowerCase().includes(q) || m.employeeCode.toLowerCase().includes(q));
+  const sections = [...new Map(team.map((m) => [String(m.sectionId ?? 'none'), m.sectionName ?? 'No section'])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const shown = team.filter((m) => !section || String(m.sectionId ?? 'none') === section).filter((m) => !q || m.fullName.toLowerCase().includes(q) || m.employeeCode.toLowerCase().includes(q));
   return (
     <>
-      <p className="text-sm text-ink-700"><strong className="font-semibold text-ink-900">{team.length} {team.length === 1 ? 'person works' : 'people work'}</strong> in {unit.name}. Tap a name for leave, photo or resignation.</p>
+      <p className="text-sm text-ink-700"><strong className="font-semibold text-ink-900">{team.length} {team.length === 1 ? 'person works' : 'people work'}</strong> in {unit.name}. Tap a name to change information, photo or leave.</p>
       {team.length > 8 && <input type="search" className="input h-11 text-base" placeholder="Find by name or ID" aria-label="Find in my team" value={search} onChange={(e) => setSearch(e.target.value)} />}
+      {(sections.length > 1 || section) && (
+        <select className="input h-11 text-base" aria-label="Section" value={section} onChange={(e) => setParams(e.target.value ? { section: e.target.value } : {}, { replace: true })}>
+          <option value="">All sections</option>
+          {section && !sections.some(([id]) => id === section) && <option value={section}>Section without people</option>}
+          {sections.map(([id, label]) => <option key={id} value={id}>{label} ({team.filter((m) => String(m.sectionId ?? 'none') === id).length})</option>)}
+        </select>
+      )}
       {shown.length === 0
         ? <div className="card"><EmptyState title={q ? 'Nobody matches that' : 'Nobody is in your team yet'} description={q ? 'Try another name or ID.' : 'Ask for an employee, or ask your administrator to add them.'} /></div>
         : (
@@ -65,6 +85,7 @@ function Team({ unit, url, onAsk, open, onSent }: { unit: { id: number; name: st
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-base font-medium text-ink-900">{m.fullName}</p>
                   <p className="truncate text-sm text-ink-600">{[m.employeeCode, m.designationTitle, m.shiftCode].filter(Boolean).join(' · ')}</p>
+                  {sections.length > 1 && !section && <p className="truncate text-sm text-ink-600">{m.sectionName ?? 'No section'}</p>}
                 </div>
                 {request(m) && <span className="shrink-0 text-sm text-amber-800">{request(m)!.kind === 'resign' ? 'Resignation sent' : 'Asked for'}</span>}
                 {m.employeeId === user?.id ? <span className="shrink-0 text-sm text-ink-600">You</span> : <Icon name="chevronRight" size={18} className="shrink-0 text-ink-400" />}
@@ -80,6 +101,7 @@ function Team({ unit, url, onAsk, open, onSent }: { unit: { id: number; name: st
               onUploaded={(photoUrl) => { setChosen((c) => c && { ...c, person: { ...c.person, photoUrl } }); void load(); }}
               onRemoved={() => { setChosen((c) => c && { ...c, person: { ...c.person, photoUrl: null } }); void load(); }} />
             <div className="grid gap-2">
+              <button type="button" className="btn-secondary min-h-12 justify-start text-base" onClick={() => setChosen((c) => c && { ...c, what: 'edit' })}><Icon name="edit" size={20} /> Edit information</button>
               <button type="button" className="btn-secondary min-h-12 justify-start text-base" onClick={() => setChosen((c) => c && { ...c, what: 'leave' })}><Icon name="leave" size={20} /> Apply for leave</button>
               <Link to="/my-section/documents" className="btn-secondary min-h-12 justify-start text-base"><Icon name="file" size={20} /> Documents</Link>
               {!request(chosen.person) && <button type="button" className="btn-secondary min-h-12 justify-start text-base text-red-700" onClick={() => setChosen((c) => c && { ...c, what: 'resigned' })}><Icon name="logout" size={20} /> Resigned</button>}
@@ -87,8 +109,10 @@ function Team({ unit, url, onAsk, open, onSent }: { unit: { id: number; name: st
           </div>
         </Modal>
       )}
+      {chosen?.what === 'edit' && <EditEmployee employeeId={chosen.person.employeeId} name={chosen.person.fullName} onClose={close} onSaved={() => { close(); void load(); }} />}
       {chosen?.what === 'leave' && <LeaveFor employeeId={chosen.person.employeeId} name={chosen.person.fullName} onClose={close} onDone={close} />}
       {chosen?.what === 'resigned' && <Resignation unitId={unit.id} person={chosen.person} onClose={close} onSent={onSent} />}
+      <Link to="/my-section/sections" className="btn-secondary min-h-12 w-full text-base">Sections of my department</Link>
       <Link to="/leave?tab=team" className="btn-secondary min-h-12 w-full text-base">Leave of my team</Link>
       <button type="button" className="btn-secondary min-h-12 w-full text-base" onClick={onAsk}>Ask for someone from another department</button>
     </>

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ApiError, asyncHandler, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/security.js';
+import { StoreComparisonService } from '../services/StoreComparisonService.js';
 import { StoreDashboardService } from '../services/StoreDashboardService.js';
 import { DashboardService } from '../services/DashboardService.js';
 import { AnalyticsService } from '../services/AnalyticsService.js';
@@ -20,6 +21,11 @@ meRouter.get('/dashboard', asyncHandler(async (req, res) => {
 /** Managers: what waits for them and how the stores are doing today. */
 meRouter.get('/store-dashboard', asyncHandler(async (req, res) => {
     res.json(await StoreDashboardService.get(currentUser(req)));
+}));
+/** The Super Admin: all stores side by side, week by week. */
+meRouter.get('/store-comparison', asyncHandler(async (req, res) => {
+    const { weeks } = parseBody(z.object({ weeks: z.coerce.number().int().min(2).max(26).default(8) }), req.query);
+    res.json(await StoreComparisonService.get(currentUser(req), weeks));
 }));
 meRouter.post('/photo', rateLimit({ windowMs: 60000, max: 10, keyPrefix: 'profile-photo' }), (req, res, next) => {
     avatarUpload.single('file')(req, res, (error) => {
@@ -96,6 +102,13 @@ meRouter.post('/preferences', asyncHandler(async (req, res) => {
     await execute(`INSERT INTO employee_preferences (employee_id, preferences, updated_at)
        VALUES (?, ?, NOW(3))
        ON DUPLICATE KEY UPDATE preferences = VALUES(preferences), updated_at = NOW(3)`, [user.id, JSON.stringify(body)]);
+    res.json({ ok: true });
+}));
+/** The language of the screens and of the messages written for this person; other preferences stay. */
+meRouter.post('/language', asyncHandler(async (req, res) => {
+    const { language } = parseBody(z.object({ language: z.enum(['en', 'kn']) }), req.body);
+    await execute(`INSERT INTO employee_preferences (employee_id, preferences) VALUES (?, JSON_OBJECT('language', ?))
+       ON DUPLICATE KEY UPDATE preferences = JSON_SET(preferences, '$.language', ?), updated_at = NOW(3)`, [currentUser(req).id, language, language]);
     res.json({ ok: true });
 }));
 /**
