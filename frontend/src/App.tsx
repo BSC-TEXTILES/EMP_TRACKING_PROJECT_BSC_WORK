@@ -70,6 +70,7 @@ const Backups = lazyWithRetry(() => import('./pages/Backups'), 'backups');
 const HealthReport = lazyWithRetry(() => import('./pages/HealthReport'), 'health-report');
 const AttendanceReport = lazyWithRetry(() => import('./pages/AttendanceReport'), 'attendance-report');
 const SupportRequests = lazyWithRetry(() => import('./pages/SupportRequests'), 'support-requests');
+const HeadsWork = lazyWithRetry(() => import('./pages/HeadsWork'), 'heads-work');
 const HeadLocations = lazyWithRetry(() => import('./pages/HeadLocations'), 'head-locations');
 const StoreTasks = lazyWithRetry(() => import('./pages/StoreTasks'), 'store-tasks');
 const DepartmentIssues = lazyWithRetry(() => import('./pages/DepartmentIssues'), 'department-issues');
@@ -112,7 +113,7 @@ function RequireAdmin({ children }: { children: ReactNode }) {
 }
 
 /** The API decides as well; this only keeps the page away from people it refuses. */
-function RequireFlag({ flag, children }: { flag: 'decidesEmployeeRequests' | 'seesHeadLocations'; children: ReactNode }) {
+function RequireFlag({ flag, children }: { flag: 'decidesEmployeeRequests' | 'seesHeadLocations' | 'seesHeadsWork'; children: ReactNode }) {
   const { loading, user } = useAuth();
   if (loading) return <FullPageLoader />;
   return user?.[flag] ? <>{children}</> : <Navigate to="/" replace />;
@@ -209,6 +210,7 @@ export function App() {
           <Route path="health-report" element={<HealthReport />} />
           <Route path="admin/backups" element={<RequireAdmin><Backups /></RequireAdmin>} />
           <Route path="employee-requests" element={<RequireFlag flag="decidesEmployeeRequests"><EmployeeRequests /></RequireFlag>} />
+          <Route path="heads-work" element={<RequireFlag flag="seesHeadsWork"><HeadsWork /></RequireFlag>} />
           <Route path="head-locations" element={<RequireFlag flag="seesHeadLocations"><HeadLocations /></RequireFlag>} />
           <Route path="mall/overview" element={<RequireAdmin><MallOverview /></RequireAdmin>} />
           <Route path="mall/employees" element={<RequireAdmin><MallEmployees /></RequireAdmin>} />
