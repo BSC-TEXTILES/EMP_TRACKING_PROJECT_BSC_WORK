@@ -571,8 +571,9 @@ export class OrgAssignmentService {
    * Executes a single or bulk organisational assignment atomically inside a DB transaction.
    * Rolls back the entire batch if any validation or update fails.
    */
-  static async executeAssignment(user: AuthUser, input: BulkAssignmentInput, ip?: string) {
-    assertCanAssignOrg(user);
+  /** `approved`: the move was already decided under its own rules (an approved employee request). */
+  static async executeAssignment(user: AuthUser, input: BulkAssignmentInput, ip?: string, approved = false) {
+    if (!approved) assertCanAssignOrg(user);
     const hasAnyTarget = Object.values(input.target).some((v) => v !== undefined);
     if (!hasAnyTarget) {
       throw ApiError.badRequest('Select at least one target field to update.');

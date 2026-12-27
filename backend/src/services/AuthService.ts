@@ -1,3 +1,4 @@
+import { decidesEmployeeRequests, headAccess, seesHeadLocations } from '../lib/headAccess.js';
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
 import { execute, nextSequence, query, queryOne, transaction, txQueryOne } from '../db/index.js';
@@ -45,6 +46,11 @@ export interface AuthUser {
   allowedLocations?: Array<{ id: number; name: string; code: string; city: string | null }>;
   /** Looks after a section or department (Floor & Section Management > Heads). */
   isSectionHead?: boolean;
+  /** Works only with the head screens; everything else is closed (lib/headAccess.ts). */
+  headView?: boolean;
+  /** Data Analyst or Super Admin: decides which employees move to another head. */
+  decidesEmployeeRequests?: boolean;
+  seesHeadLocations?: boolean;
   employmentType: string;
   joiningDate: string | null;
   permissions: string[];
@@ -210,7 +216,12 @@ export class AuthService {
   static async buildUser(employeeId: number, sessionId = 0): Promise<AuthUser | null> {
     const row = await queryOne<EmployeeWithJoins>(`${EMPLOYEE_SELECT} WHERE e.id = ?`, [employeeId]);
     if (!row) return null;
-    const permissions = await AuthService.permissionsFor(Number(row.id), Number(row.role_id));
+    const rolePermissions = await AuthService.permissionsFor(Number(row.id), Number(row.role_id));
+    const headOf = await queryOne<{ id: number }>(
+      "SELECT id FROM supervisor_assignments WHERE employee_id = ? AND is_active = 1 AND scope_type IN ('department','section') LIMIT 1",
+      [row.id],
+    ).catch(() => null);
+    const { headView, roleLevel, permissions } = headAccess({ isHead: Boolean(headOf), roleSlug: row.role_slug, roleLevel: Number(row.role_level), permissions: rolePermissions });
 
     // Determine allowed locations for the user
     let allowedLocations: Array<{ id: number; name: string; code: string; city: string | null }> = [];
@@ -232,13 +243,11 @@ export class AuthService {
       );
     }
 
-    const headOf = await queryOne<{ id: number }>(
-      "SELECT id FROM supervisor_assignments WHERE employee_id = ? AND is_active = 1 AND scope_type IN ('department','section') LIMIT 1",
-      [row.id],
-    ).catch(() => null);
-
     return {
       isSectionHead: Boolean(headOf),
+      headView,
+      decidesEmployeeRequests: decidesEmployeeRequests({ roleSlug: row.role_slug, designationTitle: row.designation_title }),
+      seesHeadLocations: seesHeadLocations({ roleSlug: row.role_slug }),
       id: Number(row.id),
       employeeCode: row.employee_code,
       fullName: row.full_name,
@@ -249,7 +258,7 @@ export class AuthService {
       roleId: Number(row.role_id),
       roleSlug: row.role_slug,
       roleName: row.role_name,
-      roleLevel: Number(row.role_level),
+      roleLevel,
       departmentId: row.department_id ? Number(row.department_id) : null,
       departmentName: row.department_name,
       designationId: row.designation_id ? Number(row.designation_id) : null,

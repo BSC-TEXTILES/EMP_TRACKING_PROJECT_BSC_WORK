@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import type { NextFunction, Request, Response } from 'express';
 import { config } from '../config.js';
+import { closedToHeads } from '../lib/headAccess.js';
 import { ApiError } from '../lib/http.js';
 import { runWithSelectedLocation } from '../lib/locationContext.js';
 import { rawAllowedLocationIds } from '../lib/scope.js';
@@ -50,6 +51,7 @@ export async function authenticate(req: AuthedRequest, _res: Response, next: Nex
     }
     const user = await AuthService.authenticateToken(candidate);
     if (!user) throw ApiError.unauthorized('Your session has expired. Please sign in again.');
+    if (user.headView && closedToHeads(req.originalUrl)) throw ApiError.forbidden('This page is not part of a department head\'s work.');
     const payload = jwt.decode(candidate) as { exp: number };
     _res.setHeader('X-Access-Expires-At', String(payload.exp * 1000));
     req.user = user;

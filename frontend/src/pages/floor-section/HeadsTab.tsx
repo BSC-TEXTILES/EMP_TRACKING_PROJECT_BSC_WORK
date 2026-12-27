@@ -187,6 +187,32 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
           A head sees only the employees in their own {scope}, and marks their attendance, stock and daily SOPs from the phone.
           {!loading && units.length > 0 && <span className="font-medium text-ink-800"> {withoutHead === 0 ? 'Every one has a head.' : `${withoutHead} of ${units.length} still need a head.`}</span>}
         </p>
+        <details className="rounded-md border border-ink-200 text-sm">
+          <summary className="flex min-h-11 cursor-pointer items-center px-3 font-medium text-ink-900">What a head can and cannot do</summary>
+          <div className="grid gap-4 border-t border-ink-200 px-3 py-3 text-ink-700 sm:grid-cols-2">
+            <div>
+              <p className="font-medium text-ink-900">Can do, for their own people only</p>
+              <ul className="mt-1 list-disc space-y-1 pl-5">
+                <li>Mark attendance and ask for shift changes</li>
+                <li>Enter stock and parcels</li>
+                <li>Do and give tasks, and tick daily SOPs</li>
+                <li>Decide leave of people who report to them</li>
+                <li>Raise issues and questions, and send the end-of-day report</li>
+                <li>Ask for an employee of another department</li>
+              </ul>
+            </div>
+            <div>
+              <p className="font-medium text-ink-900">Closed to heads</p>
+              <ul className="mt-1 list-disc space-y-1 pl-5">
+                <li>Other departments and other stores</li>
+                <li>HR, salaries, documents and travel</li>
+                <li>Organisation, roles and settings</li>
+                <li>Store reports, exports and activity tracking</li>
+              </ul>
+              <p className="mt-2">Employee requests are decided by the Data Analyst or the Super Admin. Somebody who also has a store manager, HR or administrator role keeps that access.</p>
+            </div>
+          </div>
+        </details>
         {allUnits.length > 1 && (
           <button type="button" className="btn-primary max-sm:min-h-11 max-sm:w-full" disabled={loading} onClick={() => setAssigning({})}>Assign one head to several {scope}s</button>
         )}

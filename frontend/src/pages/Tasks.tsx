@@ -151,7 +151,7 @@ export default function Tasks() {
   query.set('pageSize', String(pageSize));
 
   const { data, loading, error, reload } = useApi<TaskListResponse>(`/tasks?${query.toString()}`, [query.toString()]);
-  const projectsData = useApi<{ projects: ProjectSummary[] }>(canAllocate ? '/projects' : null);
+  const projectsData = useApi<{ projects: ProjectSummary[] }>(canAllocate && has('projects.view') ? '/projects' : null);
 
   useEffect(() => {
     if (projectsData.data) setProjects(projectsData.data.projects);

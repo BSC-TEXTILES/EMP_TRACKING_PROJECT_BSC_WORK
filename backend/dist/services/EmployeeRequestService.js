@@ -1,0 +1,176 @@
+import { execute, query, queryOne, transaction, txExecute, txQuery } from '../db/index.js';
+import { recordAudit } from '../lib/audit.js';
+import { toIso } from '../lib/dates.js';
+import { decidesEmployeeRequests } from '../lib/headAccess.js';
+import { ApiError } from '../lib/http.js';
+import { allowedLocationIds, rawAllowedLocationIds } from '../lib/scope.js';
+import { broadcastEvent, emitToEmployee } from '../realtime/io.js';
+import { NotificationService } from './NotificationService.js';
+import { SectionHeadService } from './SectionHeadService.js';
+/**
+ * A head asks for an employee of their store who works in another department, section or floor.
+ * The Data Analyst or the Super Admin decides; one approval is enough and moves the employee.
+ * Nobody decides a request they made, or one about themselves.
+ */
+const ASK_LINK = '/my-section/team?show=requests';
+const DECIDE_LINK = '/employee-requests';
+/** The section or department this head asks for. */
+async function ownUnit(user, unitId) {
+    const row = await queryOne(`SELECT sa.id, sa.location_id, sa.scope_type, sa.department_id, sa.section_id, COALESCE(s.name, d.name) AS name
+     FROM supervisor_assignments sa
+     LEFT JOIN mall_sections s ON s.id = sa.section_id LEFT JOIN departments d ON d.id = sa.department_id
+     WHERE sa.id = ? AND sa.employee_id = ? AND sa.is_active = 1 AND sa.scope_type IN ('department','section')`, [unitId, user.id]);
+    if (!row)
+        throw ApiError.forbidden('You can only ask for employees for a section or department you look after.');
+    return { ...row, id: Number(row.id), location_id: Number(row.location_id), department_id: row.department_id ? Number(row.department_id) : null, section_id: row.section_id ? Number(row.section_id) : null };
+}
+/** Who can be asked for: active staff of the store outside this unit; never managers or other heads. */
+const available = (unit) => ({
+    sql: `e.status = 'active' AND e.location_id = ? AND r.level < 30
+    AND NOT (e.${unit.scope_type === 'section' ? 'section_id' : 'department_id'} <=> ?)
+    AND NOT EXISTS (SELECT 1 FROM supervisor_assignments h WHERE h.employee_id = e.id AND h.is_active = 1)`,
+    params: [unit.location_id, unit.scope_type === 'section' ? unit.section_id : unit.department_id],
+});
+async function deciderIds(locationId, except) {
+    const rows = await query(`SELECT e.id FROM employees e JOIN roles r ON r.id = e.role_id LEFT JOIN designations dg ON dg.id = e.designation_id
+     LEFT JOIN locations l ON l.id = e.location_id
+     WHERE e.status = 'active' AND (r.slug = 'super_admin' OR ((r.slug = 'data_analyst' OR LOWER(TRIM(dg.title)) = 'data analyst')
+       AND (e.location_id = ? OR l.code = 'ALL'
+         OR EXISTS (SELECT 1 FROM employee_locations el WHERE el.employee_id = e.id AND el.location_id = ?)
+         OR EXISTS (SELECT 1 FROM user_access_profiles p WHERE p.employee_id = e.id AND p.all_locations = 1))))`, [locationId, locationId]);
+    return rows.map((r) => Number(r.id)).filter((id) => !except.includes(id));
+}
+const changed = () => broadcastEvent('mall:updated', { module: 'employee-request' });
+export class EmployeeRequestService {
+    static async people(user, unitId, search) {
+        const unit = await ownUnit(user, unitId);
+        const who = available(unit);
+        const q = `%${search.trim().replace(/[\\%_]/g, '\\$&')}%`;
+        const rows = await query(`SELECT e.id, e.full_name, e.employee_code, e.photo_url, dg.title AS designation, d.name AS department, s.name AS section, f.name AS floor,
+              q.id AS open_id, q.requested_by
+       FROM employees e JOIN roles r ON r.id = e.role_id
+       LEFT JOIN designations dg ON dg.id = e.designation_id LEFT JOIN departments d ON d.id = e.department_id
+       LEFT JOIN mall_sections s ON s.id = e.section_id LEFT JOIN mall_floors f ON f.id = COALESCE(e.floor_id, s.floor_id)
+       LEFT JOIN employee_requests q ON q.pending_key = e.id
+       WHERE ${who.sql}${search.trim() ? ' AND (e.full_name LIKE ? OR e.employee_code LIKE ? OR d.name LIKE ? OR s.name LIKE ? OR dg.title LIKE ?)' : ''}
+       ORDER BY e.full_name LIMIT 50`, search.trim() ? [...who.params, q, q, q, q, q] : who.params);
+        const text = (v) => (v ? String(v) : null);
+        return {
+            people: rows.map((r) => ({
+                id: Number(r.id), fullName: String(r.full_name), employeeCode: String(r.employee_code), photoUrl: text(r.photo_url), designation: text(r.designation),
+                place: [r.section, r.department, r.floor].filter(Boolean).filter((v, i, all) => all.indexOf(v) === i).join(' · ') || null,
+                /** Already asked for by this head, or by somebody else. */
+                asked: r.open_id ? (Number(r.requested_by) === user.id ? 'mine' : 'other') : null,
+            })),
+        };
+    }
+    static async create(user, input, ip) {
+        const unit = await ownUnit(user, input.unitId);
+        if (input.employeeId === user.id)
+            throw ApiError.badRequest('You cannot ask for yourself.');
+        const who = available(unit);
+        const id = await transaction(async (conn) => {
+            await txQuery(conn, 'SELECT id FROM employees WHERE id = ? FOR UPDATE', [input.employeeId]);
+            const [emp] = await txQuery(conn, `SELECT e.department_id, e.section_id, e.floor_id FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.id = ? AND ${who.sql}`, [input.employeeId, ...who.params]);
+            if (!emp)
+                throw ApiError.badRequest('This person cannot be asked for. Choose an active employee of your store who works outside your department.');
+            const [open] = await txQuery(conn, 'SELECT id FROM employee_requests WHERE pending_key = ?', [input.employeeId]);
+            if (open)
+                throw ApiError.conflict('A request for this person is already waiting for a decision.');
+            const res = await txExecute(conn, `INSERT INTO employee_requests (employee_id, location_id, assignment_id, from_department_id, from_section_id, from_floor_id, to_department_id, to_section_id, reason, pending_key, requested_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [input.employeeId, unit.location_id, unit.id, emp.department_id, emp.section_id, emp.floor_id, unit.department_id, unit.section_id, input.reason?.trim() || null, input.employeeId, user.id]);
+            return Number(res.insertId);
+        });
+        const name = (await queryOne('SELECT full_name FROM employees WHERE id = ?', [input.employeeId]))?.full_name ?? '';
+        await recordAudit({ actorId: user.id, action: 'employee_request.created', entityType: 'employee', entityId: input.employeeId, after: { requestId: id, unit: unit.name, reason: input.reason ?? null }, ip });
+        await NotificationService.notify({
+            employeeIds: await deciderIds(unit.location_id, [user.id, input.employeeId]), type: 'employee', actorId: user.id, link: DECIDE_LINK,
+            title: `Employee request: ${name}`, body: `${user.fullName} asks for ${name} in ${unit.name}.${input.reason?.trim() ? ` ${input.reason.trim()}` : ''}`,
+        });
+        changed();
+        return { id, status: 'pending' };
+    }
+    static async review(user, id, input, ip) {
+        if (!decidesEmployeeRequests(user))
+            throw ApiError.forbidden('Employee requests are decided by the Data Analyst or the Super Admin.');
+        const row = await queryOne(`SELECT q.employee_id, q.requested_by, q.location_id, q.assignment_id, e.full_name, e.assigned_supervisor_id, COALESCE(s.name, d.name) AS unit
+       FROM employee_requests q JOIN employees e ON e.id = q.employee_id
+       LEFT JOIN mall_sections s ON s.id = q.to_section_id LEFT JOIN departments d ON d.id = q.to_department_id WHERE q.id = ?`, [id]);
+        if (!row)
+            throw ApiError.notFound('Request not found.');
+        const stores = await rawAllowedLocationIds(user);
+        if (stores !== null && !stores.includes(Number(row.location_id)))
+            throw ApiError.forbidden('This request belongs to another store.');
+        if (Number(row.requested_by) === user.id)
+            throw ApiError.forbidden('Someone else must decide your own request.');
+        if (Number(row.employee_id) === user.id)
+            throw ApiError.forbidden('Someone else must decide a request about you.');
+        const note = input.note?.trim() || null;
+        const taken = await execute('UPDATE employee_requests SET status = ?, pending_key = NULL, reviewed_by = ?, reviewed_at = NOW(3), review_note = ? WHERE id = ? AND status = \'pending\'', [input.approve ? 'approved' : 'rejected', user.id, note, id]);
+        if (taken.affectedRows === 0)
+            throw ApiError.conflict('This request was already decided.');
+        const employeeId = Number(row.employee_id);
+        if (input.approve) {
+            try {
+                await SectionHeadService.moveApproved(user, { assignmentId: Number(row.assignment_id), headId: Number(row.requested_by), employeeId }, ip);
+            }
+            catch (err) {
+                // Not moved, so not approved either: the request waits again.
+                await execute("UPDATE employee_requests SET status = 'pending', pending_key = employee_id, reviewed_by = NULL, reviewed_at = NULL, review_note = NULL WHERE id = ?", [id]);
+                throw err;
+            }
+        }
+        await recordAudit({ actorId: user.id, action: input.approve ? 'employee_request.approved' : 'employee_request.rejected', entityType: 'employee', entityId: employeeId, after: { requestId: id, unit: row.unit, note }, ip });
+        const tell = (employeeIds, title, body, link) => NotificationService.notify({ employeeIds: employeeIds.filter((e) => e !== user.id), type: 'employee', actorId: user.id, title, body, link });
+        await tell([Number(row.requested_by)], `${row.full_name} ${input.approve ? 'joins your team' : 'was not approved'}`, `${input.approve ? `Now in ${row.unit ?? 'your department'}.` : 'They stay where they are.'}${note ? ` ${note}` : ''}`, input.approve ? '/my-section/team' : ASK_LINK);
+        if (input.approve) {
+            await tell([employeeId], `You now work in ${row.unit ?? 'another department'}`, 'Your department was changed after an approved request.', '/my/details');
+            const before = row.assigned_supervisor_id ? Number(row.assigned_supervisor_id) : null;
+            if (before && before !== Number(row.requested_by))
+                await tell([before], `${row.full_name} left your team`, `They now work in ${row.unit ?? 'another department'}.`, '/my-section/team');
+            emitToEmployee(employeeId, 'permissions:updated', { employeeId });
+        }
+        changed();
+        return { ok: true, status: input.approve ? 'approved' : 'rejected' };
+    }
+    static async cancel(user, id, ip) {
+        const res = await execute("UPDATE employee_requests SET status = 'cancelled', pending_key = NULL WHERE id = ? AND requested_by = ? AND status = 'pending'", [id, user.id]);
+        if (res.affectedRows === 0)
+            throw ApiError.conflict('Only your own waiting request can be taken back.');
+        await recordAudit({ actorId: user.id, action: 'employee_request.cancelled', entityType: 'employee_request', entityId: id, ip });
+        changed();
+        return { ok: true };
+    }
+    /** Own requests, and for the Data Analyst and the Super Admin those of their stores. */
+    static async list(user) {
+        const decides = decidesEmployeeRequests(user);
+        const stores = decides ? await allowedLocationIds(user) : [];
+        const where = stores === null ? '1 = 1' : `(q.requested_by = ?${stores.length ? ` OR q.location_id IN (${stores.map(() => '?').join(',')})` : ''})`;
+        const rows = await query(`SELECT q.*, e.full_name, e.employee_code, e.photo_url, dg.title AS designation, l.name AS store,
+              rb.full_name AS requested_by_name, rv.full_name AS reviewed_by_name,
+              fd.name AS from_department, fs.name AS from_section, ff.name AS from_floor, COALESCE(ts.name, td.name) AS to_unit, tf.name AS to_floor
+       FROM employee_requests q JOIN employees e ON e.id = q.employee_id JOIN locations l ON l.id = q.location_id
+       LEFT JOIN designations dg ON dg.id = e.designation_id
+       LEFT JOIN employees rb ON rb.id = q.requested_by LEFT JOIN employees rv ON rv.id = q.reviewed_by
+       LEFT JOIN departments fd ON fd.id = q.from_department_id LEFT JOIN mall_sections fs ON fs.id = q.from_section_id LEFT JOIN mall_floors ff ON ff.id = COALESCE(q.from_floor_id, fs.floor_id)
+       LEFT JOIN departments td ON td.id = q.to_department_id LEFT JOIN mall_sections ts ON ts.id = q.to_section_id LEFT JOIN mall_floors tf ON tf.id = COALESCE(ts.floor_id, td.floor_id)
+       WHERE ${where} ORDER BY q.status = 'pending' DESC, q.id DESC LIMIT 100`, stores === null ? [] : [user.id, ...stores]);
+        const text = (v) => (v ? String(v) : null);
+        const place = (...parts) => parts.filter(Boolean).filter((v, i, all) => all.indexOf(v) === i).join(' · ') || null;
+        return {
+            canDecide: decides,
+            requests: rows.map((r) => {
+                const mine = Number(r.requested_by) === user.id;
+                const pending = r.status === 'pending';
+                return {
+                    id: Number(r.id), employeeId: Number(r.employee_id), employeeName: String(r.full_name), employeeCode: String(r.employee_code), photoUrl: text(r.photo_url),
+                    designation: text(r.designation), storeName: String(r.store), from: place(r.from_section, r.from_department, r.from_floor), to: place(r.to_unit, r.to_floor),
+                    reason: text(r.reason), status: String(r.status), requestedByName: text(r.requested_by_name), reviewedByName: text(r.reviewed_by_name), reviewNote: text(r.review_note),
+                    createdAt: toIso(String(r.created_at)), reviewedAt: r.reviewed_at ? toIso(String(r.reviewed_at)) : null,
+                    canDecide: pending && decides && !mine && Number(r.employee_id) !== user.id, canCancel: pending && mine,
+                };
+            }),
+        };
+    }
+}
+//# sourceMappingURL=EmployeeRequestService.js.map
