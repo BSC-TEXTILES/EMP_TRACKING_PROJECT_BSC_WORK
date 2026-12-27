@@ -1,6 +1,6 @@
 import { useSendMyPlace } from '../lib/headLocation';
 import { isHeadView } from '../lib/headPages';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useLocationScope } from '../contexts/LocationContext';
@@ -9,7 +9,7 @@ import { useToast } from '../contexts/ToastContext';
 import { api, errorMessage } from '../lib/api';
 import { cx, formatTime, relativeTime } from '../lib/format';
 import { resolvedTheme, setThemePreference } from '../lib/theme';
-import { Avatar, Badge, EmptyState, Field, Modal } from './ui';
+import { Avatar, Badge, EmptyState, Field, Modal, Skeleton } from './ui';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Icon } from './icons';
 import { BottomNav, type BottomNavItem } from './mobile/BottomNav';
@@ -36,6 +36,22 @@ const AVAILABILITY_OPTIONS: { key: string; label: string; color: string; dot: st
   { key: 'inactive', label: 'Inactive', color: 'text-slate-700 bg-slate-50 border-slate-200', dot: 'bg-slate-400', desc: 'Off duty / not working' },
 ];
 
+/** Shown inside the page area only, so the menu stays in place while a page opens for the first time. */
+function PageLoading() {
+  return <div className="loading-enter card p-5" aria-label="Loading"><Skeleton lines={6} /></div>;
+}
+
+/** Keeps something on screen just long enough to slide away after it is closed. */
+function useClosing(open: boolean): { shown: boolean; closing: boolean } {
+  const [shown, setShown] = useState(open);
+  useEffect(() => {
+    if (open) return setShown(true);
+    const timer = window.setTimeout(() => setShown(false), 180);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+  return { shown: open || shown, closing: !open && shown };
+}
+
 export function AppShell() {
   const { user, logout, has, canAny, unreadNotifications, setUnreadNotifications, refresh: refreshAuth } = useAuth();
   const { selectedLocationId, selectedLocation, availableLocations, canSwitchLocation, locationVersion, setSelectedLocationId } = useLocationScope();
@@ -48,6 +64,7 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const drawer = useClosing(mobileOpen);
   /** Mobile app: bumping this remounts the current screen (pull to refresh). */
   const [refreshKey, setRefreshKey] = useState(0);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -569,7 +586,7 @@ export function AppShell() {
   };
 
   const renderSidebar = (collapsedMode: boolean, isMobileDrawer = false) => (
-    <aside className={cx('flex h-full shrink-0 flex-col border-r border-brand-900 bg-brand-800 text-white', collapsedMode ? 'w-[68px]' : 'w-60')}>
+    <aside className={cx('flex h-full shrink-0 flex-col transition-[width] duration-200 border-r border-brand-900 bg-brand-800 text-white', collapsedMode ? 'w-[68px]' : 'w-60')}>
       <div className={cx('flex items-center justify-between py-4', collapsedMode ? 'flex-col gap-2 px-2' : 'gap-2.5 px-4')}>
         <div className="flex min-w-0 items-center gap-2.5">
           <img src="/bsc-logo.jpg" alt="BSC Textiles" className="h-8 w-8 shrink-0 rounded-lg bg-white p-0.5 object-contain" />
@@ -707,19 +724,19 @@ export function AppShell() {
   return (
     <div className="app-shell relative flex min-h-screen bg-ink-100">
       {/* Carries the menu colour to the end of a long page, for full-page captures; the menu itself stays fixed to the window. */}
-      <div aria-hidden className={cx('absolute inset-y-0 left-0 hidden bg-brand-800 lg:block', collapsed ? 'lg:w-[68px]' : 'lg:w-60')} />
-      <div className={cx('hidden lg:fixed lg:inset-y-0 lg:left-0 lg:flex', collapsed ? 'lg:w-[68px]' : 'lg:w-60')}>
+      <div aria-hidden className={cx('absolute inset-y-0 left-0 hidden bg-brand-800 lg:block', 'transition-[width] duration-200', collapsed ? 'lg:w-[68px]' : 'lg:w-60')} />
+      <div className={cx('hidden lg:fixed lg:inset-y-0 lg:left-0 lg:flex transition-[width] duration-200', collapsed ? 'lg:w-[68px]' : 'lg:w-60')}>
         {renderSidebar(collapsed)}
       </div>
 
-      {mobileOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
-          <button type="button" className="absolute inset-0 bg-ink-900/60" onClick={() => setMobileOpen(false)} aria-label="Close navigation" tabIndex={-1} />
+      {drawer.shown && (
+        <div className={cx('fixed inset-0 z-40 flex lg:hidden', drawer.closing && 'is-closing')} role="dialog" aria-modal="true" aria-label="Navigation menu">
+          <button type="button" className="backdrop-enter absolute inset-0 bg-ink-900/60" onClick={() => setMobileOpen(false)} aria-label="Close navigation" tabIndex={-1} />
           <div
             id="app-mobile-nav"
             ref={mobileDrawerRef}
             tabIndex={-1}
-            className="relative z-10 h-full w-60 bg-brand-800 outline-none safe-top safe-bottom"
+            className="drawer-enter relative z-10 h-full w-72 max-w-[85vw] bg-brand-800 outline-none safe-top safe-bottom [&>aside]:w-full"
           >
             {renderSidebar(false, true)}
           </div>
@@ -1053,13 +1070,13 @@ export function AppShell() {
           {isNative ? (
             <PullToRefresh onRefresh={pullRefresh}>
               <ErrorBoundary key={`${refreshKey}-${locationVersion}`}>
-                <Outlet />
+                <Suspense fallback={<PageLoading />}><Outlet /></Suspense>
               </ErrorBoundary>
             </PullToRefresh>
           ) : (
             <ErrorBoundary key={`${location.pathname}-${locationVersion}`}>
               <div key={`${location.pathname}-${locationVersion}`} className="page-enter">
-                <Outlet />
+                <Suspense fallback={<PageLoading />}><Outlet /></Suspense>
               </div>
             </ErrorBoundary>
           )}

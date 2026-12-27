@@ -275,7 +275,7 @@ export function Modal({
   if (!open) return null;
   const widths = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl' };
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink-900/50 p-0 sm:items-center sm:p-4">
+    <div className="backdrop-enter fixed inset-0 z-50 flex items-end justify-center bg-ink-900/50 p-0 sm:items-center sm:p-4">
       <div className="absolute inset-0" onClick={onClose} aria-hidden />
       <div
         ref={dialogRef}

@@ -8,7 +8,7 @@ interface SeriesPoint {
 export function LineChart({
   data,
   height = 180,
-  stroke = '#1d4ed8',
+  stroke = '#176b4a',
   fill = 'rgba(29,78,216,0.10)',
   suffix = '',
   emptyLabel = 'No data for this period',
@@ -83,7 +83,7 @@ export function LineChart({
 export function BarChart({
   data,
   height = 180,
-  color = '#1d4ed8',
+  color = '#176b4a',
   suffix = '',
 }: {
   data: SeriesPoint[];
