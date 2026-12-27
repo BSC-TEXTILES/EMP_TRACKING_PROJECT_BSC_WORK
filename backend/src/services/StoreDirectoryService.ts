@@ -15,6 +15,14 @@ function canManageDirectory(user: AuthUser): boolean {
   );
 }
 
+/** A section or department head adds sections and products, and changes what a head added. */
+const canAdd = (user: AuthUser) => canManageDirectory(user) || Boolean(user.headView);
+async function assertMayChange(user: AuthUser, createdBy: number | null, what: string) {
+  if (canManageDirectory(user)) return;
+  if (!user.headView) throw ApiError.forbidden(`Only managers and heads can change ${what}.`);
+  if (createdBy !== user.id) throw ApiError.forbidden(`You can change the ${what} you added yourself. Ask your store manager for the others.`);
+}
+
 export class StoreDirectoryService {
   static async getDirectory(user: AuthUser) {
     await ensureStoreDirectorySchemaAndSeed();
@@ -36,7 +44,8 @@ export class StoreDirectoryService {
         slug: string;
         name: string;
         sort_order: number;
-      }>('SELECT id, floor_id, slug, name, sort_order FROM store_directory_sections ORDER BY sort_order ASC, id ASC'),
+        created_by: number | null;
+      }>('SELECT id, floor_id, slug, name, sort_order, created_by FROM store_directory_sections ORDER BY sort_order ASC, id ASC'),
       query<{
         id: number;
         section_id: number;
@@ -45,13 +54,15 @@ export class StoreDirectoryService {
         video_url: string | null;
         notes: string | null;
         sort_order: number;
-      }>('SELECT id, section_id, name, image_url, video_url, notes, sort_order FROM store_directory_items ORDER BY sort_order ASC, name ASC, id ASC'),
+        created_by: number | null;
+      }>('SELECT id, section_id, name, image_url, video_url, notes, sort_order, created_by FROM store_directory_items ORDER BY sort_order ASC, name ASC, id ASC'),
       query<{ floor_id: number; completed: number }>(
         'SELECT floor_id, completed FROM store_directory_progress WHERE employee_id = ?',
         [user.id],
       ),
     ]);
 
+    const mayChange = (createdBy: number | null) => canManageDirectory(user) || (Boolean(user.headView) && createdBy !== null && Number(createdBy) === user.id);
     const itemsBySection = new Map<number, typeof items>();
     for (const item of items) {
       const list = itemsBySection.get(item.section_id) ?? [];
@@ -59,16 +70,18 @@ export class StoreDirectoryService {
       itemsBySection.set(item.section_id, list);
     }
 
-    const sectionsByFloor = new Map<number, Array<{ id: number; slug: string; name: string; items: Array<{ id: number; name: string; imageUrl: string | null; videoUrl: string | null; notes: string | null }> }>>();
+    const sectionsByFloor = new Map<number, Array<{ id: number; slug: string; name: string; canEdit: boolean; items: Array<{ id: number; name: string; canEdit: boolean; imageUrl: string | null; videoUrl: string | null; notes: string | null }> }>>();
     for (const sec of sections) {
       const list = sectionsByFloor.get(sec.floor_id) ?? [];
       list.push({
         id: sec.id,
         slug: sec.slug,
         name: sec.name,
+        canEdit: mayChange(sec.created_by),
         items: (itemsBySection.get(sec.id) ?? []).map((it) => ({
           id: it.id,
           name: it.name,
+          canEdit: mayChange(it.created_by),
           imageUrl: it.image_url,
           videoUrl: it.video_url,
           notes: it.notes,
@@ -87,6 +100,7 @@ export class StoreDirectoryService {
 
     return {
       canManage: canManageDirectory(user),
+      canAdd: canAdd(user),
       completionPercent,
       progress: progressMap,
       floors: floors.map((f) => ({
@@ -143,18 +157,28 @@ export class StoreDirectoryService {
   }
 
   static async createSection(user: AuthUser, floorId: number, name: string, ip?: string) {
-    if (!canManageDirectory(user)) throw ApiError.forbidden('Only administrators or managers can add departments.');
+    if (!canAdd(user)) throw ApiError.forbidden('Only managers and heads can add sections.');
     const floor = await queryOne<{ id: number }>('SELECT id FROM store_directory_floors WHERE id = ?', [floorId]);
     if (!floor) throw ApiError.notFound('Floor not found.');
     const slug = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${Date.now().toString(36)}`.slice(0, 75);
     const maxSort = await queryOne<{ m: number }>('SELECT COALESCE(MAX(sort_order), 0) AS m FROM store_directory_sections WHERE floor_id = ?', [floorId]);
     const res = await execute(
-      'INSERT INTO store_directory_sections (floor_id, slug, name, sort_order) VALUES (?, ?, ?, ?)',
-      [floorId, slug, name.trim(), Number(maxSort?.m ?? 0) + 1],
+      'INSERT INTO store_directory_sections (floor_id, slug, name, sort_order, created_by) VALUES (?, ?, ?, ?, ?)',
+      [floorId, slug, name.trim(), Number(maxSort?.m ?? 0) + 1, user.id],
     );
     await recordAudit({ actorId: user.id, action: 'store_directory.section.create', entityType: 'store_directory_section', entityId: res.insertId, after: { floorId, name }, ip });
     broadcastEvent('mall:updated', { module: 'directory' });
     return { id: res.insertId };
+  }
+
+  static async renameSection(user: AuthUser, sectionId: number, name: string, ip?: string) {
+    const row = await queryOne<{ id: number; name: string; created_by: number | null }>('SELECT id, name, created_by FROM store_directory_sections WHERE id = ?', [sectionId]);
+    if (!row) throw ApiError.notFound('Section not found.');
+    await assertMayChange(user, row.created_by === null ? null : Number(row.created_by), 'sections');
+    await execute('UPDATE store_directory_sections SET name = ? WHERE id = ?', [name.trim(), sectionId]);
+    await recordAudit({ actorId: user.id, action: 'store_directory.section.update', entityType: 'store_directory_section', entityId: sectionId, before: { name: row.name }, after: { name }, ip });
+    broadcastEvent('mall:updated', { module: 'directory' });
+    return { ok: true };
   }
 
   static async deleteSection(user: AuthUser, sectionId: number, ip?: string) {
@@ -172,12 +196,12 @@ export class StoreDirectoryService {
     input: { sectionId: number; name: string; imageUrl?: string; videoUrl?: string; notes?: string },
     ip?: string,
   ) {
-    if (!canManageDirectory(user)) throw ApiError.forbidden('Only administrators or managers can add products.');
+    if (!canAdd(user)) throw ApiError.forbidden('Only managers and heads can add products.');
     const sec = await queryOne<{ id: number }>('SELECT id FROM store_directory_sections WHERE id = ?', [input.sectionId]);
     if (!sec) throw ApiError.notFound('Department not found.');
     const res = await execute(
-      'INSERT INTO store_directory_items (section_id, name, image_url, video_url, notes) VALUES (?, ?, ?, ?, ?)',
-      [input.sectionId, input.name.trim(), input.imageUrl?.trim() || null, input.videoUrl?.trim() || null, input.notes?.trim() || null],
+      'INSERT INTO store_directory_items (section_id, name, image_url, video_url, notes, created_by) VALUES (?, ?, ?, ?, ?, ?)',
+      [input.sectionId, input.name.trim(), input.imageUrl?.trim() || null, input.videoUrl?.trim() || null, input.notes?.trim() || null, user.id],
     );
     await recordAudit({ actorId: user.id, action: 'store_directory.item.create', entityType: 'store_directory_item', entityId: res.insertId, after: input, ip });
     broadcastEvent('mall:updated', { module: 'directory' });
@@ -190,9 +214,9 @@ export class StoreDirectoryService {
     input: { name?: string; imageUrl?: string | null; videoUrl?: string | null; notes?: string | null },
     ip?: string,
   ) {
-    if (!canManageDirectory(user)) throw ApiError.forbidden('Only administrators or managers can update products.');
-    const existing = await queryOne<{ id: number; name: string }>('SELECT id, name FROM store_directory_items WHERE id = ?', [itemId]);
+    const existing = await queryOne<{ id: number; name: string; image_url: string | null; video_url: string | null; notes: string | null; created_by: number | null }>('SELECT id, name, image_url, video_url, notes, created_by FROM store_directory_items WHERE id = ?', [itemId]);
     if (!existing) throw ApiError.notFound('Product item not found.');
+    await assertMayChange(user, existing.created_by === null ? null : Number(existing.created_by), 'products');
     await execute(
       `UPDATE store_directory_items
        SET name = COALESCE(?, name),
@@ -202,9 +226,9 @@ export class StoreDirectoryService {
        WHERE id = ?`,
       [
         input.name?.trim() || null,
-        input.imageUrl === undefined ? null : input.imageUrl?.trim() || null,
-        input.videoUrl === undefined ? null : input.videoUrl?.trim() || null,
-        input.notes === undefined ? null : input.notes?.trim() || null,
+        input.imageUrl === undefined ? existing.image_url : input.imageUrl?.trim() || null,
+        input.videoUrl === undefined ? existing.video_url : input.videoUrl?.trim() || null,
+        input.notes === undefined ? existing.notes : input.notes?.trim() || null,
         itemId,
       ],
     );

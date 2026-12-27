@@ -1005,6 +1005,14 @@ mallRouter.post(
   }),
 );
 
+mallRouter.patch(
+  '/directory/sections/:id',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const { name } = parseBody(z.object({ name: z.string().trim().min(2).max(160) }), req.body);
+    res.json(await StoreDirectoryService.renameSection(currentUser(req), intParam(req.params.id, 'id'), name, clientIp(req)));
+  }),
+);
+
 mallRouter.delete(
   '/directory/sections/:id',
   asyncHandler(async (req: AuthedRequest, res) => {

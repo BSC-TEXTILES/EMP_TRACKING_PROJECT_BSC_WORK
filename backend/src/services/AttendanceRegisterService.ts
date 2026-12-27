@@ -1212,7 +1212,7 @@ export class AttendanceRegisterService {
     return month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : today().slice(0, 7);
   }
 
-  private static async monthlyEmployees(user: AuthUser, f: RegisterFilters & { month: string }, paged: boolean) {
+  static async monthlyEmployees(user: AuthUser, f: RegisterFilters & { month: string }, paged: boolean) {
     const [y, m] = f.month.split('-').map(Number);
     const dates = datesInMonth(y, m);
     const scope = await employeeScope(user, f, { from: dates[0], to: dates[dates.length - 1] });

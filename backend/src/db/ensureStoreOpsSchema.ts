@@ -944,6 +944,57 @@ async function ensureTaskAssignment(): Promise<void> {
     printed_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     KEY idx_icp_employee (employee_id, printed_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  // 100 (also in 100_head_workspace.sql): requests to HR, maintenance and for stationery, and the head's own checklist.
+  await safeExec(`CREATE TABLE IF NOT EXISTS support_requests (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    kind ENUM('hr','maintenance','stationery') NOT NULL,
+    location_id BIGINT UNSIGNED NOT NULL,
+    department_id BIGINT UNSIGNED NULL,
+    section_id BIGINT UNSIGNED NULL,
+    subject VARCHAR(200) NOT NULL,
+    details TEXT NULL,
+    items JSON NULL,
+    urgent TINYINT(1) NOT NULL DEFAULT 0,
+    status ENUM('open','in_progress','done','declined','cancelled') NOT NULL DEFAULT 'open',
+    raised_by BIGINT UNSIGNED NOT NULL,
+    handled_by BIGINT UNSIGNED NULL,
+    handled_at DATETIME(3) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    KEY idx_sr_open (status, kind, location_id),
+    KEY idx_sr_raised (raised_by, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await safeExec(`CREATE TABLE IF NOT EXISTS support_request_updates (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    request_id BIGINT UNSIGNED NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    note VARCHAR(500) NULL,
+    employee_id BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_sru_request (request_id, id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await safeExec(`CREATE TABLE IF NOT EXISTS section_checklist_items (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    location_id BIGINT UNSIGNED NOT NULL,
+    department_id BIGINT UNSIGNED NULL,
+    section_id BIGINT UNSIGNED NULL,
+    title VARCHAR(160) NOT NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_by BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    KEY idx_sci_unit (location_id, department_id, section_id, is_active)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await safeExec(`CREATE TABLE IF NOT EXISTS section_checklist_marks (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    item_id BIGINT UNSIGNED NOT NULL,
+    work_date DATE NOT NULL,
+    done TINYINT(1) NOT NULL DEFAULT 0,
+    note VARCHAR(255) NULL,
+    marked_by BIGINT UNSIGNED NOT NULL,
+    marked_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_scm_day (item_id, work_date)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
   // 097: bank details typed in by the head, HR or an administrator. Optional.
   await safeExec(`CREATE TABLE IF NOT EXISTS employee_bank_details (
     employee_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,

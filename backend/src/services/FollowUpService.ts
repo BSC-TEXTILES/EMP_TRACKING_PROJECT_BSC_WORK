@@ -73,6 +73,37 @@ export class FollowUpService {
     }).filter((u) => u.notMarked > 0 || u.notChecked > 0 || u.report);
   }
 
+  /** In the morning every head hears what waits for them today, in one message. Nothing is sent when nothing waits. */
+  static async morning(date = today()): Promise<number> {
+    const heads = await query<{ id: number; tasks: number; parcels: number; issues: number }>(
+      `SELECT h.id,
+              (SELECT COUNT(DISTINCT t.id) FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id WHERE ta.employee_id = h.id AND t.archived_at IS NULL
+                 AND t.status NOT IN ('completed','verified','approved','pending_approval','cancelled') AND t.start_date <= ? AND t.due_date IS NOT NULL) AS tasks,
+              (SELECT COUNT(DISTINCT p.id) FROM department_stock_transfers p JOIN supervisor_assignments sa ON sa.employee_id = h.id AND sa.is_active = 1 AND sa.location_id = p.to_location_id
+                 LEFT JOIN mall_sections s ON s.id = sa.section_id
+                 WHERE p.status = 'in_transit' AND ((sa.scope_type = 'department' AND sa.department_id = p.to_department_id)
+                    OR (sa.scope_type = 'section' AND (p.to_section_id = sa.section_id OR (p.to_section_id IS NULL AND p.to_department_id = s.department_id))))) AS parcels,
+              ((SELECT COUNT(*) FROM issues i WHERE i.assigned_to = h.id AND i.status NOT IN ('resolved','closed'))
+                + (SELECT COUNT(*) FROM department_queries q WHERE q.assigned_to = h.id AND q.status = 'open')) AS issues
+       FROM (SELECT DISTINCT e.id FROM supervisor_assignments sa JOIN employees e ON e.id = sa.employee_id AND e.status = 'active'
+             WHERE sa.is_active = 1 AND sa.scope_type IN ('department','section')) h`, [date]);
+    const kannada = await readsKannada(ids(heads));
+    let sent = 0;
+    for (const h of heads) {
+      const kn = kannada.has(Number(h.id));
+      const [tasks, parcels, issues] = [Number(h.tasks), Number(h.parcels), Number(h.issues)];
+      const parts = kn
+        ? [tasks && `${tasks} ಕೆಲಸ`, parcels && `${parcels} ಪಾರ್ಸೆಲ್ ಬರಬೇಕು`, issues && `${issues} ಸಮಸ್ಯೆ ಅಥವಾ ಪ್ರಶ್ನೆಗೆ ಉತ್ತರ`]
+        : [tasks && `${tasks} ${tasks === 1 ? 'task' : 'tasks'}`, parcels && `${parcels} parcel ${parcels === 1 ? 'delivery' : 'deliveries'} on the way`, issues && `${issues} ${issues === 1 ? 'issue or question' : 'issues or questions'} to answer`];
+      if (!parts.some(Boolean)) continue;
+      if (await notifyOnce({
+        employeeIds: [Number(h.id)], type: 'reminder', priority: 'normal', link: '/my-section', dedupeKey: `morning:${date}:${h.id}`,
+        title: kn ? 'ಇಂದಿನ ಕೆಲಸ' : 'Your work today', body: `${parts.filter(Boolean).join(', ')}.`,
+      })) sent += 1;
+    }
+    return sent;
+  }
+
   /** One message per head, also when they look after several departments. */
   static async remindHeads(date = today()): Promise<number> {
     const byHead = new Map<number, Open>();

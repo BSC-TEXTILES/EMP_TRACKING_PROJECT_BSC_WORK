@@ -115,6 +115,10 @@ export async function ensureStoreDirectorySchemaAndSeed(): Promise<void> {
     KEY idx_store_dir_item_sec (section_id, sort_order)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`).catch(() => {});
 
+  // Who added it: a head changes what heads of their store added, never the managers' own list.
+  await execute('ALTER TABLE store_directory_sections ADD COLUMN created_by BIGINT UNSIGNED NULL').catch(() => {});
+  await execute('ALTER TABLE store_directory_items ADD COLUMN created_by BIGINT UNSIGNED NULL').catch(() => {});
+
   await execute(`CREATE TABLE IF NOT EXISTS store_directory_progress (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     employee_id BIGINT UNSIGNED NOT NULL,
