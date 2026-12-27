@@ -510,6 +510,15 @@ mallRouter.get('/grooming', asyncHandler(async (req, res) => {
     }), req.query);
     res.json(await GroomingService.roster(currentUser(req), { ...q, complianceFilter: q.compliance }));
 }));
+mallRouter.post('/grooming/check-many', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        locationId: z.coerce.number().int().positive(),
+        date: isoDate,
+        employeeIds: z.array(z.number().int().positive()).min(1).max(1000),
+        itemKey: z.string().trim().min(1).max(48).optional(),
+    }), req.body);
+    res.json(await GroomingService.checkMany(currentUser(req), body, clientIp(req)));
+}));
 mallRouter.put('/grooming/item', asyncHandler(async (req, res) => {
     const body = parseBody(z.object({
         employeeId: z.coerce.number().int().positive(),

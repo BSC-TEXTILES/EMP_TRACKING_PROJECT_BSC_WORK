@@ -234,14 +234,13 @@ export async function assertReportAccess(user, place) {
     if (place.sectionId)
         await assertSectionAccess(user, place.sectionId);
 }
-/** Active store managers of a store; its assistant managers when it has none. */
+/** The Assistant Store Managers of a store, the next role above its heads, then its Store Managers. */
 export async function storeManagerIds(locationId) {
-    const rows = await query(`SELECT e.id, r.slug FROM employees e JOIN roles r ON r.id = e.role_id
+    const rows = await query(`SELECT e.id FROM employees e JOIN roles r ON r.id = e.role_id
      WHERE e.status = 'active' AND r.slug IN ('store_manager', 'assistant_store_manager')
        AND (e.location_id = ? OR EXISTS (SELECT 1 FROM employee_locations el WHERE el.employee_id = e.id AND el.location_id = ?))
-     ORDER BY (e.location_id = ?) DESC, e.id`, [locationId, locationId, locationId]);
-    const managers = rows.filter((row) => row.slug === 'store_manager');
-    return (managers.length > 0 ? managers : rows).map((row) => Number(row.id));
+     ORDER BY r.slug = 'assistant_store_manager' DESC, (e.location_id = ?) DESC, e.id`, [locationId, locationId, locationId]);
+    return rows.map((row) => Number(row.id));
 }
 export async function structuralEmployeeIds(user) {
     const { floorIds, departmentIds, sectionIds } = await structuralScope(user);

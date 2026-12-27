@@ -3,6 +3,8 @@ import { config } from '../config.js';
 import { execute, query, queryOne } from '../db/index.js';
 import { AttendanceService } from '../services/AttendanceService.js';
 import { DailyReportService } from '../services/DailyReportService.js';
+import { EmployeeRequestService } from '../services/EmployeeRequestService.js';
+import { HierarchyService } from '../services/HierarchyService.js';
 import { KpiService } from '../services/KpiService.js';
 import { MeetingService } from '../services/MeetingService.js';
 import { TaskService } from '../services/TaskService.js';
@@ -193,6 +195,14 @@ export function startJobs() {
             const lapsed = await WeeklyOffService.expireCompOffs();
             return `${checked} worked weekly-off/holiday day(s) reconciled, ${lapsed} comp-off credit(s) lapsed`;
         });
+    }, { timezone: config.timezone });
+    // Lines follow store managers who joined or left through an import or a bulk change.
+    cron.schedule('20 0 * * *', () => {
+        void runJob('reporting-lines', async () => `${(await HierarchyService.ensureStructure()).reassigned} reporting line(s) changed`);
+    }, { timezone: config.timezone });
+    // People whose approved last working day was yesterday leave the working lists.
+    cron.schedule('10 0 * * *', () => {
+        void runJob('resignations', async () => `${await EmployeeRequestService.applyDueResignations()} resignation(s) took effect`);
     }, { timezone: config.timezone });
     cron.schedule('30 0 * * *', () => {
         void runJob('housekeeping', async () => {

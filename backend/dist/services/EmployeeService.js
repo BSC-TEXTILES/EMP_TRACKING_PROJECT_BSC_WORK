@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { hashPassword, passwordIssues } from '../lib/crypto.js';
-import { toIso, today } from '../lib/dates.js';
+import { toIso } from '../lib/dates.js';
 import { config } from '../config.js';
 import { isValidEmail, sendPasswordResetEmail } from '../lib/mailer.js';
 import { ApiError } from '../lib/http.js';
@@ -513,7 +513,7 @@ export class EmployeeService {
                 reason: 'Changed from the employee directory', source: 'manual', actorId: actor.id,
             }));
         }
-        // An employee left without a manager is attached to the Software Manager.
+        // An employee left without a manager is attached to the Super Admin.
         await HierarchyService.ensureStructure(actor.id).catch((error) => console.warn('[hierarchy] ensure failed', error));
         if (input.groupId !== undefined) {
             if (input.groupId) {
@@ -874,24 +874,18 @@ export class EmployeeService {
             return [];
         return query(`SELECT id, code, name, city FROM locations WHERE is_active = 1 AND id IN (${allowed.join(',')}) ORDER BY FIELD(code, 'ALL', 'HQ', 'BEL', 'DAV', 'SHI')`);
     }
-    /** Marks people as resigned: they keep their history, cannot sign in, and leave every active list. */
-    static async markResigned(employeeIds, actor, lastDay, note) {
-        if (lastDay > today())
-            throw ApiError.badRequest('The last working day cannot be in the future. Mark the person as resigned after that day.');
-        const ids = [...new Set(employeeIds)];
-        // Everyone is checked first, so nothing is half done.
-        for (const id of ids) {
-            if (id === actor.id)
-                throw ApiError.badRequest('You cannot mark yourself as resigned.');
-            await assertEmployeeAccess(actor, id, 'employees');
-            await assertCanManageEmployee(actor, id, 'mark as resigned');
-        }
-        for (const id of ids) {
-            await EmployeeService.setStatus(id, actor, 'inactive', 'Resigned');
-            await execute('UPDATE employees SET exit_date = ?, exit_reason = ?, app_access = 0 WHERE id = ?', [lastDay, note?.trim() ? `Resigned: ${note.trim()}` : 'Resigned', id]);
-        }
-        broadcastEvent('employees:updated', { resigned: ids.length });
-        return { count: ids.length };
+    /**
+     * An approved resignation takes effect: the person keeps their history, cannot sign in, and leaves
+     * every active list. Who may approve is decided in EmployeeRequestService.
+     */
+    static async applyResignation(id, approvedBy, lastDay, note) {
+        const res = await execute("UPDATE employees SET status = 'inactive', deactivated_at = NOW(), exit_date = ?, exit_reason = ?, app_access = 0 WHERE id = ? AND status = 'active'", [lastDay, note?.trim() ? `Resigned: ${note.trim()}`.slice(0, 250) : 'Resigned', id]);
+        if (res.affectedRows === 0)
+            return false;
+        await execute("UPDATE employee_sessions SET revoked_at = NOW(3), revoked_reason = 'account_deactivated' WHERE employee_id = ? AND revoked_at IS NULL", [id]);
+        await recordAudit({ actorId: approvedBy, action: 'employee.deactivated', entityType: 'employee', entityId: id, before: { status: 'active' }, after: { status: 'inactive', reason: 'Resigned', lastDay } });
+        broadcastEvent('employees:updated', { resigned: 1 });
+        return true;
     }
     static async setStatus(employeeId, actor, status, reason) {
         if (!actor.permissions.includes('employees.manage'))
@@ -1710,6 +1704,8 @@ export class EmployeeService {
         if (!emp)
             throw ApiError.notFound('Employee not found');
         await execute('UPDATE employees SET role_id = ? WHERE id = ?', [roleId, employeeId]);
+        // A new Store Manager or Assistant Store Manager gets the heads of the store under them.
+        await HierarchyService.ensureStructure(actor.id).catch((error) => console.warn('[hierarchy] ensure failed', error));
         await recordAudit({
             actorId: actor.id,
             action: 'employee.role_assigned',
