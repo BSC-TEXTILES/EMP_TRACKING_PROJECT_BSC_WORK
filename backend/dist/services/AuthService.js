@@ -1,4 +1,4 @@
-import { decidesEmployeeRequests, headAccess, seesHeadLocations } from '../lib/headAccess.js';
+import { decidesEmployeeRequests, followsHeads, headAccess, seesHeadLocations } from '../lib/headAccess.js';
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
 import { execute, nextSequence, query, queryOne, transaction, txQueryOne } from '../db/index.js';
@@ -100,7 +100,7 @@ export class AuthService {
         if (!row)
             return null;
         const rolePermissions = await AuthService.permissionsFor(Number(row.id), Number(row.role_id));
-        const headOf = await queryOne("SELECT id FROM supervisor_assignments WHERE employee_id = ? AND is_active = 1 AND scope_type IN ('department','section') LIMIT 1", [row.id]).catch(() => null);
+        const headOf = await queryOne("SELECT id, scope_type FROM supervisor_assignments WHERE employee_id = ? AND is_active = 1 AND scope_type IN ('department','section') ORDER BY scope_type = 'department' DESC LIMIT 1", [row.id]).catch(() => null);
         const { headView, roleLevel, permissions } = headAccess({ isHead: Boolean(headOf), roleSlug: row.role_slug, roleLevel: Number(row.role_level), permissions: rolePermissions });
         // Determine allowed locations for the user
         let allowedLocations = [];
@@ -122,6 +122,7 @@ export class AuthService {
             headView,
             decidesEmployeeRequests: decidesEmployeeRequests({ roleSlug: row.role_slug, designationTitle: row.designation_title }),
             seesHeadLocations: seesHeadLocations({ roleSlug: row.role_slug }),
+            seesHeadsWork: headOf?.scope_type === 'department' || (!headView && followsHeads({ roleSlug: row.role_slug, permissions, designationTitle: row.designation_title })),
             id: Number(row.id),
             employeeCode: row.employee_code,
             fullName: row.full_name,

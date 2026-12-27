@@ -173,7 +173,7 @@ describe('the checklist of a head', () => {
     const book = new ExcelJS.Workbook();
     await book.xlsx.load((await binary(as.sect, `${url}/export?format=xlsx`)).body);
     const text = JSON.stringify(book.worksheets[0].getSheetValues());
-    for (const part of ['Counter is clean', 'Not done', 'One lamp is broken', who.sect.name]) expect(text).toContain(part);
+    for (const part of ['Counter is clean', 'Not answered', 'One lamp is broken', who.sect.name]) expect(text).toContain(part);
     expect((await as.head.get(`${url}/export`)).status).toBe(403);
 
     expect((await as.sect.post(`${url}/reopen`).send({})).body).toMatchObject({ canMark: true, submission: null });

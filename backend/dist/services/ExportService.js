@@ -4,6 +4,7 @@ import { query } from '../db/index.js';
 import { ApiError } from '../lib/http.js';
 import { addDays, endOfMonth, startOfMonth, today } from '../lib/dates.js';
 import { allowedLocationIds, assertEmployeeAccess, requestedLocation, subtreeIds } from '../lib/scope.js';
+import { visibleScores } from './KpiService.js';
 export class ExportService {
     static async dataset(type, user, filters) {
         const collectionExport = type === 'collections';
@@ -111,7 +112,7 @@ export class ExportService {
            FROM employee_kpi_records k
            JOIN employees e ON e.id = k.employee_id
            LEFT JOIN departments d ON d.id = e.department_id
-           WHERE k.period = ? ${placeholders ? `AND k.employee_id IN (${placeholders})` : ''}
+           WHERE k.period = ? AND ${visibleScores(user)} ${placeholders ? `AND k.employee_id IN (${placeholders})` : ''}
            ORDER BY k.total_score DESC`, [period, ...(placeholders ? teamIds : [])]);
                 return {
                     title: `KPI report ${period}`,

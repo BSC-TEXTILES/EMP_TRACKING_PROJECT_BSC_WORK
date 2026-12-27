@@ -1,6 +1,8 @@
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { dayBounds, formatDateDDMMYYYY, formatDateTime24, formatTime24, localDate, parseUtc } from '../lib/dates.js';
+import { readAnswer } from '../lib/checklistAnswers.js';
+import { sopAppliesSql } from '../lib/sopAudience.js';
 import { ApiError } from '../lib/http.js';
 import { pdfReport } from '../lib/pdfReport.js';
 import { allowedLocationIds, assertLocationAccess, assertReportAccess, reportScope, storeManagerIds, } from '../lib/scope.js';
@@ -183,7 +185,7 @@ export class DepartmentEodService {
             return date && localDate(date) === input.businessDate ? formatTime24(date).slice(0, 5) : null;
         };
         const [checks, moves, finished] = await Promise.all([
-            query(`SELECT i.title, m.marked_at, e.full_name AS person
+            query(`SELECT i.title, i.answer_type, m.answer, m.marked_at, e.full_name AS person
          FROM section_checklist_marks m JOIN section_checklist_items i ON i.id = m.item_id
          LEFT JOIN mall_sections s ON s.id = i.section_id LEFT JOIN employees e ON e.id = m.marked_by
          WHERE m.work_date = ? AND m.done = 1 AND i.location_id = ? AND COALESCE(i.department_id, s.department_id) = ? AND (? IS NULL OR i.section_id = ?)`, [input.businessDate, input.locationId, input.departmentId, section, section]),
@@ -205,7 +207,7 @@ export class DepartmentEodService {
         };
         const work = [
             ...daySops.filter((x) => x.status === 'completed').map((x) => ({ at: at(x.completed_at), kind: 'SOP', title: String(x.title), person: String(x.person) })),
-            ...checks.map((x) => ({ at: at(x.marked_at), kind: 'Checklist', title: x.title, person: x.person })),
+            ...checks.map((x) => ({ at: at(x.marked_at), kind: 'Checklist', title: ['done', 'yesno'].includes(x.answer_type) || !x.answer ? x.title : `${x.title}: ${readAnswer(x.answer_type, true, x.answer).label}`, person: x.person })),
             ...tasks.items.filter((x) => x.status === 'completed' && at(x.doneAt)).map((x) => ({ at: at(x.doneAt), kind: 'Task', title: x.title, person: x.people })),
             ...moves.map((x) => ({ at: at(x.tx_timestamp), kind: 'Stock', title: moved(x), person: x.person })),
         ];
@@ -259,10 +261,8 @@ export class DepartmentEodService {
         if (attendance.totalStaff > 0 && attendance.notMarked > 0) {
             warnings.push(`${attendance.notMarked} staff member(s) have attendance not marked.`);
         }
-        if (!stock.hasRecord) {
-            warnings.push('Daily department stock has not been submitted for this date.');
-        }
-        if (!sop.hasSubmissions) {
+        // Stock is entered when there is something to enter; a day without it is complete.
+        if (!sop.hasSubmissions && await this.hasSops(input)) {
             warnings.push('No role-wise SOP submissions recorded for this date.');
         }
         else if (sop.pending > 0 || sop.notCompleted > 0) {
@@ -294,6 +294,12 @@ export class DepartmentEodService {
                 warnings,
             },
         };
+    }
+    /** Whether anybody who signs in for this department has daily SOPs at all. */
+    static async hasSops(input) {
+        const row = await queryOne(`SELECT e.id FROM employees e JOIN role_sop_templates t ON t.is_active = 1
+       WHERE e.status = 'active' AND e.app_access = 1 AND e.location_id = ? AND e.department_id = ? AND ${sopAppliesSql()} LIMIT 1`, [input.locationId, input.departmentId]);
+        return Boolean(row);
     }
     static async generateDraft(user, input, ip) {
         const collected = await this.collectData(user, input);

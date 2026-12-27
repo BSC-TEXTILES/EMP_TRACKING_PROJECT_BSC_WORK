@@ -91,8 +91,9 @@ export class HealthReportService {
            AND (t.due_date BETWEEN ? AND ? OR (COALESCE(t.start_date, t.due_date, DATE(t.created_at)) <= ? AND t.status <> 'completed') OR (t.completed_at >= ? AND t.completed_at < ?))`, [ids, from, to, to, days, until]),
             query(`SELECT i.location_id, COALESCE(i.department_id, s.department_id) AS department_id, i.section_id, COALESCE(s.floor_id, d.floor_id) AS floor_id, i.is_active, i.created_at,
                 (SELECT COUNT(*) FROM section_checklist_marks m WHERE m.item_id = i.id AND m.work_date BETWEEN ? AND ?) AS marked,
-                (SELECT COUNT(*) FROM section_checklist_marks m WHERE m.item_id = i.id AND m.work_date BETWEEN ? AND ? AND m.done = 1) AS done
-         FROM section_checklist_items i LEFT JOIN mall_sections s ON s.id = i.section_id LEFT JOIN departments d ON d.id = COALESCE(i.department_id, s.department_id)`, [from, to, from, to]),
+                (SELECT COUNT(*) FROM section_checklist_marks m WHERE m.item_id = i.id AND m.work_date BETWEEN ? AND ? AND m.done = 1) AS done,
+                (SELECT COUNT(*) FROM section_checklist_marks m WHERE m.item_id = i.id AND m.work_date BETWEEN ? AND ? AND m.answer = 'na') AS na
+         FROM section_checklist_items i LEFT JOIN mall_sections s ON s.id = i.section_id LEFT JOIN departments d ON d.id = COALESCE(i.department_id, s.department_id)`, [from, to, from, to, from, to]),
             query("SELECT location_id, floor_id, NULL AS department_id, NULL AS section_id, compliant_count, total_tasks - na_count AS scorable FROM floor_audit_reports WHERE status = 'submitted' AND audit_date BETWEEN ? AND ? AND total_tasks > na_count", [from, to]),
             query(`SELECT x.location_id, x.department_id, x.section_id, COALESCE(s.floor_id, d.floor_id) AS floor_id FROM issues x LEFT JOIN mall_sections s ON s.id = x.section_id LEFT JOIN departments d ON d.id = x.department_id
          WHERE x.status NOT IN ('resolved','closed')`),
@@ -139,7 +140,7 @@ export class HealthReportService {
                 continue;
             const since = localDate(parseUtc(String(r.created_at)));
             const expected = Number(r.is_active) ? Math.max(0, daysBetween(since > from ? since : from, to) + 1) : 0;
-            add(at(place), 'checklist', Number(r.done), Math.max(expected, Number(r.marked)));
+            add(at(place), 'checklist', Number(r.done), Math.max(0, Math.max(expected, Number(r.marked)) - Number(r.na)));
         }
         for (const r of audits) {
             const place = placeIn(r);

@@ -973,8 +973,11 @@ export class StoreOrgService {
             isPrimary: Boolean(r.is_primary),
         }));
     }
-    static async assignSupervisor(user, input, ip) {
-        assertMappingAdmin(user);
+    static async assignSupervisor(user, input, ip, 
+    /** The caller has already checked who decides this. */
+    approved = false) {
+        if (!approved)
+            assertMappingAdmin(user);
         await assertLocationAccess(user, input.locationId);
         const emp = await this.assertValidActiveEmployee(input.employeeId, input.locationId);
         const floorId = input.floorId ?? null;
@@ -1040,8 +1043,9 @@ export class StoreOrgService {
         });
         return { id: assignmentId };
     }
-    static async removeSupervisor(user, assignmentId, ip) {
-        assertMappingAdmin(user);
+    static async removeSupervisor(user, assignmentId, ip, approved = false) {
+        if (!approved)
+            assertMappingAdmin(user);
         const existing = await queryOne('SELECT id, employee_id, location_id, scope_type, floor_id, department_id, section_id FROM supervisor_assignments WHERE id = ? AND is_active = 1', [assignmentId]);
         if (!existing)
             throw ApiError.notFound('Supervisor assignment not found.');

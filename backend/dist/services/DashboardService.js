@@ -24,7 +24,7 @@ export class DashboardService {
             queryOne(`SELECT COUNT(*) AS assigned, SUM(status NOT IN ('resolved','closed','cancelled')) AS open,
                 SUM(status IN ('resolved','closed')) AS resolved
          FROM tickets WHERE assignee_id = ?`, [user.id]),
-            queryOne('SELECT id, period, total_score, category, status FROM employee_kpi_records WHERE employee_id = ? ORDER BY period DESC LIMIT 1', [user.id]),
+            queryOne('SELECT id, period, total_score, category, status FROM employee_kpi_records WHERE employee_id = ? AND status = ? ORDER BY period DESC LIMIT 1', [user.id, 'published']),
             MeetingService.upcoming(user, 5),
             NotificationService.unreadCount(user.id),
             ChatService.unreadTotal(user.id),

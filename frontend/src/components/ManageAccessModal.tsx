@@ -146,6 +146,50 @@ function csvEscape(value: unknown): string {
   return `"${text.replace(/"/g, '""')}"`;
 }
 
+const FOLLOWED = /head|supervisor|junior_admin_manager/;
+
+/** The role decides what somebody can do; it used to be changed on another page only. */
+function RoleBar({ employee, dirty, onChanged }: { employee: AccessResponse['employee']; dirty: boolean; onChanged: () => void }) {
+  const toast = useToast();
+  const { user, has } = useAuth();
+  const [roles, setRoles] = useState<{ id: number; name: string; slug: string; level: number }[]>([]);
+  const [roleId, setRoleId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const allowed = has('roles.manage') || has('org.manage');
+  useEffect(() => { if (allowed) api.get<{ roles: { id: number; name: string; slug: string; level: number }[] }>('/employees/roles').then((r) => setRoles(r.roles)).catch(() => {}); }, [allowed]);
+  const now = roles.find((r) => r.slug === employee.roleSlug);
+  const chosen = roles.find((r) => String(r.id) === roleId);
+  const save = async () => {
+    if (!chosen || !window.confirm(`Change the role of ${employee.fullName} from ${employee.roleName} to ${chosen.name}?`)) return;
+    setBusy(true);
+    try {
+      await api.post(`/employees/roles/${chosen.id}/employees`, { employeeId: employee.id });
+      toast.success(`${employee.fullName} is now ${chosen.name}.`);
+      onChanged();
+    } catch (err) {
+      toast.error(errorMessage(err));
+      setBusy(false);
+    }
+  };
+  const follow = user?.seesHeadsWork && FOLLOWED.test(employee.roleSlug);
+  if (!allowed && !follow) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-ink-200 px-5 py-2.5 text-sm">
+      {allowed && now && (
+        <>
+          <label className="font-medium text-ink-800" htmlFor="access-role">Role</label>
+          <select id="access-role" className="input h-10 w-auto max-w-full" value={roleId || String(now.id)} disabled={busy} onChange={(e) => setRoleId(e.target.value)}>
+            {[...roles].sort((a, b) => a.name.localeCompare(b.name)).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+          {chosen && chosen.id !== now.id && <button type="button" className="btn-primary h-10" disabled={busy || dirty} onClick={() => void save()}>{busy ? 'Saving…' : 'Change role'}</button>}
+          {dirty && chosen && chosen.id !== now.id && <span className="text-amber-800">Save or close the other changes first.</span>}
+        </>
+      )}
+      {follow && <a className="btn-secondary h-10" href={`/heads-work?person=${employee.id}`}>See what they do</a>}
+    </div>
+  );
+}
+
 export default function ManageAccessModal({
   employeeId, onClose, onSaved,
 }: {
@@ -534,6 +578,7 @@ export default function ManageAccessModal({
           </div>
         </div>
 
+        {data && <RoleBar key={`${data.employee.id}-${data.employee.roleSlug}`} employee={data.employee} dirty={dirty} onChanged={() => { void load(); onSaved?.(); }} />}
         {data && !data.hasAccess && <p role="status" className="border-b border-amber-200 bg-amber-50 px-5 py-2 text-sm text-amber-900">{data.employee.fullName} has no access yet. Saving here gives access.</p>}
         <div className="flex overflow-x-auto border-b border-ink-200 bg-surface px-4" role="tablist">
           {([

@@ -571,6 +571,60 @@ Poor = ಚೆನ್ನಾಗಿಲ್ಲ
 No figures yet = ಇನ್ನೂ ಅಂಕಿಗಳಿಲ್ಲ
 Month to date report = ಈ ತಿಂಗಳ ಹಾಜರಾತಿ ವರದಿ
 Every day = ಪ್ರತಿ ದಿನ
+Daily SOPs and tasks = ದಿನದ SOP ಮತ್ತು ಕೆಲಸಗಳು
+Daily SOPs and Tasks = ದಿನದ SOP ಮತ್ತು ಕೆಲಸಗಳು
+Extra tasks = ಹೆಚ್ಚುವರಿ ಕೆಲಸಗಳು
+Give an extra task = ಹೆಚ್ಚುವರಿ ಕೆಲಸ ಕೊಡಿ
+My work = ನನ್ನ ಕೆಲಸ
+Only if stock came or left = ಸ್ಟಾಕ್ ಬಂದಿದ್ದರೆ ಅಥವಾ ಹೋಗಿದ್ದರೆ ಮಾತ್ರ
+All answered. Submit to finish = ಎಲ್ಲಕ್ಕೂ ಉತ್ತರ ಆಗಿದೆ. ಮುಗಿಸಲು ಸಲ್ಲಿಸಿ
+Submitted = ಸಲ್ಲಿಸಲಾಗಿದೆ
+Add your own questions. Only your section uses this list. = ನಿಮ್ಮದೇ ಪ್ರಶ್ನೆಗಳನ್ನು ಸೇರಿಸಿ. ಈ ಪಟ್ಟಿ ನಿಮ್ಮ ವಿಭಾಗಕ್ಕೆ ಮಾತ್ರ.
+Add a question = ಪ್ರಶ್ನೆ ಸೇರಿಸಿ
+It comes back every day until you take it off. = ನೀವು ತೆಗೆಯುವವರೆಗೆ ಇದು ಪ್ರತಿದಿನ ಬರುತ್ತದೆ.
+How is it answered? = ಉತ್ತರ ಹೇಗೆ ಕೊಡಬೇಕು?
+NA (not applicable) is always there as well. = NA (ಅನ್ವಯಿಸುವುದಿಲ್ಲ) ಯಾವಾಗಲೂ ಇರುತ್ತದೆ.
+Done, Not done = ಆಗಿದೆ, ಆಗಿಲ್ಲ
+Yes, No = ಹೌದು, ಇಲ್ಲ
+Good, Average, Poor = ಚೆನ್ನಾಗಿದೆ, ಸಾಧಾರಣ, ಚೆನ್ನಾಗಿಲ್ಲ
+A number = ಸಂಖ್ಯೆ
+A short text = ಚಿಕ್ಕ ಬರಹ
+Not done = ಆಗಿಲ್ಲ
+Yes = ಹೌದು
+No = ಇಲ್ಲ
+Average = ಸಾಧಾರಣ
+Not answered = ಉತ್ತರ ಕೊಟ್ಟಿಲ್ಲ
+Added. Write the next one or tap Finished. = ಸೇರಿಸಲಾಗಿದೆ. ಮುಂದಿನದು ಬರೆಯಿರಿ ಅಥವಾ ಮುಗಿಯಿತು ಒತ್ತಿ.
+Show some ideas = ಕೆಲವು ಉದಾಹರಣೆಗಳು
+Change this question = ಈ ಪ್ರಶ್ನೆ ಬದಲಿಸಿ
+Days that are already answered stay as they are. = ಈಗಾಗಲೇ ಉತ್ತರ ಕೊಟ್ಟ ದಿನಗಳು ಹಾಗೆಯೇ ಇರುತ್ತವೆ.
+Choose the section head = ವಿಭಾಗದ ಮುಖ್ಯಸ್ಥರನ್ನು ಆರಿಸಿ
+Change the section head = ವಿಭಾಗದ ಮುಖ್ಯಸ್ಥರನ್ನು ಬದಲಿಸಿ
+Make section head = ವಿಭಾಗದ ಮುಖ್ಯಸ್ಥರನ್ನಾಗಿ ಮಾಡಿ
+No section head yet = ಇನ್ನೂ ವಿಭಾಗದ ಮುಖ್ಯಸ್ಥರಿಲ್ಲ
+See what the section heads do = ವಿಭಾಗದ ಮುಖ್ಯಸ್ಥರ ಕೆಲಸ ನೋಡಿ
+Cannot sign in yet. An administrator gives access. = ಇನ್ನೂ ಸೈನ್ ಇನ್ ಆಗಲು ಆಗುವುದಿಲ್ಲ. ಅಡ್ಮಿನ್ ಅನುಮತಿ ಕೊಡುತ್ತಾರೆ.
+Head now = ಈಗಿನ ಮುಖ್ಯಸ್ಥರು
+Heads at Work = ಮುಖ್ಯಸ್ಥರ ಕೆಲಸ
+What the section heads of your department did on a day. = ನಿಮ್ಮ ಇಲಾಖೆಯ ವಿಭಾಗದ ಮುಖ್ಯಸ್ಥರು ಒಂದು ದಿನ ಮಾಡಿದ ಕೆಲಸ.
+No section heads yet = ಇನ್ನೂ ವಿಭಾಗದ ಮುಖ್ಯಸ್ಥರಿಲ್ಲ
+Choose section heads = ವಿಭಾಗದ ಮುಖ್ಯಸ್ಥರನ್ನು ಆರಿಸಿ
+What they did = ಅವರು ಮಾಡಿದ್ದು
+Team attendance = ತಂಡದ ಹಾಜರಾತಿ
+Not checked in = ಚೆಕ್ ಇನ್ ಆಗಿಲ್ಲ
+Not sent = ಕಳುಹಿಸಿಲ್ಲ
+Somebody is leaving = ಯಾರೋ ಕೆಲಸ ಬಿಡುತ್ತಿದ್ದಾರೆ
+Who is leaving? = ಯಾರು ಕೆಲಸ ಬಿಡುತ್ತಿದ್ದಾರೆ?
+Choose the person. = ವ್ಯಕ್ತಿಯನ್ನು ಆರಿಸಿ.
+Waiting for a manager = ಮ್ಯಾನೇಜರ್ ಒಪ್ಪಿಗೆಗೆ ಕಾಯುತ್ತಿದೆ
+Tell us when somebody is leaving. Tick each thing when it is handed back or paid. = ಯಾರಾದರೂ ಕೆಲಸ ಬಿಡುವಾಗ ತಿಳಿಸಿ. ಮರಳಿ ಕೊಟ್ಟಾಗ ಅಥವಾ ಪಾವತಿಸಿದಾಗ ಟಿಕ್ ಮಾಡಿ.
+The person stays in the attendance until the last working day. = ಕೊನೆಯ ಕೆಲಸದ ದಿನದವರೆಗೆ ಹಾಜರಾತಿಯಲ್ಲಿ ಇರುತ್ತಾರೆ.
+Head: = ಮುಖ್ಯಸ್ಥರು:
+answered = ಉತ್ತರ ಆಗಿದೆ
+Cannot sign in yet. An administrator gives access under User Access. = ಇನ್ನೂ ಸೈನ್ ಇನ್ ಆಗಲು ಆಗುವುದಿಲ್ಲ. ಅಡ್ಮಿನ್ ಅನುಮತಿ ಕೊಡುತ್ತಾರೆ.
+No list yet = ಇನ್ನೂ ಪಟ್ಟಿ ಇಲ್ಲ
+At work = ಕೆಲಸದಲ್ಲಿದ್ದಾರೆ
+Tap Somebody is leaving to start. The person appears here when a manager has accepted it. = ಶುರು ಮಾಡಲು ಮೇಲಿನ ಬಟನ್ ಒತ್ತಿ. ಮ್ಯಾನೇಜರ್ ಒಪ್ಪಿದ ನಂತರ ಹೆಸರು ಇಲ್ಲಿ ಬರುತ್ತದೆ.
 `;
 
 export const words = new Map(WORDS.trim().split('\n').map((line) => {
@@ -609,6 +663,8 @@ export const patterns: [RegExp, string][] = [
   [/^(\d+) changes are$/, '$1 ಬದಲಾವಣೆಗಳು'],
   [/^(\d+) left$/, '$1 ಉಳಿದಿದೆ'],
   [/^(\d+) of (\d+)$/, '$1 / $2'],
+  [/^(\d+) of (\d+) answered$/, '$2 ರಲ್ಲಿ $1 ಕ್ಕೆ ಉತ್ತರ ಆಗಿದೆ'], [/^Head: (.+)$/, 'ಮುಖ್ಯಸ್ಥರು: $1'], [/^Head of (.+)$/, '$1 ಮುಖ್ಯಸ್ಥರು'],
+  [/^Sent (\d.+)$/, 'ಕಳುಹಿಸಿದ್ದು $1'], [/^Last action (.+)$/, 'ಕೊನೆಯ ಕೆಲಸ $1'],
   [/^Asked by (.+)$/, 'ಕೇಳಿದವರು: $1'], [/^Last day (.+)$/, 'ಕೊನೆಯ ದಿನ $1'],
   [/^Documents of (.+)$/, '$1 ಅವರ ದಾಖಲೆಗಳು'], [/^Leave for (.+)$/, '$1 ಅವರಿಗೆ ರಜೆ'],
   [/^Ask for (.+)$/, '$1 ಅವರನ್ನು ಕೇಳಿ'], [/^(.+) resigned\?$/, '$1 ರಾಜೀನಾಮೆ ಕೊಟ್ಟಿದ್ದಾರೆಯೇ?'],

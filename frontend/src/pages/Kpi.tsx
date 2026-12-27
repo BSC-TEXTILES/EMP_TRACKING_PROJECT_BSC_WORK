@@ -113,7 +113,7 @@ export default function Kpi() {
     setBusy(true);
     try {
       const result = await api.post<{ generated: number }>('/kpi/generate', { period });
-      toast.success(`Generated ${result.generated} KPI evaluation(s) for ${period}.`);
+      toast.success(`Scores of ${period} worked out for ${result.generated} ${result.generated === 1 ? 'person' : 'people'}.`);
       await load();
     } catch (caught) {
       toast.error(errorMessage(caught));
@@ -155,20 +155,20 @@ export default function Kpi() {
     <div className="space-y-5">
       <PageHeader
         title="Monthly KPI & performance"
-        description="Transparent, weighted scoring. Unavailable metrics are excluded and weights redistributed so missing data never counts as poor performance."
+        description="One score out of 100 for each person and month, worked out from attendance, daily SOPs, tasks and reviews. What is not recorded is left out and never counts against anybody."
         actions={
           <>
             <button type="button" className="btn-secondary btn-sm" onClick={() => downloadReport({ type: 'kpi', format: 'xlsx', period })}>
               Export
             </button>
-            {has('kpi.review', 'kpi.publish') && (
+            {has('kpi.configure') && (
               <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => setWeightsOpen(true)}>
                 Weights
               </button>
             )}
             {has('kpi.configure', 'kpi.review') && (
               <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={() => void generate()}>
-                Generate {period}
+                Work out {period}
               </button>
             )}
             {has('kpi.publish') && (
@@ -201,7 +201,7 @@ export default function Kpi() {
         ) : items.length === 0 ? (
           <EmptyState
             title="No evaluations for this period"
-            description={has('kpi.configure', 'kpi.review') ? 'Generate evaluations to score the month from recorded data.' : 'Your manager has not published an evaluation for this period yet.'}
+            description={has('kpi.configure', 'kpi.review') ? 'Press Work out to make the scores of this month. Nobody else sees them until you publish.' : 'Your manager has not published an evaluation for this period yet.'}
           />
         ) : (
           <div className="overflow-x-auto">
@@ -221,7 +221,6 @@ export default function Kpi() {
                   <tr key={item.id} className="cursor-pointer" onClick={() => void openDetail(item.id)}>
                     <td>
                       <p className="font-medium text-ink-800">{item.employeeName}</p>
-                      <p className="text-xs text-ink-400">{item.employeeCode} · {item.designationTitle ?? ''}</p>
                     </td>
                     <td className="text-ink-600">{item.departmentName ?? '—'}</td>
                     <td>
@@ -229,6 +228,7 @@ export default function Kpi() {
                         <span className="font-semibold text-ink-900">{item.totalScore.toFixed(1)}</span>
                         <div className="w-16"><ProgressBar value={item.totalScore} tone={item.totalScore >= 80 ? 'success' : item.totalScore >= 60 ? 'brand' : 'danger'} /></div>
                       </div>
+                      <p className={item.partsUsed < 3 ? 'text-xs text-amber-800' : 'text-xs text-ink-500'}>From {item.partsUsed} of {item.partsAll} parts</p>
                     </td>
                     <td><Badge tone={item.category === 'Excellent' ? 'success' : item.category === 'Needs Improvement' ? 'warning' : 'brand'}>{item.category}</Badge></td>
                     <td><StatusBadge status={item.status} /></td>
@@ -242,7 +242,7 @@ export default function Kpi() {
       </Card>
 
       <Card className="card-pad">
-        <SectionHeader title="How scoring works" description="Every parameter is normalised to 0–100, multiplied by its configured weight and summed." />
+        <SectionHeader title="How the score is made" description="1. Work out: the scores are made from what was recorded up to today. 2. Review: a manager can add a comment. 3. Publish: each person sees their own score. Each part below gives up to its share of the 100 points. A score made from only one or two parts says little." />
         <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {parameters.map((parameter) => (
             <div key={parameter.key} className="rounded-lg border border-ink-200 p-2.5">
@@ -297,7 +297,7 @@ export default function Kpi() {
                         {!score.available && <Badge tone="warning">No data</Badge>}
                       </div>
                       <p className="text-sm text-ink-700">
-                        {score.available ? `${score.score.toFixed(1)} → ${score.weighted.toFixed(2)} pts` : 'excluded, weight redistributed'}
+                        {score.available ? `${score.score.toFixed(1)} → ${score.weighted.toFixed(2)} pts` : 'left out'}
                       </p>
                     </div>
                     {score.available && <div className="mt-1.5"><ProgressBar value={score.score} tone={score.score >= 75 ? 'success' : score.score >= 50 ? 'brand' : 'danger'} /></div>}

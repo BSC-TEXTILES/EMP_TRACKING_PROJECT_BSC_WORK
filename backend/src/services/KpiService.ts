@@ -1,9 +1,10 @@
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
-import { endOfMonth, periodRange, previousPeriod, toIso } from '../lib/dates.js';
+import { addDays, endOfMonth, periodRange, previousPeriod, toIso, today } from '../lib/dates.js';
 import { isWeeklyOff, sundaysBetween } from '../lib/calendar.js';
 import { ApiError } from '../lib/http.js';
 import { assertEmployeeAccess, locationEmployeeClause, locationEmployeeIds, subtreeIds } from '../lib/scope.js';
+import { sopAppliesSql } from '../lib/sopAudience.js';
 import { NotificationService } from './NotificationService.js';
 import type { AuthUser } from './AuthService.js';
 
@@ -11,6 +12,12 @@ import type { AuthUser } from './AuthService.js';
 function parseStored<T>(value: unknown): T {
   if (typeof value === 'string') return JSON.parse(value) as T;
   return value as T;
+}
+
+/** A score that is not published yet is seen by those who review it, and never by the person themselves. */
+export function visibleScores(actor: AuthUser): string {
+  const reviews = ['kpi.review', 'kpi.publish', 'kpi.configure', '*'].some((p) => actor.permissions.includes(p));
+  return `(k.status = 'published'${reviews ? ` OR k.employee_id <> ${Number(actor.id)}` : ''})`;
 }
 
 interface ParameterScore {
@@ -24,13 +31,13 @@ interface ParameterScore {
 }
 
 const DEFAULT_PARAMETERS = [
-  { key: 'task_completion', label: 'Task Completion', weight: 25, source: 'tasks', description: 'Completed tasks divided by tasks assigned in the period.' },
+  { key: 'task_completion', label: 'Task Completion', weight: 25, source: 'tasks', description: 'Daily SOPs and tasks done, of those that were due.' },
   { key: 'work_quality', label: 'Work Quality', weight: 20, source: 'tasks+reviews', description: 'First-pass approvals blended with manager review ratings.' },
-  { key: 'attendance', label: 'Attendance', weight: 15, source: 'attendance', description: 'Present days against working days in the period.' },
+  { key: 'attendance', label: 'Attendance', weight: 15, source: 'attendance', description: 'Days at work of the days marked so far. A half day counts as half.' },
   { key: 'timely_delivery', label: 'Timely Delivery', weight: 15, source: 'tasks', description: 'Tasks completed on or before their due date.' },
   { key: 'productivity', label: 'Productivity', weight: 10, source: 'tasks', description: 'Estimated effort versus time actually logged.' },
   { key: 'collaboration', label: 'Team Collaboration', weight: 10, source: 'chat+meetings', description: 'Internal collaboration signals: discussions, meetings and comments.' },
-  { key: 'reporting_discipline', label: 'Reporting Discipline', weight: 5, source: 'daily_reports', description: 'Daily reports submitted against working days.' },
+  { key: 'reporting_discipline', label: 'Reporting Discipline', weight: 5, source: 'daily_reports', description: 'Daily reports sent on the days at work. Only for people who send daily reports.' },
 ];
 
 function categoryFor(score: number): string {
@@ -60,7 +67,8 @@ export class KpiService {
         key: p.param_key,
         label: p.label,
         weight: Number(p.weight),
-        description: p.description,
+        // The stored text is from the day the template was made; how it is counted is written here.
+        description: DEFAULT_PARAMETERS.find((d) => d.key === p.param_key)?.description ?? p.description,
         dataSource: p.data_source,
       })),
     };
@@ -81,8 +89,21 @@ export class KpiService {
     return result.insertId;
   }
 
-  private static async workingDays(period: string, employeeId: number): Promise<number> {
+  /** The part of a month that has passed: a running month is measured up to today. */
+  private static passed(period: string) {
     const { start, end } = periodRange(period);
+    const now = today();
+    return { start, end: end > now && start <= now ? now : end };
+  }
+
+  /** Whose scores this person may work out, change or publish. null = everybody. */
+  private static async scoredBy(actor: AuthUser): Promise<number[] | null> {
+    if (['kpi.view.all', 'kpi.configure', '*'].some((p) => actor.permissions.includes(p))) return locationEmployeeIds(actor);
+    return (await subtreeIds(actor.id)).filter((id) => id !== actor.id);
+  }
+
+  private static async workingDays(period: string, employeeId: number): Promise<number> {
+    const { start, end } = KpiService.passed(period);
     // Saturdays are working days; Sundays are the weekly off, counted from the real calendar
     // (a month can have 4 or 5). A holiday that falls on a Sunday is not subtracted twice.
     const holidayRows = await query<{ holiday_date: string }>(
@@ -97,9 +118,12 @@ export class KpiService {
   }
 
   /** Computes the raw, explainable metrics used for each parameter. */
-  static async computeMetrics(employeeId: number, period: string) {
-    const { start, end } = periodRange(period);
-    const [taskRow, reportRow, attendanceRow, collabRow, reviewRow, workingDays, projectRow] = await Promise.all([
+  static async computeMetrics(employeeId: number, period: string, weights?: Map<string, number>) {
+    const { start, end } = KpiService.passed(period);
+    const weightOf = weights ?? await KpiService.weights();
+    // Today is not over yet, so its SOPs are not counted as missing.
+    const sopEnd = end >= today() ? addDays(today(), -1) : end;
+    const [taskRow, reportRow, attendanceRow, collabRow, reviewRow, workingDays, projectRow, sopRow] = await Promise.all([
       queryOne<{
         assigned: number;
         completed: number;
@@ -116,17 +140,20 @@ export class KpiService {
                 COALESCE(SUM(ta.time_spent_minutes), 0) AS logged
          FROM task_assignments ta
          JOIN tasks t ON t.id = ta.task_id
-         WHERE ta.employee_id = ? AND t.archived_at IS NULL
-           AND (t.created_at BETWEEN ? AND ? OR t.completed_at BETWEEN ? AND ?)`,
-        [employeeId, `${start} 00:00:00`, `${end} 23:59:59`, `${start} 00:00:00`, `${end} 23:59:59`],
+         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status <> 'cancelled'
+           AND (t.created_at BETWEEN ? AND ? OR t.completed_at BETWEEN ? AND ?)
+           AND (t.status = 'completed' OR t.due_date IS NULL OR t.due_date < ?)`,
+        [employeeId, `${start} 00:00:00`, `${end} 23:59:59`, `${start} 00:00:00`, `${end} 23:59:59`, today()],
       ),
-      queryOne<{ submitted: number; approved: number }>(
-        `SELECT COUNT(*) AS submitted, SUM(status = 'approved') AS approved
+      queryOne<{ submitted: number; approved: number; ever: number }>(
+        `SELECT COUNT(*) AS submitted, SUM(status = 'approved') AS approved,
+                (SELECT COUNT(*) FROM daily_work_reports p WHERE p.employee_id = ? AND p.report_date <= ?) AS ever
          FROM daily_work_reports WHERE employee_id = ? AND report_date BETWEEN ? AND ?`,
-        [employeeId, start, end],
+        [employeeId, end, employeeId, start, end],
       ),
-      queryOne<{ present: number; late: number; minutes: number; leave_days: number }>(
-        `SELECT SUM(status IN ('present','late','half_day','on_duty')) AS present, SUM(is_late) AS late,
+      queryOne<{ present: number; half: number; marked: number; late: number; minutes: number; leave_days: number }>(
+        `SELECT SUM(status IN ('present','late','half_day','on_duty')) AS present, SUM(status = 'half_day') AS half,
+                SUM(status IN ('present','late','half_day','on_duty','absent','on_leave')) AS marked, SUM(is_late) AS late,
                 COALESCE(SUM(total_minutes),0) AS minutes, SUM(status = 'on_leave') AS leave_days
          FROM attendance WHERE employee_id = ? AND work_date BETWEEN ? AND ?`,
         [employeeId, start, end],
@@ -150,6 +177,15 @@ export class KpiService {
          WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.project_id IS NOT NULL AND t.status = 'completed' AND t.completed_at BETWEEN ? AND ?`,
         [employeeId, `${start} 00:00:00`, `${end} 23:59:59`],
       ),
+      // The SOPs of the days this person was at work; an SOP counts from the day it was written.
+      queryOne<{ due: number; done: number }>(
+        `SELECT SUM(x.status IS NULL OR x.status <> 'not_applicable') AS due, SUM(x.status = 'completed') AS done
+         FROM employees e JOIN attendance a ON a.employee_id = e.id AND a.work_date BETWEEN ? AND ? AND a.status IN ('present','late','half_day','on_duty')
+         JOIN role_sop_templates t ON t.is_active = 1 AND DATE(t.created_at) <= a.work_date
+         LEFT JOIN role_sop_submissions x ON x.template_id = t.id AND x.employee_id = e.id AND x.sop_date = a.work_date
+         WHERE e.id = ? AND e.app_access = 1 AND ${sopAppliesSql()}`,
+        [start, sopEnd, employeeId],
+      ),
     ]);
 
     const assigned = Number(taskRow?.assigned ?? 0);
@@ -159,6 +195,11 @@ export class KpiService {
     const estimated = Number(taskRow?.estimated ?? 0);
     const logged = Number(taskRow?.logged ?? 0);
     const present = Number(attendanceRow?.present ?? 0);
+    const worked = present - Number(attendanceRow?.half ?? 0) / 2;
+    const marked = Number(attendanceRow?.marked ?? 0);
+    const sopsDue = Number(sopRow?.due ?? 0);
+    const sopsDone = Number(sopRow?.done ?? 0);
+    const sendsReports = Number(reportRow?.ever ?? 0) > 0;
     const late = Number(attendanceRow?.late ?? 0);
     const submittedReports = Number(reportRow?.submitted ?? 0);
     const messages = Number(collabRow?.messages ?? 0);
@@ -168,7 +209,8 @@ export class KpiService {
     const managerReviewCount = Number(reviewRow?.comments ?? 0);
 
     const scores: ParameterScore[] = [];
-    const push = (key: string, label: string, weight: number, score: number | null, note: string) => {
+    const push = (key: string, label: string, usual: number, score: number | null, note: string) => {
+      const weight = weightOf.get(key) ?? usual;
       scores.push({
         key,
         label,
@@ -184,8 +226,10 @@ export class KpiService {
       'task_completion',
       'Task Completion',
       25,
-      assigned > 0 ? (completed / assigned) * 100 : null,
-      assigned > 0 ? `${completed} of ${assigned} tasks completed` : 'No tasks were assigned in this period',
+      assigned + sopsDue > 0 ? ((completed + sopsDone) / (assigned + sopsDue)) * 100 : null,
+      assigned + sopsDue > 0
+        ? [sopsDue > 0 ? `${sopsDone} of ${sopsDue} daily SOPs` : '', assigned > 0 ? `${completed} of ${assigned} tasks` : ''].filter(Boolean).join(', ') + ' done'
+        : 'No SOPs or tasks were due in this period',
     );
     const qualityParts: number[] = [];
     if (completed > 0) qualityParts.push((approved / completed) * 100);
@@ -203,8 +247,8 @@ export class KpiService {
       'attendance',
       'Attendance',
       15,
-      workingDays > 0 ? Math.min(100, (present / workingDays) * 100) : null,
-      `${present} present day(s) of ${workingDays} working day(s)`,
+      marked > 0 ? Math.min(100, (worked / marked) * 100) : null,
+      marked > 0 ? `${worked} of ${marked} marked day(s) at work` : 'The attendance was not marked',
     );
     push(
       'timely_delivery',
@@ -234,8 +278,8 @@ export class KpiService {
       'reporting_discipline',
       'Reporting Discipline',
       5,
-      workingDays > 0 ? Math.min(100, (submittedReports / workingDays) * 100) : null,
-      `${submittedReports} report(s) submitted for ${workingDays} working day(s)`,
+      sendsReports && (present || workingDays) > 0 ? Math.min(100, (submittedReports / (present || workingDays)) * 100) : null,
+      sendsReports ? `${submittedReports} report(s) sent on ${present || workingDays} day(s)` : 'Does not send daily reports',
     );
 
     // Parameters without data are excluded and their weight is redistributed
@@ -262,6 +306,8 @@ export class KpiService {
         tasksCompleted: completed,
         tasksOnTime: onTime,
         tasksApproved: approved,
+        sopsDue,
+        sopsDone,
         estimatedMinutes: estimated,
         loggedMinutes: logged,
         presentDays: present,
@@ -275,7 +321,7 @@ export class KpiService {
         managerRating: reviewRating,
         managerReviewCount,
         projectTasksCompleted: Number(projectRow?.completed ?? 0),
-        attendancePercent: workingDays > 0 ? Math.round((present / workingDays) * 100) : 0,
+        attendancePercent: marked > 0 ? Math.round((worked / marked) * 100) : 0,
         punctualityPercent: present > 0 ? Math.round(((present - late) / present) * 100) : 0,
       },
       scores,
@@ -285,7 +331,13 @@ export class KpiService {
     };
   }
 
-  static async generate(period: string, actor: AuthUser, employeeIds?: number[]) {
+  /** The weights chosen on the Performance page. */
+  private static async weights() {
+    return new Map((await KpiService.parameters(await KpiService.ensureTemplate())).parameters.map((p) => [p.key, p.weight]));
+  }
+
+  /** `everybody` is for the monthly job, which works for all stores whoever it runs as. */
+  static async generate(period: string, actor: AuthUser, employeeIds?: number[], everybody = false) {
     if (!actor.permissions.includes('kpi.configure') && !actor.permissions.includes('kpi.publish') && !actor.permissions.includes('kpi.review')) {
       throw ApiError.forbidden('You cannot generate KPI evaluations.');
     }
@@ -298,9 +350,16 @@ export class KpiService {
       targets = rows.map((r) => Number(r.id));
     }
 
+    if (period > today().slice(0, 7)) throw ApiError.badRequest('This month has not started yet.');
+    const allowed = everybody ? null : await KpiService.scoredBy(actor);
+    if (allowed) {
+      if (employeeIds?.some((id) => !allowed.includes(id))) throw ApiError.forbidden('You can do this for your own people only.');
+      targets = targets.filter((id) => allowed.includes(id));
+    }
+    const weights = await KpiService.weights();
     let generated = 0;
     for (const employeeId of targets) {
-      const result = await KpiService.computeMetrics(employeeId, period);
+      const result = await KpiService.computeMetrics(employeeId, period, weights);
       const existing = await queryOne<{ id: number; status: string }>(
         'SELECT id, status FROM employee_kpi_records WHERE employee_id = ? AND period = ?',
         [employeeId, period],
@@ -335,7 +394,7 @@ export class KpiService {
   }
 
   static async list(actor: AuthUser, filters: { period?: string; employeeId?: number; scope?: 'mine' | 'team' | 'all' }) {
-    const clauses: string[] = ['1 = 1'];
+    const clauses: string[] = [visibleScores(actor)];
     const params: unknown[] = [];
     const wantsAll = filters.scope === 'all' && actor.permissions.includes('kpi.view.all');
     const wantsTeam = filters.scope === 'team' && (actor.permissions.includes('kpi.view.team') || actor.permissions.includes('kpi.view.all'));
@@ -374,6 +433,7 @@ export class KpiService {
       total_score: number;
       category: string;
       status: string;
+      metrics: unknown;
       computed_at: string;
       published_at: string | null;
       manager_comment: string | null;
@@ -381,7 +441,7 @@ export class KpiService {
       improvements: string | null;
     }>(
       `SELECT k.id, k.employee_id, e.full_name, e.employee_code, d.name AS department_name, dg.title AS designation_title,
-              k.period, k.total_score, k.category, k.status, k.computed_at, k.published_at, k.manager_comment, k.strengths, k.improvements
+              k.period, k.total_score, k.category, k.status, k.metrics, k.computed_at, k.published_at, k.manager_comment, k.strengths, k.improvements
        FROM employee_kpi_records k
        JOIN employees e ON e.id = k.employee_id
        LEFT JOIN departments d ON d.id = e.department_id
@@ -402,6 +462,9 @@ export class KpiService {
         totalScore: Number(r.total_score),
         category: r.category,
         status: r.status,
+        // How many parts of the score had something recorded; a score from one part says little.
+        partsUsed: DEFAULT_PARAMETERS.length - (parseStored<{ excluded?: string[] } | null>(r.metrics)?.excluded?.length ?? 0),
+        partsAll: DEFAULT_PARAMETERS.length,
         computedAt: toIso(r.computed_at),
         publishedAt: toIso(r.published_at),
         managerComment: r.manager_comment,
@@ -453,7 +516,7 @@ export class KpiService {
         if (!ids.includes(Number(row.employee_id))) throw ApiError.forbidden('This employee is outside your team.');
       }
     }
-    if (!isSelf && row.status !== 'published' && !actor.permissions.includes('kpi.review')) {
+    if (row.status !== 'published' && (isSelf || !actor.permissions.includes('kpi.review'))) {
       throw ApiError.forbidden('This evaluation is not published yet.');
     }
     return {
@@ -491,6 +554,9 @@ export class KpiService {
       [recordId],
     );
     if (!record) throw ApiError.notFound('KPI record not found');
+    if (Number(record.employee_id) === actor.id) throw ApiError.forbidden('Somebody else has to review your own score.');
+    const allowed = await KpiService.scoredBy(actor);
+    if (allowed && !allowed.includes(Number(record.employee_id))) throw ApiError.forbidden('You can do this for your own people only.');
     if (record.status === 'published') throw ApiError.conflict('Published evaluations cannot be edited.');
 
     const scores = parseStored<ParameterScore[]>(record.scores);
@@ -547,14 +613,15 @@ export class KpiService {
 
   static async publish(period: string, actor: AuthUser) {
     if (!actor.permissions.includes('kpi.publish')) throw ApiError.forbidden('You cannot publish KPI results.');
-    const records = await query<{ id: number; employee_id: number; full_name: string; total_score: number }>(
+    const allowed = await KpiService.scoredBy(actor);
+    const records = (await query<{ id: number; employee_id: number; full_name: string; total_score: number }>(
       `SELECT k.id, k.employee_id, e.full_name, k.total_score FROM employee_kpi_records k
        JOIN employees e ON e.id = k.employee_id
        WHERE k.period = ? AND k.status <> 'published'`,
       [period],
-    );
+    )).filter((r) => !allowed || allowed.includes(Number(r.employee_id)));
     if (records.length === 0) throw ApiError.badRequest('No unpublished KPI records for this period.');
-    await execute("UPDATE employee_kpi_records SET status = 'published', published_at = NOW(3) WHERE period = ? AND status <> 'published'", [period]);
+    await execute("UPDATE employee_kpi_records SET status = 'published', published_at = NOW(3) WHERE id IN (?) AND status <> 'published'", [records.map((r) => Number(r.id))]);
     await NotificationService.notify({
       employeeIds: records.map((r) => Number(r.employee_id)),
       type: 'kpi_published',
@@ -582,9 +649,9 @@ export class KpiService {
     await execute('UPDATE employee_kpi_records SET employee_comment = ? WHERE id = ?', [comment.slice(0, 2000), recordId]);
   }
 
-  static async history(employeeId: number) {
+  static async history(employeeId: number, publishedOnly = false) {
     const rows = await query<{ period: string; total_score: number; category: string; status: string }>(
-      'SELECT period, total_score, category, status FROM employee_kpi_records WHERE employee_id = ? ORDER BY period DESC LIMIT 12',
+      `SELECT period, total_score, category, status FROM employee_kpi_records WHERE employee_id = ?${publishedOnly ? " AND status = 'published'" : ''} ORDER BY period DESC LIMIT 12`,
       [employeeId],
     );
     return rows
@@ -625,9 +692,9 @@ export class KpiService {
     return rows.map((r) => ({ department: r.department_name, averageScore: Math.round(Number(r.avg_score) * 10) / 10, employees: Number(r.employees) }));
   }
 
-  static async trendFor(employeeId: number) {
+  static async trendFor(employeeId: number, publishedOnly = false) {
     const rows = await query<{ period: string; total_score: number }>(
-      'SELECT period, total_score FROM employee_kpi_records WHERE employee_id = ? ORDER BY period DESC LIMIT 6',
+      `SELECT period, total_score FROM employee_kpi_records WHERE employee_id = ?${publishedOnly ? " AND status = 'published'" : ''} ORDER BY period DESC LIMIT 6`,
       [employeeId],
     );
     return rows.map((r) => ({ period: r.period, score: Number(r.total_score) })).reverse();

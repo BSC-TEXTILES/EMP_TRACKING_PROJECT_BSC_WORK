@@ -278,7 +278,7 @@ export class EmployeeService {
             queryOne(`SELECT COUNT(*) AS total, SUM(status NOT IN ('resolved','closed','cancelled')) AS open,
                 SUM(status IN ('resolved','closed')) AS resolved
          FROM tickets WHERE requester_id = ? OR assignee_id = ?`, [employeeId, employeeId]),
-            queryOne(`SELECT period, total_score, category, status FROM employee_kpi_records WHERE employee_id = ? ORDER BY period DESC LIMIT 1`, [employeeId]),
+            queryOne(`SELECT period, total_score, category, status FROM employee_kpi_records WHERE employee_id = ? AND (status = 'published' OR employee_id <> ?) ORDER BY period DESC LIMIT 1`, [employeeId, user.id]),
             queryOne(`SELECT COUNT(*) AS submitted, SUM(status = 'approved') AS approved
          FROM daily_work_reports WHERE employee_id = ? AND report_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')`, [employeeId]),
             query(`SELECT el.location_id, l.code, l.name

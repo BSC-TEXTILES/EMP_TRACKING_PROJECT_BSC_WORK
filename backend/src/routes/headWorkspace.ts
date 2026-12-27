@@ -1,11 +1,13 @@
 import { Router, type Response } from 'express';
 import { z } from 'zod';
+import { ANSWER_KEYS } from '../lib/checklistAnswers.js';
 import { today } from '../lib/dates.js';
 import { asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser, type AuthedRequest } from '../middleware/auth.js';
 import { AttendanceReportService, GROUPS } from '../services/AttendanceReportService.js';
 import { HEALTH_GROUPS, HealthReportService } from '../services/HealthReportService.js';
 import { HeadUnitService } from '../services/HeadUnitService.js';
+import { SectionHeadService } from '../services/SectionHeadService.js';
 import { MAX_PHOTOS, PROBLEMS, SUPPORT_ANSWERS, SUPPORT_KINDS, SupportRequestService, type Problem } from '../services/SupportRequestService.js';
 
 /** What a head changes in their own department or section. The service checks that it is theirs. */
@@ -49,16 +51,24 @@ myUnitRouter.post('/:unitId/sections/:id/people', asyncHandler(async (req: Authe
   res.json(await HeadUnitService.putPeople(currentUser(req), intParam(req.params.unitId), intParam(req.params.id), employeeIds, clientIp(req)));
 }));
 
+myUnitRouter.post('/:unitId/sections/:id/head', asyncHandler(async (req: AuthedRequest, res) => {
+  const { employeeId } = parseBody(z.object({ employeeId: z.number().int().positive() }), req.body);
+  res.status(201).json(await SectionHeadService.assignInDepartment(currentUser(req), intParam(req.params.unitId), intParam(req.params.id), employeeId, clientIp(req)));
+}));
+myUnitRouter.delete('/:unitId/sections/:id/head/:assignmentId', asyncHandler(async (req: AuthedRequest, res) => {
+  res.json(await SectionHeadService.removeInDepartment(currentUser(req), intParam(req.params.unitId), intParam(req.params.id), intParam(req.params.assignmentId), clientIp(req)));
+}));
+
 myUnitRouter.get('/:unitId/checklist', asyncHandler(async (req: AuthedRequest, res) => {
   const { date } = parseBody(z.object({ date: day.optional() }), req.query);
   res.json(await HeadUnitService.checklist(currentUser(req), intParam(req.params.unitId), date ?? today()));
 }));
 myUnitRouter.post('/:unitId/checklist', asyncHandler(async (req: AuthedRequest, res) => {
-  const { titles } = parseBody(z.object({ titles: z.array(z.string().trim().min(2).max(160)).min(1).max(30) }), req.body);
-  res.status(201).json(await HeadUnitService.addChecks(currentUser(req), intParam(req.params.unitId), titles, clientIp(req)));
+  const { titles, answerType } = parseBody(z.object({ titles: z.array(z.string().trim().min(2).max(160)).min(1).max(30), answerType: z.enum(ANSWER_KEYS).optional() }), req.body);
+  res.status(201).json(await HeadUnitService.addChecks(currentUser(req), intParam(req.params.unitId), titles, clientIp(req), answerType));
 }));
 myUnitRouter.patch('/:unitId/checklist/:id', asyncHandler(async (req: AuthedRequest, res) => {
-  const body = parseBody(z.object({ title: z.string().trim().min(2).max(160).optional(), active: z.boolean().optional() }), req.body);
+  const body = parseBody(z.object({ title: z.string().trim().min(2).max(160).optional(), answerType: z.enum(ANSWER_KEYS).optional(), active: z.boolean().optional() }), req.body);
   res.json(await HeadUnitService.changeCheck(currentUser(req), intParam(req.params.unitId), intParam(req.params.id), body, clientIp(req)));
 }));
 myUnitRouter.post('/:unitId/checklist/submit', asyncHandler(async (req: AuthedRequest, res) => {
@@ -73,7 +83,7 @@ myUnitRouter.get('/:unitId/checklist/export', asyncHandler(async (req: AuthedReq
   sendFile(res, await HeadUnitService.exportChecklist(currentUser(req), intParam(req.params.unitId), date ?? today(), format, clientIp(req)));
 }));
 myUnitRouter.put('/:unitId/checklist/:id/mark', asyncHandler(async (req: AuthedRequest, res) => {
-  const body = parseBody(z.object({ done: z.boolean(), note: text(255) }), req.body);
+  const body = parseBody(z.object({ answer: text(255), done: z.boolean().optional(), note: text(255) }), req.body);
   res.json(await HeadUnitService.markCheck(currentUser(req), intParam(req.params.unitId), intParam(req.params.id), body));
 }));
 

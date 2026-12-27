@@ -6,7 +6,7 @@ import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { EmptyState, Field, Modal, Skeleton } from '../../components/ui';
 import { Icon } from '../../components/icons';
 
-interface Section { id: number; name: string; linked: boolean; floorId: number | null; floorName: string | null; people: number; heads: string | null }
+interface Section { id: number; name: string; linked: boolean; floorId: number | null; floorName: string | null; people: number; heads: string | null; headList: { assignmentId: number; employeeId: number; name: string; canSignIn: boolean; canRemove: boolean }[] }
 interface Person { employeeId: number; employeeCode: string; fullName: string; sectionId: number | null; sectionName: string | null }
 interface Data { canAdd: boolean; floors: { id: number; name: string }[]; sections: Section[] }
 
@@ -17,6 +17,7 @@ export function SectionsStep({ unit, registerUrl }: { unit: { id: number; name: 
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<Section | 'new' | null>(null);
   const [filling, setFilling] = useState<Section | null>(null);
+  const [choosing, setChoosing] = useState<Section | null>(null);
   const load = useCallback(async () => {
     try { setData(await api.get<Data>(`/my-unit/${unit.id}/sections`)); setError(''); } catch (err) { setError(errorMessage(err)); }
   }, [unit.id]);
@@ -36,9 +37,12 @@ export function SectionsStep({ unit, registerUrl }: { unit: { id: number; name: 
                 <span className="block break-words text-base font-medium text-ink-900">{s.name}</span>
                 <span className="block text-sm text-ink-600">{s.floorName ?? 'No floor'}</span>
                 <span className="block text-sm text-ink-600">{s.people === 1 ? '1 person' : `${s.people} people`}</span>
-                {s.heads && <span className="block text-sm text-ink-600">Head: {s.heads}</span>}
               </Link>
-              {!s.linked ? <p className="mt-1 text-sm text-amber-800">Not linked to your department yet. An administrator can link it.</p> : <div className="mt-2 flex gap-2">
+              {s.headList.length === 0 ? <p className="text-sm text-ink-600">No section head yet</p> : s.headList.map((h) => (
+                <p key={h.assignmentId} className="text-sm text-ink-800">Head: {h.name}{!h.canSignIn && <span className="block text-amber-800">Cannot sign in yet. An administrator gives access.</span>}</p>
+              ))}
+              {!s.linked ? <p className="mt-1 text-sm text-amber-800">Not linked to your department yet. An administrator can link it.</p> : <div className="mt-2 grid grid-cols-2 gap-2">
+                {data.canAdd && <button type="button" className="btn-secondary col-span-2 min-h-11" aria-label={`Section head of ${s.name}`} onClick={() => setChoosing(s)}>{s.headList.length === 0 ? 'Choose the section head' : 'Change the section head'}</button>}
                 {data.canAdd && <button type="button" className="btn-secondary min-h-11 flex-1" aria-label={`Add people to ${s.name}`} onClick={() => setFilling(s)}>Add people</button>}
                 <button type="button" className="btn-secondary min-h-11 flex-1" aria-label={`Change the name of ${s.name}`} onClick={() => setEditing(s)}>Edit name</button>
               </div>}
@@ -46,10 +50,64 @@ export function SectionsStep({ unit, registerUrl }: { unit: { id: number; name: 
           ))}
         </ul>
       )}
+      {data.canAdd && data.sections.some((s) => s.headList.length > 0) && <Link to="/heads-work" className="btn-secondary min-h-12 w-full justify-center text-base">See what the section heads do</Link>}
       {!data.canAdd && <p className="text-sm text-ink-600">The head of the whole department adds new sections.</p>}
       {filling && <AddPeople unitId={unit.id} section={filling} registerUrl={registerUrl} onClose={() => setFilling(null)} onSaved={(message) => { setFilling(null); toast(message, 'success'); void load(); }} />}
+      {choosing && <ChooseHead unitId={unit.id} section={choosing} registerUrl={registerUrl} onClose={() => setChoosing(null)} onSaved={(message) => { setChoosing(null); toast(message, 'success'); void load(); }} />}
       {editing && <SectionForm unitId={unit.id} section={editing === 'new' ? null : editing} floors={data.floors} onClose={() => setEditing(null)} onSaved={(message) => { setEditing(null); toast(message, 'success'); void load(); }} />}
     </>
+  );
+}
+
+/** One person of the department becomes head of this section; a head chosen here can be taken back here. */
+function ChooseHead({ unitId, section, registerUrl, onClose, onSaved }: { unitId: number; section: Section; registerUrl: string; onClose: () => void; onSaved: (message: string) => void }) {
+  const [people, setPeople] = useState<Person[] | null>(null);
+  const [chosen, setChosen] = useState<Person | null>(null);
+  const [search, setSearch] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const heads = section.headList;
+  useEffect(() => { api.get<{ records: Person[] }>(registerUrl).then((r) => setPeople(r.records.filter((p) => !heads.some((h) => h.employeeId === p.employeeId)))).catch((err) => setError(errorMessage(err))); }, [registerUrl, heads]);
+  const q = search.trim().toLowerCase();
+  // People of the section itself first.
+  const shown = (people ?? []).filter((p) => !q || p.fullName.toLowerCase().includes(q) || p.employeeCode.toLowerCase().includes(q)).sort((a, b) => Number(b.sectionId === section.id) - Number(a.sectionId === section.id));
+  const run = async (work: () => Promise<string>) => {
+    setBusy(true);
+    try { onSaved(await work()); } catch (err) { setError(errorMessage(err)); setBusy(false); }
+  };
+  const url = `/my-unit/${unitId}/sections/${section.id}/head`;
+  const save = () => run(async () => {
+    const { canSignIn } = await api.post<{ canSignIn: boolean }>(url, { employeeId: chosen!.employeeId });
+    return `${chosen!.fullName} is now head of ${section.name}.${canSignIn ? '' : ' The administrators were told to give them access.'}`;
+  });
+  return (
+    <Modal open size="md" onClose={onClose} title={`Head of ${section.name}`} description="The section head marks attendance, the checklist and the SOPs of this section. You see what they do under Heads at Work."
+      footer={<><button type="button" className="btn-secondary min-h-11" onClick={onClose}>Cancel</button><button type="button" className="btn-primary min-h-11" disabled={busy || !chosen} onClick={() => void save()}>{busy ? 'Saving…' : 'Make section head'}</button></>}>
+      <div className="touch space-y-3">
+        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+        {heads.map((h) => (
+          <div key={h.assignmentId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ink-200 px-3 py-2">
+            <p className="min-w-0 break-words text-base text-ink-900">{h.name}<span className="block text-sm text-ink-600">{h.canRemove ? 'Head now' : 'Head now. Chosen by an administrator'}</span></p>
+            {h.canRemove && <button type="button" className="btn-secondary min-h-11 text-red-700" disabled={busy} onClick={() => void run(async () => { await api.del(`${url}/${h.assignmentId}`); return `${h.name} is no longer head of ${section.name}.`; })}>Take back</button>}
+          </div>
+        ))}
+        {!people ? !error && <Skeleton lines={6} /> : people.length === 0 ? <EmptyState title="Nobody to choose" description="Add people to your department first." /> : (
+          <>
+            <input type="search" className="input" placeholder="Find by name or ID" aria-label="Find people" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <ul className="divide-y divide-ink-100 rounded-lg border border-ink-200">
+              {shown.map((p) => (
+                <li key={p.employeeId}>
+                  <label className="flex min-h-14 cursor-pointer items-center gap-3 px-3 py-2">
+                    <input type="radio" name="section-head" className="h-5 w-5 shrink-0 accent-brand-700" checked={chosen?.employeeId === p.employeeId} onChange={() => setChosen(p)} />
+                    <span className="min-w-0"><span className="block break-words text-base font-medium text-ink-900">{p.fullName}</span><span className="block text-sm text-ink-600">{p.employeeCode} · <span>{p.sectionName ?? 'No section'}</span></span></span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }
 

@@ -34,6 +34,7 @@ export interface CurrentUser {
   headView?: boolean;
   decidesEmployeeRequests?: boolean;
   seesHeadLocations?: boolean;
+  seesHeadsWork?: boolean;
   mustChangePassword: boolean;
   /** Temporary password issued by HR/an administrator: must be replaced before using the app. */
   temporaryPassword?: boolean;
@@ -377,6 +378,8 @@ export interface KpiItem {
   totalScore: number;
   category: string;
   status: string;
+  partsUsed: number;
+  partsAll: number;
   computedAt: string | null;
   publishedAt: string | null;
   managerComment: string | null;

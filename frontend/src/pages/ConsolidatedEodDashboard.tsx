@@ -73,7 +73,6 @@ const MISSING: { key: Missing; label: string }[] = [
   { key: 'notSubmitted', label: 'Report not sent' },
   { key: 'incompleteAttendance', label: 'Attendance not complete' },
   { key: 'pendingSops', label: 'SOPs not finished' },
-  { key: 'missingStock', label: 'No stock entry' },
   { key: 'criticalIssues', label: 'Critical issues' },
 ];
 const isDepartment = (t: Team): t is DepartmentRow => 'departmentId' in t;

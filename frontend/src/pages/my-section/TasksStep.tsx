@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api';
 import { cx, formatDate, todayDateString } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
@@ -7,7 +7,7 @@ import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Avatar, EmptyState, Field, Modal, Skeleton } from '../../components/ui';
 import { Icon } from '../../components/icons';
 
-/** Today's and overdue tasks of a section / department head, and how far their staff are. Laid out for a phone. */
+/** The daily SOPs of a section / department head, the extra tasks given to them, and how far their staff are. Laid out for a phone. */
 
 export interface DayTask {
   id: number; title: string; description: string | null; status: string; done: boolean; overdue: boolean; dueDate: string | null; dueTime: string | null;
@@ -17,20 +17,26 @@ interface StaffMember { id: number; name: string; photoUrl: string | null; desig
 
 const canStart = ['assigned', 'not_started', 'acknowledged', 'accepted', 'pending', 'overdue', 'delayed', 'rejected', 'on_hold'];
 
-export function TasksStep({ unit, registerUrl }: { unit: { departmentId: number | null }; registerUrl: string }) {
+export function TasksStep({ unit, registerUrl, sops, isToday }: { unit: { departmentId: number | null }; registerUrl: string; sops: ReactNode; isToday: boolean }) {
   const [view, setView] = useState<'mine' | 'staff'>('mine');
   const [adding, setAdding] = useState(false);
   return (
     <>
-      <button type="button" className="btn-primary min-h-12 w-full text-base" onClick={() => setAdding(true)}><Icon name="plus" size={20} /> Add a task</button>
       {adding && <AddTask departmentId={unit.departmentId} registerUrl={registerUrl} onClose={() => setAdding(false)} onSaved={(forMe) => { setAdding(false); setView(forMe ? 'mine' : 'staff'); }} />}
-      <div className="grid grid-cols-2 gap-1 rounded-lg bg-ink-100 p-1" role="tablist" aria-label="My tasks or my staff">
-        {([['mine', 'My tasks'], ['staff', 'My staff']] as const).map(([v, label]) => (
+      <div className="grid grid-cols-2 gap-1 rounded-lg bg-ink-100 p-1" role="tablist" aria-label="My work or my staff">
+        {([['mine', 'My work'], ['staff', 'My staff']] as const).map(([v, label]) => (
           <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
             className={cx('min-h-11 rounded-md px-3 text-base font-medium', view === v ? 'bg-surface text-ink-900 shadow-sm' : 'text-ink-600')}>{label}</button>
         ))}
       </div>
-      {view === 'mine' ? <MyTasks /> : <Staff />}
+      {view === 'mine' ? (
+        <>
+          <h2 className="text-base font-semibold text-ink-900">Daily SOPs</h2>
+          {sops}
+          {isToday && <><h2 className="pt-2 text-base font-semibold text-ink-900">Extra tasks</h2><MyTasks /></>}
+        </>
+      ) : <Staff />}
+      <button type="button" className="btn-secondary min-h-12 w-full text-base" onClick={() => setAdding(true)}><Icon name="plus" size={20} /> Give an extra task</button>
     </>
   );
 }

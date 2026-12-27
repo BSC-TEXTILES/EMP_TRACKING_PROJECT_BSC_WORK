@@ -5,6 +5,7 @@ import { ApiError } from '../lib/http.js';
 import { addDays, endOfMonth, startOfMonth, today } from '../lib/dates.js';
 import { allowedLocationIds, assertEmployeeAccess, requestedLocation, subtreeIds } from '../lib/scope.js';
 import type { AuthUser } from './AuthService.js';
+import { visibleScores } from './KpiService.js';
 
 export type ExportType = 'attendance' | 'tasks' | 'kpi' | 'tickets' | 'leave' | 'daily-reports' | 'employees' | 'collections';
 export type ExportFormat = 'csv' | 'xlsx' | 'pdf';
@@ -147,7 +148,7 @@ export class ExportService {
            FROM employee_kpi_records k
            JOIN employees e ON e.id = k.employee_id
            LEFT JOIN departments d ON d.id = e.department_id
-           WHERE k.period = ? ${placeholders ? `AND k.employee_id IN (${placeholders})` : ''}
+           WHERE k.period = ? AND ${visibleScores(user)} ${placeholders ? `AND k.employee_id IN (${placeholders})` : ''}
            ORDER BY k.total_score DESC`,
           [period, ...(placeholders ? teamIds! : [])],
         );

@@ -8,7 +8,7 @@ import { allowedLocationIds, rawAllowedLocationIds, storeManagerIds } from '../l
 import { broadcastEvent, emitToEmployee } from '../realtime/io.js';
 import type { AuthUser } from './AuthService.js';
 import { ExitChecklistService } from './ExitChecklistService.js';
-import { EmployeeService } from './EmployeeService.js';
+import { assertCanManageEmployee, EmployeeService } from './EmployeeService.js';
 import { NotificationService } from './NotificationService.js';
 import { SectionHeadService } from './SectionHeadService.js';
 
@@ -149,6 +149,74 @@ export class EmployeeRequestService {
     });
     changed();
     return { id, status: 'pending' };
+  }
+
+  /** Whom this person can report as leaving: a head their own team, a manager the people of their stores. */
+  static async canLeave(user: AuthUser, search: string) {
+    const manages = decidesEmployeeRequests(user) || user.permissions.includes('employees.manage') || user.permissions.includes('*');
+    const stores = manages ? await allowedLocationIds(user) : null;
+    if (manages && stores !== null && stores.length === 0) return { people: [] };
+    const q = `%${search.trim().replace(/[\\%_]/g, '\\$&')}%`;
+    const unit = `(SELECT sa.id FROM supervisor_assignments sa WHERE sa.employee_id = ? AND sa.is_active = 1 AND sa.location_id = e.location_id
+      AND ((sa.scope_type = 'section' AND sa.section_id = e.section_id) OR (sa.scope_type = 'department' AND sa.department_id = e.department_id)) ORDER BY sa.id LIMIT 1)`;
+    const rows = await query<Record<string, unknown>>(
+      `SELECT e.id, e.full_name, e.employee_code, e.photo_url, dg.title AS designation, COALESCE(s.name, d.name) AS place, ${unit} AS unit_id
+       FROM employees e JOIN roles r ON r.id = e.role_id LEFT JOIN designations dg ON dg.id = e.designation_id
+       LEFT JOIN departments d ON d.id = e.department_id LEFT JOIN mall_sections s ON s.id = e.section_id
+       WHERE e.status = 'active' AND e.id <> ? AND r.level < ? AND (e.full_name LIKE ? OR e.employee_code LIKE ?)
+         AND NOT EXISTS (SELECT 1 FROM employee_requests q WHERE q.employee_id = e.id AND (q.status = 'pending' OR (q.kind = 'resign' AND q.status = 'approved' AND q.applied_at IS NULL)))
+         ${manages ? (stores === null ? '' : 'AND e.location_id IN (?)') : `AND ${unit} IS NOT NULL`}
+       ORDER BY e.full_name LIMIT 100`,
+      [user.id, user.id, manages ? user.roleLevel : 40, q, q, ...(manages ? (stores === null ? [] : [stores]) : [user.id])]);
+    const text = (v: unknown) => (v ? String(v) : null);
+    return { people: rows.map((r) => ({ id: Number(r.id), fullName: String(r.full_name), employeeCode: String(r.employee_code), photoUrl: text(r.photo_url), designation: text(r.designation), place: text(r.place) })) };
+  }
+
+  /**
+   * Somebody is leaving, sent from the People Leaving page. A head's report waits for a manager, and so
+   * does the one of a manager who only decides requests; whoever may change employees anyway records it at once.
+   */
+  static async leaving(user: AuthUser, input: { employeeId: number; lastDay: string; reason?: string | null }, ip?: string) {
+    const unit = await queryOne<{ id: number }>(
+      `SELECT sa.id FROM supervisor_assignments sa JOIN employees e ON e.id = ? AND e.location_id = sa.location_id
+       WHERE sa.employee_id = ? AND sa.is_active = 1 AND ((sa.scope_type = 'section' AND sa.section_id = e.section_id) OR (sa.scope_type = 'department' AND sa.department_id = e.department_id)) ORDER BY sa.id LIMIT 1`,
+      [input.employeeId, user.id]);
+    const records = user.permissions.includes('employees.manage') || user.permissions.includes('*');
+    if (!records && !decidesEmployeeRequests(user)) {
+      if (!unit) throw ApiError.forbidden('You can only do this for an employee of your own team.');
+      return EmployeeRequestService.resign(user, { ...input, unitId: Number(unit.id) }, ip);
+    }
+    if (input.employeeId === user.id) throw ApiError.badRequest('You cannot send this for yourself. Ask your manager or HR.');
+    const away = Math.abs(Date.parse(input.lastDay) - Date.parse(today())) / 86_400_000;
+    if (!isValidIsoDate(input.lastDay) || away > MAX_DAYS_OFF) throw ApiError.badRequest('Check the last working day.');
+    const stores = await rawAllowedLocationIds(user);
+    await assertCanManageEmployee(user, input.employeeId, 'record the leaving of');
+    const reason = input.reason?.trim() || null;
+    const { id, name, locationId } = await transaction(async (conn) => {
+      const [emp] = await txQuery<{ full_name: string; location_id: number | null; department_id: number | null; section_id: number | null; floor_id: number | null }>(
+        conn, "SELECT full_name, location_id, department_id, section_id, floor_id FROM employees WHERE id = ? AND status = 'active' FOR UPDATE", [input.employeeId]);
+      if (!emp || !emp.location_id || (stores !== null && !stores.includes(Number(emp.location_id)))) throw ApiError.forbidden('This person is not an active employee of your store.');
+      const [open] = await txQuery<{ id: number }>(
+        conn, "SELECT id FROM employee_requests WHERE employee_id = ? AND (status = 'pending' OR (kind = 'resign' AND status = 'approved' AND applied_at IS NULL))", [input.employeeId]);
+      if (open) throw ApiError.conflict('There is already an open request for this person.');
+      const res = await txExecute(conn,
+        `INSERT INTO employee_requests (kind, last_day, employee_id, location_id, assignment_id, from_department_id, from_section_id, from_floor_id, reason, status, pending_key, requested_by, reviewed_by, reviewed_at)
+         VALUES ('resign', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${records ? 'NOW(3)' : 'NULL'})`,
+        [input.lastDay, input.employeeId, emp.location_id, unit ? unit.id : 0, emp.department_id, emp.section_id, emp.floor_id, reason, records ? 'approved' : 'pending', records ? null : input.employeeId, user.id, records ? user.id : null]);
+      return { id: Number(res.insertId), name: emp.full_name, locationId: Number(emp.location_id) };
+    });
+    await recordAudit({ actorId: user.id, action: records ? 'employee_request.leaving_recorded' : 'employee_request.resignation', entityType: 'employee', entityId: input.employeeId, after: { requestId: id, lastDay: input.lastDay, reason }, ip });
+    if (records) {
+      await ExitChecklistService.start(input.employeeId, input.lastDay);
+      if (input.lastDay <= today()) await EmployeeRequestService.applyResignation(id);
+    } else {
+      await NotificationService.notify({
+        employeeIds: await deciderIds(locationId, [user.id, input.employeeId]), type: 'employee', actorId: user.id, link: DECIDE_LINK,
+        title: `Resignation: ${name}`, body: `${user.fullName} reports that ${name} is leaving. Last working day ${plain(input.lastDay)}.${reason ? ` ${reason}` : ''}`,
+      });
+    }
+    changed();
+    return { id, status: records ? 'approved' : 'pending' };
   }
 
   /** Approved resignations whose last working day has passed. Runs every night. */
