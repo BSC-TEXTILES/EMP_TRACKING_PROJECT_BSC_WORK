@@ -299,6 +299,8 @@ function AttendanceStep({ unit, date, canEdit }: { unit: Unit; date: string; can
   );
   if (view === 'shifts') return <>{views}<ShiftRequests /></>;
 
+  const shift = (m: Member) => <ShiftName large employeeId={m.employeeId} name={m.fullName} shift={m.shiftCode} pending={m.pendingShift} mode={reg.scope.shiftMode} onChanged={() => void load()} />;
+
   return (
     <>
       {views}
@@ -312,16 +314,17 @@ function AttendanceStep({ unit, date, canEdit }: { unit: Unit; date: string; can
           const set = (status: AnyStatus, halfDaySession: HalfSession | null) => void mark([{ employeeId: m.employeeId, status: status as AttStatus, halfDaySession, notes: m.notes }]);
           const disabled = !canEdit || saving.includes(m.employeeId);
           return (
-            <li key={m.employeeId} className="p-3.5">
-              <div className="flex items-center gap-3">
+            <li key={m.employeeId} className="px-3.5 py-3">
+              <div className="mb-2 flex flex-wrap items-center gap-x-3">
                 <Avatar name={m.fullName} src={m.photoUrl} size={38} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-base font-medium text-ink-900">{m.fullName}</p>
                   <p className="truncate text-xs text-ink-500">{m.employeeCode}{m.designationTitle ? ` · ${m.designationTitle}` : ''}</p>
                 </div>
-                {saving.includes(m.employeeId) && <span className="text-xs text-ink-500">Saving…</span>}
+                {saving.includes(m.employeeId) ? <span className="text-xs text-ink-500">Saving…</span>
+                  : !m.pendingShift && shift(m)}
               </div>
-              <ShiftName large employeeId={m.employeeId} name={m.fullName} shift={m.shiftCode} pending={m.pendingShift} mode={reg.scope.shiftMode} onChanged={() => void load()} />
+              {m.pendingShift && <div className="pt-1">{shift(m)}</div>}
               {m.holidayName && <p className="pb-1 text-xs text-violet-800">Store holiday: {m.holidayName}</p>}
               <StatusButtons name={m.fullName} status={m.status} session={m.halfDaySession} offDay={m.isOffDay} disabled={disabled} onChange={set} />
               {(m.status === 'absent' || m.status === 'half_day' || m.notes) && canEdit && (
