@@ -19,7 +19,7 @@ const COLUMNS = [
     { key: 'leave', label: 'Leave' }, { key: 'off', label: 'Off / holiday' }, { key: 'notMarked', label: 'Not marked' },
 ];
 const none = () => ({ present: 0, half: 0, absent: 0, leave: 0, off: 0, notMarked: 0 });
-const columnOf = (code) => code === 'P' || code === 'HP' || code === 'OD' ? 'present' : code === 'MH' || code === 'AH' ? 'half' : code === 'A' ? 'absent' : code === 'L' ? 'leave' : code === 'WO' || code === 'GH' || code === 'CH' ? 'off' : 'notMarked';
+export const columnOf = (code) => code === 'P' || code === 'HP' || code === 'OD' ? 'present' : code === 'MH' || code === 'AH' ? 'half' : code === 'A' ? 'absent' : code === 'L' ? 'leave' : code === 'WO' || code === 'GH' || code === 'CH' ? 'off' : 'notMarked';
 const STATUS = {
     P: ['present'], HP: ['holiday_present'], OD: ['on_duty'], MH: ['half_day', 'morning'], AH: ['half_day', 'afternoon'], A: ['absent'], L: ['on_leave'], WO: ['weekly_off'], GH: ['holiday'], CH: ['holiday'],
 };
@@ -28,7 +28,8 @@ const back = (iso, days) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDa
 const ABSENT_DAYS = 4;
 const LONG_DAYS = 7;
 const aboutAbsence = (name, code) => `Long absence: ${name} (${code})`.slice(0, 200);
-async function people(user, f, month) {
+/** The people of a month as this person sees them in the register, with the mark of every day. */
+export async function people(user, f, month) {
     const { rows } = await AttendanceRegisterService.monthlyEmployees(user, { ...f, month }, false);
     const computed = new Map((await AttendanceRegisterService.computeMonth(rows.map((r) => ({ id: Number(r.id), location_id: r.location_id, weekly_off_day: r.weekly_off_day, joining_date: r.joining_date })), month, { untilToday: true })).map((c) => [c.employeeId, c]));
     return rows.map((r) => ({
