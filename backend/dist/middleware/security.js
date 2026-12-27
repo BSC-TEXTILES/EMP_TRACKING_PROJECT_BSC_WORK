@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { ApiError, clientIp } from '../lib/http.js';
 /** Conservative security headers for an API + SPA host. */
@@ -16,13 +17,21 @@ export function securityHeaders(req, res, next) {
     }
     next();
 }
+const hashKey = (value) => crypto.createHash('sha256').update(value.trim().toLowerCase()).digest('base64url').slice(0, 22);
 const buckets = new Map();
 export function resetRateLimits() {
     buckets.clear();
 }
+/**
+ * Everybody in a store shares one internet address, so a limit counts per person wherever the
+ * person is known: by account after sign-in, or by what `by` returns (an account name, a token).
+ */
 export function rateLimit(options) {
     return (req, _res, next) => {
-        const key = `${options.keyPrefix ?? 'global'}:${clientIp(req)}:${req.method}:${req.path}`;
+        const userId = req.user?.id;
+        const own = options.by?.(req);
+        const who = userId ? `user-${userId}` : `${clientIp(req)}${typeof own === 'string' && own ? `:${hashKey(own)}` : ''}`;
+        const key = `${options.keyPrefix ?? 'global'}:${who}:${req.method}:${req.path}`;
         const now = Date.now();
         const bucket = buckets.get(key);
         if (!bucket || bucket.resetAt < now) {
