@@ -119,6 +119,10 @@ export class GroomingService {
             where.push('e.floor_id = ?');
             params.push(f.floorId);
         }
+        if (f.departmentId) {
+            where.push('e.department_id = ?');
+            params.push(f.departmentId);
+        }
         if (f.sectionId) {
             where.push('e.section_id = ?');
             params.push(f.sectionId);
