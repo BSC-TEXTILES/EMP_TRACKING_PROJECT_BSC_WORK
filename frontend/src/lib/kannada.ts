@@ -440,6 +440,75 @@ Present, absent and half day cannot be marked for a future date. = ಮುಂದ�
 Grooming cannot be recorded for a future date. = ಮುಂದಿನ ದಿನಕ್ಕೆ ಅಚ್ಚುಕಟ್ಟುತನ ಹಾಕಲು ಆಗುವುದಿಲ್ಲ.
 Provide at least items received or cartons received. = ಬಂದ ಪೀಸ್ ಅಥವಾ ಪಾರ್ಸೆಲ್ ಸಂಖ್ಯೆ ಹಾಕಿ.
 Resulting closing stock cannot be negative. = ಇರುವುದಕ್ಕಿಂತ ಹೆಚ್ಚು ಸ್ಟಾಕ್ ಹೊರಗೆ ಹೋಗಲು ಆಗುವುದಿಲ್ಲ.
+Sections = ಸೆಕ್ಷನ್‌ಗಳು
+Checklist = ಪರಿಶೀಲನಾ ಪಟ್ಟಿ
+Attendance Report = ಹಾಜರಾತಿ ವರದಿ
+Attendance report = ಹಾಜರಾತಿ ವರದಿ
+Store Directory = ಅಂಗಡಿ ಮಾಹಿತಿ
+Store directory = ಅಂಗಡಿ ಮಾಹಿತಿ
+Ask for help = ಸಹಾಯ ಕೇಳಿ
+HR = HR
+Maintenance = ದುರಸ್ತಿ
+Stationery = ಸ್ಟೇಷನರಿ
+Make your own list = ನಿಮ್ಮ ಪಟ್ಟಿ ಮಾಡಿ
+Absent for a week or more = ಒಂದು ವಾರ ಅಥವಾ ಹೆಚ್ಚು ಗೈರು
+Absent more than 4 days this month = ಈ ತಿಂಗಳು 4 ದಿನಕ್ಕಿಂತ ಹೆಚ್ಚು ಗೈರು
+Absent or on leave today = ಇಂದು ಗೈರು ಅಥವಾ ರಜೆ
+Weekly off on Saturday or Sunday = ಶನಿವಾರ ಅಥವಾ ಭಾನುವಾರ ವಾರದ ರಜೆ
+Employees who are away = ಬಾರದ ಉದ್ಯೋಗಿಗಳು
+First day = ಮೊದಲ ದಿನ
+Saturday = ಶನಿವಾರ
+Sunday = ಭಾನುವಾರ
+Edit information = ಮಾಹಿತಿ ಬದಲಿಸಿ
+Sections of my department = ನನ್ನ ವಿಭಾಗದ ಸೆಕ್ಷನ್‌ಗಳು
+No section = ಸೆಕ್ಷನ್ ಇಲ್ಲ
+Add a section = ಸೆಕ್ಷನ್ ಸೇರಿಸಿ
+Edit name = ಹೆಸರು ಬದಲಿಸಿ
+Change the name = ಹೆಸರು ಬದಲಿಸಿ
+Name of the section = ಸೆಕ್ಷನ್ ಹೆಸರು
+Section added. = ಸೆಕ್ಷನ್ ಸೇರಿದೆ.
+Name changed. = ಹೆಸರು ಬದಲಾಗಿದೆ.
+Phone number = ಫೋನ್ ಸಂಖ್ಯೆ
+Gender = ಲಿಂಗ
+Male = ಪುರುಷ
+Female = ಮಹಿಳೆ
+Other = ಇತರೆ
+Not set = ಹಾಕಿಲ್ಲ
+Joining date = ಸೇರಿದ ದಿನಾಂಕ
+Blood group = ರಕ್ತದ ಗುಂಪು
+Designation = ಹುದ್ದೆ
+PAN number = PAN ಸಂಖ್ಯೆ
+UAN number = UAN ಸಂಖ್ಯೆ
+Your checklist is empty = ನಿಮ್ಮ ಪಟ್ಟಿ ಖಾಲಿ ಇದೆ
+Add a line to your checklist = ಪಟ್ಟಿಗೆ ಹೊಸ ಸಾಲು ಸೇರಿಸಿ
+Change this line = ಈ ಸಾಲು ಬದಲಿಸಿ
+What to check = ಏನು ಪರಿಶೀಲಿಸಬೇಕು
+Take off the list = ಪಟ್ಟಿಯಿಂದ ತೆಗೆಯಿರಿ
+Add = ಸೇರಿಸಿ
+Edit = ಬದಲಿಸಿ
+Floor = ಮಹಡಿ
+Period = ಅವಧಿ
+Month = ತಿಂಗಳು
+Month to date = ಈ ತಿಂಗಳು ಇಲ್ಲಿಯವರೆಗೆ
+One day = ಒಂದು ದಿನ
+Goes to the HR of your store = ನಿಮ್ಮ ಅಂಗಡಿಯ HR ಗೆ ಹೋಗುತ್ತದೆ
+Goes to the maintenance head = ದುರಸ್ತಿ ಮುಖ್ಯಸ್ಥರಿಗೆ ಹೋಗುತ್ತದೆ
+Goes to the Junior Admin Manager = ಜೂನಿಯರ್ ಅಡ್ಮಿನ್ ಮ್ಯಾನೇಜರ್‌ಗೆ ಹೋಗುತ್ತದೆ
+Ask HR = HR ಅನ್ನು ಕೇಳಿ
+Ask maintenance = ದುರಸ್ತಿಗೆ ಕೇಳಿ
+Ask for stationery = ಸ್ಟೇಷನರಿ ಕೇಳಿ
+What do you need? = ಏನು ಬೇಕು?
+What is it about? = ಯಾವುದರ ಬಗ್ಗೆ?
+What is broken or needed? = ಏನು ಕೆಟ್ಟಿದೆ ಅಥವಾ ಬೇಕು?
+Name of the item = ವಸ್ತುವಿನ ಹೆಸರು
+Add another item = ಇನ್ನೊಂದು ವಸ್ತು ಸೇರಿಸಿ
+More information (optional) = ಹೆಚ್ಚಿನ ಮಾಹಿತಿ (ಬೇಕಿದ್ದರೆ)
+This is urgent = ಇದು ತುರ್ತು
+Urgent = ತುರ್ತು
+You asked for = ನೀವು ಕೇಳಿದ್ದು
+Being worked on = ಕೆಲಸ ನಡೆಯುತ್ತಿದೆ
+Not accepted = ಒಪ್ಪಿಲ್ಲ
+Add or edit = ಸೇರಿಸಿ ಅಥವಾ ಬದಲಿಸಿ
 `;
 
 export const words = new Map(WORDS.trim().split('\n').map((line) => {
@@ -449,6 +518,7 @@ export const words = new Map(WORDS.trim().split('\n').map((line) => {
 
 /** Texts with a number in them. */
 export const patterns: [RegExp, string][] = [
+  [/^(\d+) days in a row$/, 'ಸತತ $1 ದಿನ'], [/^1 day$/, '1 ದಿನ'], [/^(\d+) days$/, '$1 ದಿನ'],
   [/^(\d+) of (\d+) still to mark$/, '$2 ರಲ್ಲಿ $1 ಬಾಕಿ'],
   [/^(\d+) of (\d+) left to mark\.$/, '$2 ರಲ್ಲಿ $1 ಬಾಕಿ.'],
   [/^(\d+) left to mark\.$/, '$1 ಬಾಕಿ.'],

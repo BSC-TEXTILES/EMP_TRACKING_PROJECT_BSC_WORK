@@ -321,6 +321,7 @@ export function AppShell() {
 
   const nav: { label: string; items: NavItem[] }[] = useMemo(
     () => {
+      const support = { to: '/support-requests', label: 'Requests', icon: 'send', show: true };
       const mySection = isHead
         ? [{
             label: 'My Section',
@@ -329,13 +330,18 @@ export function AppShell() {
               { to: '/my-section/attendance', label: 'Team Attendance', icon: 'userCheck', show: true },
               { to: '/my-section/team', label: 'My Team and Requests', icon: 'users', show: true },
               { to: '/my-section/documents', label: 'Employee Documents', icon: 'file', show: true },
+              { to: '/my-section/sections', label: 'Sections', icon: 'building', show: true },
+              { to: '/my-section/checklist', label: 'Checklist', icon: 'check', show: true },
               { to: '/my-section/stock', label: 'Stock and Parcels', icon: 'inbox', show: true },
               { to: '/my-section/tasks', label: 'Tasks', icon: 'list', show: true },
               { to: '/my-section/sop', label: 'Daily SOPs', icon: 'tasks', show: true },
               { to: '/mall/grooming', label: 'Staff Grooming', icon: 'userCheck', show: headFirst && !canAudit },
               { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: headFirst && canAudit },
+              { to: '/attendance-report', label: 'Attendance Report', icon: 'chart', show: headFirst },
+              { ...support, show: headFirst },
               { to: '/department-issues', label: 'Issues and Queries', icon: 'report', show: headFirst },
               { to: '/department-eod', label: 'End-of-day Report', icon: 'report', show: headFirst },
+              { to: '/mall/store-directory', label: 'Store Directory', icon: 'building', show: headFirst },
             ],
           }]
         : [];
@@ -369,6 +375,7 @@ export function AppShell() {
               { to: '/role-sop', label: 'My Daily SOPs', icon: 'tasks', show: !isHead },
               { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: canAudit },
               { to: '/mall/audit-issues', label: 'My Audit Issues', icon: 'report', show: true },
+              support,
               requests,
             ],
           },
@@ -392,7 +399,9 @@ export function AppShell() {
             },
             { to: '/mall/attendance', label: 'Attendance', icon: 'clock', show: true },
             { to: '/department-attendance', label: 'Dept. Attendance', icon: 'clock', show: canAny('attendance.view.team', 'attendance.view.all', 'attendance.manage') },
+            { to: '/attendance-report', label: 'Attendance Report', icon: 'chart', show: canAny('attendance.view.team', 'attendance.view.all', 'attendance.manage') },
             requests,
+            support,
             leaving,
             { to: '/id-cards', label: 'ID Cards', icon: 'user', show: canAny('*', 'employees.manage', 'id_card.print') },
             { to: '/head-locations', label: 'Head Locations', icon: 'mapPin', show: Boolean(user?.seesHeadLocations) },

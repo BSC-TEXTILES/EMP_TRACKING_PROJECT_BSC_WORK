@@ -8,9 +8,10 @@ import { useLocationScope } from '../contexts/LocationContext';
 import { useSocketEvent } from '../contexts/RealtimeContext';
 import { Card, EmptyState, PageHeader, SectionHeader, Skeleton, StatCard, Tabs } from '../components/ui';
 import { Icon } from '../components/icons';
+import { AttendanceAlerts } from '../components/AttendanceAlerts';
 import MyDay from './MyDay';
 
-interface Counts { staff: number; atWork: number; absent: number; leave: number; off: number; notMarked: number; reportsIn: number; departments: number }
+interface Counts { staff: number; atWork: number; half: number; absent: number; leave: number; off: number; notMarked: number; reportsIn: number; departments: number }
 interface StoreDashboard {
   date: string;
   waiting: { key: string; label: string; count: number; to: string; urgent: boolean }[];
@@ -102,12 +103,15 @@ function StoresToday({ tabs }: { tabs: React.ReactNode }) {
         </Link>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <StatCard label="At work" value={t.atWork} hint={`of ${t.staff} employees`} tone="success" to={register({})} />
+      <AttendanceAlerts />
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
+        <StatCard label="Present" value={t.atWork} hint={`of ${t.staff} employees`} tone="success" to={register({})} />
         <StatCard label="Absent" value={t.absent} tone="danger" to={register({ status: 'absent' })} />
+        <StatCard label="Half day" value={t.half} hint="also counted as present" to={register({ status: 'half_day' })} />
         <StatCard label="On leave" value={t.leave} hint={`${t.off} on holiday or weekly off`} to={register({ status: 'on_leave' })} />
         <StatCard label="Attendance not marked" value={t.notMarked} tone={t.notMarked ? 'warning' : 'neutral'} to={register({ status: 'not_marked' })} />
-        <div className="col-span-2 lg:col-span-1"><StatCard label="End-of-day reports in" value={reports(t)} hint="departments with employees" to="/consolidated-eod" /></div>
+        <StatCard label="End-of-day reports in" value={reports(t)} hint="departments with employees" to="/consolidated-eod" />
       </div>
 
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">

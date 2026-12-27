@@ -5,6 +5,7 @@ import { Badge, Card, Field, Modal, PageHeader, ProgressBar, Skeleton } from '..
 
 interface DirectoryItem {
   id: number;
+  canEdit: boolean;
   name: string;
   imageUrl: string | null;
   videoUrl: string | null;
@@ -13,6 +14,7 @@ interface DirectoryItem {
 
 interface DirectorySection {
   id: number;
+  canEdit: boolean;
   slug: string;
   name: string;
   items: DirectoryItem[];
@@ -31,6 +33,8 @@ interface DirectoryFloor {
 
 interface DirectoryResponse {
   canManage: boolean;
+  /** Heads add sections and products and change their own; managers change and remove everything. */
+  canAdd: boolean;
   completionPercent: number;
   progress: Record<number, boolean>;
   floors: DirectoryFloor[];
@@ -55,6 +59,7 @@ export default function StoreDirectory() {
 
   const [addSectionOpen, setAddSectionOpen] = useState(false);
   const [sectionName, setSectionName] = useState('');
+  const [renaming, setRenaming] = useState<DirectorySection | null>(null);
 
   const [itemModal, setItemModal] = useState<{ mode: 'add' | 'edit'; item?: DirectoryItem } | null>(null);
   const [itemForm, setItemForm] = useState({ name: '', imageUrl: '', videoUrl: '', notes: '' });
@@ -182,8 +187,9 @@ export default function StoreDirectory() {
     if (!currentFloor) return;
     setBusy(true);
     try {
-      await api.post('/mall/directory/sections', { floorId: currentFloor.id, name: sectionName });
-      toast.success('Department added.');
+      if (renaming) await api.patch(`/mall/directory/sections/${renaming.id}`, { name: sectionName });
+      else await api.post('/mall/directory/sections', { floorId: currentFloor.id, name: sectionName });
+      toast.success(renaming ? 'Name changed.' : 'Section added.');
       setAddSectionOpen(false);
       setSectionName('');
       await loadDirectory();
@@ -258,7 +264,7 @@ export default function StoreDirectory() {
   }
 
   return (
-    <div className="w-full space-y-4">
+    <div className="touch w-full space-y-4">
       <PageHeader
         title="Store Directory & Product Knowledge"
         description="Browse showroom floors, department counters, product categories, and staff onboarding training."
@@ -280,13 +286,13 @@ export default function StoreDirectory() {
                 {currentSection ? `Back to ${currentFloor.level}` : 'All Floors'}
               </button>
             )}
-            {data?.canManage && (
+            {data?.canAdd && (
               <button
                 type="button"
                 className={adminMode ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'}
                 onClick={() => setAdminMode((v) => !v)}
               >
-                {adminMode ? 'Exit Edit Mode' : 'Manage Catalog'}
+                {adminMode ? 'Finish editing' : 'Add or edit'}
               </button>
             )}
           </div>
@@ -467,7 +473,7 @@ export default function StoreDirectory() {
                   >
                     Explore Departments →
                   </button>
-                  {adminMode && (
+                  {adminMode && data.canManage && (
                     <button
                       type="button"
                       className="text-xs font-medium text-red-600 hover:underline"
@@ -481,7 +487,7 @@ export default function StoreDirectory() {
             );
           })}
 
-          {adminMode && (
+          {adminMode && data.canManage && (
             <button
               type="button"
               onClick={() => setAddFloorOpen(true)}
@@ -535,7 +541,10 @@ export default function StoreDirectory() {
                   >
                     Open Department →
                   </button>
-                  {adminMode && (
+                  {adminMode && sec.canEdit && (
+                    <button type="button" className="text-xs font-medium text-brand-700 hover:underline" onClick={() => { setRenaming(sec); setSectionName(sec.name); setAddSectionOpen(true); }}>Edit name</button>
+                  )}
+                  {adminMode && data?.canManage && (
                     <button
                       type="button"
                       className="text-xs font-medium text-red-600 hover:underline"
@@ -551,10 +560,10 @@ export default function StoreDirectory() {
             {adminMode && (
               <button
                 type="button"
-                onClick={() => setAddSectionOpen(true)}
+                onClick={() => { setRenaming(null); setSectionName(''); setAddSectionOpen(true); }}
                 className="flex min-h-[120px] flex-col items-center justify-center rounded-lg border-2 border-dashed border-ink-300 bg-ink-50/50 p-4 text-sm font-medium text-ink-600 hover:border-brand-600 hover:text-brand-800"
               >
-                + Add Department
+                + Add Section
               </button>
             )}
           </div>
@@ -606,20 +615,20 @@ export default function StoreDirectory() {
                   </button>
                   {adminMode && (
                     <div className="flex shrink-0 items-center gap-1.5">
-                      <button
+                      {item.canEdit && <button
                         type="button"
-                        className="text-xs font-medium text-brand-700 hover:underline"
+                        className="px-2 text-xs font-medium text-brand-700 hover:underline"
                         onClick={() => openItemModal('edit', item)}
                       >
                         Edit
-                      </button>
-                      <button
+                      </button>}
+                      {data?.canManage && <button
                         type="button"
-                        className="text-xs font-medium text-red-600 hover:underline"
+                        className="px-2 text-xs font-medium text-red-600 hover:underline"
                         onClick={() => void handleDeleteItem(item.id)}
                       >
-                        Del
-                      </button>
+                        Delete
+                      </button>}
                     </div>
                   )}
                 </div>
@@ -687,14 +696,14 @@ export default function StoreDirectory() {
       </Modal>
 
       {/* Add Department Modal */}
-      <Modal open={addSectionOpen} onClose={() => setAddSectionOpen(false)} title={`Add Department to ${currentFloor?.level ?? ''}`}>
+      <Modal open={addSectionOpen} onClose={() => setAddSectionOpen(false)} title={renaming ? 'Change the name' : `Add a section to ${currentFloor?.level ?? ''}`}>
         <form onSubmit={handleCreateSection} className="space-y-3">
-          <Field label="Department Name" required>
+          <Field label="Section name" required>
             <input className="input" value={sectionName} onChange={(e) => setSectionName(e.target.value)} placeholder="e.g. Bridal Silk Counter" required />
           </Field>
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" className="btn-secondary" onClick={() => setAddSectionOpen(false)}>Cancel</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Add Department'}</button>
+            <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
           </div>
         </form>
       </Modal>

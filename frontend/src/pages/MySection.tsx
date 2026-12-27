@@ -16,6 +16,9 @@ import { LanguageSwitch } from '../components/LanguageSwitch';
 import { TasksStep, type DayTask } from './my-section/TasksStep';
 import { MyDuty } from './my-section/MyDuty';
 import { TeamStep } from './my-section/TeamStep';
+import { SectionsStep } from './my-section/SectionsStep';
+import { ChecklistStep } from './my-section/ChecklistStep';
+import { AttendanceAlerts } from '../components/AttendanceAlerts';
 import { EmployeeDocumentList } from '../components/EmployeeDocuments';
 import { CancelModal, ReceiveModal, SendForm, TransferCard, parcelText, type Transfer } from './stock/transfers';
 
@@ -95,8 +98,8 @@ export default function MySection() {
     return <div className="card mx-auto max-w-2xl"><EmptyState title="No section is assigned to you" description="Ask your store administrator to make you head of a section or department." /></div>;
   }
 
-  const active = step === 'attendance' || step === 'stock' || step === 'sop' || step === 'tasks' || step === 'team' || step === 'documents' ? step : 'home';
-  const titles = { home: unit.name, attendance: 'Attendance', stock: 'Stock and parcels', sop: 'Daily SOPs', tasks: 'Tasks', team: 'My team', documents: 'Employee documents' };
+  const active = step === 'attendance' || step === 'stock' || step === 'sop' || step === 'tasks' || step === 'team' || step === 'documents' || step === 'sections' || step === 'checklist' ? step : 'home';
+  const titles = { home: unit.name, attendance: 'Attendance', stock: 'Stock and parcels', sop: 'Daily SOPs', tasks: 'Tasks', team: 'My team', documents: 'Employee documents', sections: 'Sections', checklist: 'Checklist' };
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -105,7 +108,7 @@ export default function MySection() {
           <h1 className="text-xl font-semibold text-ink-900">{titles[active]}</h1>
           <p className="text-sm text-ink-600">{active === 'home' ? `${unit.locationName}${unit.departmentName && unit.departmentName !== unit.name ? ` · ${unit.departmentName}` : ''} · ${user?.fullName ?? ''}` : `${unit.name}, ${unit.locationName}`}</p>
         </div>
-        {active !== 'tasks' && active !== 'team' && active !== 'documents' && <input type="date" className="input h-11 w-auto text-base" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />}
+        {active !== 'tasks' && active !== 'team' && active !== 'documents' && active !== 'sections' && <input type="date" className="input h-11 w-auto text-base" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />}
       </div>
       {mine.units.length > 1 && active !== 'tasks' && (
         <select className="input h-11 text-base" aria-label="Section" value={unit.id} onChange={(e) => { setUnitId(Number(e.target.value)); sessionStorage.setItem('my_section_unit', e.target.value); }}>
@@ -117,11 +120,13 @@ export default function MySection() {
           Your role cannot {[!mine.ready.attendance && 'mark attendance', !mine.ready.stock && 'enter stock'].filter(Boolean).join(' or ')} yet. Ask your administrator to give you a head role.
         </p>
       )}
-      {active === 'home' && <><MyDuty /><Today unit={unit} date={date} /></>}
+      {active === 'home' && <><AttendanceAlerts /><MyDuty /><Today unit={unit} date={date} /></>}
       {active === 'team' && <TeamStep key={unit.id} unit={unit} registerUrl={registerPath(unit, todayDateString())} />}
       {active === 'documents' && <EmployeeDocumentList key={unit.id} unit={{ locationId: unit.locationId, departmentId: unit.departmentId, sectionId: unit.scopeType === 'section' ? unit.sectionId : null }} />}
       {active === 'attendance' && <AttendanceStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.attendance} />}
       {active === 'stock' && <StockStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.stock} />}
+      {active === 'sections' && <SectionsStep key={unit.id} unit={unit} />}
+      {active === 'checklist' && <ChecklistStep key={`${unit.id}-${date}`} unit={unit} date={date} />}
       {active === 'sop' && <SopStep key={date} date={date} />}
       {active === 'tasks' && <TasksStep />}
     </div>
@@ -146,6 +151,7 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
   const [coming, setComing] = useState<Transfer[]>([]);
   const [tasks, setTasks] = useState<DayTask[]>([]);
   const [approvals, setApprovals] = useState(0);
+  const [checks, setChecks] = useState<{ done: number; all: number } | null>(null);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
@@ -167,6 +173,9 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
   useEffect(() => {
     api.get<{ items: unknown[] }>('/approvals').then((r) => setApprovals(r.items.length)).catch(() => {});
   }, []);
+  useEffect(() => {
+    api.get<{ items: { done: boolean }[] }>(`/my-unit/${unit.id}/checklist?date=${date}`).then((r) => setChecks({ done: r.items.filter((i) => i.done).length, all: r.items.length })).catch(() => {});
+  }, [unit.id, date]);
   useSocketEvent('mall:updated', () => void load());
   useSocketEvent('task:updated', () => void load());
 
@@ -179,6 +188,13 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
   const sopOpen = sop.summary.pending + sop.summary.notCompleted;
   return (
     <>
+      {att.summary.total > 0 && (
+        <Link to="/my-section/attendance" className="card grid grid-cols-4 divide-x divide-ink-100 py-3 text-center">
+          {([['Present', att.summary.present + att.summary.holidayPresent, 'text-emerald-700'], ['Absent', att.summary.absent, 'text-red-700'], ['Half day', att.summary.halfDay, 'text-ink-900'], ['Not marked', att.summary.notMarked, att.summary.notMarked ? 'text-amber-800' : 'text-ink-900']] as const).map(([label, n, tone]) => (
+            <span key={label} className="min-w-0 px-1"><span className={cx('block text-2xl font-semibold tabular-nums', tone)}>{n}</span><span className="block text-xs text-ink-600">{label}</span></span>
+          ))}
+        </Link>
+      )}
       <div className="card divide-y divide-ink-100">
         <StepLink to="attendance" icon="userCheck" title="Attendance" done={Boolean(att.submission)}
           status={att.submission ? `Submitted at ${formatTime(att.submission.submittedAt)}` : att.summary.total === 0 ? 'No employees allocated yet' : att.summary.notMarked > 0 ? `${att.summary.notMarked} of ${att.summary.total} still to mark` : 'All marked. Submit to finish'}
@@ -190,6 +206,7 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
         <StepLink to="tasks" icon="list" title="Tasks" done={tasks.length > 0 && tasks.every((k) => k.done)}
           status={tasks.length === 0 ? 'None for today' : `${tasks.filter((k) => k.done).length} of ${tasks.filter((k) => !k.overdue).length} done today`}
           detail={tasks.some((k) => k.overdue) ? `${tasks.filter((k) => k.overdue).length} overdue` : undefined} urgent={tasks.some((k) => k.overdue)} />
+        <StepLink to="checklist" icon="check" title="Checklist" done={Boolean(checks?.all) && checks!.done === checks!.all} status={!checks?.all ? 'Make your own list' : `${checks.done} of ${checks.all} done`} />
         <StepLink to="sop" icon="tasks" title="Daily SOPs" done={sop.summary.totalAssigned > 0 && sopOpen === 0}
           status={sop.summary.totalAssigned === 0 ? 'None set for your role' : `${sop.summary.completed} of ${sopTotal} done`}
           detail={sop.summary.overdue > 0 ? `${sop.summary.overdue} overdue` : undefined} urgent={sop.summary.overdue > 0} />
@@ -202,7 +219,17 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
       <Link to={`/department-eod?date=${date}${unit.departmentId ? `&${new URLSearchParams({ locationId: String(unit.locationId), departmentId: String(unit.departmentId), ...(unit.sectionId ? { sectionId: String(unit.sectionId) } : {}) })}` : ''}`} className="card flex min-h-14 items-center gap-3 px-4 py-3 text-sm font-medium text-ink-800 active:bg-ink-50">
         <Icon name="report" size={20} className="text-ink-500" /><span className="flex-1">End-of-day report</span><Icon name="chevronRight" size={18} className="text-ink-400" />
       </Link>
+      <section className="card overflow-hidden">
+        <h2 className="px-4 pb-1 pt-3 text-base font-semibold text-ink-900">Ask for help</h2>
+        <div className="grid grid-cols-3 gap-2 p-3">
+          {([['hr', 'users', 'HR'], ['maintenance', 'settings', 'Maintenance'], ['stationery', 'file', 'Stationery']] as const).map(([kind, icon, label]) => (
+            <Link key={kind} to={`/support-requests?ask=${kind}`} className="flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-lg border border-ink-200 px-1 py-2 text-sm font-medium text-ink-800 active:bg-ink-50"><Icon name={icon} size={20} className="text-brand-700" /><span>{label}</span></Link>
+          ))}
+        </div>
+      </section>
       <div className="grid grid-cols-2 gap-3">
+        <Link to="/attendance-report" className="btn-secondary min-h-11 justify-center">Attendance report</Link>
+        <Link to="/mall/store-directory" className="btn-secondary min-h-11 justify-center">Store directory</Link>
         <Link to="/department-issues?raise=query" className="btn-secondary min-h-11 justify-center">Raise a query</Link>
         <Link to="/department-issues?raise=issue" className="btn-secondary min-h-11 justify-center">Raise an issue</Link>
       </div>
