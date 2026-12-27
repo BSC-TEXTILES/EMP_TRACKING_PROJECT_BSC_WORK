@@ -168,7 +168,10 @@ export const config = {
   rateLimit: {
     windowMs: int('RATE_LIMIT_WINDOW_MS', 60_000),
     maxRequests: int('RATE_LIMIT_MAX_REQUESTS', 600),
+    /** Tries for one account from one address, in 15 minutes. */
     loginMax: int('LOGIN_RATE_LIMIT_MAX', 20),
+    /** Wrong sign-ins of all accounts together from one address, in 15 minutes. */
+    loginFailuresPerAddress: int('LOGIN_FAILURES_PER_ADDRESS', 100),
   },
   sessionTtlDays: int('SESSION_TTL_DAYS', 7),
   coarena: {

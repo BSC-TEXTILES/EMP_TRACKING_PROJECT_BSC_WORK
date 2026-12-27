@@ -61,7 +61,10 @@ function clearSessionCookies(res: Parameters<Parameters<typeof asyncHandler>[0]>
   res.clearCookie('wfm_refresh', { path: '/api/auth' });
 }
 
-authRouter.post('/refresh', rateLimit({ windowMs: 60000, max: 30, keyPrefix: 'refresh' }), asyncHandler(async (req, res) => {
+/** Per account, not per address: a whole store shares one. Wrong tries per address are counted in AuthService. */
+const signInLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: config.rateLimit.loginMax, keyPrefix: 'login', by: (req) => req.body?.identifier });
+
+authRouter.post('/refresh', rateLimit({ windowMs: 60000, max: 30, keyPrefix: 'refresh', by: (req) => req.cookies?.wfm_refresh }), asyncHandler(async (req, res) => {
   try {
     const result = await AuthService.refreshSession(req.cookies?.wfm_refresh);
     setSessionCookie(res, result.token, result.refreshToken, result.expiresAt);
@@ -74,7 +77,7 @@ authRouter.post('/refresh', rateLimit({ windowMs: 60000, max: 30, keyPrefix: 're
 
 authRouter.post(
   '/login',
-  rateLimit({ windowMs: 15 * 60 * 1000, max: config.rateLimit.loginMax, keyPrefix: 'login' }),
+  signInLimit,
   asyncHandler(async (req, res) => {
     const body = parseBody(
       z.object({
@@ -189,7 +192,7 @@ const refreshTokenSchema = z.string().min(20).max(256);
 
 authRouter.post(
   '/mobile/login',
-  rateLimit({ windowMs: 15 * 60 * 1000, max: config.rateLimit.loginMax, keyPrefix: 'login' }),
+  signInLimit,
   asyncHandler(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const body = parseBody(
@@ -237,7 +240,7 @@ authRouter.post(
 /** Rotates the pair. Reusing an old refresh token revokes the whole session. */
 authRouter.post(
   '/mobile/refresh',
-  rateLimit({ windowMs: 60000, max: 30, keyPrefix: 'refresh' }),
+  rateLimit({ windowMs: 60000, max: 30, keyPrefix: 'refresh', by: (req) => req.body?.refreshToken }),
   asyncHandler(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const body = parseBody(z.object({ refreshToken: refreshTokenSchema }), req.body);

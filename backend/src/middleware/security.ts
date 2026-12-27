@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { config } from '../config.js';
 import { ApiError, clientIp } from '../lib/http.js';
@@ -19,15 +20,24 @@ export function securityHeaders(req: Request, res: Response, next: NextFunction)
   next();
 }
 
+const hashKey = (value: string): string => crypto.createHash('sha256').update(value.trim().toLowerCase()).digest('base64url').slice(0, 22);
+
 const buckets = new Map<string, { count: number; resetAt: number }>();
 
 export function resetRateLimits(): void {
   buckets.clear();
 }
 
-export function rateLimit(options: { windowMs: number; max: number; keyPrefix?: string }) {
+/**
+ * Everybody in a store shares one internet address, so a limit counts per person wherever the
+ * person is known: by account after sign-in, or by what `by` returns (an account name, a token).
+ */
+export function rateLimit(options: { windowMs: number; max: number; keyPrefix?: string; by?: (req: Request) => unknown }) {
   return (req: Request, _res: Response, next: NextFunction): void => {
-    const key = `${options.keyPrefix ?? 'global'}:${clientIp(req)}:${req.method}:${req.path}`;
+    const userId = (req as Request & { user?: { id: number } }).user?.id;
+    const own = options.by?.(req);
+    const who = userId ? `user-${userId}` : `${clientIp(req)}${typeof own === 'string' && own ? `:${hashKey(own)}` : ''}`;
+    const key = `${options.keyPrefix ?? 'global'}:${who}:${req.method}:${req.path}`;
     const now = Date.now();
     const bucket = buckets.get(key);
     if (!bucket || bucket.resetAt < now) {

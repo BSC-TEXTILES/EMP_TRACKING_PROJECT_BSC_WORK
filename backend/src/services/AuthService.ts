@@ -363,13 +363,14 @@ export class AuthService {
     const emailCandidate = identifier.toLowerCase();
     const normalizedMobile = normalizeIndianMobile(identifier);
 
-    const recentFailures = await queryOne<{ total: number }>(
-      `SELECT COUNT(*) AS total FROM login_history
+    // A whole store signs in from one address, so wrong tries of colleagues must not lock everybody out.
+    const recentFailures = await queryOne<{ own: number; address: number }>(
+      `SELECT COALESCE(SUM(identifier = ?), 0) AS own, COALESCE(SUM(ip = ?), 0) AS address FROM login_history
        WHERE success = 0 AND created_at > DATE_SUB(NOW(3), INTERVAL 15 MINUTE)
          AND (identifier = ? OR ip = ?)`,
-      [identifier, input.ip],
+      [identifier, input.ip, identifier, input.ip],
     );
-    if (Number(recentFailures?.total ?? 0) >= 20) {
+    if (Number(recentFailures?.own ?? 0) >= 20 || Number(recentFailures?.address ?? 0) >= config.rateLimit.loginFailuresPerAddress) {
       throw ApiError.tooMany('Too many failed attempts. Please wait 15 minutes before trying again.');
     }
 
