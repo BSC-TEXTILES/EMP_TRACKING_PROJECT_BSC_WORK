@@ -12,10 +12,12 @@ import {
   restrictEmployeeIds,
   structuralScope,
   subtreeIds,
+  storeManagerIds,
 } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
 import { normalizeStatus } from './AttendanceRegisterService.js';
 import type { AuthUser } from './AuthService.js';
+import { NotificationService } from './NotificationService.js';
 import { SHIFT_SQL, ShiftChangeService } from './ShiftChangeService.js';
 
 export type DepartmentAttendanceStatus =
@@ -666,6 +668,15 @@ export class DepartmentAttendanceService {
       after: input,
       ip,
     });
+    const emp = await queryOne<{ full_name: string; location_id: number | null }>('SELECT full_name, location_id FROM employees WHERE id = ?', [input.employeeId]);
+    if (emp?.location_id) {
+      await NotificationService.notify({
+        employeeIds: (await storeManagerIds(Number(emp.location_id))).filter((id) => id !== user.id && id !== input.employeeId),
+        type: 'attendance', actorId: user.id, link: '/approvals?kind=correction',
+        title: `Attendance correction to approve: ${emp.full_name}`,
+        body: `${user.fullName} asks for ${input.requestedStatus.replace(/_/g, ' ')} on ${input.workDate.split('-').reverse().join('-')}. ${input.reason.trim()}`,
+      });
+    }
     return { id: res.insertId };
   }
 

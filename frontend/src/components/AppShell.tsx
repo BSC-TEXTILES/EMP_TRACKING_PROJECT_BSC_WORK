@@ -1,6 +1,6 @@
 import { useSendMyPlace } from '../lib/headLocation';
 import { isHeadView } from '../lib/headPages';
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useLocationScope } from '../contexts/LocationContext';
@@ -300,6 +300,19 @@ export function AppShell() {
   const isHead = Boolean(user?.isSectionHead);
   const headFirst = isHeadView(user);
   useSendMyPlace(isHead);
+  /** How many requests wait for this person, for the number next to Approvals. */
+  const decides = Boolean(user?.decidesEmployeeRequests) || canAny('leave.approve.manager', 'leave.approve.hr', 'attendance.corrections.approve');
+  const [approvals, setApprovals] = useState(0);
+  const countApprovals = useCallback(() => {
+    if (decides) void api.get<{ items: unknown[] }>('/approvals').then((r) => setApprovals(r.items.length)).catch(() => undefined);
+  }, [decides]);
+  useEffect(() => {
+    countApprovals();
+    const timer = window.setInterval(countApprovals, 5 * 60_000);
+    window.addEventListener('approvals:changed', countApprovals);
+    return () => { window.clearInterval(timer); window.removeEventListener('approvals:changed', countApprovals); };
+  }, [countApprovals, selectedLocationId]);
+  useSocketEvent('leave:updated', countApprovals);
 
   const nav: { label: string; items: NavItem[] }[] = useMemo(
     () => {
@@ -321,7 +334,7 @@ export function AppShell() {
             ],
           }]
         : [];
-      const requests = { to: '/employee-requests', label: 'Employee Requests', icon: 'arrowRightLeft', show: Boolean(user?.decidesEmployeeRequests) };
+      const requests = { to: '/approvals', label: 'Approvals', icon: 'check', show: decides, badge: approvals };
       // A head gets their own work and their own things, nothing else.
       if (headFirst) {
         return [
@@ -469,7 +482,7 @@ export function AppShell() {
           : []),
       ];
     },
-    [has, canAny, user, isAdministrative, isHrOrAdmin, isHead, headFirst],
+    [has, canAny, user, isAdministrative, isHrOrAdmin, isHead, headFirst, canAudit, decides, approvals],
   );
 
   const activeTitle = useMemo(() => {
@@ -639,6 +652,7 @@ export function AppShell() {
                     >
                       <Icon name={item.icon} size={16} />
                       {!collapsedMode && <span className="flex-1 truncate" title={item.label}>{item.label}</span>}
+                      {!collapsedMode && Boolean(item.badge) && <span className="rounded-full bg-amber-400 px-1.5 text-[11px] font-semibold tabular-nums text-ink-900">{item.badge}</span>}
                       {!collapsedMode && item.to === '/chat' && user && (
                         <span className="text-[11px] tabular-nums text-white/75">{onlineIds.length}</span>
                       )}

@@ -126,7 +126,7 @@ export class ShiftChangeService {
         type: 'attendance',
         title: `Shift change to approve: ${emp.full_name}`,
         body: `${user.fullName} asks to change ${emp.shift} to ${toShift}.${input.reason ? ` ${input.reason.trim()}` : ''}`,
-        link: LINK,
+        link: '/approvals?kind=shift',
         actorId: user.id,
       });
     }

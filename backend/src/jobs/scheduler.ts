@@ -4,6 +4,7 @@ import { execute, query, queryOne } from '../db/index.js';
 import { AttendanceService } from '../services/AttendanceService.js';
 import { DailyReportService } from '../services/DailyReportService.js';
 import { EmployeeRequestService } from '../services/EmployeeRequestService.js';
+import { FollowUpService } from '../services/FollowUpService.js';
 import { HierarchyService } from '../services/HierarchyService.js';
 import { KpiService } from '../services/KpiService.js';
 import { MeetingService } from '../services/MeetingService.js';
@@ -264,6 +265,12 @@ export function startJobs(): void {
     },
     { timezone: config.timezone },
   );
+
+  // Before the store closes: each head hears what is still open, later the managers hear which departments did not finish.
+  cron.schedule('0 19 * * *', () => { void runJob('evening_reminder_heads', async () => `${await FollowUpService.remindHeads()} head(s) reminded`); }, { timezone: config.timezone });
+  cron.schedule('30 20 * * *', () => { void runJob('evening_reminder_managers', async () => `${await FollowUpService.tellManagers()} store(s) told`); }, { timezone: config.timezone });
+  // Requests without an answer for a day go to the next role. In the day only: nobody's phone rings at night.
+  cron.schedule('15 9-20 * * *', () => { void runJob('request_escalation', async () => `${await FollowUpService.escalate()} request(s) sent to the next role`); }, { timezone: config.timezone });
 
   // People whose approved last working day was yesterday leave the working lists.
   cron.schedule(

@@ -143,7 +143,7 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
   const [sop, setSop] = useState<SopDay | null>(null);
   const [coming, setComing] = useState<Transfer[]>([]);
   const [tasks, setTasks] = useState<DayTask[]>([]);
-  const [leaveWaiting, setLeaveWaiting] = useState(0);
+  const [approvals, setApprovals] = useState(0);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
@@ -163,7 +163,7 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
   useEffect(() => { void load(); }, [load]);
   // Extra, so a problem here never hides the daily round.
   useEffect(() => {
-    api.get<{ items: { canApproveManager?: boolean }[] }>('/leave?scope=team&pageSize=100').then((r) => setLeaveWaiting(r.items.filter((l) => l.canApproveManager).length)).catch(() => {});
+    api.get<{ items: unknown[] }>('/approvals').then((r) => setApprovals(r.items.length)).catch(() => {});
   }, []);
   useSocketEvent('mall:updated', () => void load());
   useSocketEvent('task:updated', () => void load());
@@ -192,9 +192,9 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
           status={sop.summary.totalAssigned === 0 ? 'None set for your role' : `${sop.summary.completed} of ${sopTotal} done`}
           detail={sop.summary.overdue > 0 ? `${sop.summary.overdue} overdue` : undefined} urgent={sop.summary.overdue > 0} />
       </div>
-      {leaveWaiting > 0 && (
-        <Link to="/leave?tab=team" className="card flex min-h-14 items-center gap-3 px-4 py-3 text-sm font-medium text-ink-800 active:bg-ink-50">
-          <Icon name="leave" size={20} className="text-ink-500" /><span className="flex-1">{leaveWaiting} leave request{leaveWaiting === 1 ? '' : 's'} to decide</span><Icon name="chevronRight" size={18} className="text-ink-400" />
+      {approvals > 0 && (
+        <Link to="/approvals" className="card flex min-h-14 items-center gap-3 px-4 py-3 text-sm font-medium text-ink-800 active:bg-ink-50">
+          <Icon name="check" size={20} className="text-ink-500" /><span className="flex-1">{approvals} request{approvals === 1 ? '' : 's'} to approve</span><Icon name="chevronRight" size={18} className="text-ink-400" />
         </Link>
       )}
       <Link to={`/department-eod?date=${date}${unit.departmentId ? `&${new URLSearchParams({ locationId: String(unit.locationId), departmentId: String(unit.departmentId), ...(unit.sectionId ? { sectionId: String(unit.sectionId) } : {}) })}` : ''}`} className="card flex min-h-14 items-center gap-3 px-4 py-3 text-sm font-medium text-ink-800 active:bg-ink-50">

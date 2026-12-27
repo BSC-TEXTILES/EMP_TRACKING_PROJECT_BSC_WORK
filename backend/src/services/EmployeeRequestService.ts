@@ -20,7 +20,7 @@ import { SectionHeadService } from './SectionHeadService.js';
  */
 
 const ASK_LINK = '/my-section/team?show=requests';
-const DECIDE_LINK = '/employee-requests';
+const DECIDE_LINK = '/approvals?kind=employee';
 
 interface Unit { id: number; location_id: number; scope_type: 'department' | 'section'; department_id: number | null; section_id: number | null; name: string }
 

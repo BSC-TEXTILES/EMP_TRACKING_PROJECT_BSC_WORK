@@ -142,6 +142,20 @@ meRouter.post(
   })
 );
 
+/** The language of the screens and of the messages written for this person; other preferences stay. */
+meRouter.post(
+  '/language',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const { language } = parseBody(z.object({ language: z.enum(['en', 'kn']) }), req.body);
+    await execute(
+      `INSERT INTO employee_preferences (employee_id, preferences) VALUES (?, JSON_OBJECT('language', ?))
+       ON DUPLICATE KEY UPDATE preferences = JSON_SET(preferences, '$.language', ?), updated_at = NOW(3)`,
+      [currentUser(req).id, language, language],
+    );
+    res.json({ ok: true });
+  }),
+);
+
 /**
  * Export user data (GDPR)
  */
