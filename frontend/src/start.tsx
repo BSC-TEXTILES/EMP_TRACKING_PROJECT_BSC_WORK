@@ -10,10 +10,12 @@ import { NativeShell } from './components/mobile/NativeShell';
 import { initNativeSession, isNative } from './lib/native';
 import { initTheme } from './lib/theme';
 import { registerWebPushSubscription } from './lib/notifications';
+import { startLanguage } from './lib/language';
 import { initOutbox } from './lib/outbox';
 import { initErrorTracking } from './lib/errorTracking';
 
 initTheme();
+void startLanguage();
 initErrorTracking();
 if (isNative) document.documentElement.dataset.native = '1';
 

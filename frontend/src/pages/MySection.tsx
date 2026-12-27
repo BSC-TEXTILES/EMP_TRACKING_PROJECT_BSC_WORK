@@ -12,6 +12,7 @@ import { Icon } from '../components/icons';
 import { StatusButtons } from '../components/attendance/StatusControls';
 import { ShiftName, ShiftRequests, useShiftWaiting, type PendingShift, type ShiftMode } from '../components/attendance/ShiftChange';
 import type { AnyStatus, HalfSession } from '../components/attendance/attendanceShared';
+import { LanguageSwitch } from '../components/LanguageSwitch';
 import { TasksStep, type DayTask } from './my-section/TasksStep';
 import { MyDuty } from './my-section/MyDuty';
 import { TeamStep } from './my-section/TeamStep';
@@ -205,6 +206,7 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
         <Link to="/department-issues?raise=query" className="btn-secondary min-h-11 justify-center">Raise a query</Link>
         <Link to="/department-issues?raise=issue" className="btn-secondary min-h-11 justify-center">Raise an issue</Link>
       </div>
+      <LanguageSwitch />
     </>
   );
 }

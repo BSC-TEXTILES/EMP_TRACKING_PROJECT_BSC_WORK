@@ -1,3 +1,5 @@
+import { LanguageSwitch } from '../components/LanguageSwitch';
+import { language } from '../lib/language';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { api, errorMessage } from '../lib/api';
@@ -56,7 +58,7 @@ export default function Settings() {
   const savePreferences = async () => {
     setSaving(true);
     try {
-      await api.post('/me/preferences', preferences);
+      await api.post('/me/preferences', { ...preferences, language: language() });
       toast.success('Settings saved');
       
     } catch (caught) {
@@ -190,11 +192,7 @@ export default function Settings() {
                 </select>
               </Field>
               <Field label="Language">
-                <select className="input" value={preferences.language} onChange={(e) => handlePreferenceChange('language', e.target.value)}>
-                  <option value="en">English</option>
-                  <option value="hi">Hindi</option>
-                  <option value="ta">Tamil</option>
-                </select>
+                <LanguageSwitch />
               </Field>
               <Field label="Timezone">
                 <select className="input" value={preferences.timezone} onChange={(e) => handlePreferenceChange('timezone', e.target.value)}>

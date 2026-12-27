@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useDocumentTitle } from '../lib/hooks';
 import type { CurrentUser } from '../lib/types';
+import { LanguageSwitch } from '../components/LanguageSwitch';
 import { Icon } from '../components/icons';
 
 type OtpMethod = 'email' | 'totp' | 'recovery';
@@ -122,6 +123,7 @@ export default function Login() {
           <p className="text-xs font-semibold text-emerald-700 uppercase tracking-wider mt-0.5">Enterprise Workforce & Communication</p>
         </div>
 
+        <LanguageSwitch className="mb-4" />
         <div className="card p-6 sm:p-8">
           <h2 className="text-xl font-semibold text-ink-900 text-center">Sign in</h2>
           <p className="mt-1 text-sm text-ink-500 text-center">Use your employee ID, email or mobile number.</p>

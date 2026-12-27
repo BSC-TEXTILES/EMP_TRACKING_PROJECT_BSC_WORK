@@ -11,6 +11,7 @@ import { cx, formatTime, relativeTime } from '../lib/format';
 import { resolvedTheme, setThemePreference } from '../lib/theme';
 import { Avatar, Badge, EmptyState, Field, Modal, Skeleton } from './ui';
 import { ErrorBoundary } from './ErrorBoundary';
+import { saveLanguage } from '../lib/language';
 import { keepAppOnPhone } from '../lib/keepApp';
 import { OfflineBar } from './OfflineBar';
 import { Icon } from './icons';
@@ -302,6 +303,7 @@ export function AppShell() {
   const isHead = Boolean(user?.isSectionHead);
   const headFirst = isHeadView(user);
   useEffect(() => { if (headFirst) keepAppOnPhone(); }, [headFirst]);
+  useEffect(() => { if (user?.id) void saveLanguage(user.id).catch(() => undefined); }, [user?.id]);
   useSendMyPlace(isHead);
   /** How many requests wait for this person, for the number next to Approvals. */
   const decides = Boolean(user?.decidesEmployeeRequests) || canAny('leave.approve.manager', 'leave.approve.hr', 'attendance.corrections.approve');
