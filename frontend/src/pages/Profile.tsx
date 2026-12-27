@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../lib/api';
 import { useDocumentTitle } from '../lib/hooks';
+import { mediaUrl } from '../lib/native';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Badge, Card, Field, Modal, PageHeader, SectionHeader, Skeleton, StatCard, StatusBadge } from '../components/ui';
@@ -47,47 +48,10 @@ interface EmployeeDocument {
   id: number;
   documentType: string;
   title: string;
-  fileUrl: string;
+  url: string | null;
   status: string;
-  verifierName: string | null;
-  verifiedAt: string | null;
-  notes: string | null;
+  note: string | null;
   createdAt: string;
-}
-
-interface EmployeeSalary {
-  basicSalary: number;
-  hra: number;
-  specialAllowance: number;
-  conveyanceAllowance: number;
-  medicalAllowance: number;
-  grossSalary: number;
-  epfDeduction: number;
-  esiDeduction: number;
-  professionalTax: number;
-  tdsDeduction: number;
-  totalDeductions: number;
-  netSalary: number;
-  bankName: string | null;
-  bankAccountNo: string | null;
-  bankIfsc: string | null;
-  panNumber: string | null;
-  uanNumber: string | null;
-}
-
-interface PayrollRecord {
-  id: number;
-  month: number;
-  year: number;
-  workingDays: number;
-  presentDays: number;
-  payableDays: number;
-  grossEarnings: number;
-  totalDeductions: number;
-  netPay: number;
-  paymentStatus: string;
-  paidAt: string | null;
-  referenceNo: string | null;
 }
 
 export default function Profile() {
@@ -105,8 +69,6 @@ export default function Profile() {
   const [locationBusy, setLocationBusy] = useState(false);
   const [activityModalOpen, setActivityModalOpen] = useState(false);
   const [documents, setDocuments] = useState<EmployeeDocument[]>([]);
-  const [salary, setSalary] = useState<EmployeeSalary | null>(null);
-  const [payrolls, setPayrolls] = useState<PayrollRecord[]>([]);
 
   const loadLocations = async () => {
     try {
@@ -161,20 +123,8 @@ export default function Profile() {
       toast.error(errorMessage(caught));
     }
     try {
-      const docsRes = await api.get<{ documents: EmployeeDocument[] }>('/hr/documents');
+      const docsRes = await api.get<{ documents: EmployeeDocument[] }>(`/employee-documents/${user?.id}`);
       setDocuments(docsRes.documents ?? []);
-    } catch {
-      // ignore
-    }
-    try {
-      const salRes = await api.get<{ salaries: EmployeeSalary[] }>('/hr/salaries');
-      setSalary(salRes.salaries?.[0] ?? null);
-    } catch {
-      // ignore
-    }
-    try {
-      const prRes = await api.get<{ records: PayrollRecord[] }>(`/hr/payroll?year=${new Date().getFullYear()}`);
-      setPayrolls(prRes.records ?? []);
     } catch {
       // ignore
     }
@@ -340,14 +290,14 @@ export default function Profile() {
         </Card>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div>
         <Card className="card-pad">
           <SectionHeader
-            title="My employment documents"
-            description="Verified identity, education and compliance documents on file with HR."
+            title="My documents"
+            description="Your department head or HR adds these."
           />
           {documents.length === 0 ? (
-            <p className="mt-4 text-xs text-ink-400">No documents have been uploaded yet.</p>
+            <p className="mt-4 text-xs text-ink-400">Nothing has been added yet.</p>
           ) : (
             <div className="mt-3 divide-y divide-ink-100 dark:divide-ink-800 text-sm">
               {documents.map((doc) => (
@@ -355,13 +305,13 @@ export default function Profile() {
                   <div className="min-w-0">
                     <p className="font-medium text-ink-800 dark:text-ink-200 truncate">{doc.title}</p>
                     <p className="text-xs text-ink-400">{titleize(doc.documentType)} · {formatDate(doc.createdAt)}</p>
-                    {doc.notes && <p className="text-xs text-ink-500 italic mt-0.5">{doc.notes}</p>}
+                    {doc.note && <p className="text-xs text-ink-500 italic mt-0.5">{doc.note}</p>}
                   </div>
                   <div className="flex items-center gap-2">
                     <StatusBadge status={doc.status} />
-                    {doc.fileUrl && (
+                    {doc.url && (
                       <a
-                        href={doc.fileUrl}
+                        href={mediaUrl(doc.url)}
                         target="_blank"
                         rel="noreferrer"
                         className="btn-secondary btn-xs inline-flex items-center gap-1"
@@ -375,91 +325,7 @@ export default function Profile() {
             </div>
           )}
         </Card>
-
-        <Card className="card-pad">
-          <SectionHeader
-            title="My salary & compensation"
-            description="Confidential salary breakdown and statutory deductions."
-          />
-          {!salary ? (
-            <p className="mt-4 text-xs text-ink-400">Salary structure is being configured by HR.</p>
-          ) : (
-            <div className="mt-3 space-y-3">
-              <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
-                <div className="rounded-lg bg-ink-50 dark:bg-ink-900/50 p-2.5">
-                  <span className="text-ink-400 block">Basic Salary</span>
-                  <span className="text-sm font-semibold text-ink-800 dark:text-ink-200">₹{salary.basicSalary.toLocaleString()}</span>
-                </div>
-                <div className="rounded-lg bg-ink-50 dark:bg-ink-900/50 p-2.5">
-                  <span className="text-ink-400 block">HRA</span>
-                  <span className="text-sm font-semibold text-ink-800 dark:text-ink-200">₹{salary.hra.toLocaleString()}</span>
-                </div>
-                <div className="rounded-lg bg-ink-50 dark:bg-ink-900/50 p-2.5">
-                  <span className="text-ink-400 block">Special Allowance</span>
-                  <span className="text-sm font-semibold text-ink-800 dark:text-ink-200">₹{salary.specialAllowance.toLocaleString()}</span>
-                </div>
-                <div className="rounded-lg bg-brand-500/10 p-2.5">
-                  <span className="text-brand-600 dark:text-brand-400 block">Gross Salary</span>
-                  <span className="text-sm font-bold text-brand-700 dark:text-brand-300">₹{salary.grossSalary.toLocaleString()}</span>
-                </div>
-                <div className="rounded-lg bg-rose-500/10 p-2.5">
-                  <span className="text-rose-600 dark:text-rose-400 block">Total Deductions</span>
-                  <span className="text-sm font-bold text-rose-700 dark:text-rose-300">₹{salary.totalDeductions.toLocaleString()}</span>
-                </div>
-                <div className="rounded-lg bg-emerald-500/10 p-2.5">
-                  <span className="text-emerald-600 dark:text-emerald-400 block">Net Take-Home</span>
-                  <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300">₹{salary.netSalary.toLocaleString()}</span>
-                </div>
-              </div>
-
-              {(salary.bankAccountNo || salary.panNumber || salary.uanNumber) && (
-                <div className="rounded-lg border border-ink-100 dark:border-ink-800 p-2.5 text-xs text-ink-500 space-y-1">
-                  {salary.bankName && <div><span className="font-medium text-ink-700 dark:text-ink-300">Bank:</span> {salary.bankName} {salary.bankAccountNo ? `(A/C: ••••${salary.bankAccountNo.slice(-4)})` : ''}</div>}
-                  {salary.panNumber && <div><span className="font-medium text-ink-700 dark:text-ink-300">PAN:</span> {salary.panNumber}</div>}
-                  {salary.uanNumber && <div><span className="font-medium text-ink-700 dark:text-ink-300">UAN:</span> {salary.uanNumber}</div>}
-                </div>
-              )}
-            </div>
-          )}
-        </Card>
       </div>
-
-      {payrolls.length > 0 && (
-        <Card className="card-pad">
-          <SectionHeader
-            title="Monthly payslips history"
-            description="Your monthly attendance, earnings and net payout records."
-          />
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full text-left text-xs text-ink-700 dark:text-ink-300">
-              <thead>
-                <tr className="border-b border-ink-100 dark:border-ink-800 text-[11px] font-semibold text-ink-400 uppercase">
-                  <th className="py-2">Period</th>
-                  <th className="py-2">Payable Days</th>
-                  <th className="py-2">Gross Earnings</th>
-                  <th className="py-2">Deductions</th>
-                  <th className="py-2">Net Pay</th>
-                  <th className="py-2">Status</th>
-                  <th className="py-2">Paid On</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-ink-50 dark:divide-ink-800/50">
-                {payrolls.map((pr) => (
-                  <tr key={pr.id}>
-                    <td className="py-2.5 font-medium">{new Date(pr.year, pr.month - 1).toLocaleString('default', { month: 'short' })} {pr.year}</td>
-                    <td className="py-2.5">{pr.payableDays} / {pr.workingDays}</td>
-                    <td className="py-2.5">₹{pr.grossEarnings.toLocaleString()}</td>
-                    <td className="py-2.5 text-rose-600 dark:text-rose-400">₹{pr.totalDeductions.toLocaleString()}</td>
-                    <td className="py-2.5 font-bold text-emerald-600 dark:text-emerald-400">₹{pr.netPay.toLocaleString()}</td>
-                    <td className="py-2.5"><StatusBadge status={pr.paymentStatus} /></td>
-                    <td className="py-2.5 text-ink-400">{pr.paidAt ? formatDate(pr.paidAt) : '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
 
       {locationInfo?.canChange && (
         <Card className="card-pad">

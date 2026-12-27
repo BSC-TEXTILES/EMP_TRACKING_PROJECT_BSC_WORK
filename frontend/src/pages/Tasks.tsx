@@ -429,10 +429,10 @@ export default function Tasks() {
                 Clear all tasks
               </button>
             )}
-            <button type="button" className="btn-secondary h-10" disabled={generatingDaily} onClick={() => void handleGenerate()} title="Assign today's SOP tasks for your role (existing tasks are never duplicated)">
+            {!watchesOnly && <button type="button" className="btn-secondary h-10" disabled={generatingDaily} onClick={() => void handleGenerate()} title="Assign today's SOP tasks for your role (existing tasks are never duplicated)">
               <Icon name="refresh" size={16} className={generatingDaily ? 'animate-spin' : ''} />
               {generatingDaily ? 'Checking…' : 'Get my tasks for today'}
-            </button>
+            </button>}
             {canGiveDaily && (
               <button type="button" className="btn-secondary h-10" onClick={() => setTodayOpen(true)}>
                 <Icon name="users" size={16} />
@@ -693,7 +693,7 @@ export default function Tasks() {
                         Clear filters
                       </button>
                     ) : (
-                      <button className="btn-secondary btn-sm" onClick={() => void handleGenerate()}>Get my tasks for today</button>
+                      watchesOnly ? undefined : <button className="btn-secondary btn-sm" onClick={() => void handleGenerate()}>Get my tasks for today</button>
                     )}
                     {canAllocate && <button className="btn-primary btn-sm" onClick={() => setCreateOpen(true)}>Allocate task</button>}
                   </div>

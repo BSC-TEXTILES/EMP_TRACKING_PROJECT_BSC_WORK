@@ -484,6 +484,7 @@ export const api = {
   delWithBody: <T>(path: string, body: unknown) => request<T>(path, { method: 'DELETE', body: JSON.stringify(body) }),
   upload: <T>(file: File) => uploadFile(file) as Promise<T>,
   uploadFile,
+  postForm: <T>(path: string, form: FormData) => request<T>(path, { method: 'POST', body: form }),
   uploadPhoto: <T>(file: File) => {
     const form = new FormData();
     form.append('file', file);

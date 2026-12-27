@@ -857,6 +857,12 @@ async function ensureTaskAssignment(): Promise<void> {
   // 095: people added from now on get into the app only when an administrator gives access.
   await safeAlter('ALTER TABLE employees ADD COLUMN app_access TINYINT(1) NOT NULL DEFAULT 1');
 
+  // 096: employee documents are private files; removing one only takes it off the list.
+  await safeAlter('ALTER TABLE employee_documents ADD COLUMN storage_key VARCHAR(255) NULL');
+  await safeAlter('ALTER TABLE employee_documents ADD COLUMN uploaded_by BIGINT UNSIGNED NULL');
+  await safeAlter('ALTER TABLE employee_documents ADD COLUMN removed_at DATETIME(3) NULL');
+  await safeAlter('ALTER TABLE employee_documents ADD COLUMN removed_by BIGINT UNSIGNED NULL');
+
   // 094: employee requests of heads, and where heads are while on duty.
   await safeExec(`CREATE TABLE IF NOT EXISTS employee_requests (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,

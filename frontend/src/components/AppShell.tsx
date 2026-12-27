@@ -176,7 +176,6 @@ export function AppShell() {
   useEffect(() => {
     if (!user) return;
     const modules: [RegExp, string][] = [
-      [/^\/hr/, 'HR Management'],
       [/^\/tasks/, 'Task Management'],
       [/^\/reports/, 'Daily Work Report'],
       [/^\/attendance/, 'Attendance'],
@@ -294,6 +293,7 @@ export function AppShell() {
               { to: '/my-section', label: 'Today', icon: 'home', show: true },
               { to: '/my-section/attendance', label: 'Team Attendance', icon: 'userCheck', show: true },
               { to: '/my-section/team', label: 'My Team and Requests', icon: 'users', show: true },
+              { to: '/my-section/documents', label: 'Employee Documents', icon: 'file', show: true },
               { to: '/my-section/stock', label: 'Stock and Parcels', icon: 'inbox', show: true },
               { to: '/my-section/tasks', label: 'Tasks', icon: 'list', show: true },
               { to: '/my-section/sop', label: 'Daily SOPs', icon: 'tasks', show: true },
@@ -344,6 +344,8 @@ export function AppShell() {
           items: [
             { to: '/mall/overview', label: 'Overview', icon: 'dashboard', show: true },
             { to: '/mall/employees', label: 'Employees', icon: 'users', show: canAny('employees.view.team', 'employees.view.all', 'employees.manage') },
+            { to: '/admin/employees', label: 'Employee Directory', icon: 'users', show: canAny('employees.view.team', 'employees.view.all') },
+            { to: '/employee-documents', label: 'Employee Documents', icon: 'file', show: canAny('*', 'employees.manage') },
             {
               to: '/mall/floor-sections',
               label: 'Floors & Sections',
@@ -401,17 +403,6 @@ export function AppShell() {
               label: 'User Activity Tracking',
               items: [
                 { to: '/activity-tracking', label: 'User Activity Tracking', icon: 'activity', show: true },
-              ],
-            },
-            {
-              label: 'Human Resources',
-              items: [
-                { to: '/hr/dashboard', label: 'HR Dashboard', icon: 'dashboard', show: true },
-                { to: '/admin/employees', label: 'Employee Directory', icon: 'users', show: canAny('employees.view.team', 'employees.view.all') },
-                { to: '/hr/payroll', label: 'Salary & Payroll', icon: 'wallet', show: canAny('employees.manage', 'org.manage', 'admin.dashboard') },
-                { to: '/hr/documents', label: 'Employee Documents', icon: 'file', show: canAny('employees.manage', 'employees.view.all') },
-                { to: '/hr/travel', label: 'Travel & Ticket Booking', icon: 'ticket', show: true },
-                { to: '/hr/announcements', label: 'HR Announcements', icon: 'bell', show: true },
               ],
             },
           ]

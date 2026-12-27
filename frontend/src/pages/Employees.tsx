@@ -326,7 +326,7 @@ export default function Employees() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Employee directory & HR"
+        title="Employee Directory"
         description="Scoped by reporting structure: managers see their team, HR and administrators see the organisation."
         actions={
           <>

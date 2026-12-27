@@ -6,6 +6,7 @@ import { closePool } from '../src/db/index.js';
 import { assertNonDestructive } from '../src/db/migrate.js';
 import { today } from '../src/lib/dates.js';
 import { createApp } from '../src/index.js';
+import { addEmployee, signIn, storeId } from './helpers.js';
 
 const app = createApp();
 afterAll(async () => {
@@ -54,7 +55,11 @@ describe('Phase 4: Role-Wise SOP & Daily Checklist Management', () => {
     expect(dash.status).toBe(200);
     expect(dash.body.summary).toBeDefined();
 
-    const execRes = await admin.post('/api/role-sop/execute').send({
+    // The Super Admin sees the work of others and gets none.
+    expect((await admin.post('/api/role-sop/execute').send({ sopDate, templateId, status: 'completed' })).status).toBe(403);
+
+    const worker = await signIn(app, (await addEmployee('employee', { location: await storeId('DAV') })).email);
+    const execRes = await worker.post('/api/role-sop/execute').send({
       sopDate,
       templateId,
       status: 'completed',

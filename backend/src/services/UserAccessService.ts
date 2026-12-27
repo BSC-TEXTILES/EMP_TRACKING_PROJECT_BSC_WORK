@@ -264,7 +264,7 @@ export const MODULE_CATALOG: ModuleDefinition[] = [
   },
   {
     key: 'hr_dashboard',
-    label: 'HR Dashboard & Payroll',
+    label: 'Employee Directory & Documents',
     category: 'TRACKING & HR',
     actions: {
       view: ['employees.view.all', 'admin.dashboard'],
@@ -815,7 +815,8 @@ export class UserAccessService {
         locationName: emp.location_name ? String(emp.location_name) : null,
       },
       hasAccess: emp.role_slug === 'super_admin' || Number(emp.app_access) === 1,
-      catalog: MODULE_CATALOG,
+      // The travel pages are gone; what was saved for them stays in force.
+      catalog: MODULE_CATALOG.filter((m) => m.key !== 'travel'),
       idCardCatalog: ID_CARD_PERMISSIONS,
       permissionMode,
       fullProjectAccess: permissionMode === 'full_access',

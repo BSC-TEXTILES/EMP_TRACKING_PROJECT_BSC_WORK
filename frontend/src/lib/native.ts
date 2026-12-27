@@ -92,7 +92,7 @@ export function mediaUrl<T extends string | null | undefined>(src: T): T {
   }
   if (!path.startsWith('/')) return src;
   const absolute = `${API_ORIGIN}${path}`;
-  const needsToken = /^\/api\/(files\/\d+|exports)(\/|\?|$)/.test(path) && !/[?&]mt=/.test(path);
+  const needsToken = /^\/api\/(files\/\d+|employee-documents\/files\/\d+|exports)(\/|\?|$)/.test(path) && !/[?&]mt=/.test(path);
   if (!needsToken || !media) return absolute as T;
   return `${absolute}${absolute.includes('?') ? '&' : '?'}mt=${encodeURIComponent(media.token)}` as T;
 }
