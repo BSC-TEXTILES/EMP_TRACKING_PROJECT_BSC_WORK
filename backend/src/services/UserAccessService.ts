@@ -598,7 +598,7 @@ export class UserAccessService {
     const structural = fullAdmin ? null : await structuralEmployeeIds(actor);
     const allowed = rows.filter((r) =>
       Number(r.id) !== actor.id && r.role_slug !== 'super_admin'
-      && (unrestricted || Number(r.role_level) < Number(actor.roleLevel ?? 0))
+      && (unrestricted || fullAdmin || Number(r.role_level) < Number(actor.roleLevel ?? 0))
       && (stores === null || (r.location_id !== null && stores.includes(Number(r.location_id))))
       && (structural === null || structural.includes(Number(r.id))));
     const change = allowed.filter((r) => (Number(r.app_access) === 1) !== give).map((r) => Number(r.id));
@@ -638,7 +638,12 @@ export class UserAccessService {
     const fullAdmin = isFullAccessAdmin(actor);
     const unrestricted = isUnrestrictedAccessAdmin(actor);
     if (!unrestricted) {
-      if (String(emp.role_slug) === 'super_admin' || Number(emp.role_level ?? 0) >= Number(actor.roleLevel ?? 0)) {
+      // Super Admin is off-limits to everyone else. Full-access admins may manage every other role;
+      // ordinary managers may manage only roles below their own.
+      if (String(emp.role_slug) === 'super_admin') {
+        throw ApiError.forbidden('You cannot view or modify access for the Super Admin.');
+      }
+      if (!fullAdmin && Number(emp.role_level ?? 0) >= Number(actor.roleLevel ?? 0)) {
         throw ApiError.forbidden('You cannot view or modify access for a role at or above your own.');
       }
     }
@@ -912,8 +917,13 @@ export class UserAccessService {
 
     const fullAdmin = isFullAccessAdmin(actor);
     const unrestricted = isUnrestrictedAccessAdmin(actor);
-    if (!unrestricted && (emp.role_slug === 'super_admin' || Number(emp.role_level ?? 0) >= Number(actor.roleLevel ?? 0))) {
-      throw ApiError.forbidden('You cannot modify access for a role at or above your own.');
+    if (!unrestricted) {
+      if (emp.role_slug === 'super_admin') {
+        throw ApiError.forbidden('You cannot modify access for the Super Admin.');
+      }
+      if (!fullAdmin && Number(emp.role_level ?? 0) >= Number(actor.roleLevel ?? 0)) {
+        throw ApiError.forbidden('You cannot modify access for a role at or above your own.');
+      }
     }
     const locationScope = fullAdmin ? null : await rawAllowedLocationIds(actor);
     if (!fullAdmin) {
