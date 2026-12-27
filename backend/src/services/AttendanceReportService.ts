@@ -21,14 +21,14 @@ export type GroupBy = (typeof GROUPS)[number];
 export interface ReportFilters extends Pick<RegisterFilters, 'locationId' | 'floorId' | 'sectionId' | 'departmentId'> { groupBy: GroupBy; month?: string; date?: string }
 
 type Cell = { code: string; auto: boolean };
-interface Person { id: number; code: string; name: string; store: string; floor: string; section: string; department: string; designation: string; photoUrl?: string | null; days: Record<number, Cell>; totals: Totals }
+export interface Person { id: number; code: string; name: string; store: string; floor: string; section: string; department: string; designation: string; photoUrl?: string | null; days: Record<number, Cell>; totals: Totals }
 interface Totals { present: number; half: number; absent: number; leave: number; off: number; notMarked: number }
 const COLUMNS: { key: keyof Totals; label: string }[] = [
   { key: 'present', label: 'Present' }, { key: 'half', label: 'Half day' }, { key: 'absent', label: 'Absent' },
   { key: 'leave', label: 'Leave' }, { key: 'off', label: 'Off / holiday' }, { key: 'notMarked', label: 'Not marked' },
 ];
 const none = (): Totals => ({ present: 0, half: 0, absent: 0, leave: 0, off: 0, notMarked: 0 });
-const columnOf = (code: string): keyof Totals =>
+export const columnOf = (code: string): keyof Totals =>
   code === 'P' || code === 'HP' || code === 'OD' ? 'present' : code === 'MH' || code === 'AH' ? 'half' : code === 'A' ? 'absent' : code === 'L' ? 'leave' : code === 'WO' || code === 'GH' || code === 'CH' ? 'off' : 'notMarked';
 const STATUS: Record<string, [EffectiveStatus, ('morning' | 'afternoon')?]> = {
   P: ['present'], HP: ['holiday_present'], OD: ['on_duty'], MH: ['half_day', 'morning'], AH: ['half_day', 'afternoon'], A: ['absent'], L: ['on_leave'], WO: ['weekly_off'], GH: ['holiday'], CH: ['holiday'],
@@ -39,7 +39,8 @@ const ABSENT_DAYS = 4;
 const LONG_DAYS = 7;
 const aboutAbsence = (name: string, code: string) => `Long absence: ${name} (${code})`.slice(0, 200);
 
-async function people(user: AuthUser, f: RegisterFilters, month: string): Promise<Person[]> {
+/** The people of a month as this person sees them in the register, with the mark of every day. */
+export async function people(user: AuthUser, f: RegisterFilters, month: string): Promise<Person[]> {
   const { rows } = await AttendanceRegisterService.monthlyEmployees(user, { ...f, month }, false);
   const computed = new Map((await AttendanceRegisterService.computeMonth(
     rows.map((r) => ({ id: Number(r.id), location_id: r.location_id, weekly_off_day: r.weekly_off_day, joining_date: r.joining_date })), month, { untilToday: true })).map((c) => [c.employeeId, c]));

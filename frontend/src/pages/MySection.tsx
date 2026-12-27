@@ -236,6 +236,7 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
       </section>
       <div className="grid grid-cols-2 gap-3">
         <Link to="/attendance-report" className="btn-secondary min-h-11 justify-center">Attendance report</Link>
+        <Link to="/health-report" className="btn-secondary min-h-11 justify-center">Health report</Link>
         <Link to="/mall/store-directory" className="btn-secondary min-h-11 justify-center">Store directory</Link>
         <Link to="/department-issues?raise=query" className="btn-secondary min-h-11 justify-center">Raise a query</Link>
         <Link to="/department-issues?raise=issue" className="btn-secondary min-h-11 justify-center">Raise an issue</Link>

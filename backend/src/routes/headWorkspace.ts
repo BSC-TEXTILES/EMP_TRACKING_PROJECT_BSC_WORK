@@ -4,6 +4,7 @@ import { today } from '../lib/dates.js';
 import { asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser, type AuthedRequest } from '../middleware/auth.js';
 import { AttendanceReportService, GROUPS } from '../services/AttendanceReportService.js';
+import { HEALTH_GROUPS, HealthReportService } from '../services/HealthReportService.js';
 import { HeadUnitService } from '../services/HeadUnitService.js';
 import { MAX_PHOTOS, PROBLEMS, SUPPORT_ANSWERS, SUPPORT_KINDS, SupportRequestService, type Problem } from '../services/SupportRequestService.js';
 
@@ -97,6 +98,18 @@ attendanceReportsRouter.get('/alerts', asyncHandler(async (req: AuthedRequest, r
 attendanceReportsRouter.post('/alerts/:employeeId/query', asyncHandler(async (req: AuthedRequest, res) => {
   const { note } = parseBody(z.object({ note: text(500) }), req.body);
   res.status(201).json(await AttendanceReportService.askAbout(currentUser(req), intParam(req.params.employeeId), note ?? null, clientIp(req)));
+}));
+
+/** How well a store, floor, department or section is doing: one day, or a month up to today. */
+export const healthReportsRouter = Router();
+healthReportsRouter.use(authenticate);
+const healthFilters = z.object({ groupBy: z.enum(HEALTH_GROUPS).optional(), month: z.string().regex(/^\d{4}-\d{2}$/).optional(), date: day.optional(), format: z.enum(['pdf', 'xlsx']).default('pdf') });
+healthReportsRouter.get('/', asyncHandler(async (req: AuthedRequest, res) => {
+  res.json(await HealthReportService.report(currentUser(req), parseBody(healthFilters, req.query)));
+}));
+healthReportsRouter.get('/export', asyncHandler(async (req: AuthedRequest, res) => {
+  const { format, ...f } = parseBody(healthFilters, req.query);
+  sendFile(res, await HealthReportService.export(currentUser(req), f, format, clientIp(req)));
 }));
 
 /** Requests to HR, the maintenance head and, for stationery, the Junior Admin Manager. */
