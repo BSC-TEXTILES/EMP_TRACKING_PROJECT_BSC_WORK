@@ -99,8 +99,9 @@ export default function MySection() {
     return <div className="card mx-auto max-w-2xl"><EmptyState title="No section is assigned to you" description="Ask your store administrator to make you head of a section or department." /></div>;
   }
 
-  const active = step === 'attendance' || step === 'stock' || step === 'sop' || step === 'tasks' || step === 'team' || step === 'documents' || step === 'sections' || step === 'checklist' ? step : 'home';
-  const titles = { home: unit.name, attendance: 'Attendance', stock: 'Stock and parcels', sop: 'Daily SOPs', tasks: 'Tasks', team: 'My team', documents: 'Employee documents', sections: 'Sections', checklist: 'Checklist' };
+  // The SOPs and the tasks used to be two pages; the old address opens the same one.
+  const active = step === 'sop' ? 'tasks' : step === 'attendance' || step === 'stock' || step === 'tasks' || step === 'team' || step === 'documents' || step === 'sections' || step === 'checklist' ? step : 'home';
+  const titles = { home: unit.name, attendance: 'Attendance', stock: 'Stock and parcels', tasks: 'Daily SOPs and tasks', team: 'My team', documents: 'Employee documents', sections: 'Sections', checklist: 'Checklist' };
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -109,7 +110,7 @@ export default function MySection() {
           <h1 className="text-xl font-semibold text-ink-900">{titles[active]}</h1>
           <p className="text-sm text-ink-600">{active === 'home' ? `${unit.locationName}${unit.departmentName && unit.departmentName !== unit.name ? ` · ${unit.departmentName}` : ''} · ${user?.fullName ?? ''}` : `${unit.name}, ${unit.locationName}`}</p>
         </div>
-        {active !== 'tasks' && active !== 'team' && active !== 'documents' && active !== 'sections' && <input type="date" className="input h-11 w-auto text-base" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />}
+        {active !== 'team' && active !== 'documents' && active !== 'sections' && <input type="date" className="input h-11 w-auto text-base" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />}
       </div>
       {mine.units.length > 1 && active !== 'tasks' && (
         <select className="input h-11 text-base" aria-label="Section" value={unit.id} onChange={(e) => { setUnitId(Number(e.target.value)); sessionStorage.setItem('my_section_unit', e.target.value); }}>
@@ -135,8 +136,7 @@ export default function MySection() {
       {active === 'stock' && <StockStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.stock} />}
       {active === 'sections' && <SectionsStep key={unit.id} unit={unit} registerUrl={registerPath(unit, todayDateString())} />}
       {active === 'checklist' && <ChecklistStep key={`${unit.id}-${date}`} unit={unit} date={date} />}
-      {active === 'sop' && <SopStep key={date} date={date} />}
-      {active === 'tasks' && <TasksStep unit={unit} registerUrl={registerPath(unit, todayDateString())} />}
+      {active === 'tasks' && <TasksStep unit={unit} registerUrl={registerPath(unit, todayDateString())} isToday={date === todayDateString()} sops={<SopStep key={date} date={date} />} />}
     </div>
   );
 }
@@ -159,7 +159,7 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
   const [coming, setComing] = useState<Transfer[]>([]);
   const [tasks, setTasks] = useState<DayTask[]>([]);
   const [approvals, setApprovals] = useState(0);
-  const [checks, setChecks] = useState<{ done: number; all: number } | null>(null);
+  const [checks, setChecks] = useState<{ done: number; all: number; submitted: boolean } | null>(null);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
@@ -182,7 +182,7 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
     api.get<{ items: unknown[] }>('/approvals').then((r) => setApprovals(r.items.length)).catch(() => {});
   }, []);
   useEffect(() => {
-    api.get<{ items: { done: boolean }[] }>(`/my-unit/${unit.id}/checklist?date=${date}`).then((r) => setChecks({ done: r.items.filter((i) => i.done).length, all: r.items.length })).catch(() => {});
+    api.get<{ submission: object | null; items: { result: string }[] }>(`/my-unit/${unit.id}/checklist?date=${date}`).then((r) => setChecks({ done: r.items.filter((i) => i.result !== 'open').length, all: r.items.length, submitted: r.submission !== null })).catch(() => {});
   }, [unit.id, date]);
   useSocketEvent('mall:updated', () => void load());
   useSocketEvent('task:updated', () => void load());
@@ -194,6 +194,7 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
   const comingParcels = coming.reduce((n, c) => n + c.parcelsSent, 0);
   const sopTotal = sop.summary.totalAssigned - sop.summary.notApplicable;
   const sopOpen = sop.summary.pending + sop.summary.notCompleted;
+  const late = sop.summary.overdue + tasks.filter((k) => k.overdue).length;
   return (
     <>
       {att.summary.total > 0 && (
@@ -210,14 +211,11 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
         <StepLink to="team" icon="users" title="My team" done={false} status={`${att.summary.total} ${att.summary.total === 1 ? 'person' : 'people'}`} detail="Ask for someone from another department" />
         <StepLink to="stock" icon="inbox" title="Stock and parcels" done={t.entries > 0 && coming.length === 0}
           detail={coming.length > 0 ? `${parcelText(comingParcels)} coming to you${coming.some((c) => c.isLate) ? ', some late' : ''}` : undefined} urgent={coming.length > 0}
-          status={!unit.departmentId ? 'This section has no department set' : t.entries === 0 ? 'Nothing entered yet' : `${t.received} parcel${t.received === 1 ? '' : 's'} received, ${t.opened} opened`} />
-        <StepLink to="tasks" icon="list" title="Tasks" done={tasks.length > 0 && tasks.every((k) => k.done)}
-          status={tasks.length === 0 ? 'None for today' : `${tasks.filter((k) => k.done).length} of ${tasks.filter((k) => !k.overdue).length} done today`}
-          detail={tasks.some((k) => k.overdue) ? `${tasks.filter((k) => k.overdue).length} overdue` : undefined} urgent={tasks.some((k) => k.overdue)} />
-        <StepLink to="checklist" icon="check" title="Checklist" done={Boolean(checks?.all) && checks!.done === checks!.all} status={!checks?.all ? 'Make your own list' : `${checks.done} of ${checks.all} done`} />
-        <StepLink to="sop" icon="tasks" title="Daily SOPs" done={sop.summary.totalAssigned > 0 && sopOpen === 0}
-          status={sop.summary.totalAssigned === 0 ? 'None set for your role' : `${sop.summary.completed} of ${sopTotal} done`}
-          detail={sop.summary.overdue > 0 ? `${sop.summary.overdue} overdue` : undefined} urgent={sop.summary.overdue > 0} />
+          status={!unit.departmentId ? 'This section has no department set' : t.entries === 0 ? 'Only if stock came or left' : `${t.received} parcel${t.received === 1 ? '' : 's'} received, ${t.opened} opened`} />
+        <StepLink to="tasks" icon="tasks" title="Daily SOPs and tasks" done={sop.summary.totalAssigned + tasks.length > 0 && sopOpen === 0 && tasks.every((k) => k.done)}
+          status={[sop.summary.totalAssigned > 0 && `${sop.summary.completed} of ${sopTotal} SOPs done`, tasks.length > 0 && `${tasks.filter((k) => k.done).length} of ${tasks.length} tasks done`].filter(Boolean).join(', ') || 'None for today'}
+          detail={late > 0 ? `${late} overdue` : undefined} urgent={late > 0} />
+        <StepLink to="checklist" icon="check" title="Checklist" done={Boolean(checks?.submitted)} status={!checks?.all ? 'Make your own list' : checks.submitted ? 'Submitted' : checks.done === checks.all ? 'All answered. Submit to finish' : `${checks.done} of ${checks.all} answered`} />
       </div>
       {approvals > 0 && (
         <Link to="/approvals" className="card flex min-h-14 items-center gap-3 px-4 py-3 text-sm font-medium text-ink-800 active:bg-ink-50">
