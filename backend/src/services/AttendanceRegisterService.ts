@@ -1110,7 +1110,7 @@ export class AttendanceRegisterService {
    * register writes. Shared by the monthly sheet, its exports and payroll.
    */
   static async computeMonth(
-    employees: { id: number; location_id: number | null; weekly_off_day: number | null; joining_date: string | null }[],
+    employees: { id: number; location_id: number | null; weekly_off_day: number | null; joining_date: string | null; exit_date?: string | null }[],
     month: string,
     opts: { untilToday: boolean },
   ) {
@@ -1161,7 +1161,7 @@ export class AttendanceRegisterService {
       const totals = {
         present: 0, holidayPresent: 0, morningHalf: 0, afternoonHalf: 0, absent: 0, leave: 0, onDuty: 0,
         weeklyOff: 0, holidays: 0, notMarked: 0, workingDays: 0, attendedDays: 0,
-        unpaidHalfDays: 0, lwpDays: 0, preJoiningDays: 0,
+        unpaidHalfDays: 0, lwpDays: 0, preJoiningDays: 0, afterExitDays: 0,
       };
       const days: Record<number, { code: string; auto: boolean; holiday?: string }> = {};
       const joining = emp.joining_date ? String(emp.joining_date).slice(0, 10) : null;
@@ -1171,6 +1171,7 @@ export class AttendanceRegisterService {
       dates.forEach((d, idx) => {
         const day = idx + 1;
         if (joining && d < joining) { days[day] = { code: '-', auto: true }; totals.preJoiningDays += 1; return; }
+        if (emp.exit_date && d > emp.exit_date) { days[day] = { code: '-', auto: true }; totals.afterExitDays += 1; return; }
         const rec = att.get(`${emp.id}|${d}`);
         const hol = holidayFor(emp.location_id === null ? null : Number(emp.location_id), d);
         const isOff = new Date(`${d}T00:00:00Z`).getUTCDay() === offDay;
@@ -1363,6 +1364,81 @@ export class AttendanceRegisterService {
     if (lines.length === 0) doc.text('No employees matched the selected filters.', 24, yPos);
     doc.end();
     return { buffer: await done, filename, contentType: 'application/pdf' };
+  }
+
+  /**
+   * One line per employee for the salary of a month, in Excel. Counted like the monthly sheet and
+   * payroll: weekly offs, holidays, paid leave and duty are paid; absences, unpaid leave, unpaid half
+   * days and the days before joining or after leaving are not. People who left in the month are included.
+   * The bank account is only there for those who may open the employee documents.
+   */
+  static async exportSalary(user: AuthUser, f: RegisterFilters & { month?: string }, ip?: string) {
+    if (isEmployeeOnlyUser(user)) throw ApiError.forbidden('The salary sheet is for managers.');
+    const month = AttendanceRegisterService.parseMonth(f.month);
+    const [y, m] = month.split('-').map(Number);
+    const dates = datesInMonth(y, m);
+    const [start, end] = [dates[0], dates[dates.length - 1]];
+    const scope = await employeeScope(user, f, { from: start, to: end });
+    const where = scope.where.map((w) => (w === "e.status = 'active'" ? "(e.status = 'active' OR (e.status = 'inactive' AND e.exit_date >= ?))" : w));
+    const withBank = user.permissions.includes('*') || user.permissions.includes('employees.manage');
+    const rows = await query<Record<string, unknown>>(
+      `SELECT e.id, e.employee_code, e.full_name, e.location_id, e.weekly_off_day, l.name AS store, d.name AS department, dg.title AS designation,
+              DATE_FORMAT(e.joining_date, '%Y-%m-%d') AS joining_date, IF(e.status = 'inactive', DATE_FORMAT(e.exit_date, '%Y-%m-%d'), NULL) AS exit_date,
+              b.bank_name, b.account_number, b.ifsc
+       FROM employees e LEFT JOIN locations l ON l.id = e.location_id LEFT JOIN departments d ON d.id = e.department_id
+       LEFT JOIN designations dg ON dg.id = e.designation_id LEFT JOIN employee_bank_details b ON b.employee_id = e.id
+       WHERE ${where.join(' AND ')} ORDER BY l.name, d.name, e.full_name, e.id LIMIT 5000`,
+      [start, ...scope.params]);
+    const text = (v: unknown) => (v ? String(v) : '');
+    const people = rows.map((r) => ({ id: Number(r.id), location_id: r.location_id as number | null, weekly_off_day: r.weekly_off_day as number | null, joining_date: r.joining_date as string | null, exit_date: r.exit_date as string | null }));
+    const byId = new Map((await AttendanceRegisterService.computeMonth(people, month, { untilToday: true })).map((c) => [c.employeeId, c.totals]));
+
+    const grace = Math.max(0, Number((await getSettings(['attendance_grace_minutes'])).attendance_grace_minutes ?? 15) || 15);
+    const late = new Map<number, number>();
+    if (people.length > 0) {
+      const marks = await query<{ employee_id: number; arrival_time: string | null; check_in_at: string | null; shift_start_time: string | null }>(
+        `SELECT employee_id, arrival_time, check_in_at, shift_start_time FROM attendance
+         WHERE session_number = 1 AND work_date BETWEEN ? AND ? AND status NOT IN ('absent','leave','on_leave','weekly_off','holiday') AND employee_id IN (?)`,
+        [start, end, people.map((p) => p.id)]);
+      for (const a of marks) {
+        const arrival = arrivalOf(a);
+        if (arrival && parseMinutes(arrival, '10:00') - parseMinutes(a.shift_start_time, '10:00') > grace) late.set(Number(a.employee_id), (late.get(Number(a.employee_id)) ?? 0) + 1);
+      }
+    }
+    await recordAudit({ actorId: user.id, action: 'attendance.salary_sheet_exported', entityType: 'attendance', after: { month, rows: rows.length, withBank }, ip });
+
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet(`Salary ${month}`);
+    ws.addRow([`BSC Textiles: attendance for salary, ${start.split('-').reverse().join('-')} to ${end.split('-').reverse().join('-')}`]).font = { bold: true, size: 13 };
+    ws.addRow([end >= today()
+      ? 'The month is not over: the days still to come are counted as paid. Make this sheet again after the last day.'
+      : 'Days to pay = days in the month minus absent, unpaid leave, half days without leave (0.5 each) and days before joining or after leaving.']);
+    ws.addRow(['Not marked days are counted as paid. Mark them first, so the salary is right.']);
+    const columns: [string, number][] = [
+      ['Emp ID', 14], ['Employee', 28], ['Store', 16], ['Department', 24], ['Designation', 22], ['Joined', 12], ['Last day', 12],
+      ['Days in month', 10], ['Present', 9], ['Half days', 9], ['On duty', 9], ['Leave', 9], ['Of that unpaid leave', 11], ['Weekly off', 9], ['Holidays', 9], ['Absent', 9], ['Late days', 9], ['Not marked', 9], ['Days to pay', 10],
+      ...(withBank ? [['Bank', 22], ['Account number', 22], ['IFSC', 14]] as [string, number][] : []),
+    ];
+    const header = ws.addRow(columns.map(([title]) => title));
+    header.font = { bold: true };
+    header.alignment = { wrapText: true, vertical: 'middle' };
+    header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+    columns.forEach(([, width], i) => { ws.getColumn(i + 1).width = width; });
+    const payColumn = columns.findIndex(([title]) => title === 'Days to pay') + 1;
+    for (const r of rows) {
+      const t = byId.get(Number(r.id))!;
+      const toPay = Math.max(0, dates.length - t.absent - 0.5 * t.unpaidHalfDays - t.lwpDays - t.preJoiningDays - t.afterExitDays);
+      const row = ws.addRow([
+        r.employee_code, r.full_name, text(r.store), text(r.department), text(r.designation), text(r.joining_date), text(r.exit_date),
+        dates.length, t.present, t.morningHalf + t.afternoonHalf, t.onDuty, t.leave, t.lwpDays, t.weeklyOff, t.holidays, t.absent, late.get(Number(r.id)) ?? 0, t.notMarked, toPay,
+        ...(withBank ? [text(r.bank_name), text(r.account_number), text(r.ifsc)] : []),
+      ]);
+      row.getCell(payColumn).font = { bold: true };
+      if (t.notMarked > 0) row.getCell(payColumn - 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDE68A' } };
+    }
+    ws.views = [{ state: 'frozen', xSplit: 2, ySplit: header.number }];
+    ws.autoFilter = { from: { row: header.number, column: 1 }, to: { row: header.number + rows.length, column: columns.length } };
+    return { buffer: Buffer.from(await wb.xlsx.writeBuffer()), filename: `BSC-salary-attendance-${month}.xlsx`, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
   }
 
   /** Exports daily attendance, shift timings, late status, and grooming compliance in Excel or PDF. */

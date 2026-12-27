@@ -7,6 +7,7 @@ import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, rawAllowedLocationIds, storeManagerIds } from '../lib/scope.js';
 import { broadcastEvent, emitToEmployee } from '../realtime/io.js';
 import type { AuthUser } from './AuthService.js';
+import { ExitChecklistService } from './ExitChecklistService.js';
 import { EmployeeService } from './EmployeeService.js';
 import { NotificationService } from './NotificationService.js';
 import { SectionHeadService } from './SectionHeadService.js';
@@ -161,6 +162,7 @@ export class EmployeeRequestService {
   private static async applyResignation(id: number) {
     const row = await queryOne<{ employee_id: number; reviewed_by: number; last_day: unknown; reason: string | null }>('SELECT employee_id, reviewed_by, last_day, reason FROM employee_requests WHERE id = ?', [id]);
     if (!row) return;
+    await ExitChecklistService.start(Number(row.employee_id), day(row.last_day));
     await EmployeeService.applyResignation(Number(row.employee_id), Number(row.reviewed_by), day(row.last_day), row.reason);
     await execute('UPDATE employee_requests SET applied_at = NOW(3) WHERE id = ?', [id]);
   }
@@ -186,12 +188,13 @@ export class EmployeeRequestService {
       const lastDay = day(row.last_day);
       // On the last day or later it takes effect now; before that the person works on.
       const now = input.approve && lastDay <= today();
+      if (input.approve) await ExitChecklistService.start(employeeId, lastDay);
       if (now) await EmployeeRequestService.applyResignation(id);
       await recordAudit({ actorId: user.id, action: input.approve ? 'employee_request.approved' : 'employee_request.rejected', entityType: 'employee', entityId: employeeId, after: { requestId: id, resignation: true, lastDay, note }, ip });
       await NotificationService.notify({
         employeeIds: [Number(row.requested_by)].filter((e) => e !== user.id), type: 'employee', actorId: user.id, link: ASK_LINK,
         title: `Resignation of ${row.full_name} ${input.approve ? 'accepted' : 'not accepted'}`,
-        body: `${!input.approve ? 'They stay in your team.' : now ? 'They are no longer in your team list.' : `They stay in your team list until ${plain(lastDay)}.`}${note ? ` ${note}` : ''}`,
+        body: `${!input.approve ? 'They stay in your team.' : now ? 'They are no longer in your team list.' : `They stay in your team list until ${plain(lastDay)}.`}${input.approve ? ' Collect the ID card, uniform and stock: see People Leaving.' : ''}${note ? ` ${note}` : ''}`,
       });
       changed();
       return { ok: true, status: input.approve ? 'approved' : 'rejected' };

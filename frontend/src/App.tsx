@@ -65,6 +65,8 @@ const RoleSopManagement = lazyWithRetry(() => import('./pages/RoleSopManagement'
 const MySection = lazyWithRetry(() => import('./pages/MySection'), 'my-section');
 const EmployeeRequests = lazyWithRetry(() => import('./pages/EmployeeRequests'), 'employee-requests');
 const Approvals = lazyWithRetry(() => import('./pages/Approvals'), 'approvals');
+const PeopleLeaving = lazyWithRetry(() => import('./pages/PeopleLeaving'), 'people-leaving');
+const IdCards = lazyWithRetry(() => import('./pages/IdCards'), 'id-cards');
 const HeadLocations = lazyWithRetry(() => import('./pages/HeadLocations'), 'head-locations');
 const StoreTasks = lazyWithRetry(() => import('./pages/StoreTasks'), 'store-tasks');
 const DepartmentIssues = lazyWithRetry(() => import('./pages/DepartmentIssues'), 'department-issues');
@@ -197,6 +199,8 @@ export function App() {
           <Route path="my-section/:step?" element={<MySection />} />
           {/* Lists only what the API says this person may decide. */}
           <Route path="approvals" element={<Approvals />} />
+          <Route path="leaving" element={<PeopleLeaving />} />
+          <Route path="id-cards" element={<RequireAdmin><IdCards /></RequireAdmin>} />
           <Route path="employee-requests" element={<RequireFlag flag="decidesEmployeeRequests"><EmployeeRequests /></RequireFlag>} />
           <Route path="head-locations" element={<RequireFlag flag="seesHeadLocations"><HeadLocations /></RequireFlag>} />
           <Route path="mall/overview" element={<RequireAdmin><MallOverview /></RequireAdmin>} />

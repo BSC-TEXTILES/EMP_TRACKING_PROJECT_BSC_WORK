@@ -335,6 +335,7 @@ export function AppShell() {
           }]
         : [];
       const requests = { to: '/approvals', label: 'Approvals', icon: 'check', show: decides, badge: approvals };
+      const leaving = { to: '/leaving', label: 'People Leaving', icon: 'logout', show: isHead || Boolean(user?.decidesEmployeeRequests) || canAny('*', 'employees.manage') };
       // A head gets their own work and their own things, nothing else.
       if (headFirst) {
         return [
@@ -347,6 +348,7 @@ export function AppShell() {
               { to: '/chat', label: 'Messages', icon: 'chat', show: has('chat.use') },
               { to: '/my/details', label: 'My Details', icon: 'user', show: true },
               requests,
+              leaving,
             ],
           },
         ];
@@ -385,6 +387,8 @@ export function AppShell() {
             { to: '/mall/attendance', label: 'Attendance', icon: 'clock', show: true },
             { to: '/department-attendance', label: 'Dept. Attendance', icon: 'clock', show: canAny('attendance.view.team', 'attendance.view.all', 'attendance.manage') },
             requests,
+            leaving,
+            { to: '/id-cards', label: 'ID Cards', icon: 'user', show: canAny('*', 'employees.manage', 'id_card.print') },
             { to: '/head-locations', label: 'Head Locations', icon: 'mapPin', show: Boolean(user?.seesHeadLocations) },
             { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: canAudit },
             { to: '/mall/grooming', label: 'Staff Grooming', icon: 'userCheck', show: !canAudit },

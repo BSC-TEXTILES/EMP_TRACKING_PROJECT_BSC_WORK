@@ -278,3 +278,24 @@ html[data-native] #root > div:not(.app-shell) {
     min-height: 2.75rem;
   }
 }
+
+/* ID cards: upright, 54 x 86 mm, nine on an A4 sheet. Colours are fixed because they are printed. */
+.id-card { width: 54mm; height: 86mm; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; overflow: hidden; border: 0.3mm solid #cbd5e1; border-radius: 3mm; background: #fff; color: #0f172a; text-align: center; font-size: 8.5pt; line-height: 1.25; }
+.id-card p { margin: 0; padding: 0 3mm; max-width: 100%; }
+.id-card-head { width: 100%; display: flex; align-items: center; justify-content: center; gap: 2mm; padding: 2mm 0; background: #123a6b; color: #fff; font-size: 11pt; font-weight: 700; }
+.id-card-head img { width: 8mm; height: 8mm; border-radius: 1mm; background: #fff; object-fit: contain; }
+.id-card-photo { width: 25mm; height: 31mm; margin: 2.5mm 0 1.5mm; border-radius: 1.5mm; object-fit: cover; object-position: 50% 25%; background: #f1f5f9; }
+.id-card-nophoto { display: flex; align-items: center; justify-content: center; border: 0.3mm dashed #94a3b8; color: #64748b; }
+.id-card-name { font-size: 11.5pt; font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; }
+.id-card-long { font-size: 9.5pt; }
+.id-card-code { margin: 0.8mm 0 !important; font-size: 10pt; font-weight: 600; color: #123a6b; }
+.id-card-foot { margin-top: auto !important; padding: 1.2mm 3mm !important; width: 100%; background: #eef2f7; font-size: 7.5pt; }
+#print-root { display: none; }
+@media print {
+  body:has(> #print-root) > *:not(#print-root) { display: none !important; }
+  #print-root { display: block; }
+  .id-sheet { display: grid; grid-template-columns: repeat(3, 54mm); grid-auto-rows: 86mm; gap: 4mm; justify-content: center; padding-top: 6mm; break-after: page; }
+  .id-sheet:last-child { break-after: auto; }
+  .id-card { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+@page { margin: 8mm; }

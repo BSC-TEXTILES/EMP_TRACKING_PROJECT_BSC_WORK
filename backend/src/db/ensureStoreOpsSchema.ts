@@ -923,6 +923,27 @@ async function ensureTaskAssignment(): Promise<void> {
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     UNIQUE KEY uq_re_step (kind, request_id, step)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  // 099 (also in 099_exit_checklist_and_id_cards.sql): the exit checklist, and which ID cards were printed.
+  await safeExec(`CREATE TABLE IF NOT EXISTS employee_exit_items (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    employee_id BIGINT UNSIGNED NOT NULL,
+    last_day DATE NOT NULL,
+    item_key VARCHAR(32) NOT NULL,
+    status ENUM('open','done','not_needed') NOT NULL DEFAULT 'open',
+    note VARCHAR(255) NULL,
+    done_by BIGINT UNSIGNED NULL,
+    done_at DATETIME(3) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_eei_item (employee_id, last_day, item_key),
+    KEY idx_eei_status (status, last_day)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await safeExec(`CREATE TABLE IF NOT EXISTS employee_id_card_prints (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    employee_id BIGINT UNSIGNED NOT NULL,
+    printed_by BIGINT UNSIGNED NOT NULL,
+    printed_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_icp_employee (employee_id, printed_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
   // 097: bank details typed in by the head, HR or an administrator. Optional.
   await safeExec(`CREATE TABLE IF NOT EXISTS employee_bank_details (
     employee_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,

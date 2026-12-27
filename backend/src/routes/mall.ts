@@ -940,6 +940,17 @@ mallRouter.get(
   }),
 );
 
+mallRouter.get(
+  '/attendance/monthly/salary',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const { buffer, filename, contentType } = await AttendanceRegisterService.exportSalary(
+      currentUser(req), registerFilters(req.query as Record<string, string | undefined>), clientIp(req));
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
+  }),
+);
+
 // ---------------------------------------------- Store Directory & Product Media
 mallRouter.get(
   '/directory',
