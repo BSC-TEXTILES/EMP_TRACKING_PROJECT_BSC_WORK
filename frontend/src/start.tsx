@@ -34,7 +34,7 @@ initOutbox();
 
 // Register Service Worker for PWA (website only; the app ships its files itself)
 if (!isNative && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
+  const registerWorker = () => {
     // updateViaCache: 'none' so a fixed sw.js reaches phones on the next start, not after 24 h.
     navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
       .then((registration) => {
@@ -59,7 +59,10 @@ if (!isNative && 'serviceWorker' in navigator) {
       .catch((error) => {
         console.error('[SW] Registration failed:', error);
       });
-  });
+  };
+  // This file is loaded on demand, often after the page's own 'load' event is already over.
+  if (document.readyState === 'complete') registerWorker();
+  else window.addEventListener('load', registerWorker, { once: true });
 
   // Handle messages from service worker
   navigator.serviceWorker.addEventListener('message', (event) => {

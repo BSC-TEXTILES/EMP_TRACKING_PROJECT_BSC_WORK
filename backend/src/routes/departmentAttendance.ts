@@ -34,6 +34,8 @@ departmentAttendanceRouter.post(
       z.object({
         date: isoDate,
         isBulk: z.boolean().optional(),
+        /** How long these marks waited on a phone without internet. */
+        offlineSeconds: z.number().int().min(0).max(30 * 86_400).optional(),
         entries: z
           .array(
             z.object({

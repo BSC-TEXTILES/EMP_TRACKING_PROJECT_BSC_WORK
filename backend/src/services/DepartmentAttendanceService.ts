@@ -451,6 +451,7 @@ export class DepartmentAttendanceService {
       date: string;
       entries: Array<{ employeeId: number; status: DepartmentAttendanceStatus; halfDaySession?: 'morning' | 'afternoon' | null; notes?: string | null }>;
       isBulk?: boolean;
+      offlineSeconds?: number;
     },
     ip?: string,
   ) {
@@ -470,7 +471,15 @@ export class DepartmentAttendanceService {
     }
     // Working on a store holiday is Holiday Present, whichever Present was tapped.
     const onHoliday = await employeesOnHoliday(input.entries.filter((e) => e.status === 'present').map((e) => e.employeeId), input.date);
-    const entries = input.entries.map((e) => (onHoliday.has(e.employeeId) ? { ...e, status: 'holiday_present' as const } : e));
+    // Marks that waited on a phone never undo what somebody else decided in the meantime.
+    const newer = !input.offlineSeconds ? [] : await query<{ id: number; full_name: string }>(
+      `SELECT e.id, e.full_name FROM attendance a JOIN employees e ON e.id = a.employee_id
+        WHERE a.work_date = ? AND a.employee_id IN (${input.entries.map(() => '?').join(',')}) AND a.marked_by <> ? AND a.updated_at > DATE_SUB(NOW(3), INTERVAL ? SECOND)`,
+      [input.date, ...input.entries.map((e) => e.employeeId), user.id, input.offlineSeconds],
+    );
+    const skipped = new Set(newer.map((n) => Number(n.id)));
+    const entries = input.entries.filter((e) => !skipped.has(e.employeeId)).map((e) => (onHoliday.has(e.employeeId) ? { ...e, status: 'holiday_present' as const } : e));
+    if (entries.length === 0) return { ok: true, saved: 0, date: input.date, skipped: newer.map((n) => n.full_name) };
 
     const beforeSnapshots: Array<{ employeeId: number; status: string | null; notes: string | null }> = [];
     await transaction(async (conn) => {
@@ -506,11 +515,11 @@ export class DepartmentAttendanceService {
       action: input.isBulk ? 'department_attendance.bulk_marked' : 'department_attendance.marked',
       entityType: 'attendance',
       before: beforeSnapshots,
-      after: { date: input.date, entries },
+      after: { date: input.date, entries, ...(input.offlineSeconds ? { offlineSeconds: input.offlineSeconds } : {}) },
       ip,
     });
     broadcastEvent('mall:updated', { module: 'attendance', date: input.date });
-    return { ok: true, saved: input.entries.length, date: input.date };
+    return { ok: true, saved: entries.length, date: input.date, skipped: newer.map((n) => n.full_name) };
   }
 
   // ------------------------------------------------------------------ Submit Register

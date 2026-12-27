@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
+import { SENT } from '../lib/offline';
 import { cx, formatDate, formatTime, todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
@@ -40,8 +41,8 @@ type SopStatus = 'pending' | 'completed' | 'not_completed' | 'not_applicable';
 interface Sop { templateId: number; title: string; description: string | null; timeSlot: string | null; deadlineTime: string | null; status: SopStatus; isOverdue: boolean; remarks: string | null; verificationStatus: string; verificationNote: string | null }
 interface SopDay { summary: { totalAssigned: number; completed: number; pending: number; notCompleted: number; notApplicable: number; overdue: number }; sops: Sop[] }
 
-const unitQuery = (u: Unit) => `locationId=${u.locationId}&${u.scopeType === 'section' ? `sectionId=${u.sectionId}` : `departmentId=${u.departmentId}`}`;
-const registerPath = (u: Unit, date: string) => `/department-attendance/register?date=${date}&${unitQuery(u)}`;
+const unitQuery = (u: Pick<Unit, 'locationId' | 'scopeType' | 'sectionId' | 'departmentId'>) => `locationId=${u.locationId}&${u.scopeType === 'section' ? `sectionId=${u.sectionId}` : `departmentId=${u.departmentId}`}`;
+export const registerPath = (u: Parameters<typeof unitQuery>[0], date: string) => `/department-attendance/register?date=${date}&${unitQuery(u)}`;
 /** Totals over the rows of this unit only (a department head's list also holds section-level rows). */
 function stockTotals(rows: StockDay[], u: Unit) {
   const own = rows.filter((r) => (u.scopeType === 'section' ? r.sectionId === u.sectionId : r.departmentId === u.departmentId));
@@ -249,6 +250,7 @@ function AttendanceStep({ unit, date, canEdit }: { unit: Unit; date: string; can
   }, [unit, date]);
   useEffect(() => { void load(); }, [load]);
   useSocketEvent('mall:updated', () => { if (inFlight.current === 0) void load(); });
+  useEffect(() => { const again = () => void load(); window.addEventListener(SENT, again); return () => window.removeEventListener(SENT, again); }, [load]);
 
   const mark = async (entries: MarkEntry[], isBulk = false) => {
     const before = reg;

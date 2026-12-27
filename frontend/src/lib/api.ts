@@ -1,15 +1,7 @@
-export class ApiError extends Error {
-  status: number;
-  code: string;
-  details?: unknown;
+import { ApiError } from './apiError';
+import { canWait, forgetAnswers, keepAnswer, keepMark, keptAnswer, mustWait, sendWaiting, showKept, unreachable, withWaiting } from './offline';
 
-  constructor(status: number, message: string, code = 'error', details?: unknown) {
-    super(message);
-    this.status = status;
-    this.code = code;
-    this.details = details;
-  }
-}
+export { ApiError };
 
 import { API_ORIGIN, isNative, mediaUrl, nativeTokens, openExternal, setMediaToken, setNativeTokens } from './native';
 
@@ -152,7 +144,14 @@ async function renewSession(): Promise<void> {
     // Web Locks serialize cookie rotation across tabs. Only expiry metadata is stored.
     const expiry = Number(localStorage.getItem('wfm_access_expiry') || 0);
     if (expiry > Date.now() + 60000) { scheduleRefresh(expiry); return; }
-    const response = await fetch(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include', signal: AbortSignal.timeout(20000) });
+    let response: Response;
+    try {
+      response = await fetch(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include', signal: AbortSignal.timeout(20000) });
+    } catch {
+      // No internet is not a sign-out; the next request tries again.
+      throw new ApiError(0, 'Cannot reach the service. Check your network connection and try again.', 'network_error');
+    }
+    if (response.status >= 502) throw new ApiError(response.status, 'The service is temporarily unavailable. Please try again in a moment.', 'service_unavailable');
     if (!response.ok) throw new Error('Session expired');
     const result = await response.json();
     const next = Date.now() + result.expiresIn * 1000;
@@ -163,7 +162,8 @@ async function renewSession(): Promise<void> {
     if (navigator.locks) await navigator.locks.request('wfm-session-refresh', renew);
     else await renew();
   })()
-    .catch(() => {
+    .catch((error: unknown) => {
+      if (unreachable(error)) throw error;
       sessionExpired = true;
       clearTimeout(refreshTimer);
       localStorage.removeItem('wfm_access_expiry');
@@ -177,7 +177,7 @@ function isRawBody(body: BodyInit | null | undefined): boolean {
   return body instanceof Blob || body instanceof ArrayBuffer || ArrayBuffer.isView(body) || body instanceof ReadableStream;
 }
 
-async function request<T>(path: string, options: RequestInit = {}, retried = false): Promise<T> {
+async function request<T>(path: string, options: RequestInit = {}, retried = false, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
   const publicAuth = path.startsWith('/setup/') || path.startsWith('/auth/') && path !== '/auth/me' && !path.startsWith('/auth/sessions');
   if (sessionExpired && !publicAuth) throw new ApiError(401, 'Your session has expired. Please sign in again.', 'session_expired');
 
@@ -205,7 +205,7 @@ async function request<T>(path: string, options: RequestInit = {}, retried = fal
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   let response: Response;
   try {
@@ -236,15 +236,16 @@ async function request<T>(path: string, options: RequestInit = {}, retried = fal
     }
     localStorage.removeItem('wfm_access_expiry');
     await renewSession();
-    return request<T>(path, options, true);
+    return request<T>(path, options, true, timeoutMs);
   }
-  if (response.ok && (path === '/auth/login' || path === '/auth/login/otp/verify')) sessionExpired = false;
+  if (response.ok && (path === '/auth/login' || path === '/auth/login/otp/verify')) { sessionExpired = false; forgetAnswers(); }
   const expiry = Number(response.headers.get('X-Access-Expires-At'));
   if (response.ok && expiry) {
     localStorage.setItem('wfm_access_expiry', String(expiry));
     scheduleRefresh(expiry);
   }
   if (path === '/auth/logout') {
+    forgetAnswers();
     clearTimeout(refreshTimer);
     localStorage.removeItem('wfm_access_expiry');
     sessionExpired = true;
@@ -463,10 +464,40 @@ async function uploadFile(file: File, options: UploadOptions = {}): Promise<Uplo
   return uploadSingle(file, options);
 }
 
+/** Reads from the server, or shows what this phone kept when the server cannot be reached. */
+async function get<T>(path: string): Promise<T> {
+  const kept = keptAnswer(path);
+  try {
+    const data = await request<T>(path, {}, false, kept ? 8000 : undefined);
+    keepAnswer(path, data);
+    return withWaiting(path, data) as T;
+  } catch (error) {
+    if (!kept || !unreachable(error)) throw error;
+    showKept(kept);
+    return withWaiting(path, kept.data) as T;
+  }
+}
+
+/** Attendance and grooming marks wait on the phone when there is no internet; everything else must reach the server. */
+async function mark<T>(method: 'POST' | 'PUT', path: string, body: unknown): Promise<T> {
+  if (mustWait(path)) {
+    const kept = keepMark(method, path, body);
+    if (kept) { void sendMarks(); return kept as T; }
+  }
+  try {
+    return await request<T>(path, { method, body: JSON.stringify(body) });
+  } catch (error) {
+    const kept = unreachable(error) ? keepMark(method, path, body) : null;
+    if (kept) return kept as T;
+    throw error;
+  }
+}
+export const sendMarks = () => sendWaiting((m, body) => request(m.path, { method: m.method, body: JSON.stringify(body) }));
+
 export const api = {
-  get: <T>(path: string) => request<T>(path),
+  get,
   post: <T>(path: string, body?: unknown) =>
-    request<T>(path, {
+    canWait(path) ? mark<T>('POST', path, body) : request<T>(path, {
       method: 'POST',
       body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
     }),
@@ -476,7 +507,7 @@ export const api = {
       body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
     }),
   put: <T>(path: string, body?: unknown) =>
-    request<T>(path, {
+    canWait(path) ? mark<T>('PUT', path, body) : request<T>(path, {
       method: 'PUT',
       body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
     }),

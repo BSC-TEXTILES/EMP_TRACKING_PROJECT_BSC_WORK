@@ -11,6 +11,8 @@ import { cx, formatTime, relativeTime } from '../lib/format';
 import { resolvedTheme, setThemePreference } from '../lib/theme';
 import { Avatar, Badge, EmptyState, Field, Modal, Skeleton } from './ui';
 import { ErrorBoundary } from './ErrorBoundary';
+import { keepAppOnPhone } from '../lib/keepApp';
+import { OfflineBar } from './OfflineBar';
 import { Icon } from './icons';
 import { BottomNav, type BottomNavItem } from './mobile/BottomNav';
 import { PullToRefresh } from './mobile/NativeShell';
@@ -299,6 +301,7 @@ export function AppShell() {
   /** Section / department heads below store-manager level work mostly from the phone. */
   const isHead = Boolean(user?.isSectionHead);
   const headFirst = isHeadView(user);
+  useEffect(() => { if (headFirst) keepAppOnPhone(); }, [headFirst]);
   useSendMyPlace(isHead);
   /** How many requests wait for this person, for the number next to Approvals. */
   const decides = Boolean(user?.decidesEmployeeRequests) || canAny('leave.approve.manager', 'leave.approve.hr', 'attendance.corrections.approve');
@@ -1084,6 +1087,7 @@ export function AppShell() {
           </div>
         </header>
 
+        <OfflineBar />
         <NotificationPermissionBanner />
 
         <main className={cx('mx-auto w-full flex-1 px-4 py-4 sm:px-5 sm:py-5', location.pathname === '/mall/employee-records' ? 'max-w-[2200px]' : 'max-w-[1680px]', isNative ? 'pb-[calc(5rem+env(safe-area-inset-bottom))]' : headFirst && 'max-lg:pb-[calc(5rem+env(safe-area-inset-bottom))]')}>

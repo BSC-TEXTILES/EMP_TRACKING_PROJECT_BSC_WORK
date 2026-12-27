@@ -807,6 +807,7 @@ mallRouter.put(
         itemKey: z.string().trim().min(1).max(48),
         status: z.enum(['completed', 'pending', 'not_applicable']),
         remarks: z.string().max(255).nullable().optional(),
+        offlineSeconds: z.number().int().min(0).max(30 * 86_400).optional(),
       }),
       req.body,
     );

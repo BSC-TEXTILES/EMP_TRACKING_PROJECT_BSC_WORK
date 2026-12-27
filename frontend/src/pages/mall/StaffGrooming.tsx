@@ -16,9 +16,11 @@ export default function StaffGrooming() {
   const [teams, setTeams] = useState<GroomingTeam[] | null>(null);
   const [error, setError] = useState('');
   const isHead = Boolean(user?.headView);
-  useEffect(() => { api.get<Structure>('/mall/structure').then(setStructure).catch((e) => setError(errorMessage(e))); }, []);
+  const [again, setAgain] = useState(0);
+  useEffect(() => { const retry = () => { setError(''); setAgain((n) => n + 1); }; window.addEventListener('online', retry); return () => window.removeEventListener('online', retry); }, []);
+  useEffect(() => { api.get<Structure>('/mall/structure').then(setStructure).catch((e) => setError(errorMessage(e))); }, [again]);
   // A head works team by team, as on their Attendance page.
-  useEffect(() => { if (isHead) api.get<{ units: GroomingTeam[] }>('/store-org/my-section').then((r) => setTeams(r.units)).catch((e) => setError(errorMessage(e))); }, [isHead]);
+  useEffect(() => { if (isHead) api.get<{ units: GroomingTeam[] }>('/store-org/my-section').then((r) => setTeams(r.units)).catch((e) => setError(errorMessage(e))); }, [isHead, again]);
   const setup = useMemo(() => {
     if (!structure) return null;
     const locations = structure.locations.filter((l) => l.code !== 'ALL');

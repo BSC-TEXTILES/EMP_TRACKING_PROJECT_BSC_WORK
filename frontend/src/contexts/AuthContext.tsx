@@ -1,8 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { currentPushEndpoint, unsubscribeWebPush } from '../lib/notifications';
 import { initNativePushNotifications, unregisterNativePush } from '../lib/nativePush';
 import { ApiError, api, refreshMediaToken } from '../lib/api';
 import { isNative } from '../lib/native';
+import { forgetAnswers } from '../lib/offline';
 import type { CurrentUser } from '../lib/types';
 
 interface AuthContextValue {
@@ -37,8 +38,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
-  const userRef = useRef<CurrentUser | null>(null);
-  userRef.current = user;
 
   const refresh = useCallback(async () => {
     if (!localStorage.getItem(SESSION_KEY)) {
@@ -86,13 +85,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const onExpired = () => {
       if (localStorage.getItem(SESSION_KEY)) sessionStorage.setItem('wfm_session_expired', '1');
       localStorage.removeItem(SESSION_KEY);
+      forgetAnswers();
       setUser(null);
       setLoading(false);
     };
     const onOnline = () => {
-      if (!userRef.current && localStorage.getItem(SESSION_KEY)) {
-        void refresh().catch(() => undefined);
-      }
+      // Also when somebody is shown as signed in: without internet that came from this phone.
+      if (localStorage.getItem(SESSION_KEY)) void refresh().catch(() => undefined);
     };
     window.addEventListener('auth:expired', onExpired);
     window.addEventListener('online', onOnline);
@@ -123,6 +122,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!keepNotifications) await unsubscribeWebPush();
     await unregisterNativePush();
     localStorage.removeItem(SESSION_KEY);
+    forgetAnswers();
     setUser(null);
     window.location.href = '/login';
   }, []);
