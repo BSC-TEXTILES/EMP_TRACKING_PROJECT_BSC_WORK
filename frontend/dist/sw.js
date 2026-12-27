@@ -7,7 +7,7 @@
 // Every displayed push is acknowledged to /api/push/ack for the delivery log.
 /* eslint-disable no-restricted-globals */
 
-const SW_VERSION = '2026-11-19.2';
+const SW_VERSION = '2026-12-27.1';
 const APP_NAME = 'BSC Textiles Workforce';
 const RING_VIBRATION = [900, 400, 900, 400, 900, 400, 900, 400, 900];
 const MESSAGE_VIBRATION = [180, 90, 180];
@@ -117,7 +117,7 @@ async function showCallRing(p) {
   const tag = p.tag || `call-${call.callId}`;
   await self.registration.showNotification(p.title || 'Incoming call', {
     body: p.body || 'Incoming call',
-    icon: p.icon || '/icons/icon-192.png',
+    icon: p.icon || '/icons/bsc-app-192.png',
     badge: '/icons/badge-72.png',
     tag,
     renotify: !inApp, // re-alert (sound + vibration) on every server re-ring
@@ -152,7 +152,7 @@ async function showCallRing(p) {
 async function showMissedCall(p) {
   await self.registration.showNotification(p.title || 'Missed call', {
     body: p.body || '',
-    icon: p.icon || '/icons/icon-192.png',
+    icon: p.icon || '/icons/bsc-app-192.png',
     badge: '/icons/badge-72.png',
     tag: p.tag, // same tag as the ring: replaces it in place
     renotify: false,
@@ -183,7 +183,7 @@ async function showChat(p) {
   const count = previousCount + 1;
   await self.registration.showNotification(count > 1 ? `${p.title} (${count})` : p.title || 'New message', {
     body: p.body || 'New message',
-    icon: p.icon || '/icons/icon-192.png',
+    icon: p.icon || '/icons/bsc-app-192.png',
     badge: '/icons/badge-72.png',
     tag: p.tag || `chat-${conversationId}`,
     renotify: true, // sound + vibration for every new message, even when grouped
@@ -200,7 +200,7 @@ async function showGeneric(p) {
   const link = p.link || p.data?.link || '/notifications';
   await self.registration.showNotification(p.title || APP_NAME, {
     body: p.body || 'You have a new update.',
-    icon: p.icon || '/icons/icon-192.png',
+    icon: p.icon || '/icons/bsc-app-192.png',
     badge: '/icons/badge-72.png',
     image: p.image || undefined,
     tag: p.tag || `bsc-notif-${Date.now()}`,

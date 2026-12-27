@@ -1025,6 +1025,8 @@ async function main(): Promise<void> {
   await seedReferenceData();
   console.log('[seed] employees');
   const ids = await seedEmployees();
+  // The demo employees keep their login, so every role can be tried out.
+  await execute("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES ('staff_sign_in_removed', 'true')");
   if (process.argv.includes('--reset')) {
     await resetDemoData();
   }

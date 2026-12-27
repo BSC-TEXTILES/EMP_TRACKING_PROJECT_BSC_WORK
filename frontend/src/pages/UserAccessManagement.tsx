@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, errorMessage } from '../lib/api';
-import { formatDate, todayDateString } from '../lib/format';
+import { formatDate } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Badge, Card, ConfirmDialog, EmptyState, Field, Modal, PageHeader, Pagination, Skeleton } from '../components/ui';
@@ -49,9 +49,6 @@ export default function UserAccessManagement() {
   const [changeAccess, setChangeAccess] = useState<{ ids: number[]; give: boolean; name?: string } | null>(null);
   const [passwordFor, setPasswordFor] = useState<EmployeeAccessSummary | null>(null);
   const [temporary, setTemporary] = useState('');
-  const [resign, setResign] = useState<{ ids: number[]; name?: string } | null>(null);
-  const [lastDay, setLastDay] = useState(todayDateString());
-  const [note, setNote] = useState('');
 
   const canManagePeople = has('employees.manage');
 
@@ -137,13 +134,6 @@ export default function UserAccessManagement() {
   });
   const closePassword = () => { setPasswordFor(null); setTemporary(''); };
 
-  const saveResigned = () => run(async () => {
-    const res = await api.post<{ count: number }>('/employees/resigned', { employeeIds: resign!.ids, lastDay, note: note.trim() || undefined });
-    toast.success(`${people(res.count)} marked as resigned.`);
-    setResign(null);
-    setSelected([]);
-    await load();
-  });
   const bringBack = (emp: EmployeeAccessSummary) => run(async () => {
     await api.post(`/employees/${emp.id}/status`, { status: 'active' });
     toast.success(`${emp.fullName} is active again. Give access if they need the app.`);
@@ -154,7 +144,7 @@ export default function UserAccessManagement() {
 
   return (
     <div className="touch w-full space-y-4">
-      <PageHeader title="User Access" description="New employees get no access until you give it here." />
+      <PageHeader title="User Access" description="Only heads, supervisors and administrators sign in. Employees have no login unless you give access here." />
 
       <Card className="card-pad">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -204,7 +194,6 @@ export default function UserAccessManagement() {
           <button type="button" className="btn-ghost btn-sm" onClick={() => setSelected([])}>Clear</button>
           <button type="button" className="btn-primary btn-sm" onClick={() => setChangeAccess({ ids: selected, give: true })}>Give access</button>
           <button type="button" className="btn-secondary btn-sm" onClick={() => setChangeAccess({ ids: selected, give: false })}>Remove access</button>
-          {canManagePeople && selected.length <= 200 && <button type="button" className="btn-secondary btn-sm" onClick={() => { setNote(''); setResign({ ids: selected }); }}>Mark resigned</button>}
         </div>
       )}
 
@@ -263,7 +252,7 @@ export default function UserAccessManagement() {
                       </td>
                       <td className="whitespace-nowrap text-sm">{emp.lastLoginAt ? formatDate(emp.lastLoginAt) : 'Never'}</td>
                       <td>
-                        <div className="flex justify-end gap-2">
+                        <div className="flex flex-wrap justify-end gap-2">
                           {left ? (
                             canManagePeople && <button type="button" className="btn-secondary btn-sm whitespace-nowrap" disabled={busy} onClick={() => void bringBack(emp)}>Back to work</button>
                           ) : (
@@ -271,7 +260,6 @@ export default function UserAccessManagement() {
                               {!emp.hasAccess && !fixed && <button type="button" className="btn-primary btn-sm whitespace-nowrap" onClick={() => setChangeAccess({ ids: [emp.id], give: true, name: emp.fullName })}>Give access</button>}
                               <button type="button" className={`${emp.hasAccess ? 'btn-primary' : 'btn-secondary'} btn-sm whitespace-nowrap`} onClick={() => setEditingId(emp.id)}>Manage access</button>
                               {canManagePeople && !own && <button type="button" className="btn-secondary btn-sm whitespace-nowrap" onClick={() => setPasswordFor(emp)}>Reset password</button>}
-                              {canManagePeople && !fixed && <button type="button" className="btn-secondary btn-sm whitespace-nowrap" onClick={() => { setNote(''); setResign({ ids: [emp.id], name: emp.fullName }); }}>Resigned</button>}
                             </>
                           )}
                         </div>
@@ -326,26 +314,6 @@ export default function UserAccessManagement() {
             {passwordFor && !passwordFor.hasAccess && <p className="text-sm text-amber-800">This person has no access yet. Give access as well, or they cannot sign in.</p>}
           </div>
         )}
-      </Modal>
-
-      <Modal
-        open={resign !== null}
-        onClose={() => setResign(null)}
-        size="sm"
-        className="touch"
-        title={`Mark ${resign?.name ?? people(resign?.ids.length ?? 0)} as resigned`}
-        footer={
-          <>
-            <button type="button" className="btn-secondary" onClick={() => setResign(null)}>Cancel</button>
-            <button type="button" className="btn-danger" disabled={busy || !lastDay} onClick={() => void saveResigned()}>{busy ? 'Saving…' : 'Mark resigned'}</button>
-          </>
-        }
-      >
-        <div className="space-y-3">
-          <p className="text-sm text-ink-700">They are signed out and leave the lists of working people. Their attendance and records stay.</p>
-          <Field label="Last working day"><input type="date" className="input" max={todayDateString()} value={lastDay} onChange={(e) => setLastDay(e.target.value)} /></Field>
-          <Field label="Note (optional)"><input className="input" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-        </div>
       </Modal>
 
       <ManageAccessModal employeeId={editingId} onClose={() => setEditingId(null)} onSaved={() => void load()} />

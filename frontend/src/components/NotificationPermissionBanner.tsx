@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Icon } from './icons';
+import { cx } from '../lib/format';
 import {
   getNotificationPermission,
   iosNeedsHomeScreen,
@@ -71,9 +72,9 @@ export function NotificationPermissionBanner() {
     setDismissed(true);
   };
 
-  const tone = mode === 'denied' ? 'border-amber-200 from-amber-50 via-orange-50 to-amber-50' : 'border-blue-200 from-blue-50 via-sky-50 to-indigo-50';
+  const tone = mode === 'denied' ? 'border-amber-200 from-amber-50 via-orange-50 to-amber-50' : 'border-brand-200 from-brand-50 to-brand-50';
   const title = mode === 'ask'
-    ? 'Turn on notifications to hear calls and messages'
+    ? 'Turn on notifications for calls and messages'
     : mode === 'denied'
       ? 'Notifications are blocked on this device'
       : 'Add this app to your Home Screen to receive calls';
@@ -86,15 +87,15 @@ export function NotificationPermissionBanner() {
       : 'On iPhone, notifications only work for the installed app: tap Share, then "Add to Home Screen", and open the app from there (iOS 16.4 or later).';
 
   return (
-    <div className={`relative border-b bg-gradient-to-r px-4 py-3 text-ink-800 shadow-sm ${tone}`} role="status">
-      <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-3">
+    <div className={`relative border-b bg-gradient-to-r px-4 py-2 text-ink-800 sm:py-3 ${tone}`} role="status">
+      <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white shadow-sm ${mode === 'denied' ? 'bg-amber-500' : 'bg-blue-600'}`}>
+          <div className={`hidden h-9 w-9 sm:flex shrink-0 items-center justify-center rounded-xl text-white shadow-sm ${mode === 'denied' ? 'bg-amber-500' : 'bg-brand-700'}`}>
             <Icon name="bell" size={18} />
           </div>
           <div>
             <p className="text-sm font-semibold text-ink-900">{title}</p>
-            <p className="text-xs text-ink-600">{text}</p>
+            <p className={cx('text-xs text-ink-600', mode === 'ask' && 'hidden sm:block')}>{text}</p>
           </div>
         </div>
 
@@ -104,15 +105,15 @@ export function NotificationPermissionBanner() {
               type="button"
               onClick={handleEnable}
               disabled={busy}
-              className="btn-primary btn-sm rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold shadow-sm hover:bg-blue-700"
+              className="btn-primary btn-sm min-h-11 whitespace-nowrap sm:min-h-0"
             >
-              {busy ? 'Enabling…' : 'Turn on notifications'}
+              {busy ? 'Turning on…' : 'Turn on'}
             </button>
           )}
           <button
             type="button"
             onClick={handleDismiss}
-            className="rounded-lg p-1.5 text-ink-500 hover:bg-ink-100 hover:text-ink-700"
+            className="flex h-11 w-11 items-center justify-center rounded-lg text-ink-500 sm:h-8 sm:w-8 hover:bg-ink-100 hover:text-ink-700"
             aria-label="Dismiss banner"
             title="Dismiss for this session"
           >

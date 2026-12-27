@@ -53,6 +53,18 @@ employeeDocumentsRouter.get('/:employeeId', asyncHandler(async (req: AuthedReque
   res.json(await EmployeeDocumentService.forEmployee(currentUser(req), intParam(req.params.employeeId)));
 }));
 
+/** Empty means not filled in; spaces people type between digits are taken out. */
+const typed = (pattern: RegExp, message: string) =>
+  z.string().max(60).nullish().transform((v) => v?.replace(/[\s-]/g, '').toUpperCase() || null).refine((v) => v === null || pattern.test(v), message);
+employeeDocumentsRouter.put('/:employeeId/bank', asyncHandler(async (req: AuthedRequest, res) => {
+  const body = parseBody(z.object({
+    bankName: z.string().trim().max(120).nullish().transform((v) => v || null),
+    accountNumber: typed(/^\d{6,20}$/, 'The account number has 6 to 20 digits.'),
+    ifsc: typed(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'The IFSC has 11 letters and digits, like SBIN0001234.'),
+  }), req.body);
+  res.json(await EmployeeDocumentService.saveBank(currentUser(req), intParam(req.params.employeeId), body));
+}));
+
 employeeDocumentsRouter.post(
   '/:employeeId',
   rateLimit({ windowMs: 60000, max: 40, keyPrefix: 'employee-documents' }),

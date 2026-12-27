@@ -1,4 +1,5 @@
 import { cx } from '../../lib/format';
+import { Icon } from '../icons';
 import { CHOICES, asChoice, choiceClass, choiceLabel, type AnyStatus, type HalfSession } from './attendanceShared';
 
 type Props = {
@@ -39,22 +40,34 @@ export function StatusSelect({ name, status, session, offDay, future, disabled, 
   );
 }
 
-/** The same choices as large buttons, for phones. */
+/** The same choices for phones: the everyday ones are buttons in one row, the rest open from the last one. */
 export function StatusButtons({ name, status, session, offDay, future, disabled, onChange }: Props) {
   const current = asChoice(status);
   const base = 'min-h-11 rounded-lg border px-1 text-sm font-medium leading-tight disabled:opacity-60';
   const off = 'border-ink-300 bg-surface text-ink-700 active:bg-ink-100';
+  // A future day takes only Leave and Holiday, so those are the buttons there.
+  const quick = CHOICES.filter((c) => (future ? allowed(c.value, true) : c.value === 'present' || c.value === 'absent' || c.value === 'half_day'));
+  const more: { value: AnyStatus; label: string }[] = future ? [] : CHOICES.filter((c) => !quick.includes(c));
+  if (offDay || current === 'weekly_off') more.push({ value: 'weekly_off', label: 'Weekly Off' });
+  if (current === 'on_duty') more.push({ value: 'on_duty', label: 'On Duty' });
+  const inMore = more.some((c) => c.value === current);
   return (
     <div className="space-y-1.5">
-      <div className="grid grid-cols-3 gap-1.5" role="group" aria-label={`Attendance for ${name}`}>
-        {CHOICES.map((c) => (
-          <button key={c.value} type="button" disabled={disabled || !allowed(c.value, future)} aria-pressed={current === c.value}
+      <div className="grid auto-cols-fr grid-flow-col gap-1.5" role="group" aria-label={`Attendance for ${name}`}>
+        {quick.map((c) => (
+          <button key={c.value} type="button" disabled={disabled} aria-pressed={current === c.value}
             onClick={() => { if (current !== c.value) onChange(c.value, c.value === 'half_day' ? 'morning' : null); }}
             className={cx(base, current === c.value ? c.cls : off)}>{c.label}</button>
         ))}
-        {(offDay || current === 'weekly_off') && (
-          <button type="button" disabled={disabled} aria-pressed={current === 'weekly_off'} onClick={() => { if (current !== 'weekly_off') onChange('weekly_off', null); }}
-            className={cx(base, 'col-span-3', current === 'weekly_off' ? choiceClass('weekly_off') : off)}>Weekly Off</button>
+        {more.length > 0 && (
+          <span className={cx(base, 'relative flex items-center justify-center gap-0.5 text-center focus-within:ring-2 focus-within:ring-brand-500', inMore ? choiceClass(current) : off, disabled && 'opacity-60')}>
+            {inMore ? choiceLabel(current) : 'More'}<Icon name="chevronDown" size={14} className="shrink-0" />
+            <select aria-label={`Other attendance for ${name}`} disabled={disabled} value={inMore ? current : ''} className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              onChange={(e) => onChange(e.target.value as AnyStatus, null)}>
+              <option value="" disabled>Choose</option>
+              {more.map((c) => <option key={c.value} value={c.value} disabled={c.value === 'on_duty'}>{c.label}</option>)}
+            </select>
+          </span>
         )}
       </div>
       {current === 'half_day' && (

@@ -24,6 +24,16 @@ employeeRequestsRouter.post('/', asyncHandler(async (req: AuthedRequest, res) =>
   res.status(201).json(await EmployeeRequestService.create(currentUser(req), body, clientIp(req)));
 }));
 
+employeeRequestsRouter.post('/resignation', asyncHandler(async (req: AuthedRequest, res) => {
+  const body = parseBody(z.object({
+    unitId: z.coerce.number().int().positive(),
+    employeeId: z.coerce.number().int().positive(),
+    lastDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    reason: z.string().trim().max(200).nullable().optional(),
+  }), req.body);
+  res.status(201).json(await EmployeeRequestService.resign(currentUser(req), body, clientIp(req)));
+}));
+
 employeeRequestsRouter.post('/:id/review', asyncHandler(async (req: AuthedRequest, res) => {
   const body = parseBody(z.object({ approve: z.boolean(), note: z.string().trim().max(255).nullable().optional() }), req.body);
   res.json(await EmployeeRequestService.review(currentUser(req), intParam(req.params.id), body, clientIp(req)));

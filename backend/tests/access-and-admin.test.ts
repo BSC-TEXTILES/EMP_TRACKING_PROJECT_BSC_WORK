@@ -5,7 +5,8 @@ import { ensureStoreOpsSchema } from '../src/db/ensureStoreOpsSchema.js';
 import { syncRbac } from '../src/lib/rbacSync.js';
 import { AuthService } from '../src/services/AuthService.js';
 import { createApp } from '../src/index.js';
-import { addEmployee, PASSWORD, signIn, storeId, type Agent } from './helpers.js';
+import { EmployeeService } from '../src/services/EmployeeService.js';
+import { addEmployee, makeHead, PASSWORD, sectionOf, signIn, storeId, type Agent } from './helpers.js';
 
 const app = createApp();
 const tag = Date.now().toString().slice(-6);
@@ -105,18 +106,40 @@ describe('Reset mail and resigned', () => {
     expect((await (await signIn(app, manager.email)).post(`/api/employees/${worker.id}/reset-password-mail`).send({})).status).toBeGreaterThanOrEqual(403);
   });
 
-  it('a resigned person is signed out, keeps their record, and can come back without automatic access', async () => {
-    const day = new Date().toISOString().slice(0, 10);
-    expect((await admin.post('/api/employees/resigned').send({ employeeIds: [worker.id], lastDay: '2099-01-01' })).status).toBe(400);
-    expect((await admin.post('/api/employees/resigned').send({ employeeIds: [worker.id, adminId], lastDay: '2026-01-31' })).status).toBe(400);
-    expect((await queryOne<{ status: string }>('SELECT status FROM employees WHERE id = ?', [worker.id]))!.status).toBe('active');
-    const res = await admin.post('/api/employees/resigned').send({ employeeIds: [worker.id], lastDay: day <= '2026-01-31' ? day : '2026-01-31', note: 'Moved away' });
-    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  it('nobody is marked resigned from the access page; a person who left can come back without automatic access', async () => {
+    expect((await admin.post('/api/employees/resigned').send({ employeeIds: [worker.id], lastDay: '2026-01-31' })).status).toBe(404);
+    await EmployeeService.applyResignation(worker.id, adminId, '2026-01-31', 'Moved away');
     expect(await queryOne('SELECT status, exit_reason, app_access FROM employees WHERE id = ?', [worker.id])).toMatchObject({ status: 'inactive', exit_reason: 'Resigned: Moved away', app_access: 0 });
     expect((await login(worker.email, 'Fresh@Pass2026')).status).toBe(403);
     expect((await admin.get(`/api/user-access/employees?state=left&search=${worker.email}`)).body.employees).toHaveLength(1);
     await admin.post(`/api/employees/${worker.id}/status`).send({ status: 'active' });
     expect(await queryOne('SELECT exit_date, app_access FROM employees WHERE id = ?', [worker.id])).toMatchObject({ exit_date: null, app_access: 0 });
+  });
+});
+
+describe('Ordinary employees have no login', () => {
+  it('takes it back once; heads, administrators and people given access by hand keep it', async () => {
+    const before = (await query<{ id: number }>('SELECT id FROM employees WHERE app_access = 1')).map((r) => Number(r.id));
+    const [plain, head, given, boss, late] = [await addEmployee('employee', { location: store }), await addEmployee('employee', { location: store }), await addEmployee('employee', { location: store }), await addEmployee('store_manager', { location: store }), await addEmployee('employee', { location: store })];
+    await makeHead(head.id, store, { section: (await sectionOf(store, 'Saree')).id });
+    await admin.post('/api/user-access/app-access').send({ employeeIds: [given.id], give: false });
+    const gave = await admin.post('/api/user-access/app-access').send({ employeeIds: [given.id], give: true });
+    expect(gave.status, JSON.stringify(gave.body)).toBe(200);
+    await execute('UPDATE employees SET app_access = 1 WHERE id IN (?, ?, ?, ?)', [plain.id, head.id, boss.id, late.id]);
+    const access = async (id: number) => Number((await queryOne<{ app_access: number }>('SELECT app_access FROM employees WHERE id = ?', [id]))!.app_access);
+    await execute("UPDATE system_settings SET setting_key = 'staff_sign_in_removed_test' WHERE setting_key = 'staff_sign_in_removed'");
+    try {
+      await ensureStoreOpsSchema();
+      expect([await access(plain.id), await access(head.id), await access(given.id), await access(boss.id)]).toEqual([0, 1, 1, 1]);
+      // The next start changes nothing, so access given later stays.
+      await execute('UPDATE employees SET app_access = 1 WHERE id = ?', [late.id]);
+      await ensureStoreOpsSchema();
+      expect(await access(late.id)).toBe(1);
+      expect((await login(plain.email, PASSWORD)).status).toBe(403);
+      expect((await login(head.email, PASSWORD)).status).toBe(200);
+    } finally {
+      await execute(`UPDATE employees SET app_access = 1 WHERE id IN (${before.join(',')})`);
+    }
   });
 });
 

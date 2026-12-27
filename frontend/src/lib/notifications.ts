@@ -204,7 +204,7 @@ export async function showDesktopNotification(
   const urgent = options.urgent || false;
   const notifOptions: NotificationOptions = {
     body: options.body || 'New workforce update',
-    icon: options.icon || '/icons/icon-192.png',
+    icon: options.icon || '/icons/bsc-app-192.png',
     badge: '/icons/badge-72.png',
     tag: options.tag || `bsc_${Date.now()}`,
     data: { link: options.link || '/notifications' },

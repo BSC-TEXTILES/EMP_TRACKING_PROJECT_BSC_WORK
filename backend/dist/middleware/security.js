@@ -4,7 +4,8 @@ import { ApiError, clientIp } from '../lib/http.js';
 /** Conservative security headers for an API + SPA host. */
 export function securityHeaders(req, res, next) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'DENY');
+    // Our own pages only: phones in "Desktop site" mode show the app in a phone-width frame.
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-XSS-Protection', '0');
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=(self)');

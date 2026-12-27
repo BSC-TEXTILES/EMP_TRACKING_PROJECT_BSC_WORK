@@ -191,11 +191,36 @@ html[data-native] #root > div:not(.app-shell) {
   from { opacity: 0; transform: translateX(16px); }
   to { opacity: 1; transform: translateX(0); }
 }
+.tap,
+.row-tap,
+[class*='btn-'] { transition: background-color 150ms, color 150ms, border-color 150ms, box-shadow 150ms, transform 120ms ease-out; }
+.tap:active > span:first-child { transform: scale(0.88); }
+[class*='btn-']:active:not(:disabled) { transform: scale(0.97); }
+.row-tap:hover:not(:disabled) { background: var(--color-ink-50); }
+.row-tap:active:not(:disabled) { background: var(--color-ink-100); }
+
+@keyframes fadeIn { from { opacity: 0; } }
+@keyframes fadeOut { to { opacity: 0; } }
+@keyframes drawerIn { from { transform: translateX(-100%); } }
+@keyframes drawerOut { to { transform: translateX(-100%); } }
+@keyframes sheetIn { from { transform: translateY(100%); } }
+.backdrop-enter { animation: fadeIn 180ms ease-out; }
+.drawer-enter { animation: drawerIn 240ms cubic-bezier(0.22, 1, 0.36, 1); }
+.is-closing { pointer-events: none; }
+.is-closing .backdrop-enter { animation: fadeOut 180ms ease-in forwards; }
+.is-closing .drawer-enter { animation: drawerOut 180ms ease-in forwards; }
+/* Quick pages open before this shows, so nothing flickers. */
+.loading-enter { animation: fadeIn 200ms ease-out 120ms both; }
+
 .page-enter {
   animation: pageEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .modal-enter {
   animation: modalEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+/* On a phone a window comes up from the bottom edge. */
+@media (width < 40rem) {
+  .modal-enter { animation: sheetIn 260ms cubic-bezier(0.22, 1, 0.36, 1); }
 }
 .toast-enter {
   animation: toastEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -208,7 +233,12 @@ html[data-native] #root > div:not(.app-shell) {
   .page-enter,
   .modal-enter,
   .toast-enter,
+  .backdrop-enter,
+  .drawer-enter,
+  .loading-enter,
   [class*='animate-[pwa-in'] { animation: none !important; }
+  .tap:active > span:first-child,
+  [class*='btn-']:active:not(:disabled) { transform: none; }
 }
 
 /* Screens used on the shop floor: finger-sized controls on phones, compact on larger screens. */

@@ -428,12 +428,12 @@ function RootHeader({ root, summary, mode }: { root: Partial<HierarchyNode> | nu
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-4">
             <div className="rounded-full ring-4 ring-white/30">
-              <Avatar name={root?.name ?? 'Software Manager'} src={root?.photoUrl ?? null} size={56} online={root?.presence?.online} />
+              <Avatar name={root?.name ?? 'Super Admin'} src={root?.photoUrl ?? null} size={56} online={root?.presence?.online} />
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-medium uppercase tracking-wider text-white/70">Primary reporting manager</p>
+              <p className="text-xs font-medium uppercase tracking-wider text-white/70">Super Admin of all stores</p>
               <h2 className="truncate text-xl font-semibold sm:text-2xl">
-                {root?.name ?? 'Software Manager not assigned'} <span className="font-normal text-white/80">| {root?.designation ?? 'Software Manager'}</span>
+                {root?.name ?? 'Super Admin not assigned'} <span className="font-normal text-white/80">| {root?.designation ?? 'Super Admin'}</span>
               </h2>
               <p className="truncate text-sm text-white/80">
                 {[root?.employeeCode, root?.department, root?.locationCode ? `${root.locationCode} – ${root.locationName}` : null].filter(Boolean).join(' · ') || 'All BSC Textiles locations'}
@@ -764,7 +764,7 @@ function TreeView({
         managerId: restoreManagerId,
         reason: 'Undo reporting manager reassignment',
       });
-      toast.info(`Restored ${empName}'s reporting manager to ${prevManagerName ?? 'Software Manager / Root'}`);
+      toast.info(`Restored ${empName}'s reporting manager to ${prevManagerName ?? 'Super Admin'}`);
       onReload();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -1120,7 +1120,7 @@ function MoveEmployeeModal({
               {employee.employeeCode} · {employee.designation ?? employee.roleName} · {employee.locationCode ?? '—'}
             </p>
             <p className="mt-0.5 text-xs text-ink-600">
-              Current Manager: <span className="font-medium text-ink-800">{employee.managerName ?? 'Software Manager / Root'}</span>
+              Current Manager: <span className="font-medium text-ink-800">{employee.managerName ?? 'Super Admin'}</span>
             </p>
           </div>
         </div>
@@ -1144,7 +1144,7 @@ function MoveEmployeeModal({
           </select>
         </Field>
 
-        <Field label="Select Target Reporting Manager" required hint="Choose an authorized manager within the selected store location or the Software Manager.">
+        <Field label="Select Target Reporting Manager" required hint="Choose an authorized manager within the selected store location or the Super Admin.">
           <select
             className="input w-full"
             value={managerId}
@@ -1554,7 +1554,7 @@ function ProfileDrawer({ employeeId, canManage, employees, locations, onClose, o
                   <Field label="Reporting manager">
                     <select className="input" value={managerId} onChange={(ev) => setManagerId(ev.target.value)}>
                       {employees.filter((x) => x.id !== e.id).sort((a, b) => Number(b.isRoot) - Number(a.isRoot) || a.name.localeCompare(b.name)).map((x) => (
-                        <option key={x.id} value={x.id}>{x.name} ({x.employeeCode}{x.locationCode ? ` · ${x.locationCode}` : ''}){x.isRoot ? ' – Software Manager' : ''}</option>
+                        <option key={x.id} value={x.id}>{x.name} ({x.employeeCode}{x.locationCode ? ` · ${x.locationCode}` : ''}){x.isRoot ? ' – Super Admin' : ''}</option>
                       ))}
                     </select>
                   </Field>

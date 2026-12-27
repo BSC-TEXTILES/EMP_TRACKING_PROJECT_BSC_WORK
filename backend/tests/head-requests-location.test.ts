@@ -2,8 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closePool, execute, query, queryOne } from '../src/db/index.js';
 import { ensureStoreOpsSchema } from '../src/db/ensureStoreOpsSchema.js';
 import { createApp } from '../src/index.js';
-import { today } from '../src/lib/dates.js';
+import { addDays, today } from '../src/lib/dates.js';
 import { syncRbac } from '../src/lib/rbacSync.js';
+
+import { EmployeeRequestService } from '../src/services/EmployeeRequestService.js';
 import { addEmployee, makeHead, sectionOf, signIn, storeId, type Agent, type Unit } from './helpers.js';
 
 const app = createApp();
@@ -81,10 +83,10 @@ describe('asking for an employee', () => {
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(await placeOf(staff.kidsA)).toEqual(before);
     const told = (await query<{ id: number }>("SELECT nr.employee_id AS id FROM notification_recipients nr JOIN notifications n ON n.id = nr.notification_id WHERE n.title LIKE 'Employee request:%' AND n.created_at > NOW(3) - INTERVAL 1 MINUTE")).map((r) => Number(r.id));
-    expect(told).toEqual(expect.arrayContaining([who.analyst.id, who.titled.id]));
+    expect(told).toEqual(expect.arrayContaining([who.analyst.id, who.titled.id, who.manager.id]));
     const supers = (await query<{ id: number }>("SELECT e.id FROM employees e JOIN roles r ON r.id = e.role_id WHERE r.slug = 'super_admin' AND e.status = 'active'")).map((r) => Number(r.id));
     expect(told).toEqual(expect.arrayContaining(supers));
-    for (const id of [who.otherAnalyst.id, who.manager.id]) expect(told).not.toContain(id);
+    for (const id of [who.otherAnalyst.id, who.belManager.id]) expect(told).not.toContain(id);
     expect((await ask('sectionHead', staff.kidsA)).status).toBe(409);
     expect((await people('sectionHead', 'kids')).find((p) => p.id === staff.kidsA)?.asked).toBe('mine');
   });
@@ -94,9 +96,9 @@ describe('deciding', () => {
   const idFor = async (employeeId: number) => Number((await queryOne<{ id: number }>('SELECT id FROM employee_requests WHERE pending_key = ?', [employeeId]))!.id);
   const review = (key: string, id: number, approve: boolean) => who[key].agent.post(`/api/employee-requests/${id}/review`).send({ approve });
 
-  it('is refused for heads, store managers and employees', async () => {
+  it('is refused for heads, employees and the managers of another store', async () => {
     const id = await idFor(staff.kidsA);
-    for (const key of ['sectionHead', 'deptHead', 'manager', 'employee']) expect((await review(key, id, true)).status, key).toBe(403);
+    for (const key of ['sectionHead', 'deptHead', 'belManager', 'employee']) expect((await review(key, id, true)).status, key).toBe(403);
     // A Data Analyst is an admin of every store, so the list is open to the one of another store too.
     expect((await who.otherAnalyst.agent.get('/api/employee-requests')).body.requests.some((r: { id: number }) => r.id === id)).toBe(true);
     expect((await who.deptHead.agent.get('/api/employee-requests')).body.requests).toEqual([]);
@@ -249,5 +251,94 @@ describe('where heads are', () => {
     await ensureStoreOpsSchema();
     await ensureStoreOpsSchema();
     expect(await count()).toBe(before);
+  });
+});
+
+describe('resignation, leave and grooming by the head', () => {
+  let one: number;
+  let two: number;
+  let hr: { id: number; agent: Agent };
+  const at = () => ({ location: dav, department: kids.department_id, section: kids.id });
+  const resign = async (key: string, employeeId: number, lastDay: string) => who[key].agent.post('/api/employee-requests/resignation').send({ unitId: await unitOf(key), employeeId, lastDay, reason: 'New job' });
+  const statusOf = async (id: number) => (await queryOne<{ status: string }>('SELECT status FROM employees WHERE id = ?', [id]))!.status;
+  beforeAll(async () => {
+    one = (await addEmployee('employee', at())).id;
+    two = (await addEmployee('employee', at())).id;
+    const h = await addEmployee('hr_manager', { location: dav });
+    hr = { id: h.id, agent: await signIn(app, h.email) };
+    made.push(one, two, h.id);
+  });
+
+  it('a head sends it only for the own team, and it changes nothing before it is accepted', async () => {
+    expect((await resign('sectionHead', one, today())).status).toBe(403);
+    expect((await resign('deptHead', one, '2020-01-01')).status).toBe(400);
+    expect((await who.employee.agent.post('/api/employee-requests/resignation').send({ unitId: await unitOf('deptHead'), employeeId: one, lastDay: today() })).status).toBe(403);
+    const res = await resign('deptHead', one, today());
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect((await resign('deptHead', one, today())).status).toBe(409);
+    expect(await statusOf(one)).toBe('active');
+    for (const key of ['deptHead', 'belManager', 'employee']) expect((await who[key].agent.post(`/api/employee-requests/${res.body.id}/review`).send({ approve: true })).status, key).toBe(403);
+    const ok = await who.manager.agent.post(`/api/employee-requests/${res.body.id}/review`).send({ approve: true });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(await queryOne('SELECT status, app_access, exit_reason FROM employees WHERE id = ?', [one])).toMatchObject({ status: 'inactive', app_access: 0, exit_reason: 'Resigned: New job' });
+  });
+
+  it('a refusal keeps the person; a later last day waits for that day, once', async () => {
+    let id = (await resign('deptHead', two, addDays(today(), 10))).body.id;
+    expect((await who.analyst.agent.post(`/api/employee-requests/${id}/review`).send({ approve: false })).status).toBe(200);
+    id = (await resign('deptHead', two, addDays(today(), 10))).body.id;
+    expect((await who.analyst.agent.post(`/api/employee-requests/${id}/review`).send({ approve: true })).status).toBe(200);
+    expect(await statusOf(two)).toBe('active');
+    expect(await EmployeeRequestService.applyDueResignations()).toBe(0);
+    const mine = (await who.deptHead.agent.get('/api/employee-requests?mine=1')).body.requests.find((r: { id: number }) => r.id === id);
+    expect(mine).toMatchObject({ kind: 'resign', applied: false, lastDay: addDays(today(), 10) });
+    await execute('UPDATE employee_requests SET last_day = ? WHERE id = ?', [addDays(today(), -1), id]);
+    expect(await EmployeeRequestService.applyDueResignations()).toBe(1);
+    expect(await EmployeeRequestService.applyDueResignations()).toBe(0);
+    expect(await statusOf(two)).toBe('inactive');
+  });
+
+  it('a head applies for leave for the own team; HR decides; it is shown who applied', async () => {
+    const options = await who.deptHead.agent.get(`/api/leave/for/${staff.kidsC}`);
+    expect(options.status, JSON.stringify(options.body)).toBe(200);
+    expect(options.body.route).toMatchObject({ canApply: true });
+    expect(options.body.balances.some((b: { code: string }) => b.code === 'WO')).toBe(false);
+    const type = options.body.balances.find((b: { requiresDocument: boolean; isPaid: boolean; available: number }) => !b.requiresDocument && (!b.isPaid || b.available > 0));
+    let day = addDays(today(), 20);
+    if (new Date(`${day}T12:00:00`).getDay() === 0) day = addDays(day, 1);
+    const body = { leaveTypeId: type.leaveTypeId, startDate: day, endDate: day, reason: 'Wedding', hrApproverId: hr.id };
+    for (const key of ['sectionHead', 'manager', 'employee']) expect((await who[key].agent.post(`/api/leave/for/${staff.kidsC}`).send(body)).status, key).toBe(403);
+    expect((await who.deptHead.agent.post(`/api/leave/for/${who.deptHead.id}`).send(body)).status).toBe(400);
+    const res = await who.deptHead.agent.post(`/api/leave/for/${staff.kidsC}`).send(body);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect((await who.deptHead.agent.post(`/api/leave/for/${staff.kidsC}`).send(body)).status).toBe(409);
+    const team = (await who.deptHead.agent.get('/api/leave?scope=team')).body;
+    const row = (team.items ?? team.requests ?? team.leaves).find((l: { id: number }) => l.id === res.body.id);
+    expect(row).toMatchObject({ employeeId: staff.kidsC, canCancel: true });
+    expect(row.filedByName).toBeTruthy();
+    // The same person's own list belongs to nobody else.
+    const other = (await who.sectionHead.agent.get('/api/leave?scope=team')).body;
+    expect((other.items ?? other.requests ?? other.leaves).some((l: { id: number }) => l.id === res.body.id)).toBe(false);
+    const { status } = (await queryOne<{ status: string }>('SELECT status FROM leave_requests WHERE id = ?', [res.body.id]))!;
+    expect(status).not.toBe('approved');
+    expect((await who.sectionHead.agent.post(`/api/leave/${res.body.id}/cancel`).send({})).status).toBe(403);
+    expect((await who.deptHead.agent.post(`/api/leave/${res.body.id}/cancel`).send({})).status).toBe(200);
+  });
+
+  it('grooming: one press ticks the team, leaves out who is away, keeps N/A, and stays inside the team', async () => {
+    const team = [staff.kidsC, staff.kidsD];
+    const send = (key: string, employeeIds: number[], itemKey?: string) => who[key].agent.post('/api/mall/grooming/check-many').send({ locationId: dav, date: today(), employeeIds, itemKey });
+    const roster = async () => (await who.deptHead.agent.get(`/api/mall/grooming?locationId=${dav}&date=${today()}`)).body.employees.filter((e: { employeeId: number }) => team.includes(e.employeeId)) as { employeeId: number; items: { key: string; status: string }[] }[];
+    const first = (await roster())[0].items[0].key;
+    expect((await send('sectionHead', team)).status).toBe(403);
+    expect((await send('employee', team)).status).toBe(403);
+    await who.deptHead.agent.put('/api/mall/grooming/item').send({ employeeId: staff.kidsD, locationId: dav, date: today(), itemKey: first, status: 'not_applicable' });
+    const col = await send('deptHead', team, first);
+    expect(col.status, JSON.stringify(col.body)).toBe(200);
+    expect(col.body).toMatchObject({ people: 1, items: 1 });
+    expect((await send('deptHead', team)).status).toBe(200);
+    for (const e of await roster()) for (const i of e.items) expect(i.status, `${e.employeeId} ${i.key}`).toBe(e.employeeId === staff.kidsD && i.key === first ? 'not_applicable' : 'completed');
+    expect((await send('deptHead', team)).body).toMatchObject({ people: 0, items: 0 });
+    expect((await who.deptHead.agent.post('/api/mall/grooming/check-many').send({ locationId: dav, date: addDays(today(), 1), employeeIds: team })).status).toBe(400);
   });
 });

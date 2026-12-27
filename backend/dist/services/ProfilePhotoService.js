@@ -6,6 +6,7 @@ import { recordAudit } from '../lib/audit.js';
 import { ApiError } from '../lib/http.js';
 import { scanBuffer } from '../lib/uploadSecurity.js';
 import { AVATAR_MAX_BYTES } from '../lib/imageUpload.js';
+import { assertEmployeeAccess, headUnitEmployeeIds } from '../lib/scope.js';
 import { FileService } from './FileService.js';
 const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const AVATAR_URL = /^\/api\/files\/(\d+)(?:\?.*)?$/;
@@ -14,12 +15,19 @@ const AVATAR_URL = /^\/api\/files\/(\d+)(?:\?.*)?$/;
  * they are also malware-scanned; otherwise they are stored as `validated` and
  * served only as public avatar images, never as general attachments.
  */
+/** Your own photo, those of your team as its head, and those you manage as HR or an administrator. */
+async function assertMayChange(employeeId, actor) {
+    if (employeeId === actor.id)
+        return;
+    if (actor.permissions.includes('employees.manage'))
+        return assertEmployeeAccess(actor, employeeId, 'employees');
+    if (!(await headUnitEmployeeIds(actor))?.includes(employeeId))
+        throw ApiError.forbidden('You cannot change this profile photo.');
+}
 export class ProfilePhotoService {
     static async setPhoto(employeeId, actor, file) {
-        if (employeeId !== actor.id && !actor.permissions.includes('employees.manage')) {
-            throw ApiError.forbidden('You cannot change this profile photo.');
-        }
         try {
+            await assertMayChange(employeeId, actor);
             if (!ALLOWED_MIME.has(file.mimetype))
                 throw ApiError.badRequest('Choose a PNG, JPEG, WebP or GIF image.');
             if (file.size <= 0)
@@ -68,9 +76,7 @@ export class ProfilePhotoService {
         }
     }
     static async removePhoto(employeeId, actor) {
-        if (employeeId !== actor.id && !actor.permissions.includes('employees.manage')) {
-            throw ApiError.forbidden('You cannot change this profile photo.');
-        }
+        await assertMayChange(employeeId, actor);
         const previous = await queryOne('SELECT photo_url FROM employees WHERE id = ?', [employeeId]);
         if (!previous)
             throw ApiError.notFound('Employee not found');

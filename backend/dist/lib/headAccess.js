@@ -37,8 +37,9 @@ export function headAccess(input) {
 /** Pages of HR and management that ask for "sees a team", which a head also does. */
 const CLOSED_TO_HEADS = /^\/api\/(?:(?:hr\/)?travel|hr\/dashboard|activity\/(?:employees-tracking|employee|export|live-devices)|analytics|exports|groups|projects|collections|consolidated-eod|whatsapp-eod)(?:\/|\?|$)/;
 export const closedToHeads = (url) => CLOSED_TO_HEADS.test(url);
-/** The Data Analyst (by role or by designation) and the Super Admin decide a head's employee requests. */
-export const decidesEmployeeRequests = (user) => user.roleSlug === 'super_admin' || user.roleSlug === 'data_analyst' || user.designationTitle?.trim().toLowerCase() === 'data analyst';
+const REQUEST_DECIDERS = new Set(['super_admin', 'data_analyst', 'store_manager', 'assistant_store_manager']);
+/** A head's requests go to the next roles: the store's managers, the Data Analyst (also by designation) and the Super Admin. */
+export const decidesEmployeeRequests = (user) => REQUEST_DECIDERS.has(user.roleSlug) || user.designationTitle?.trim().toLowerCase() === 'data analyst';
 const LOCATION_VIEWERS = new Set(['super_admin', 'company_owner', 'general_manager', 'store_manager', 'assistant_store_manager', 'hr_manager']);
 /** Who may see where heads are while they are on duty. */
 export const seesHeadLocations = (user) => LOCATION_VIEWERS.has(user.roleSlug);

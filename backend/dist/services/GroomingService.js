@@ -104,6 +104,8 @@ export async function attendanceGroomingEditEnabled() {
     const v = s.grooming_edit_from_attendance;
     return v === undefined || v === '' || v === '1' || v === 'true';
 }
+/** Nobody checks the grooming of somebody who is not at work. */
+const GROOMING_AWAY = new Set(['absent', 'leave', 'on_leave', 'weekly_off', 'holiday']);
 export class GroomingService {
     /** Shop grooming checklist for one location and date: every active employee of that shop. */
     static async roster(user, f) {
@@ -118,6 +120,10 @@ export class GroomingService {
         if (f.floorId) {
             where.push('e.floor_id = ?');
             params.push(f.floorId);
+        }
+        if (f.departmentId) {
+            where.push('e.department_id = ?');
+            params.push(f.departmentId);
         }
         if (f.sectionId) {
             where.push('e.section_id = ?');
@@ -193,6 +199,52 @@ export class GroomingService {
             date: f.date, locationId: f.locationId, isFuture: f.date > today(), canEdit: canEditGrooming(user),
             summary: { employees: 0, compliant: 0, pendingEmployees: 0, pendingItems: 0, genderMissing: 0 }, employees: [],
         };
+    }
+    /**
+     * Checks what is still pending for many people at once: everything, or one item. People who are
+     * away that day are left out, and items already checked or marked N/A are not touched.
+     */
+    static async checkMany(user, input, ip) {
+        if (!canEditGrooming(user))
+            throw ApiError.forbidden('You do not have permission to update grooming checklists.');
+        if (input.date > today())
+            throw ApiError.badRequest('Grooming cannot be recorded for a future date.');
+        // The roster holds only people this user may see.
+        const { employees } = await GroomingService.roster(user, { locationId: input.locationId, date: input.date });
+        const asked = new Set(input.employeeIds);
+        const chosen = employees.filter((e) => asked.has(e.employeeId));
+        if (chosen.length !== asked.size)
+            throw ApiError.forbidden('Some of these employees are outside your permitted scope. Refresh the page.');
+        const rows = chosen.filter((e) => !GROOMING_AWAY.has(e.attendanceStatus)).flatMap((e) => e.items.filter((i) => i.status === 'pending' && (!input.itemKey || i.key === input.itemKey)).map((i) => ({ id: e.employeeId, key: i.key, label: i.label })));
+        const people = new Set(rows.map((r) => r.id)).size;
+        if (rows.length === 0)
+            return { people: 0, items: 0 };
+        await transaction(async (conn) => {
+            for (let n = 0; n < rows.length; n += 500) {
+                const part = rows.slice(n, n + 500);
+                await txExecute(conn, `INSERT INTO employee_grooming_checklists
+             (employee_id, location_id, work_date, item_key, item_label, status, checked_by, checked_at, source)
+           VALUES ${part.map(() => "(?, ?, ?, ?, ?, 'completed', ?, NOW(3), 'daily_checklist')").join(', ')}
+           ON DUPLICATE KEY UPDATE
+             checked_by = IF(status = 'pending', VALUES(checked_by), checked_by),
+             checked_at = IF(status = 'pending', VALUES(checked_at), checked_at),
+             source = IF(status = 'pending', VALUES(source), source),
+             status = IF(status = 'pending', 'completed', status)`, part.flatMap((r) => [r.id, input.locationId, input.date, r.key, r.label, user.id]));
+                await txExecute(conn, `INSERT INTO attendance_change_log
+             (employee_id, location_id, work_date, before_status, after_status, change_source, reason, previous_grooming_json, new_grooming_json, changed_by, ip_address)
+           VALUES ${part.map(() => "(?, ?, ?, 'pending', 'completed', 'grooming', ?, ?, ?, ?, ?)").join(', ')}`, part.flatMap((r) => [
+                    r.id, input.locationId, input.date, `${r.label}: pending -> completed (many at once, from Daily Checklist)`,
+                    JSON.stringify({ itemKey: r.key, status: 'pending' }), JSON.stringify({ itemKey: r.key, status: 'completed' }), user.id, ip ?? null,
+                ]));
+            }
+        });
+        await recordAudit({
+            actorId: user.id, action: 'attendance.grooming_checked_many', entityType: 'attendance', entityId: null,
+            after: { date: input.date, locationId: input.locationId, itemKey: input.itemKey ?? 'all', people, items: rows.length }, ip,
+        });
+        broadcastEvent('attendance:updated', { date: input.date, reason: 'grooming_many' });
+        broadcastEvent('mall:updated', { module: 'grooming', date: input.date });
+        return { people, items: rows.length };
     }
     /**
      * Sets one grooming item for one employee on one date. Validates that the

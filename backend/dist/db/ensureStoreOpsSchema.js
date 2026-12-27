@@ -23,6 +23,29 @@ async function safeExec(sql, params = []) {
  * columns, indexes, and reference seeds (migrations 074-081) exist in MySQL on startup.
  * Idempotent and non-destructive: safe to run on every boot.
  */
+/**
+ * Ordinary employees have no login; heads, supervisors and administrators do.
+ * Everybody already in the system had been given access when the switch was added, so it is taken back
+ * once from staff roles. Kept: heads, Data Analysts, and anyone an administrator gave access by hand.
+ */
+async function takeStaffSignIn() {
+    try {
+        if (await queryOne("SELECT 1 AS done FROM system_settings WHERE setting_key = 'staff_sign_in_removed'"))
+            return;
+        const { affectedRows } = await execute(`UPDATE employees e JOIN roles r ON r.id = e.role_id LEFT JOIN designations dg ON dg.id = e.designation_id
+       SET e.app_access = 0
+       WHERE e.app_access = 1 AND r.level < 30 AND COALESCE(LOWER(TRIM(dg.title)), '') <> 'data analyst'
+         AND NOT EXISTS (SELECT 1 FROM supervisor_assignments sa WHERE sa.employee_id = e.id AND sa.is_active = 1)
+         AND NOT EXISTS (SELECT 1 FROM user_access_profiles p WHERE p.employee_id = e.id AND (p.permission_mode <> 'role_default' OR p.full_project_access = 1))
+         AND NOT EXISTS (SELECT 1 FROM permission_change_logs l WHERE l.target_employee_id = e.id AND l.action_performed = 'GIVE_ACCESS')`);
+        await execute("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES ('staff_sign_in_removed', 'true')");
+        if (affectedRows)
+            console.log(`[ensureStoreOpsSchema] ${affectedRows} employee(s) without a head or administrator role no longer sign in.`);
+    }
+    catch (err) {
+        console.warn('[ensureStoreOpsSchema] staff sign-in not changed:', err?.message);
+    }
+}
 export async function ensureStoreOpsSchema() {
     // ---- 013, 031, 045, 052: older columns and tables that staff access, attendance and audits read.
     // A database whose early migrations stopped part-way would answer those pages with HTTP 500.
@@ -819,6 +842,20 @@ async function ensureTaskAssignment() {
     KEY idx_er_location (location_id, status),
     KEY idx_er_requester (requested_by, created_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    // 097 (also in 097_resignations_and_bank_details.sql): a head reports that somebody resigned; approving it takes the person off work after the last day.
+    await safeAlter("ALTER TABLE employee_requests ADD COLUMN kind ENUM('move','resign') NOT NULL DEFAULT 'move'");
+    await safeAlter('ALTER TABLE employee_requests ADD COLUMN last_day DATE NULL');
+    await safeAlter('ALTER TABLE employee_requests ADD COLUMN applied_at DATETIME(3) NULL');
+    // 097: bank details typed in by the head, HR or an administrator. Optional.
+    await safeExec(`CREATE TABLE IF NOT EXISTS employee_bank_details (
+    employee_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    bank_name VARCHAR(120) NULL,
+    account_number VARCHAR(34) NULL,
+    ifsc VARCHAR(11) NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    await takeStaffSignIn();
     await safeExec(`CREATE TABLE IF NOT EXISTS head_location_sharing (
     employee_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
     sharing TINYINT(1) NOT NULL DEFAULT 0,

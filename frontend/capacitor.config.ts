@@ -28,7 +28,7 @@ const config: CapacitorConfig = {
       // Hidden by the app as soon as the session check finishes; 6 s is only a safety net.
       launchAutoHide: true,
       launchShowDuration: 6000,
-      backgroundColor: '#1d4ed8',
+      backgroundColor: '#ffffff',
       showSpinner: false,
       androidScaleType: 'CENTER_CROP',
       splashFullScreen: false,

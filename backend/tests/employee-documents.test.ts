@@ -147,3 +147,42 @@ describe('employee documents', () => {
     expect(await count()).toEqual(before);
   });
 });
+
+describe('bank details', () => {
+  const put = (key: string, body: Record<string, unknown>) => who[key].agent.put(`/api/employee-documents/${staff.one}/bank`).send(body);
+  const bank = async () => (await who.head.agent.get(`/api/employee-documents/${staff.one}`)).body.bank;
+  beforeAll(() => execute('UPDATE employees SET department_id = ?, section_id = ? WHERE id = ?', [saree.department_id, saree.id, staff.one]));
+
+  it('the head may type them, every field is optional, and only numbers that can be right are taken', async () => {
+    let res = await put('head', { bankName: 'State Bank of India' });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await bank()).toMatchObject({ bankName: 'State Bank of India', accountNumber: null, ifsc: null });
+    expect((await put('head', { accountNumber: '12 34' })).status).toBe(400);
+    expect((await put('head', { ifsc: 'SBIN123' })).status).toBe(400);
+    res = await put('head', { bankName: 'State Bank of India', accountNumber: '1234 5678 9012', ifsc: 'sbin0001234' });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await bank()).toMatchObject({ accountNumber: '123456789012', ifsc: 'SBIN0001234' });
+    expect((await put('hr', { bankName: 'Canara Bank' })).status).toBe(200);
+  });
+
+  it('nobody else may read or change them, and the history holds no account number', async () => {
+    for (const key of ['kidsHead', 'manager', 'colleague', 'hrOther', 'one']) expect((await put(key, { bankName: 'X' })).status, key).toBe(403);
+    const logs = await query("SELECT * FROM audit_logs WHERE entity_id = ? AND action LIKE '%bank%'", [staff.one]);
+    expect(logs.length).toBeGreaterThan(0);
+    expect(JSON.stringify(logs)).not.toContain('123456789012');
+  });
+});
+
+describe('profile photos of employees', () => {
+  const photo = (key: string, id: number, file = PNG) => who[key].agent.post(`/api/me/photo/${id}`).attach('file', file, { filename: 'me.png', contentType: 'image/png' });
+  it('the head changes those of the own team, HR those of the store, nobody else', async () => {
+    const res = await photo('head', staff.one);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect((await queryOne<{ photo_url: string }>('SELECT photo_url FROM employees WHERE id = ?', [staff.one]))!.photo_url).toBe(res.body.photoUrl);
+    expect((await photo('hr', staff.one)).status).toBe(201);
+    for (const key of ['kidsHead', 'manager', 'colleague', 'hrOther']) expect((await photo(key, staff.one)).status, key).toBe(403);
+    expect((await photo('head', staff.one, Buffer.from('hello'))).status).toBe(400);
+    expect((await who.kidsHead.agent.delete(`/api/me/photo/${staff.one}`)).status).toBe(403);
+    expect((await who.head.agent.delete(`/api/me/photo/${staff.one}`)).status).toBe(200);
+  });
+});

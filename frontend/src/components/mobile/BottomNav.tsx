@@ -38,13 +38,13 @@ export function BottomNav({ items, onMore, moreBadge, hideOnDesktop }: { items: 
             end={item.to === '/' || item.to === '/my-section'}
             onClick={() => void triggerHaptic()}
             className={({ isActive }) => cx(
-              'relative flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium select-none',
+              'tap relative flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium select-none',
               isActive ? 'text-brand-700' : 'text-ink-500',
             )}
           >
             {({ isActive }) => (
               <>
-                <span className={cx('flex h-7 w-12 items-center justify-center rounded-full transition-colors', isActive && 'bg-brand-50')}>
+                <span className={cx('flex h-7 w-12 items-center justify-center rounded-full transition duration-200', isActive && 'bg-brand-50')}>
                   <Icon name={item.icon} size={20} />
                 </span>
                 <span className="max-w-full truncate px-1">{item.label}</span>
@@ -59,7 +59,7 @@ export function BottomNav({ items, onMore, moreBadge, hideOnDesktop }: { items: 
             void triggerHaptic();
             onMore();
           }}
-          className="relative flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-ink-500 select-none"
+          className="tap relative flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-ink-500 select-none"
         >
           <span className="flex h-7 w-12 items-center justify-center rounded-full">
             <Icon name="menu" size={20} />

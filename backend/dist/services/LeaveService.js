@@ -5,7 +5,7 @@ import { MONTH_NAMES as MONTHS, WEEKDAY_NAMES, chargeableDays, dateRange, isVali
 import { emitToEmployee, getIO } from '../realtime/io.js';
 import { WeeklyOffService } from './WeeklyOffService.js';
 import { ApiError } from '../lib/http.js';
-import { assertEmployeeAccess, locationEmployeeClause, subtreeIds } from '../lib/scope.js';
+import { headUnitEmployeeIds, isInSubtree, assertEmployeeAccess, locationEmployeeClause, subtreeIds } from '../lib/scope.js';
 import { NotificationService } from './NotificationService.js';
 const SLOT_LABEL = { first_half: 'First Half', second_half: 'Second Half' };
 /** Default order in which a half day is charged (HR policy setting `leave_policy.half_day_order`). */
@@ -57,14 +57,14 @@ export class LeaveService {
             }
         }
         // Approval routes must stay within the employee's assigned location.
-        const hrApprovers = employee.location_id ? await query(`SELECT DISTINCT e.id, e.full_name AS name FROM employees e
+        const hrApprovers = employee.location_id ? await query(`SELECT e.id, e.full_name AS name FROM employees e JOIN roles r ON r.id = e.role_id
        JOIN role_permissions rp ON rp.role_id = e.role_id
        JOIN permissions p ON p.id = rp.permission_id AND p.code = 'leave.approve.hr'
        WHERE e.status = 'active' AND e.id <> ? AND (
          e.location_id = ?
          OR EXISTS (SELECT 1 FROM employee_locations el WHERE el.employee_id = e.id AND el.location_id = ?)
          OR EXISTS (SELECT 1 FROM location_hr_assignments lh WHERE lh.employee_id = e.id AND lh.location_id = ?)
-       ) ORDER BY e.full_name`, [employeeId, employee.location_id, employee.location_id, employee.location_id]) : [];
+       ) GROUP BY e.id, e.full_name, r.slug ORDER BY r.slug IN ('hr_manager', 'hr', 'hr_executive') DESC, e.full_name`, [employeeId, employee.location_id, employee.location_id, employee.location_id]) : [];
         const effectiveLocationId = employee.location_id;
         const effectiveLocationName = employee.location_name;
         const issues = [];
@@ -141,7 +141,10 @@ export class LeaveService {
             isHalfDay,
         };
     }
-    static async apply(employeeId, input, context = {}) {
+    static async apply(employeeId, input, 
+    /** `filedBy` is the head who applies for an employee without a login. */
+    context = {}) {
+        const filedBy = context.filedBy ?? employeeId;
         const routing = await LeaveService.applicationContext(employeeId);
         if (!routing.canApply)
             throw ApiError.conflict(routing.issues.join(' '));
@@ -155,7 +158,7 @@ export class LeaveService {
         if (input.startDate.slice(0, 4) !== input.endDate.slice(0, 4))
             throw ApiError.badRequest('Submit separate requests for each calendar year.');
         if (input.documentFileId) {
-            const file = await queryOne("SELECT id FROM files WHERE id = ? AND owner_id = ? AND scan_status IN ('clean','validated')", [input.documentFileId, employeeId]);
+            const file = await queryOne("SELECT id FROM files WHERE id = ? AND owner_id = ? AND scan_status IN ('clean','validated')", [input.documentFileId, filedBy]);
             if (!file)
                 throw ApiError.forbidden('Select a supporting document uploaded by you.');
         }
@@ -183,10 +186,11 @@ export class LeaveService {
         }
         const overlap = await queryOne(`SELECT id, is_half_day, half_day_slot FROM leave_requests WHERE employee_id = ? AND status IN ('pending_both','pending_manager','pending_hr','approved')
        AND request_kind <> 'weekly_off' AND start_date <= ? AND end_date >= ?`, [employeeId, input.endDate, input.startDate]);
+        const overlapping = context.filedBy ? 'This employee already has a leave request for these dates.' : 'You already have a leave request overlapping these dates.';
         if (overlap) {
             const canCoexist = isHalfDay && Boolean(overlap.is_half_day) && overlap.half_day_slot && halfDaySlot && overlap.half_day_slot !== halfDaySlot;
             if (!canCoexist) {
-                throw ApiError.conflict('You already have a leave request overlapping these dates.');
+                throw ApiError.conflict(overlapping);
             }
         }
         const type = await queryOne('SELECT id, annual_quota, requires_document, name, code, is_paid FROM leave_types WHERE id = ? AND is_active = 1', [input.leaveTypeId]);
@@ -219,24 +223,58 @@ export class LeaveService {
             if (overlaps.length) {
                 const canCoexist = isHalfDay && Boolean(overlaps[0].is_half_day) && overlaps[0].half_day_slot && halfDaySlot && overlaps[0].half_day_slot !== halfDaySlot;
                 if (!canCoexist)
-                    throw ApiError.conflict('You already have a leave request overlapping these dates.');
+                    throw ApiError.conflict(overlapping);
             }
             const [created] = await conn.query(`INSERT INTO leave_requests (employee_id, leave_type_id, request_kind, start_date, end_date, days, weekly_off_days, holiday_days, reason, document_file_id, status, manager_id, request_location_id, hr_approver_id, is_half_day, half_day_slot, manager_status, hr_status)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_both', ?, ?, ?, ?, ?, 'pending', 'pending')`, [employeeId, input.leaveTypeId, isHalfDay ? 'half_day' : 'leave', input.startDate, input.endDate, days, breakdown.weeklyOffDays, breakdown.holidayDays, reason, input.documentFileId ?? null, routing.manager.id, routing.locationId, hr.id, isHalfDay ? 1 : 0, halfDaySlot]);
-            await recordHistory(conn, created.insertId, 'submitted', null, 'pending_both', employeeId);
+            await recordHistory(conn, created.insertId, 'submitted', null, 'pending_both', filedBy);
             return created;
         });
         await recordAudit({
-            actorId: employeeId,
+            actorId: filedBy,
             action: isHalfDay ? 'leave.applied_half_day' : 'leave.applied',
             entityType: 'leave_request',
             entityId: result.insertId,
-            after: { ...input, days, isHalfDay, halfDaySlot, weeklyOffDays: breakdown.weeklyOffDays, holidayDays: breakdown.holidayDays },
+            after: { ...input, employeeId, days, isHalfDay, halfDaySlot, weeklyOffDays: breakdown.weeklyOffDays, holidayDays: breakdown.holidayDays },
             ip: context?.ip,
             userAgent: context?.userAgent,
         });
-        await LeaveService.notifySubmitted(employeeId, routing.manager.id, hr.id, result.insertId, `${days} day(s) of ${type.name} leave`);
+        await LeaveService.notifySubmitted(employeeId, routing.manager.id, hr.id, result.insertId, `${days} day(s) of ${type.name} leave`, filedBy);
         return { id: result.insertId, days, weeklyOffDays: breakdown.weeklyOffDays, holidayDays: breakdown.holidayDays };
+    }
+    // ------------------------------------------------------------ a head applies for an employee
+    /** Employees have no login, so their section or department head applies for them. */
+    static async assertHeadOf(user, employeeId) {
+        if (employeeId === user.id)
+            throw ApiError.badRequest('Apply for your own leave on the Leave page.');
+        if (!(await headUnitEmployeeIds(user))?.includes(employeeId))
+            throw ApiError.forbidden('You can apply for leave only for employees of your own team.');
+    }
+    static async optionsFor(user, employeeId) {
+        await LeaveService.assertHeadOf(user, employeeId);
+        const [route, balances] = await Promise.all([LeaveService.applicationContext(employeeId), LeaveService.balances(employeeId)]);
+        return { route, balances: balances.filter((b) => b.code !== 'WO') };
+    }
+    static async applyFor(user, employeeId, input, context = {}) {
+        await LeaveService.assertHeadOf(user, employeeId);
+        const type = await queryOne('SELECT code FROM leave_types WHERE id = ?', [input.leaveTypeId]);
+        if (type?.code === 'WO')
+            throw ApiError.badRequest('Mark the weekly off in Attendance.');
+        const result = await LeaveService.apply(employeeId, input, { ...context, filedBy: user.id });
+        // Applying is the head's own approval when the employee reports to them; HR still decides.
+        const mine = await queryOne('SELECT id FROM leave_requests WHERE id = ? AND manager_id = ?', [result.id, user.id]);
+        if (mine && user.permissions.includes('leave.approve.manager')) {
+            await LeaveService.decide(result.id, user, { approve: true, stage: 'manager', note: 'Applied by the head' }, context);
+        }
+        return result;
+    }
+    /** The head who applied is told how it was decided. */
+    static async tellFiler(leaveId, actorId, title, body) {
+        const filer = await queryOne(`SELECT h.actor_id FROM leave_request_history h JOIN leave_requests l ON l.id = h.leave_request_id
+       WHERE h.leave_request_id = ? AND h.action = 'submitted' AND h.actor_id <> l.employee_id LIMIT 1`, [leaveId]);
+        if (!filer || Number(filer.actor_id) === actorId)
+            return;
+        await NotificationService.notify({ employeeIds: [Number(filer.actor_id)], type: 'leave', title, body, link: '/leave?tab=team', actorId });
     }
     // ------------------------------------------------------------ weekly off & half day
     /** Approval route (manager + HR) shared by the weekly-off and half-day applications. */
@@ -250,7 +288,7 @@ export class LeaveService {
             throw ApiError.badRequest('Select an HR approver assigned to your location.');
         return { routing, hr };
     }
-    static async notifySubmitted(employeeId, managerId, hrId, requestId, summary) {
+    static async notifySubmitted(employeeId, managerId, hrId, requestId, summary, filedBy) {
         const employee = await queryOne('SELECT full_name FROM employees WHERE id = ?', [employeeId]);
         const empName = employee?.full_name ?? 'An employee';
         // Notify HR
@@ -263,9 +301,9 @@ export class LeaveService {
             priority: 'high',
             actorId: employeeId,
         });
-        // Notify Manager
+        // Notify Manager, unless the manager is the head who just applied for the employee.
         await NotificationService.notify({
-            employeeIds: [managerId],
+            employeeIds: [managerId].filter((id) => id !== filedBy),
             type: 'leave',
             title: 'New Leave Request (Manager Approval)',
             body: `${empName} applied for ${summary}. Awaiting your reporting manager approval.`,
@@ -514,7 +552,8 @@ export class LeaveService {
             params.push(...location.params);
         }
         else if (wantsTeam) {
-            const ids = await subtreeIds(user.id);
+            const team = user.permissions.includes('leave.view.team') ? (await headUnitEmployeeIds(user))?.filter((id) => id !== user.id) ?? [] : [];
+            const ids = [...new Set([...(await subtreeIds(user.id)), ...team])];
             if (ids.length === 0)
                 return { items: [], total: 0 };
             clauses.push(`(l.employee_id IN (${ids.map(() => '?').join(',')}) OR l.manager_id = ? OR l.hr_approver_id = ?)`);
@@ -537,6 +576,7 @@ export class LeaveService {
         const pageSize = Math.min(100, Math.max(5, filters.pageSize ?? 30));
         const where = clauses.join(' AND ');
         const rows = await query(`SELECT l.*, e.full_name, e.employee_code, d.name AS department_name, dg.title AS designation_title, lt.name AS type_name, lt.code AS type_code,
+              (SELECT h.actor_id FROM leave_request_history h WHERE h.leave_request_id = l.id AND h.action = 'submitted' ORDER BY h.id LIMIT 1) AS filed_by,
               (l.employee_id = ?) AS created_by_me,
               (l.manager_id = ?) AS is_my_report, loc.name location_name, loc.code location_code, mgr.full_name manager_name, hr.full_name hr_name
        FROM leave_requests l
@@ -562,13 +602,14 @@ export class LeaveService {
             list.push({ action: h.action, fromStatus: h.from_status, toStatus: h.to_status, note: h.note, at: toIso(h.created_at), actorName: h.actor_name });
             historyBy.set(Number(h.leave_request_id), list);
         }
+        const below = new Set(user.permissions.includes('leave.approve.manager') ? await subtreeIds(user.id) : []);
         const isSuperOrOrgWide = user.roleSlug === 'super_admin' || (user.roleLevel ?? 0) >= 90 || user.permissions.includes('locations.manage');
         return {
             items: rows.map((r) => {
                 const isManagerPending = (r.manager_status ?? 'pending') === 'pending';
                 const isHrPending = (r.hr_status ?? 'pending') === 'pending';
                 const isPending = !['approved', 'rejected', 'cancelled'].includes(r.status);
-                const isManager = (Number(r.is_my_report) === 1 || isSuperOrOrgWide || (user.permissions.includes('leave.approve.manager') && Number(r.manager_id) === user.id));
+                const isManager = (Number(r.is_my_report) === 1 || isSuperOrOrgWide || (user.permissions.includes('leave.approve.manager') && below.has(Number(r.manager_id))));
                 const isHr = (user.permissions.includes('leave.approve.hr') || isSuperOrOrgWide);
                 return {
                     id: Number(r.id),
@@ -605,7 +646,8 @@ export class LeaveService {
                     createdAt: toIso(r.created_at),
                     canApproveManager: isPending && isManagerPending && isManager && Number(r.employee_id) !== user.id,
                     canApproveHr: isPending && isHrPending && isHr && Number(r.employee_id) !== user.id,
-                    canCancel: Number(r.created_by_me) === 1 && isPending,
+                    canCancel: (Number(r.created_by_me) === 1 || Number(r.filed_by) === user.id) && isPending,
+                    filedByName: r.filed_by && Number(r.filed_by) !== Number(r.employee_id) ? (historyBy.get(Number(r.id)) ?? []).find((h) => h.action === 'submitted')?.actorName ?? null : null,
                 };
             }),
             total: rows.length,
@@ -691,6 +733,7 @@ export class LeaveService {
                         priority: 'high',
                         actorId: actor.id,
                     });
+                    await LeaveService.tellFiler(leaveId, actor.id, `Leave of ${leave.full_name} approved`, `From ${leave.start_date} to ${leave.end_date}.`);
                 }
                 else if (leave.manager_id) {
                     await NotificationService.notify({
@@ -723,11 +766,14 @@ export class LeaveService {
                     priority: 'high',
                     actorId: actor.id,
                 });
+                await LeaveService.tellFiler(leaveId, actor.id, `Leave of ${leave.full_name} not approved`, `From ${leave.start_date}: ${note}`);
             }
         }
         else {
             // stage === 'manager'
-            const isManager = Number(leave.manager_id) === actor.id || isSuperOrOrgWide || leave.manager_id === null;
+            // Somebody above the reporting manager may decide too, so a request never waits for one person.
+            const isManager = Number(leave.manager_id) === actor.id || isSuperOrOrgWide || leave.manager_id === null
+                || (actor.permissions.includes('leave.approve.manager') && Number(leave.employee_id) !== actor.id && await isInSubtree(actor.id, Number(leave.manager_id)));
             if (!isManager || (!actor.permissions.includes('leave.approve.manager') && !isSuperOrOrgWide)) {
                 throw ApiError.forbidden('You are not the reporting manager for this employee.');
             }
@@ -785,6 +831,7 @@ export class LeaveService {
                         priority: 'high',
                         actorId: actor.id,
                     });
+                    await LeaveService.tellFiler(leaveId, actor.id, `Leave of ${leave.full_name} approved`, `From ${leave.start_date} to ${leave.end_date}.`);
                 }
                 else if (leave.hr_approver_id) {
                     await NotificationService.notify({
@@ -881,19 +928,22 @@ export class LeaveService {
             results,
         };
     }
-    static async cancel(leaveId, employeeId) {
+    /** `actorId` is the employee, or the head who applied for them. */
+    static async cancel(leaveId, actorId) {
         const leave = await queryOne('SELECT employee_id, status, start_date, request_kind, manager_id FROM leave_requests WHERE id = ?', [leaveId]);
         if (!leave)
             throw ApiError.notFound('Leave request not found');
-        if (Number(leave.employee_id) !== employeeId)
+        const employeeId = Number(leave.employee_id);
+        const filed = employeeId === actorId || await queryOne("SELECT id FROM leave_request_history WHERE leave_request_id = ? AND action = 'submitted' AND actor_id = ? LIMIT 1", [leaveId, actorId]);
+        if (!filed)
             throw ApiError.forbidden('You can only cancel your own leave requests.');
         if (!['pending_both', 'pending_manager', 'pending_hr'].includes(leave.status))
             throw ApiError.badRequest('Only pending requests can be cancelled.');
         const updated = await execute("UPDATE leave_requests SET status = 'cancelled' WHERE id = ? AND status IN ('pending_both','pending_manager','pending_hr')", [leaveId]);
         if (!updated.affectedRows)
             throw ApiError.conflict('This request was already processed.');
-        await recordHistory(null, leaveId, 'cancelled', leave.status, 'cancelled', employeeId);
-        await recordAudit({ actorId: employeeId, action: 'leave.cancelled', entityType: 'leave_request', entityId: leaveId, before: { status: leave.status } });
+        await recordHistory(null, leaveId, 'cancelled', leave.status, 'cancelled', actorId);
+        await recordAudit({ actorId, action: 'leave.cancelled', entityType: 'leave_request', entityId: leaveId, before: { status: leave.status } });
         if (leave.request_kind === 'weekly_off') {
             const date = String(leave.start_date).slice(0, 10);
             await WeeklyOffService.persistAllocation(employeeId, Number(date.slice(0, 4)), Number(date.slice(5, 7)));

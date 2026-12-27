@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../../lib/api';
 import { formatDate } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
-import { Avatar, Badge, Card, PageHeader, Skeleton } from '../../components/ui';
+import { ImageUpload } from '../../components/ImageUpload';
+import { Badge, Card, PageHeader, Skeleton } from '../../components/ui';
 
 interface MyOverview {
   operationalDateFormatted: string;
@@ -35,23 +36,24 @@ interface EmployeeDetail {
 }
 
 export function MyEmployeeDetails() {
-  const { user } = useAuth();
+  const { user, refresh } = useAuth();
   const [overview, setOverview] = useState<MyOverview | null>(null);
   const [detail, setDetail] = useState<EmployeeDetail | null>(null);
   const [error, setError] = useState('');
 
+  const userId = user?.id;
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     Promise.all([
       api.get<MyOverview>('/mall/overview'),
-      api.get<EmployeeDetail>(`/employees/${user.id}`),
+      api.get<EmployeeDetail>(`/employees/${userId}`),
     ])
       .then(([ov, det]) => {
         setOverview(ov);
         setDetail(det);
       })
       .catch((err) => setError(errorMessage(err)));
-  }, [user]);
+  }, [userId]);
 
   if (error) return <Card className="card-pad text-sm text-red-600">{error}</Card>;
   if (!overview || !detail) return <Card className="card-pad"><Skeleton lines={6} /></Card>;
@@ -66,7 +68,9 @@ export function MyEmployeeDetails() {
       />
       <Card className="card-pad space-y-5">
         <div className="flex flex-wrap items-center gap-4 border-b border-ink-100 pb-4">
-          <Avatar name={detail.fullName} src={detail.photoUrl} size={64} />
+          <ImageUpload name={detail.fullName} photoUrl={detail.photoUrl} size={88}
+            onUploaded={async (photoUrl) => { setDetail((d) => d && { ...d, photoUrl }); await refresh(); }}
+            onRemoved={async () => { setDetail((d) => d && { ...d, photoUrl: null }); await refresh(); }} />
           <div>
             <h2 className="text-xl font-bold text-brand-900">{detail.fullName}</h2>
             <p className="text-sm text-ink-600">{detail.designationTitle ?? ctx.designation} · {ctx.roleName}</p>

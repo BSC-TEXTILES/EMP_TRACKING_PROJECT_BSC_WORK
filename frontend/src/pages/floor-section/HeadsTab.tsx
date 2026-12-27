@@ -18,6 +18,7 @@ interface Head {
   employeeCode: string;
   photoUrl: string | null;
   isActive: boolean;
+  reportsTo: { name: string; role: string } | null;
   locationId: number;
   locationName: string;
   scopeType: HeadScope;
@@ -209,7 +210,7 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
                 <li>Organisation, roles and settings</li>
                 <li>Store reports, exports and activity tracking</li>
               </ul>
-              <p className="mt-2">Employee requests are decided by the Data Analyst or the Super Admin. Somebody who also has a store manager, HR or administrator role keeps that access.</p>
+              <p className="mt-2">A head reports to the Assistant Store Manager, then the Store Manager, then the Super Admin. This is set by itself when you add a head. Leave goes to the next role; employee requests and resignations go to the store managers, the Data Analyst and the Super Admin. Somebody who also has a store manager, HR or administrator role keeps that access.</p>
             </div>
           </div>
         </details>
@@ -255,6 +256,7 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
                       </div>
                       {!h.isActive ? <Badge tone="danger">Inactive</Badge> : <Badge tone={blocked ? 'warning' : 'success'}>{blocked ? 'Needs a role' : 'Ready'}</Badge>}
                     </div>
+                    {h.reportsTo && <p className="mt-2 text-xs text-ink-600">Reports to <span className="font-medium text-ink-800">{h.reportsTo.name}</span> · {h.reportsTo.role}</p>}
                     {also.length > 0 && <p className="mt-2 text-xs text-ink-600">Also head of {also.join(', ')}</p>}
                     {h.toPlace > 0 && (
                       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md bg-ink-50 px-3 py-2 text-xs text-ink-700">
@@ -318,7 +320,6 @@ function AssignModal({ start, scope, units, locationId, roles, heads, onClose, o
   const [picked, setPicked] = useState<number[]>(start.unit ? [start.unit.id] : []);
   const [unitSearch, setUnitSearch] = useState('');
   const [roleId, setRoleId] = useState(() => (fixed ? 'keep' : suggestRole(roles, start.unit?.name ?? '', scope)));
-  const [placeTeam, setPlaceTeam] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -361,7 +362,7 @@ function AssignModal({ start, scope, units, locationId, roles, heads, onClose, o
     try {
       const res = await api.post<{ placed: number }>('/store-org/heads', {
         employeeId: person.id, locationId, scopeType: scope, unitIds: chosen.map((u) => u.id),
-        roleId: roleId === 'keep' ? null : Number(roleId), placeTeam,
+        roleId: roleId === 'keep' ? null : Number(roleId), placeTeam: true,
       });
       toast(`${person.fullName} is now head of ${chosen.length === 1 ? chosen[0].name : `${chosen.length} ${scope}s`}.${res.placed ? ` ${res.placed} ${res.placed === 1 ? 'person reports' : 'people report'} to them.` : ''}`, 'success');
       onDone(chosen);
@@ -427,10 +428,7 @@ function AssignModal({ start, scope, units, locationId, roles, heads, onClose, o
             <option value="keep">Keep their current role{person ? ` (${person.roleName})` : ''}</option>
           </select>
         </Field>
-        <label className="flex items-start gap-2 text-sm text-ink-700">
-          <input type="checkbox" className="mt-0.5" checked={placeTeam} onChange={(e) => setPlaceTeam(e.target.checked)} />
-          <span>Show their people under them in the Organisation. These employees will report to this head, and their leave requests go to them. Anyone who already has another manager stays with that manager.</span>
-        </label>
+        <p className="rounded-md bg-ink-50 px-3 py-2 text-sm text-ink-700">Their people report to them from now on, and leave requests go to them first. The head reports to the Assistant Store Manager, then the Store Manager, then the Super Admin. A manager somebody chose by hand stays.</p>
       </div>
     </Modal>
   );

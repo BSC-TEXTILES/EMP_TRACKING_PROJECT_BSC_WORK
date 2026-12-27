@@ -68,6 +68,35 @@ describe('reading department stock', () => {
   });
 });
 
+describe('staff grooming of a head', () => {
+  const roster = async (key: string, filter = '') => {
+    const res = await who[key].agent.get(`/api/mall/grooming?locationId=${dav}&date=${today()}${filter}`);
+    expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+    return (res.body.employees as { employeeId: number }[]).map((e) => e.employeeId);
+  };
+  it('lists the head\'s own people only, whichever team is asked for', async () => {
+    const own = await roster('sectionHead');
+    expect(own).toEqual(expect.arrayContaining([who.employee.id, staff.inSection]));
+    for (const key of ['left', 'noSection', 'kids', 'reportsButElsewhere']) expect(own, key).not.toContain(staff[key]);
+    expect(await roster('sectionHead', `&sectionId=${kids.id}`)).toEqual([]);
+    if (kids.department_id !== saree.department_id) expect(await roster('sectionHead', `&departmentId=${kids.department_id}`)).toEqual([]);
+  });
+  it('narrows to one department or section', async () => {
+    expect(await roster('departmentHead', `&departmentId=${saree.department_id}`)).toEqual(expect.arrayContaining([staff.inSection, staff.noSection]));
+    const section = await roster('departmentHead', `&sectionId=${saree.id}`);
+    expect(section).toContain(staff.inSection);
+    expect(section).not.toContain(staff.noSection);
+  });
+  it('refuses a tick for somebody outside the team', async () => {
+    const tick = (employeeId: number) => who.sectionHead.agent.put('/api/mall/grooming/item').send({ employeeId, locationId: dav, date: today(), itemKey: 'shoes', status: 'completed' });
+    expect((await tick(staff.kids)).status).toBe(403);
+    expect((await tick(staff.inSection)).status).toBe(200);
+  });
+  it('lets only our own pages show the site in a frame', async () => {
+    expect((await who.sectionHead.agent.get('/api/health')).headers['x-frame-options']).toBe('SAMEORIGIN');
+  });
+});
+
 describe('the people a head sees', () => {
   it('a section head sees everyone active in the section, whoever they report to, and nobody else', async () => {
     for (const ids of [await employeeIds(who.sectionHead.agent), await monthlyIds(who.sectionHead.agent)]) {

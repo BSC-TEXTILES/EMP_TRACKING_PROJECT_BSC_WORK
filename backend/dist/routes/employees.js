@@ -162,10 +162,6 @@ employeesRouter.post('/:id/reset-password', requireAny('employees.manage'), rate
 employeesRouter.post('/:id/reset-password-mail', requireAny('employees.manage'), rateLimit({ windowMs: 15 * 60_000, max: 40, keyPrefix: 'admin-password-mail' }), asyncHandler(async (req, res) => {
     res.json(await EmployeeService.sendPasswordResetMail(currentUser(req), intParam(req.params.id), clientIp(req), req.get('user-agent') ?? null));
 }));
-employeesRouter.post('/resigned', requireAny('employees.manage'), asyncHandler(async (req, res) => {
-    const body = parseBody(z.object({ employeeIds: z.array(z.number().int().positive()).min(1).max(200), lastDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), note: z.string().trim().max(200).optional() }), req.body);
-    res.json(await EmployeeService.markResigned(body.employeeIds, currentUser(req), body.lastDay, body.note));
-}));
 employeesRouter.patch('/:id/org-assignment', requireAny('employees.manage'), asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const user = currentUser(req);

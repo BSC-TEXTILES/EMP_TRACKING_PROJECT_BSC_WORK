@@ -769,6 +769,7 @@ mallRouter.get(
         locationId: z.coerce.number().int().positive(),
         date: isoDate,
         floorId: z.coerce.number().int().positive().optional(),
+        departmentId: z.coerce.number().int().positive().optional(),
         sectionId: z.coerce.number().int().positive().optional(),
         search: z.string().max(80).optional(),
         compliance: z.enum(['all', 'pending', 'compliant', 'gender_missing']).optional(),
@@ -776,6 +777,22 @@ mallRouter.get(
       req.query,
     );
     res.json(await GroomingService.roster(currentUser(req), { ...q, complianceFilter: q.compliance }));
+  }),
+);
+
+mallRouter.post(
+  '/grooming/check-many',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(
+      z.object({
+        locationId: z.coerce.number().int().positive(),
+        date: isoDate,
+        employeeIds: z.array(z.number().int().positive()).min(1).max(1000),
+        itemKey: z.string().trim().min(1).max(48).optional(),
+      }),
+      req.body,
+    );
+    res.json(await GroomingService.checkMany(currentUser(req), body, clientIp(req)));
   }),
 );
 

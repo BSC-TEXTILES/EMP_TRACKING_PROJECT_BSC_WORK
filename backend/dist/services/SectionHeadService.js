@@ -5,6 +5,7 @@ import { allowedLocationIds, assertLocationAccess } from '../lib/scope.js';
 import { sopAppliesSql } from '../lib/sopAudience.js';
 import { broadcastEvent, emitToEmployee } from '../realtime/io.js';
 import { AuthService } from './AuthService.js';
+import { HEAD_REMOVED_REASON, HierarchyService, LINE_REASON } from './HierarchyService.js';
 import { OrgAssignmentService } from './OrgAssignmentService.js';
 import { StoreOrgService } from './StoreOrgService.js';
 /**
@@ -64,7 +65,7 @@ export class SectionHeadService {
             return { heads: [], roles: await this.roles() };
         const rows = await query(`SELECT sa.id, sa.employee_id, e.full_name, e.employee_code, e.photo_url, e.status, sa.location_id, l.name AS location_name,
               sa.scope_type, sa.department_id, d.name AS department_name, sa.section_id, s.name AS section_name,
-              s.department_id AS section_department_id, e.role_id, r.name AS role_name, r.level AS role_level,
+              s.department_id AS section_department_id, e.role_id, r.name AS role_name, r.level AS role_level, m.full_name AS manager_name, mr.name AS manager_role,
               (SELECT COUNT(*) FROM employees t WHERE t.status = 'active' AND t.id <> sa.employee_id AND t.location_id = sa.location_id
                  AND ((sa.scope_type = 'section' AND t.section_id = sa.section_id)
                    OR (sa.scope_type = 'department' AND t.department_id = sa.department_id))) AS team_count,
@@ -72,6 +73,8 @@ export class SectionHeadService {
        FROM supervisor_assignments sa
        JOIN employees e ON e.id = sa.employee_id
        JOIN roles r ON r.id = e.role_id
+       LEFT JOIN employees m ON m.id = e.manager_id
+       LEFT JOIN roles mr ON mr.id = m.role_id
        JOIN locations l ON l.id = sa.location_id
        LEFT JOIN departments d ON d.id = sa.department_id
        LEFT JOIN mall_sections s ON s.id = sa.section_id
@@ -85,6 +88,7 @@ export class SectionHeadService {
             employeeCode: String(r.employee_code),
             photoUrl: r.photo_url ? String(r.photo_url) : null,
             isActive: r.status === 'active',
+            reportsTo: r.manager_name ? { name: String(r.manager_name), role: String(r.manager_role) } : null,
             locationId: Number(r.location_id),
             locationName: String(r.location_name),
             scopeType: String(r.scope_type),
@@ -152,8 +156,13 @@ export class SectionHeadService {
         if (input.placeTeam)
             for (const id of ids)
                 placed += (await this.placeTeam(user, id, ip)).placed;
+        await this.updateLine(user);
         this.structureChanged(ids[0]);
         return { id: ids[0], ids, placed };
+    }
+    /** The head goes under the next role of the store, and people without a manager follow. */
+    static async updateLine(user) {
+        await HierarchyService.ensureStructure(user.id).catch((error) => console.warn('[hierarchy] ensure failed', error));
     }
     /** Every open Organisation, Heads and Employees page refreshes itself. */
     static structureChanged(id) {
@@ -177,12 +186,13 @@ export class SectionHeadService {
          WHERE e.status = 'active' AND e.id <> h.id AND e.location_id = ? AND e.${section ? 'section_id' : 'department_id'} = ?
            AND r.level < 40 AND r.level <= hr.level
            AND (m.id IS NULL OR m.status <> 'active' OR mr.slug = 'super_admin'
+             OR mr.slug IN ('store_manager','assistant_store_manager') AND EXISTS (SELECT 1 FROM reporting_assignments ra WHERE ra.employee_id = e.id AND ra.effective_to IS NULL AND ra.manager_id = e.manager_id AND ra.reason IN (?, ?))
              ${section ? `OR EXISTS (SELECT 1 FROM supervisor_assignments dh JOIN mall_sections s ON s.department_id = dh.department_id
                  WHERE s.id = e.section_id AND dh.employee_id = m.id AND dh.location_id = e.location_id AND dh.scope_type = 'department' AND dh.is_active = 1)` : ''})
            AND (e.assigned_supervisor_id IS NULL OR e.assigned_supervisor_id = h.id
              OR NOT EXISTS (SELECT 1 FROM supervisor_assignments o WHERE o.employee_id = e.assigned_supervisor_id AND o.is_active = 1))
            AND NOT EXISTS (SELECT 1 FROM supervisor_assignments own WHERE own.employee_id = e.id AND own.is_active = 1
-             AND own.scope_type IN (${section ? "'department','section'" : "'department'"}))`, [head.employee_id, head.location_id, section ? head.section_id : head.department_id]),
+             AND own.scope_type IN (${section ? "'department','section'" : "'department'"}))`, [head.employee_id, head.location_id, section ? head.section_id : head.department_id, LINE_REASON, HEAD_REMOVED_REASON]),
             query(`WITH RECURSIVE up AS (SELECT id, manager_id FROM employees WHERE id = ? UNION SELECT e.id, e.manager_id FROM employees e JOIN up ON e.id = up.manager_id)
          SELECT id FROM up`, [head.employee_id]),
         ]);
@@ -203,10 +213,10 @@ export class SectionHeadService {
     static async releaseTeam(user, head, ip) {
         const section = head.scope_type === 'section';
         const employeeIds = (await query(`SELECT DISTINCT e.id FROM employees e
-       JOIN reporting_assignments ra ON ra.employee_id = e.id AND ra.effective_to IS NULL AND ra.manager_id = e.manager_id AND ra.reason IN (?, ?, ?)
+       JOIN reporting_assignments ra ON ra.employee_id = e.id AND ra.effective_to IS NULL AND ra.manager_id = e.manager_id AND ra.reason IN (?, ?, ?, ?)
        WHERE e.manager_id = ? AND e.location_id = ? AND e.${section ? 'section_id' : 'department_id'} = ?
          AND NOT EXISTS (SELECT 1 FROM supervisor_assignments sa WHERE sa.employee_id = e.manager_id AND sa.is_active = 1 AND sa.location_id = e.location_id
-           AND ((sa.scope_type = 'section' AND sa.section_id = e.section_id) OR (sa.scope_type = 'department' AND sa.department_id = e.department_id)))`, [REPORTING_REASON, TEAM_REASON, REQUEST_REASON, head.employee_id, head.location_id, section ? head.section_id : head.department_id])).map((r) => Number(r.id));
+           AND ((sa.scope_type = 'section' AND sa.section_id = e.section_id) OR (sa.scope_type = 'department' AND sa.department_id = e.department_id)))`, [REPORTING_REASON, TEAM_REASON, REQUEST_REASON, LINE_REASON, head.employee_id, head.location_id, section ? head.section_id : head.department_id])).map((r) => Number(r.id));
         if (employeeIds.length === 0)
             return 0;
         const next = await queryOne(`SELECT sa.employee_id AS id FROM supervisor_assignments sa JOIN employees h ON h.id = sa.employee_id AND h.status = 'active'
@@ -226,7 +236,7 @@ export class SectionHeadService {
         }
         const move = async (ids, managerId) => {
             if (ids.length > 0)
-                await OrgAssignmentService.executeAssignment(user, { match: { employeeIds: ids }, target: { managerId }, reason: 'Head of the section / department removed' }, ip);
+                await OrgAssignmentService.executeAssignment(user, { match: { employeeIds: ids }, target: { managerId }, reason: HEAD_REMOVED_REASON }, ip);
         };
         await move(employeeIds.filter((id) => blocked.has(id)), above);
         await move(employeeIds.filter((id) => !blocked.has(id)), target);
@@ -305,6 +315,7 @@ export class SectionHeadService {
             }
         }
         const released = await this.releaseTeam(user, head, ip);
+        await this.updateLine(user);
         emitToEmployee(head.employee_id, 'permissions:updated', { employeeId: head.employee_id });
         this.structureChanged(assignmentId);
         return { ok: true, roleRestored, released };
