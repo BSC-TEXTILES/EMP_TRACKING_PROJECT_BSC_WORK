@@ -360,6 +360,12 @@ function isFullAccessAdmin(actor) {
 function isUnrestrictedAccessAdmin(actor) {
     return actor.roleSlug === 'super_admin' || actor.permissions.includes('*');
 }
+/**
+ * Whoever was given full access while their own role is a low one manages access up to here, so
+ * General Managers and everybody above stay out of reach. A higher role keeps its own level.
+ */
+const FULL_ACCESS_LEVEL = 80;
+const accessLevel = (actor) => (isFullAccessAdmin(actor) ? Math.max(Number(actor.roleLevel ?? 0), FULL_ACCESS_LEVEL) : Number(actor.roleLevel ?? 0));
 /** Trailing/NaN-safe integer coercion for pagination inputs. */
 function boundedInt(value, fallback, min, max) {
     const numeric = typeof value === 'number' ? value : Number(value);
@@ -553,7 +559,7 @@ export class UserAccessService {
         const stores = fullAdmin ? null : await rawAllowedLocationIds(actor);
         const structural = fullAdmin ? null : await structuralEmployeeIds(actor);
         const allowed = rows.filter((r) => Number(r.id) !== actor.id && r.role_slug !== 'super_admin'
-            && (unrestricted || Number(r.role_level) < Number(actor.roleLevel ?? 0))
+            && (unrestricted || Number(r.role_level) < accessLevel(actor))
             && (stores === null || (r.location_id !== null && stores.includes(Number(r.location_id))))
             && (structural === null || structural.includes(Number(r.id))));
         const change = allowed.filter((r) => (Number(r.app_access) === 1) !== give).map((r) => Number(r.id));
@@ -587,7 +593,10 @@ export class UserAccessService {
         const fullAdmin = isFullAccessAdmin(actor);
         const unrestricted = isUnrestrictedAccessAdmin(actor);
         if (!unrestricted) {
-            if (String(emp.role_slug) === 'super_admin' || Number(emp.role_level ?? 0) >= Number(actor.roleLevel ?? 0)) {
+            if (String(emp.role_slug) === 'super_admin') {
+                throw ApiError.forbidden('You cannot view or modify access for the Super Admin.');
+            }
+            if (Number(emp.role_level ?? 0) >= accessLevel(actor)) {
                 throw ApiError.forbidden('You cannot view or modify access for a role at or above your own.');
             }
         }
@@ -805,8 +814,13 @@ export class UserAccessService {
             throw ApiError.notFound('Employee not found.');
         const fullAdmin = isFullAccessAdmin(actor);
         const unrestricted = isUnrestrictedAccessAdmin(actor);
-        if (!unrestricted && (emp.role_slug === 'super_admin' || Number(emp.role_level ?? 0) >= Number(actor.roleLevel ?? 0))) {
-            throw ApiError.forbidden('You cannot modify access for a role at or above your own.');
+        if (!unrestricted) {
+            if (emp.role_slug === 'super_admin') {
+                throw ApiError.forbidden('You cannot modify access for the Super Admin.');
+            }
+            if (Number(emp.role_level ?? 0) >= accessLevel(actor)) {
+                throw ApiError.forbidden('You cannot modify access for a role at or above your own.');
+            }
         }
         const locationScope = fullAdmin ? null : await rawAllowedLocationIds(actor);
         if (!fullAdmin) {

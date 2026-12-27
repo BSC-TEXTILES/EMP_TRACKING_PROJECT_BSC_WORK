@@ -113,6 +113,12 @@ describe('One head for several departments, shown in the organisation', () => {
     expect(res.body.ids).toHaveLength(1);
     const mine = (await admin.get(`/api/store-org/heads?locationId=${store}`)).body.heads.filter((h: { employeeId: number }) => h.employeeId === emp.HEAD);
     expect(mine).toHaveLength(3);
+    // A head without a login shows as such, instead of as ready.
+    const canSignIn = async () => (await admin.get(`/api/store-org/heads?locationId=${store}`)).body.heads.find((h: { employeeId: number }) => h.employeeId === emp.HEAD).canSignIn;
+    await execute('UPDATE employees SET app_access = 0 WHERE id = ?', [emp.HEAD]);
+    expect(await canSignIn()).toBe(false);
+    await execute('UPDATE employees SET app_access = 1 WHERE id = ?', [emp.HEAD]);
+    expect(await canSignIn()).toBe(true);
   });
 
   it('people who join the department later can be put under the head in one step', async () => {

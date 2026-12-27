@@ -497,8 +497,8 @@ export class StoreTaskService {
       throw ApiError.badRequest('Completed tasks cannot be modified by an employee. A manager must reopen the task first.');
     }
 
-    // This form cannot take the photo or the number, so it must not be a way around them.
-    if (input.status === 'completed' && ((Number(task.requires_evidence) === 1 && !task.evidence_file_id) || (Number(task.requires_metric) === 1 && task.metric_value === null))) {
+    // This form cannot take the photo or the number, so it must not be a way around them. Heads do not need the photo.
+    if (input.status === 'completed' && ((Number(task.requires_evidence) === 1 && !task.evidence_file_id && !user.isSectionHead) || (Number(task.requires_metric) === 1 && task.metric_value === null))) {
       throw ApiError.badRequest('This task needs a photo or a number. Open it under Tasks and press Done there.');
     }
 

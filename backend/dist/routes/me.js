@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { ApiError, asyncHandler, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/security.js';
-import { StoreComparisonService } from '../services/StoreComparisonService.js';
 import { StoreDashboardService } from '../services/StoreDashboardService.js';
 import { DashboardService } from '../services/DashboardService.js';
 import { AnalyticsService } from '../services/AnalyticsService.js';
@@ -21,11 +20,6 @@ meRouter.get('/dashboard', asyncHandler(async (req, res) => {
 /** Managers: what waits for them and how the stores are doing today. */
 meRouter.get('/store-dashboard', asyncHandler(async (req, res) => {
     res.json(await StoreDashboardService.get(currentUser(req)));
-}));
-/** The Super Admin: all stores side by side, week by week. */
-meRouter.get('/store-comparison', asyncHandler(async (req, res) => {
-    const { weeks } = parseBody(z.object({ weeks: z.coerce.number().int().min(2).max(26).default(8) }), req.query);
-    res.json(await StoreComparisonService.get(currentUser(req), weeks));
 }));
 meRouter.post('/photo', rateLimit({ windowMs: 60000, max: 10, keyPrefix: 'profile-photo' }), (req, res, next) => {
     avatarUpload.single('file')(req, res, (error) => {

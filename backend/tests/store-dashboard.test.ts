@@ -107,7 +107,8 @@ describe('manager dashboard', () => {
   it('the consolidated report counts leave and half days too', async () => {
     const res = await as.sm.get(`/api/consolidated-eod/dashboard?date=${day}`);
     const row = res.body.departments.find((d: { departmentId: number }) => d.departmentId === unit.department_id);
-    expect(row.present).toBeGreaterThanOrEqual(2);
+    expect(row.present).toBeGreaterThanOrEqual(1);
+    expect(row.half).toBeGreaterThanOrEqual(1);
     expect(res.body.storeSummary.totalLeave).toBeGreaterThanOrEqual(1);
   });
 });

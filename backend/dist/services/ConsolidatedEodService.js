@@ -1,9 +1,9 @@
-import PDFDocument from 'pdfkit';
 import { query, queryOne } from '../db/index.js';
 import { today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
+import { pdfReport } from '../lib/pdfReport.js';
 import { allowedLocationIds, assertLocationAccess, assertReportAccess, rawAllowedLocationIds, reportScope } from '../lib/scope.js';
-import { tasksOfDayParams, tasksOfDaySql } from './DepartmentEodService.js';
+import { AWAY, DepartmentEodService, markOf, tasksOfDayParams, tasksOfDaySql } from './DepartmentEodService.js';
 /** Managers and everyone who reviews reports. */
 export function canSeeConsolidated(user) {
     const perms = user.permissions ?? [];
@@ -19,6 +19,7 @@ function assertConsolidatedAccess(user) {
         return;
     throw ApiError.forbidden('You do not have permission to access the Consolidated Store EOD Dashboard.');
 }
+const noAttendance = () => ({ totalStaff: 0, present: 0, half: 0, absent: 0, leave: 0, off: 0, notMarked: 0 });
 export class ConsolidatedEodService {
     static async getDashboard(user, filters = {}) {
         assertConsolidatedAccess(user);
@@ -72,19 +73,37 @@ export class ConsolidatedEodService {
        LEFT JOIN mall_floors f ON f.id = s.floor_id
        JOIN locations l ON l.id = COALESCE(s.location_id, f.location_id)
        WHERE s.is_active = 1 AND ${locFilter}`, locParams);
-        // Attendance grouped by department (canonical employee grain -> zero double counting)
-        const attRows = await query(`SELECT e.department_id,
-              COUNT(e.id) AS total,
-              SUM(CASE WHEN a.status IN ('present','late','remote','half_day','on_duty') THEN 1 ELSE 0 END) AS present_cnt,
-              SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END) AS absent_cnt,
-              SUM(CASE WHEN a.status IN ('leave','on_leave') THEN 1 ELSE 0 END) AS leave_cnt,
-              SUM(CASE WHEN a.status IS NULL THEN 1 ELSE 0 END) AS not_marked_cnt
+        // Everybody of these stores with what was marked that day, so the report can name people and not only count them.
+        const staffRows = await query(`SELECT e.id, e.employee_code, e.full_name, e.location_id, l.name AS location_name, l.code AS location_code, e.department_id, d.name AS department_name,
+              dg.title AS designation, a.status, EXISTS(SELECT 1 FROM employee_grooming_checklists g WHERE g.employee_id = e.id AND g.work_date = ?) AS checked
        FROM employees e
        JOIN locations l ON l.id = e.location_id
+       LEFT JOIN departments d ON d.id = e.department_id
+       LEFT JOIN designations dg ON dg.id = e.designation_id
        LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ? AND a.session_number = 1
-       WHERE e.status = 'active' AND e.department_id IS NOT NULL AND ${locFilter}
-       GROUP BY e.department_id`, [businessDate, ...locParams]);
-        const attByDept = new Map(attRows.map((r) => [Number(r.department_id), r]));
+       WHERE e.status = 'active' AND ${locFilter}
+       ORDER BY e.full_name`, [businessDate, businessDate, ...locParams]);
+        const listedDepts = new Map(deptRows.map((d) => [Number(d.id), Number(d.location_id)]));
+        const wholeStore = !struct.floorIds && !struct.departmentIds && !struct.sectionIds;
+        const teams = new Map();
+        const others = new Map();
+        for (const r of staffRows) {
+            const inDept = r.department_id !== null && listedDepts.get(Number(r.department_id)) === Number(r.location_id);
+            // People without a department of their store still belong in the store's numbers.
+            if (!inDept && !wholeStore)
+                continue;
+            const departmentName = r.department_name ? String(r.department_name) : 'No department';
+            const key = inDept ? `d${Number(r.department_id)}` : `o${Number(r.location_id)}:${departmentName}`;
+            if (!inDept)
+                others.set(key, { locationId: Number(r.location_id), locationName: String(r.location_name), locationCode: String(r.location_code), departmentName });
+            const team = teams.get(key) ?? { ...noAttendance(), groomingChecked: 0, people: [] };
+            teams.set(key, team);
+            const mark = markOf(r.status ? String(r.status) : null);
+            team[mark] += 1;
+            team.totalStaff += 1;
+            team.groomingChecked += Number(r.checked);
+            team.people.push({ id: Number(r.id), code: String(r.employee_code), name: String(r.full_name), designation: r.designation ? String(r.designation) : null, mark });
+        }
         // Stock grouped by department
         const stockRows = await query(`SELECT s.department_id,
               COUNT(*) AS row_count,
@@ -110,23 +129,23 @@ export class ConsolidatedEodService {
         const sopByDept = new Map(sopRows.map((r) => [Number(r.department_id), r]));
         // Tasks grouped by department
         const taskRows = await query(`SELECT t.department_id,
-              COUNT(*) AS total,
+              COUNT(*) AS total, SUM(t.status = 'completed') AS done_cnt,
               SUM(CASE WHEN t.status IN ('assigned','accepted','acknowledged','in_progress','on_hold','pending','pending_approval') THEN 1 ELSE 0 END) AS pending_cnt,
               SUM(CASE WHEN t.status = 'overdue' OR (t.status NOT IN ('completed','cancelled') AND t.due_date < ?) THEN 1 ELSE 0 END) AS overdue_cnt
        FROM tasks t
        JOIN locations l ON l.id = t.location_id
-       WHERE ${tasksOfDaySql('t.')} AND t.department_id IS NOT NULL AND ${locFilter}
+       WHERE ${tasksOfDaySql('t.')} AND ${locFilter}
        GROUP BY t.department_id`, [businessDate, ...tasksOfDayParams(businessDate), ...locParams]);
-        const taskByDept = new Map(taskRows.map((r) => [Number(r.department_id), r]));
+        const taskByDept = new Map(taskRows.map((r) => [Number(r.department_id ?? 0), r]));
         // Issues grouped by department
         const issueRows = await query(`SELECT i.department_id,
               SUM(CASE WHEN i.status NOT IN ('resolved','closed') THEN 1 ELSE 0 END) AS open_cnt,
               SUM(CASE WHEN i.priority = 'critical' AND i.status NOT IN ('resolved','closed') THEN 1 ELSE 0 END) AS critical_cnt
        FROM issues i
        JOIN locations l ON l.id = i.location_id
-       WHERE i.department_id IS NOT NULL AND ${locFilter}
+       WHERE ${locFilter}
        GROUP BY i.department_id`, locParams);
-        const issueByDept = new Map(issueRows.map((r) => [Number(r.department_id), r]));
+        const issueByDept = new Map(issueRows.map((r) => [Number(r.department_id ?? 0), r]));
         // Unresolved Queries grouped by department
         const qryRows = await query(`SELECT q.department_id, COUNT(*) AS pending_cnt
        FROM department_queries q
@@ -135,19 +154,28 @@ export class ConsolidatedEodService {
        GROUP BY q.department_id`, locParams);
         const qryByDept = new Map(qryRows.map((r) => [Number(r.department_id ?? 0), Number(r.pending_cnt ?? 0)]));
         // Submitted/Draft EOD reports
-        const eodRows = await query(`SELECT e.id, e.eod_no, e.department_id, e.status, e.submitted_at, sup.full_name AS supervisor_name
+        const eodRows = await query(`SELECT e.id, e.eod_no, e.department_id, e.status, e.submitted_at, e.supervisor_remarks, sup.full_name AS supervisor_name, sec.name AS section_name
        FROM department_eod_reports e
+       LEFT JOIN mall_sections sec ON sec.id = e.section_id
        JOIN locations l ON l.id = e.location_id
        JOIN employees sup ON sup.id = e.supervisor_id
-       WHERE e.business_date = ? AND ${locFilter}`, [businessDate, ...locParams]);
-        const eodByDept = new Map(eodRows.map((r) => [Number(r.department_id), r]));
+       WHERE e.business_date = ? AND ${locFilter}
+       ORDER BY e.section_id IS NOT NULL, e.updated_at DESC`, [businessDate, ...locParams]);
+        // The report of the whole department comes first; its sections may have sent their own.
+        const eodByDept = new Map();
+        for (const r of eodRows)
+            eodByDept.set(Number(r.department_id), [...(eodByDept.get(Number(r.department_id)) ?? []), r]);
         const storeSummary = {
             totalDepartments: deptRows.length,
             totalSections: Number(secCountRow?.cnt ?? 0),
             totalAssignedEmployees: 0,
             totalPresent: 0,
+            totalHalf: 0,
             totalAbsent: 0,
             totalLeave: 0,
+            totalOff: 0,
+            totalNotMarked: 0,
+            groomingChecked: 0,
             totalStockInward: 0,
             totalCartonsReceived: 0,
             totalCartonsOpened: 0,
@@ -156,6 +184,7 @@ export class ConsolidatedEodService {
             averageSopCompletion: 0,
             totalTasks: 0,
             pendingTasks: 0,
+            completedTasks: 0,
             overdueTasks: 0,
             totalOpenIssues: 0,
             totalUnresolvedQueries: 0,
@@ -164,17 +193,13 @@ export class ConsolidatedEodService {
         let sopDeptCount = 0;
         const departments = deptRows.map((d) => {
             const deptId = Number(d.id);
-            const att = attByDept.get(deptId);
+            const { people, totalStaff, present, half, absent, leave, off, notMarked, groomingChecked } = teams.get(`d${deptId}`) ?? { ...noAttendance(), groomingChecked: 0, people: [] };
             const stk = stockByDept.get(deptId);
             const sop = sopByDept.get(deptId);
             const tsk = taskByDept.get(deptId);
             const iss = issueByDept.get(deptId);
-            const eod = eodByDept.get(deptId);
-            const totalStaff = Number(att?.total ?? 0);
-            const present = Number(att?.present_cnt ?? 0);
-            const absent = Number(att?.absent_cnt ?? 0);
-            const leave = Number(att?.leave_cnt ?? 0);
-            const notMarked = Number(att?.not_marked_cnt ?? 0);
+            const reports = eodByDept.get(deptId) ?? [];
+            const eod = reports[0];
             const hasStockEntry = Number(stk?.row_count ?? 0) > 0;
             const inward = Number(stk?.inward ?? 0);
             const cartonsReceived = Number(stk?.cartons_received ?? 0);
@@ -192,10 +217,6 @@ export class ConsolidatedEodService {
             const openIssues = Number(iss?.open_cnt ?? 0);
             const criticalIssues = Number(iss?.critical_cnt ?? 0);
             const pendingQueries = qryByDept.get(deptId) ?? 0;
-            storeSummary.totalAssignedEmployees += totalStaff;
-            storeSummary.totalPresent += present;
-            storeSummary.totalAbsent += absent;
-            storeSummary.totalLeave += leave;
             storeSummary.totalStockInward += inward;
             storeSummary.totalCartonsReceived += cartonsReceived;
             storeSummary.totalCartonsOpened += cartonsOpened;
@@ -203,6 +224,7 @@ export class ConsolidatedEodService {
             storeSummary.totalDamagedStock += damaged;
             storeSummary.totalTasks += tasksTotal;
             storeSummary.pendingTasks += tasksPending;
+            storeSummary.completedTasks += Number(tsk?.done_cnt ?? 0);
             storeSummary.overdueTasks += tasksOverdue;
             storeSummary.totalOpenIssues += openIssues;
             storeSummary.totalUnresolvedQueries += pendingQueries;
@@ -218,17 +240,31 @@ export class ConsolidatedEodService {
                 locationCode: String(d.location_code),
                 totalStaff,
                 present,
+                half,
                 absent,
+                leave,
+                off,
                 notMarked,
+                groomingChecked,
+                people,
                 hasStockEntry,
                 inward,
+                cartonsReceived,
                 cartonsOpened,
+                outward,
+                damaged,
                 hasSopSubmissions: sopTotal > 0,
                 sopPercent,
-                tasksPending,
+                tasksTotal,
+                tasksPending, tasksCompleted: Number(tsk?.done_cnt ?? 0),
+                tasksOverdue,
                 openIssues,
                 criticalIssues,
                 pendingQueries,
+                reports: reports.map((r) => ({
+                    id: Number(r.id), no: String(r.eod_no), status: String(r.status), section: r.section_name ? String(r.section_name) : null,
+                    by: String(r.supervisor_name), remarks: r.supervisor_remarks ? String(r.supervisor_remarks) : null,
+                })),
                 eodId: eod ? Number(eod.id) : null,
                 eodNo: eod ? String(eod.eod_no) : null,
                 eodStatus: eod ? String(eod.status) : 'not_submitted',
@@ -236,6 +272,25 @@ export class ConsolidatedEodService {
                 submittedAt: eod?.submitted_at ? String(eod.submitted_at) : null,
             };
         });
+        const otherStaff = [...others].map(([key, place]) => ({ ...place, ...teams.get(key) })).sort((a, b) => a.locationName.localeCompare(b.locationName) || a.departmentName.localeCompare(b.departmentName));
+        for (const team of teams.values()) {
+            storeSummary.totalAssignedEmployees += team.totalStaff;
+            storeSummary.totalPresent += team.present;
+            storeSummary.totalHalf += team.half;
+            storeSummary.totalAbsent += team.absent;
+            storeSummary.totalLeave += team.leave;
+            storeSummary.totalOff += team.off;
+            storeSummary.totalNotMarked += team.notMarked;
+            storeSummary.groomingChecked += team.groomingChecked;
+        }
+        // Tasks and issues of a whole store belong to no department, but the store still has them.
+        if (wholeStore) {
+            storeSummary.totalTasks += Number(taskByDept.get(0)?.total ?? 0);
+            storeSummary.pendingTasks += Number(taskByDept.get(0)?.pending_cnt ?? 0);
+            storeSummary.completedTasks += Number(taskByDept.get(0)?.done_cnt ?? 0);
+            storeSummary.overdueTasks += Number(taskByDept.get(0)?.overdue_cnt ?? 0);
+            storeSummary.totalOpenIssues += Number(issueByDept.get(0)?.open_cnt ?? 0);
+        }
         storeSummary.totalUnresolvedQueries += qryByDept.get(0) ?? 0;
         storeSummary.averageSopCompletion = sopDeptCount > 0 ? Math.round((sopPctSum / sopDeptCount) * 10) / 10 : 0;
         const missingReports = {
@@ -267,49 +322,69 @@ export class ConsolidatedEodService {
             s.openIssues += d.openIssues;
             storeComparisonMap.set(d.locationId, s);
         }
+        for (const o of otherStaff) {
+            const s = storeComparisonMap.get(o.locationId) ?? {
+                locationId: o.locationId, locationName: o.locationName, locationCode: o.locationCode, totalDepartments: 0, submittedCount: 0, totalStaff: 0, present: 0, inward: 0, openIssues: 0,
+            };
+            s.totalStaff += o.totalStaff;
+            s.present += o.present;
+            storeComparisonMap.set(o.locationId, s);
+        }
         return {
             date: businessDate,
             authorizedLocations: authorizedLocations.map((l) => ({ id: Number(l.id), name: l.name, code: l.code })),
             storeSummary,
             departments,
+            otherStaff,
             missingReports,
             storeComparison: [...storeComparisonMap.values()],
         };
     }
+    /** Everything of one department for the day: live figures with the names behind them, its reports and their history. */
     static async getDepartmentDrilldown(user, departmentId, date) {
         assertConsolidatedAccess(user);
         await assertReportAccess(user, { departmentId });
         const businessDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : today();
-        const eod = await queryOne(`SELECT e.*, DATE_FORMAT(e.business_date, '%Y-%m-%d') AS bdate, sup.full_name AS supervisor_name
-       FROM department_eod_reports e
-       JOIN employees sup ON sup.id = e.supervisor_id
-       WHERE e.department_id = ? AND e.business_date = ?
-       ORDER BY e.updated_at DESC LIMIT 1`, [departmentId, businessDate]);
-        const revisions = eod
-            ? await query(`SELECT r.id, r.revision_no, r.action, r.supervisor_remarks, r.reason, r.created_at, emp.full_name AS actor_name
-           FROM department_eod_revisions r
-           JOIN employees emp ON emp.id = r.actor_id
-           WHERE r.eod_id = ?
-           ORDER BY r.created_at DESC`, [eod.id])
-            : [];
+        const dept = await queryOne('SELECT location_id FROM departments WHERE id = ?', [departmentId]);
+        const locationId = dept?.location_id ? Number(dept.location_id) : null;
+        const [reports, revisions, live] = await Promise.all([
+            query(`SELECT e.id, e.eod_no, e.status, e.supervisor_remarks, e.review_note, e.submitted_at, DATE_FORMAT(e.business_date, '%Y-%m-%d') AS bdate,
+                e.snapshot_json, sup.full_name AS supervisor_name, sec.name AS section_name
+         FROM department_eod_reports e
+         JOIN employees sup ON sup.id = e.supervisor_id
+         LEFT JOIN mall_sections sec ON sec.id = e.section_id
+         WHERE e.department_id = ? AND e.business_date = ?
+         ORDER BY e.section_id IS NOT NULL, e.updated_at DESC`, [departmentId, businessDate]),
+            query(`SELECT r.id, r.revision_no, r.action, r.reason, r.created_at, e.eod_no, emp.full_name AS actor_name
+         FROM department_eod_revisions r
+         JOIN department_eod_reports e ON e.id = r.eod_id
+         JOIN employees emp ON emp.id = r.actor_id
+         WHERE e.department_id = ? AND e.business_date = ?
+         ORDER BY r.created_at DESC`, [departmentId, businessDate]),
+            locationId ? DepartmentEodService.collectData(user, { businessDate, locationId, departmentId }) : null,
+        ]);
+        const text = (v) => (v ? String(v) : null);
+        const report = (r) => ({
+            id: Number(r.id),
+            eodNo: String(r.eod_no),
+            businessDate: String(r.bdate),
+            status: String(r.status),
+            section: text(r.section_name),
+            supervisorName: String(r.supervisor_name),
+            supervisorRemarks: text(r.supervisor_remarks),
+            reviewNote: text(r.review_note),
+        });
         return {
-            eod: eod
-                ? {
-                    id: Number(eod.id),
-                    eodNo: String(eod.eod_no),
-                    businessDate: String(eod.bdate),
-                    status: String(eod.status),
-                    supervisorName: String(eod.supervisor_name),
-                    supervisorRemarks: eod.supervisor_remarks ? String(eod.supervisor_remarks) : null,
-                    snapshot: JSON.parse(String(eod.snapshot_json)),
-                }
-                : null,
+            eod: reports[0] ? { ...report(reports[0]), snapshot: JSON.parse(String(reports[0].snapshot_json)) } : null,
+            reports: reports.map(report),
+            live,
             revisions: revisions.map((r) => ({
                 id: Number(r.id),
+                eodNo: String(r.eod_no),
                 revisionNo: Number(r.revision_no),
                 action: String(r.action),
                 actorName: String(r.actor_name),
-                reason: r.reason ? String(r.reason) : null,
+                reason: text(r.reason),
                 createdAt: String(r.created_at),
             })),
         };
@@ -317,26 +392,53 @@ export class ConsolidatedEodService {
     static async exportConsolidatedPdf(user, filters = {}) {
         const dash = await this.getDashboard(user, filters);
         const s = dash.storeSummary;
-        return new Promise((resolve, reject) => {
-            const doc = new PDFDocument({ margin: 36, size: 'A4', layout: 'landscape' });
-            const chunks = [];
-            doc.on('data', (c) => chunks.push(c));
-            doc.on('end', () => resolve(Buffer.concat(chunks)));
-            doc.on('error', reject);
-            doc.fontSize(15).text('BSC TEXTILES - CONSOLIDATED STORE EOD MANAGEMENT REPORT', { align: 'center' });
-            doc.fontSize(9).text(`Business Date: ${dash.date}   |   Departments: ${s.totalDepartments}   |   Sections: ${s.totalSections}`, { align: 'center' });
-            doc.moveDown(0.75);
-            doc.fontSize(10).text('Store Summary', { underline: true });
-            doc.fontSize(8.5).text(`Staff: ${s.totalAssignedEmployees} (Present: ${s.totalPresent}, Absent: ${s.totalAbsent}, Leave: ${s.totalLeave}) | Stock Inward: ${s.totalStockInward} (Ctns Recv: ${s.totalCartonsReceived}, Opened: ${s.totalCartonsOpened}, Outward: ${s.totalOutwardStock}, Damaged: ${s.totalDamagedStock})`);
-            doc.text(`Avg SOP Completion: ${s.averageSopCompletion}% | Tasks: ${s.totalTasks} (Pending: ${s.pendingTasks}, Overdue: ${s.overdueTasks}) | Open Issues: ${s.totalOpenIssues} | Unresolved Queries: ${s.totalUnresolvedQueries}`);
-            doc.moveDown(0.75);
-            doc.fontSize(10).text('Department-Wise Breakdown', { underline: true });
-            for (const d of dash.departments) {
-                doc
-                    .fontSize(8)
-                    .text(`${d.locationCode} | ${d.departmentName} | Staff: ${d.totalStaff} (P:${d.present} A:${d.absent}) | Inward: ${d.inward} | Opened: ${d.cartonsOpened} | SOP: ${d.hasSopSubmissions ? `${d.sopPercent}%` : 'N/A'} | Tasks Pending: ${d.tasksPending} | Issues: ${d.openIssues} | EOD: ${d.eodStatus.toUpperCase()}`);
+        const store = filters.locationId ? dash.authorizedLocations.find((l) => l.id === filters.locationId)?.name ?? 'Store' : 'All stores';
+        const [y, m, d] = dash.date.split('-');
+        return pdfReport('landscape', ({ title, heading, table, figures, rings, bar }) => {
+            const sent = dash.departments.length - dash.missingReports.notSubmitted.length;
+            title(store, [`${d}-${m}-${y}   ·   ${s.totalDepartments} departments, ${s.totalAssignedEmployees} employees`]);
+            const due = s.totalAssignedEmployees - s.totalOff;
+            const came = s.totalPresent + s.totalHalf;
+            const done = s.completedTasks;
+            rings([
+                { label: 'Staff at work', percent: due > 0 ? (came / due) * 100 : null, note: `${came} of ${due} came` },
+                { label: 'Tasks done', percent: s.totalTasks > 0 ? (done / s.totalTasks) * 100 : null, note: s.totalTasks > 0 ? `${done} of ${s.totalTasks}` : 'No tasks this day' },
+                { label: 'SOPs done', percent: dash.departments.some((t) => t.hasSopSubmissions) ? s.averageSopCompletion : null, note: 'Of what was filled in' },
+                { label: 'Reports sent', percent: s.totalDepartments > 0 ? (sent / s.totalDepartments) * 100 : null, note: `${sent} of ${s.totalDepartments} departments` },
+            ]);
+            heading('Attendance');
+            bar([
+                { label: 'Present', value: s.totalPresent, tone: 'good' }, { label: 'Half day', value: s.totalHalf, tone: 'warn' }, { label: 'Absent', value: s.totalAbsent, tone: 'bad' },
+                { label: 'Leave', value: s.totalLeave, tone: 'info' }, { label: 'Weekly off or holiday', value: s.totalOff, tone: 'quiet' }, { label: 'Not marked', value: s.totalNotMarked, tone: 'none' },
+            ]);
+            heading('Stock and work');
+            figures([['Stock in', s.totalStockInward], ['Stock out', s.totalOutwardStock], ['Damaged', s.totalDamagedStock], ['Cartons received', s.totalCartonsReceived], ['Cartons opened', s.totalCartonsOpened], ['Grooming checked', s.groomingChecked], ['Pending tasks', s.pendingTasks], ['Late tasks', s.overdueTasks], ['Open issues', s.totalOpenIssues], ['Open queries', s.totalUnresolvedQueries]]);
+            const attendance = (t) => [t.totalStaff, t.present, t.half, t.absent, t.leave, t.off, t.notMarked].map(String);
+            const oneStore = new Set([...dash.departments, ...dash.otherStaff].map((t) => t.locationId)).size === 1;
+            const label = (t) => (oneStore ? t.departmentName : `${t.departmentName} (${t.locationCode})`);
+            heading('Departments');
+            table([['Department', 2.8], ['Staff', 0.9], ['Present', 1.1], ['Half', 0.8], ['Absent', 1.1], ['Leave', 0.95], ['Off', 0.75], ['Not marked', 1.1], ['Stock in / out / damaged', 1.9], ['SOP', 1], ['Tasks done', 1.2], ['Issues / queries', 1.2], ['Report', 1.7]], [
+                ...dash.departments.map((t) => [
+                    label(t), ...attendance(t),
+                    t.hasStockEntry ? `${t.inward} / ${t.outward} / ${t.damaged}` : 'No entry',
+                    t.hasSopSubmissions ? `${t.sopPercent}%` : 'None',
+                    `${t.tasksCompleted} of ${t.tasksTotal}`, `${t.openIssues} / ${t.pendingQueries}`,
+                    t.eodStatus.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()),
+                ]),
+                ...dash.otherStaff.map((t) => [label(t), ...attendance(t), '-', '-', '-', '-', '-']),
+            ]);
+            const away = [...dash.departments, ...dash.otherStaff]
+                .map((t) => ({ t, cells: AWAY.map(([mark]) => t.people.filter((p) => p.mark === mark).map((p) => p.name).join(', ')) }))
+                .filter((r) => r.cells.some(Boolean));
+            if (away.length > 0) {
+                heading('Who was away');
+                table([['Department', 1.4], ...AWAY.map(([, name]) => [name, 2])], away.map((r) => [label(r.t), ...r.cells]));
             }
-            doc.end();
+            const remarks = dash.departments.flatMap((t) => t.reports.filter((r) => r.remarks).map((r) => [r.section ? `${label(t)}, ${r.section}` : label(t), r.by, r.remarks]));
+            if (remarks.length > 0) {
+                heading('Remarks');
+                table([['Department', 1.4], ['From', 1.2], ['Remarks', 5]], remarks);
+            }
         });
     }
 }

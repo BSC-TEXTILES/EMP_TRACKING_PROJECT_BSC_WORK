@@ -61,7 +61,7 @@ export class HeadTaskService {
             throw ApiError.forbidden('Only a department or section head can see this.');
         if (ids.length === 0)
             return { date, people: [] };
-        const rows = await query(`SELECT e.id, e.full_name, e.photo_url, e.app_access, dg.title AS designation, t.id AS task_id, t.title, t.status, t.due_date, t.requires_evidence, t.requires_metric
+        const rows = await query(`SELECT e.id, e.full_name, e.photo_url, e.app_access, dg.title AS designation, t.id AS task_id, t.title, t.status, t.due_date, t.requires_metric
        FROM employees e LEFT JOIN designations dg ON dg.id = e.designation_id
        JOIN task_assignments ta ON ta.employee_id = e.id JOIN tasks t ON t.id = ta.task_id
        WHERE e.id IN (?) AND t.archived_at IS NULL AND t.status <> 'cancelled'
@@ -77,7 +77,7 @@ export class HeadTaskService {
                 p.done += 1;
             else {
                 p.open.push(String(r.title));
-                p.openTasks.push({ id: Number(r.task_id), title: String(r.title), canFinish: Number(r.app_access) !== 1 && Number(r.requires_evidence) !== 1 && Number(r.requires_metric) !== 1 });
+                p.openTasks.push({ id: Number(r.task_id), title: String(r.title), canFinish: Number(r.app_access) !== 1 && Number(r.requires_metric) !== 1 });
                 if (r.due_date && String(r.due_date).slice(0, 10) < date)
                     p.overdue += 1;
             }
@@ -88,14 +88,14 @@ export class HeadTaskService {
     /** Employees have no login, so their head ticks off what they did. */
     static async finishForStaff(user, taskId, ip) {
         const team = (await headUnitEmployeeIds(user))?.filter((id) => id !== user.id) ?? [];
-        const rows = await query(`SELECT ta.employee_id, t.title, t.status, e.app_access, t.requires_evidence, t.requires_metric
+        const rows = await query(`SELECT ta.employee_id, t.title, t.status, e.app_access, t.requires_metric
        FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id JOIN employees e ON e.id = ta.employee_id WHERE t.id = ? AND t.archived_at IS NULL`, [taskId]);
         if (rows.length === 0 || !rows.every((r) => team.includes(Number(r.employee_id))))
             throw ApiError.forbidden('This is not a task of your own team.');
         if (rows.some((r) => Number(r.app_access) === 1))
             throw ApiError.forbidden('This person signs in and finishes the task themselves.');
-        if (Number(rows[0].requires_evidence) === 1 || Number(rows[0].requires_metric) === 1)
-            throw ApiError.badRequest('This task needs a photo or a number. Ask your store manager to close it.');
+        if (Number(rows[0].requires_metric) === 1)
+            throw ApiError.badRequest('This task needs a number. Ask your store manager to close it.');
         await transaction(async (conn) => {
             const task = await txQueryOne(conn, 'SELECT status FROM tasks WHERE id = ? FOR UPDATE', [taskId]);
             if (!task || ['completed', 'verified', 'approved', 'cancelled'].includes(task.status))

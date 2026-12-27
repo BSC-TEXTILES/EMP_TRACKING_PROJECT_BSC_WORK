@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { SignInCode } from '../components/SignInCode';
 import { api, errorMessage } from '../lib/api';
 import { useDocumentTitle } from '../lib/hooks';
@@ -57,7 +58,7 @@ interface EmployeeDocument {
 
 export default function Profile() {
   useDocumentTitle('My profile');
-  const { user, refresh } = useAuth();
+  const { user, refresh, has } = useAuth();
   const toast = useToast();
   const [detail, setDetail] = useState<EmployeeDetail | null>(null);
   const [form, setForm] = useState({ fullName: '', mobile: '', address: '', emergencyContact: '', dateOfBirth: '' });
@@ -194,6 +195,11 @@ export default function Profile() {
             >
               <Icon name="activity" size={15} /> My Activity & User Details
             </button>
+            {has('employees.manage') && detail && (
+              <Link to={`/admin/employees?edit=${detail.id}`} className="btn-secondary btn-sm inline-flex items-center gap-1.5">
+                <Icon name="edit" size={15} /> Edit role &amp; organisation
+              </Link>
+            )}
             <button type="button" className="btn-secondary btn-sm" onClick={() => setPasswordOpen(true)}>
               <Icon name="lock" size={15} /> Change password
             </button>

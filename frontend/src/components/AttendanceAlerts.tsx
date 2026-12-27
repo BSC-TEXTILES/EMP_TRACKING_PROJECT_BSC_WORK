@@ -31,6 +31,8 @@ export function AttendanceAlerts({ onLong }: { onLong?: (count: number) => void 
   const [busy, setBusy] = useState(false);
   const { selectedLocationId } = useLocationScope();
   const [data, setData] = useState<Alerts | null>(null);
+  // The Super Admin only gets the number of long absences; the stores follow up on the names.
+  const quiet = user?.roleSlug === 'super_admin';
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState<string[]>([]);
   const seenKey = `attendance_alerts_${user?.id}`;
@@ -65,7 +67,7 @@ export function AttendanceAlerts({ onLong }: { onLong?: (count: number) => void 
     { key: 'away', title: 'Away more than 1 day in a row', urgent: false, rows: data.away.map((p) => ({ ...p, text: p.kind === 'leave' ? 'On leave' : 'Absent', detail: `${p.days} days in a row` })) },
     { key: 'weekend', title: 'Off or absent on Saturday or Sunday', urgent: false, rows: data.weekendOff.map((p) => ({ ...p, text: p.dates.map((d) => (d.date === data.weekend[0] ? 'Saturday' : 'Sunday')).join(', '), detail: [...new Set(p.dates.map((d) => WHAT[d.what]))].join(', ') })) },
   ].filter((l) => l.rows.length > 0);
-  const some = lists.length > 0;
+  const some = !quiet && lists.length > 0;
 
   useEffect(() => {
     if (!some) return undefined;

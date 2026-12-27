@@ -99,6 +99,14 @@ export class EmployeeDocumentService {
         });
         const shown = all.filter((e) => (!filters.missing || e.missing.includes(filters.missing))
             && (filters.show === 'missing' ? e.missing.length > 0 : filters.show === 'waiting' ? e.waiting : filters.show === 'complete' ? e.missing.length === 0 : true));
+        // The database already sorts by name; re-sort only when another order is asked for.
+        const byName = (a, b) => a.fullName.localeCompare(b.fullName) || a.id - b.id;
+        if (filters.sortBy === 'name_desc')
+            shown.sort((a, b) => b.fullName.localeCompare(a.fullName) || a.id - b.id);
+        else if (filters.sortBy === 'code')
+            shown.sort((a, b) => a.employeeCode.localeCompare(b.employeeCode, undefined, { numeric: true }) || a.id - b.id);
+        else if (filters.sortBy === 'missing_first')
+            shown.sort((a, b) => b.missing.length - a.missing.length || byName(a, b));
         const start = (filters.page - 1) * filters.pageSize;
         return {
             summary: { total: all.length, complete: all.filter((e) => e.missing.length === 0).length, missing: all.filter((e) => e.missing.length > 0).length, waiting: all.filter((e) => e.waiting).length },

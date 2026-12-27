@@ -149,7 +149,6 @@ function MyTasks() {
         {t.overdue && t.dueDate ? <span className="font-medium text-red-700">Was due {formatDate(t.dueDate)}</span> : t.dueTime ? `By ${t.dueTime}` : 'Today'}
         {t.status === 'in_progress' && <span className="font-medium text-brand-700"> · Started</span>}
         {t.status === 'on_hold' && ' · On hold'}
-        {t.needsPhoto && ' · Photo needed'}
         {t.needsNumber && ' · Number needed'}
       </p>
       {t.rejectionReason && <p className="mt-1 break-words text-sm font-medium text-red-700">Sent back: {t.rejectionReason}</p>}
@@ -205,7 +204,6 @@ function FinishModal({ task, busy, onClose, onDone }: { task: DayTask; busy: boo
   const [error, setError] = useState('');
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (task.needsPhoto && !photo) return setError('Add a photo first.');
     if (task.needsNumber && (value.trim() === '' || !Number.isFinite(Number(value)))) return setError('Enter the number first.');
     setError('');
     return onDone({ note, photo, number: task.needsNumber ? Number(value) : null });
@@ -221,7 +219,7 @@ function FinishModal({ task, busy, onClose, onDone }: { task: DayTask; busy: boo
         )}
         {task.needsPhoto && (
           <div>
-            <span className="label">Photo <span className="text-red-500">*</span></span>
+            <span className="label">Photo (optional)</span>
             <label className="btn-secondary flex min-h-12 w-full cursor-pointer text-base">
               <Icon name="upload" size={18} className="shrink-0" /><span className="min-w-0 truncate">{photo ? photo.name : 'Take or choose a photo'}</span>
               <input type="file" accept="image/*,application/pdf" className="sr-only" aria-label="Photo" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />

@@ -63,7 +63,7 @@ export class SectionHeadService {
         const allowed = locationId ? [locationId] : await allowedLocationIds(user);
         if (allowed !== null && allowed.length === 0)
             return { heads: [], roles: await this.roles() };
-        const rows = await query(`SELECT sa.id, sa.employee_id, e.full_name, e.employee_code, e.photo_url, e.status, sa.location_id, l.name AS location_name,
+        const rows = await query(`SELECT sa.id, sa.employee_id, e.full_name, e.employee_code, e.photo_url, e.status, e.app_access, sa.location_id, l.name AS location_name,
               sa.scope_type, sa.department_id, d.name AS department_name, sa.section_id, s.name AS section_name,
               s.department_id AS section_department_id, e.role_id, r.name AS role_name, r.level AS role_level, m.full_name AS manager_name, mr.name AS manager_role,
               (SELECT COUNT(*) FROM employees t WHERE t.status = 'active' AND t.id <> sa.employee_id AND t.location_id = sa.location_id
@@ -88,6 +88,7 @@ export class SectionHeadService {
             employeeCode: String(r.employee_code),
             photoUrl: r.photo_url ? String(r.photo_url) : null,
             isActive: r.status === 'active',
+            canSignIn: Number(r.app_access) === 1,
             reportsTo: r.manager_name ? { name: String(r.manager_name), role: String(r.manager_role) } : null,
             locationId: Number(r.location_id),
             locationName: String(r.location_name),

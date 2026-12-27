@@ -65,6 +65,13 @@ describe('employee documents', () => {
     const missing = (await who.head.agent.get('/api/employee-documents?missing=aadhaar')).body.employees.map((e: { id: number }) => e.id);
     expect(missing).toContain(who.colleague.id);
     expect(missing).not.toContain(staff.one);
+    // Sorting is honoured: names ascending, descending and by employee ID.
+    const names = (q: string) => who.head.agent.get(`/api/employee-documents?${q}`).then((r) => r.body.employees.map((e: { fullName: string }) => e.fullName));
+    const asc = await names('sortBy=name_asc');
+    expect(asc).toEqual([...asc].sort((a, b) => a.localeCompare(b)));
+    expect(await names('sortBy=name_desc')).toEqual([...asc].reverse());
+    const codes = (await who.head.agent.get('/api/employee-documents?sortBy=code')).body.employees.map((e: { employeeCode: string }) => e.employeeCode);
+    expect(codes).toEqual([...codes].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })));
   });
 
   it('nobody outside the team, HR and the administrators can list, open or add', async () => {

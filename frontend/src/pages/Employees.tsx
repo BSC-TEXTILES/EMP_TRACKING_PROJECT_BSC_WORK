@@ -316,6 +316,17 @@ export default function Employees() {
     }
   };
 
+  // A link such as /admin/employees?edit=12 opens that person straight in edit mode (used by My Profile).
+  useEffect(() => {
+    const id = params.get('edit');
+    if (!id) return;
+    void openDetail(Number(id), 'edit');
+    const next = new URLSearchParams(params);
+    next.delete('edit');
+    setParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
+
   const [officeHours, setOfficeHours] = useState<OfficeHoursData | null>(null);
   const employeesList = useMemo(() => {
     return data?.items ?? [];

@@ -335,7 +335,7 @@ export default function Tasks() {
       toast.error('Describe the work completed (at least 5 characters).');
       return;
     }
-    const needsProof = submitTarget.requiresEvidence && !submitTarget.evidenceFileId;
+    const needsProof = !user?.isSectionHead && submitTarget.requiresEvidence && !submitTarget.evidenceFileId;
     if (needsProof && !submitFile) {
       toast.error('Attach the required proof before submitting.');
       return;
@@ -1258,9 +1258,9 @@ export default function Tasks() {
           )}
           <Field
             label="Proof (photo or document)"
-            required={Boolean(submitTarget?.requiresEvidence && !submitTarget?.evidenceFileId)}
+            required={Boolean(!user?.isSectionHead && submitTarget?.requiresEvidence && !submitTarget?.evidenceFileId)}
             hint={
-              submitTarget?.requiresEvidence
+              submitTarget?.requiresEvidence && !user?.isSectionHead
                 ? submitTarget.evidenceFileId
                   ? 'Proof already uploaded. Add another file only if needed.'
                   : `Required: ${titleize(submitTarget.evidenceType || 'photo or document')}`

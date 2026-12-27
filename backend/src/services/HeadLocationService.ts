@@ -35,8 +35,8 @@ export class HeadLocationService {
       `SELECT s.sharing, ${DUTY_SQL} AS duty, (SELECT MAX(p.recorded_at) FROM head_location_points p WHERE p.employee_id = e.id) AS last_at
        FROM employees e LEFT JOIN head_location_sharing s ON s.employee_id = e.id WHERE e.id = ?`, [today(), user.id]);
     return {
-      /** null = has not chosen yet. */
-      sharing: row?.sharing === null || row?.sharing === undefined ? null : Boolean(row.sharing),
+      // Always on: a head's place is kept automatically between check-in and check-out.
+      sharing: true,
       duty: row?.duty ?? 'off', lastSentAt: row?.last_at ? toIso(row.last_at) : null, everyMinutes: SEND_EVERY_MINUTES,
     };
   }
@@ -54,7 +54,6 @@ export class HeadLocationService {
   static async record(user: AuthUser, input: { latitude: number; longitude: number; accuracyM?: number | null }) {
     if (!user.isSectionHead) throw ApiError.forbidden('Only section and department heads share their place.');
     const state = await this.mine(user);
-    if (!state.sharing) return { saved: false, reason: 'off' };
     if (state.duty !== 'on') return { saved: false, reason: state.duty === 'break' ? 'break' : 'not_checked_in' };
     // A guess of several kilometres says nothing about whether somebody is in the store.
     if ((input.accuracyM ?? 0) > 5000 || (input.latitude === 0 && input.longitude === 0)) return { saved: false, reason: 'not_exact' };
@@ -98,13 +97,12 @@ export class HeadLocationService {
     return {
       freshMinutes: FRESH_MINUTES,
       heads: rows.map((r) => {
-        const sharing = r.sharing === null ? null : Boolean(Number(r.sharing));
         const duty = (r.duty ?? 'off') as Duty;
         const at = r.recorded_at ? toIso(String(r.recorded_at)) : null;
         const fresh = at !== null && Date.now() - new Date(at).getTime() < FRESH_MINUTES * 60_000;
         const inside = r.inside_store === null ? null : Boolean(Number(r.inside_store));
         // Off duty or switched off: say so, and do not show where the person was before.
-        const state = duty === 'off' ? 'not_on_duty' : sharing === null ? 'not_started' : !sharing ? 'turned_off' : duty === 'break' ? 'on_break' : !fresh ? 'no_recent' : inside === null ? 'store_unknown' : inside ? 'in_store' : 'away';
+        const state = duty === 'off' ? 'not_on_duty' : duty === 'break' ? 'on_break' : !fresh ? 'no_recent' : inside === null ? 'store_unknown' : inside ? 'in_store' : 'away';
         const shown = ['no_recent', 'store_unknown', 'in_store', 'away'].includes(state) && at !== null;
         return {
           employeeId: Number(r.id), fullName: String(r.full_name), employeeCode: String(r.employee_code), photoUrl: r.photo_url ? String(r.photo_url) : null,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../../lib/api';
 import { useToast } from '../../contexts/ToastContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
@@ -18,6 +18,7 @@ interface Head {
   employeeCode: string;
   photoUrl: string | null;
   isActive: boolean;
+  canSignIn: boolean;
   reportsTo: { name: string; role: string } | null;
   locationId: number;
   locationName: string;
@@ -200,15 +201,18 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
                 <li>Decide leave of people who report to them</li>
                 <li>Raise issues and questions, and send the end-of-day report</li>
                 <li>Ask for an employee of another department</li>
+                <li>Edit employee information, add documents and photos, and ask for a resignation</li>
+                <li>Add sections and rename them, and keep the checklist</li>
+                <li>Make attendance reports, and ask HR, maintenance or stationery for something</li>
               </ul>
             </div>
             <div>
               <p className="font-medium text-ink-900">Closed to heads</p>
               <ul className="mt-1 list-disc space-y-1 pl-5">
                 <li>Other departments and other stores</li>
-                <li>HR, salaries, documents and travel</li>
+                <li>HR pages, salaries and travel</li>
                 <li>Organisation, roles and settings</li>
-                <li>Store reports, exports and activity tracking</li>
+                <li>Reports of the whole store and activity tracking</li>
               </ul>
               <p className="mt-2">A head reports to the Assistant Store Manager, then the Store Manager, then the Super Admin. This is set by itself when you add a head. Leave goes to the next role; employee requests and resignations go to the store managers, the Data Analyst and the Super Admin. Somebody who also has a store manager, HR or administrator role keeps that access.</p>
             </div>
@@ -254,7 +258,7 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
                         <p className="truncate text-sm font-medium text-ink-900">{h.fullName}</p>
                         <p className="truncate text-xs text-ink-500">{h.employeeCode} · {h.roleName}</p>
                       </div>
-                      {!h.isActive ? <Badge tone="danger">Inactive</Badge> : <Badge tone={blocked ? 'warning' : 'success'}>{blocked ? 'Needs a role' : 'Ready'}</Badge>}
+                      {!h.isActive ? <Badge tone="danger">Inactive</Badge> : <Badge tone={blocked || !h.canSignIn ? 'warning' : 'success'}>{blocked ? 'Needs a role' : h.canSignIn ? 'Ready' : 'No login yet'}</Badge>}
                     </div>
                     {h.reportsTo && <p className="mt-2 text-xs text-ink-600">Reports to <span className="font-medium text-ink-800">{h.reportsTo.name}</span> · {h.reportsTo.role}</p>}
                     {also.length > 0 && <p className="mt-2 text-xs text-ink-600">Also head of {also.join(', ')}</p>}
@@ -263,6 +267,9 @@ export function HeadsTab({ data, perms }: { data: MasterData; perms: Permissions
                         <span>{h.toPlace} {h.toPlace === 1 ? 'person here has' : 'people here have'} no manager of their own yet.</span>
                         <button type="button" className="btn-secondary btn-sm max-sm:min-h-10" disabled={placing !== null} onClick={() => void placeTeam(h)}>{placing === h.id ? 'Saving…' : 'Make them report to this head'}</button>
                       </div>
+                    )}
+                    {h.isActive && !h.canSignIn && (
+                      <p className="mt-2 text-xs text-amber-800">They cannot sign in yet. Press Give access for them in <Link className="font-medium underline" to="/admin/user-access">User Access</Link>.</p>
                     )}
                     {blocked && (
                       <p className="mt-2 text-xs text-amber-800">

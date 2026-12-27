@@ -262,6 +262,8 @@ export default function ManageAccessModal({
     const term = search.trim().toLowerCase();
     const groups = new Map<string, ModuleDef[]>();
     for (const mod of data.catalog) {
+      // The ID card page was removed; what was saved for it stays as it is.
+      if (mod.key === 'id_card') continue;
       if (term && !mod.label.toLowerCase().includes(term) && !mod.category.toLowerCase().includes(term)) continue;
       if (!groups.has(mod.category)) groups.set(mod.category, []);
       groups.get(mod.category)!.push(mod);
@@ -365,25 +367,6 @@ export default function ManageAccessModal({
       setMode('role_default');
       setModules(data.roleDefaultModules.map((m) => permOf(m)));
       setIdCardMode('none');
-    });
-  };
-
-  const applyIdCardPreset = (preset: IdCardMode) => {
-    if (!data) return;
-    mutate(() => {
-      setMode('custom');
-      setIdCardMode(preset);
-      const next: Record<string, boolean> = {};
-      for (const p of data.idCardCatalog) {
-        if (preset === 'full') next[p.code] = true;
-        else if (preset === 'view_only') next[p.code] = p.code === 'id_card.view';
-        else if (preset === 'none') next[p.code] = false;
-        else next[p.code] = idCardPerms[p.code] ?? false;
-      }
-      setIdCardPerms(next);
-      setModules((prev) => prev.map((m) => m.moduleKey === 'id_card'
-        ? { ...permOf(m), view: preset !== 'none', create: preset === 'full', edit: preset === 'full', delete: preset === 'full', export: preset === 'full', approve: preset === 'full', manage: preset === 'full' }
-        : m));
     });
   };
 
@@ -657,34 +640,6 @@ export default function ManageAccessModal({
                         {categories.length === 0 && <tr><td colSpan={ACTIONS.length + 2} className="px-5 py-8 text-center text-sm text-ink-500">No modules match this filter.</td></tr>}
                       </tbody>
                     </table>
-                    <div className="space-y-3 border-t border-ink-200 bg-ink-50/40 p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <h3 className="text-sm font-bold text-brand-900">Employee ID Card — granular access</h3>
-                          <p className="text-xs text-ink-500">Public QR view never exposes employee information.</p>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {([['full', 'Full ID Card Access'], ['view_only', 'View Only ID Card'], ['custom', 'Custom'], ['none', 'No ID Card Access']] as const).map(([preset, label]) => (
-                            <button key={preset} type="button" onClick={() => applyIdCardPreset(preset)}
-                              className={`rounded-md px-2.5 py-1 text-xs font-semibold ${idCardMode === preset ? 'bg-[#435b59] text-white' : 'border border-ink-300 bg-surface text-ink-700 hover:bg-ink-100'}`}>{label}</button>
-                          ))}
-                        </div>
-                      </div>
-                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                        {data.idCardCatalog.map((p) => (
-                          <label key={p.code} className="flex cursor-pointer items-center gap-2 rounded-lg border border-ink-200 bg-surface px-3 py-2 text-xs font-medium text-ink-800">
-                            <input type="checkbox" className="h-4 w-4 accent-[#435b59]" checked={Boolean(idCardPerms[p.code])}
-                              onChange={(e) => mutate(() => {
-                                setIdCardMode('custom');
-                                const next = { ...idCardPerms, [p.code]: e.target.checked };
-                                setIdCardPerms(next);
-                                setModules((prev) => prev.map((m) => m.moduleKey === 'id_card' ? { ...m, view: Object.values(next).some(Boolean) } : m));
-                              })} />
-                            <span>{p.label}</span>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
                   </div>
                 </>
               )}

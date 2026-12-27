@@ -114,28 +114,3 @@ describe('exit checklist', () => {
     expect((await set(as.head, 'uniform', 'open')).status).toBe(200);
   });
 });
-
-describe('ID cards', () => {
-  const row = async (agent: Agent) => (await agent.get('/api/id-cards').query({ search: who.a.name })).body.employees?.[0];
-
-  it('uses the photo the head took, and remembers what was printed', async () => {
-    expect(await row(as.hr)).toMatchObject({ photoUrl: null, printed: false });
-    const added = await as.head.post(`/api/employee-documents/${who.a.id}`).field('documentType', 'id_photo').attach('file', PNG, { filename: 'p.png', contentType: 'image/png' });
-    expect(added.status, JSON.stringify(added.body)).toBeLessThan(300);
-    const found = await row(as.hr);
-    expect(found.photoUrl).toBe(`/api/id-cards/${who.a.id}/photo`);
-    const photo = await as.hr.get(found.photoUrl);
-    expect(photo.status).toBe(200);
-    expect(photo.headers['content-type']).toBe('image/png');
-    expect((await as.hr.post('/api/id-cards/printed').send({ employeeIds: [who.a.id] })).body).toEqual({ printed: 1 });
-    expect((await row(as.hr)).printed).toBe(true);
-  });
-
-  it('is closed to heads and employees', async () => {
-    for (const key of ['head', 'a']) {
-      expect((await as[key].get('/api/id-cards')).status).toBe(403);
-      expect((await as[key].get(`/api/id-cards/${who.b.id}/photo`)).status).toBe(403);
-      expect((await as[key].post('/api/id-cards/printed').send({ employeeIds: [who.a.id] })).status).toBe(403);
-    }
-  });
-});

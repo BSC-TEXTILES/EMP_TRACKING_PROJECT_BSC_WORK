@@ -1,7 +1,7 @@
 import { useSendMyPlace } from '../lib/headLocation';
 import { isHeadView } from '../lib/headPages';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useLocationScope } from '../contexts/LocationContext';
 import { useRealtime, useSocketEvent } from '../contexts/RealtimeContext';
@@ -28,6 +28,15 @@ interface NavItem {
   icon: string;
   show: boolean;
   badge?: number;
+  /** Pages behind one menu entry; shown as tabs above the page. */
+  tabs?: PageTab[];
+}
+interface PageTab { to: string; label: string; show: boolean }
+
+/** One menu entry for pages about the same thing. It opens the first page this person may see. */
+function combined(label: string, icon: string, pages: PageTab[]): NavItem {
+  const tabs = pages.filter((page) => page.show);
+  return { to: tabs[0]?.to ?? '/', label, icon, show: tabs.length > 0, tabs };
 }
 
 const AVAILABILITY_OPTIONS: { key: string; label: string; color: string; dot: string; desc: string }[] = [
@@ -381,121 +390,100 @@ export function AppShell() {
           },
         ];
       }
+      const viewTeam = canAny('employees.view.team', 'employees.view.all');
+      const viewAttendance = canAny('attendance.view.team', 'attendance.view.all', 'attendance.manage');
+      const level = user?.roleLevel ?? 0;
       return [
         ...mySection,
         {
           label: 'Mall Operations',
           items: [
-            { to: '/mall/overview', label: 'Overview', icon: 'dashboard', show: true },
-            { to: '/store-comparison', label: 'Compare Stores', icon: 'chart', show: canAny('*', 'locations.view.all') },
-            { to: '/mall/employees', label: 'Employees', icon: 'users', show: canAny('employees.view.team', 'employees.view.all', 'employees.manage') },
-            { to: '/admin/employees', label: 'Employee Directory', icon: 'users', show: canAny('employees.view.team', 'employees.view.all') },
-            { to: '/employee-documents', label: 'Employee Documents', icon: 'file', show: canAny('*', 'employees.manage') },
-            {
-              to: '/mall/floor-sections',
-              label: 'Floors & Sections',
-              icon: 'building',
-              show: canAny('org.manage', 'locations.manage', 'hierarchy.manage', 'employees.manage') || canAny('employees.view.team', 'employees.view.all'),
-            },
-            { to: '/mall/attendance', label: 'Attendance', icon: 'clock', show: true },
-            { to: '/department-attendance', label: 'Dept. Attendance', icon: 'clock', show: canAny('attendance.view.team', 'attendance.view.all', 'attendance.manage') },
-            { to: '/attendance-report', label: 'Attendance Report', icon: 'chart', show: canAny('attendance.view.team', 'attendance.view.all', 'attendance.manage') },
+            combined('Overview', 'dashboard', [
+              { to: '/mall/overview', label: 'Store overview', show: true },
+              { to: '/', label: 'Dashboard', show: has('dashboard.view') },
+            ]),
+            combined('Employees', 'users', [
+              { to: '/mall/employees', label: 'Employees', show: viewTeam || has('employees.manage') },
+              { to: '/admin/employees', label: 'Directory', show: viewTeam },
+              { to: '/mall/employee-records', label: 'Records and import', show: viewTeam || has('employees.manage') || isAdministrative },
+              { to: '/employee-documents', label: 'Documents', show: canAny('*', 'employees.manage') },
+            ]),
+            combined('Attendance', 'clock', [
+              { to: '/mall/attendance', label: 'Register', show: true },
+              { to: '/department-attendance', label: 'By department', show: viewAttendance },
+              { to: '/attendance-report', label: 'Report', show: viewAttendance },
+              { to: '/attendance', label: 'My attendance', show: true },
+            ]),
+            combined('End of Day', 'report', [
+              { to: '/consolidated-eod', label: 'All departments', show: canAny('reports.review', 'admin.dashboard') || level >= 45 },
+              { to: '/department-eod', label: 'One department', show: true },
+              { to: '/whatsapp-eod', label: 'Send on WhatsApp', show: canAny('reports.review', 'admin.dashboard') || level >= 35 },
+              { to: '/reports', label: 'Daily reports', show: canAny('reports.view.own', 'reports.view.team', 'reports.view.all') },
+            ]),
             requests,
             support,
             leaving,
-            { to: '/id-cards', label: 'ID Cards', icon: 'user', show: canAny('*', 'employees.manage', 'id_card.print') },
             { to: '/head-locations', label: 'Head Locations', icon: 'mapPin', show: Boolean(user?.seesHeadLocations) },
-            { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: canAudit },
-            { to: '/mall/grooming', label: 'Staff Grooming', icon: 'userCheck', show: !canAudit },
+            combined('Store Audit', 'tasks', [
+              { to: '/mall/checklist', label: 'Audit', show: canAudit },
+              { to: '/mall/grooming', label: 'Staff grooming', show: !canAudit },
+              { to: '/mall/audit-issues', label: 'Audit issues', show: true },
+            ]),
             { to: '/role-sop', label: 'Role SOPs', icon: 'tasks', show: true },
-            { to: '/mall/audit-issues', label: 'Audit Issues', icon: 'report', show: true },
-            { to: '/mall/stock', label: 'Stock', icon: 'project', show: canAny('stock.view', 'stock.manage', 'admin.dashboard') || isAdministrative },
-            { to: '/department-stock', label: 'Dept. Stock', icon: 'project', show: canAny('stock.view', 'stock.manage', 'stock.verify') || (user?.roleLevel ?? 0) >= 80 },
-            { to: '/mall/reports', label: 'Reports', icon: 'report', show: canAny('mall.reports.view', 'reports.view.all', 'admin.dashboard') || isAdministrative },
-            { to: '/mall/employee-records', label: 'Employee Records', icon: 'file', show: canAny('employees.manage', 'employees.view.team', 'employees.view.all') || isAdministrative },
+            combined('Stock', 'project', [
+              { to: '/mall/stock', label: 'Store stock', show: canAny('stock.view', 'stock.manage', 'admin.dashboard') || isAdministrative },
+              { to: '/department-stock', label: 'By department', show: canAny('stock.view', 'stock.manage', 'stock.verify') || level >= 80 },
+            ]),
+            combined('Reports', 'chart', [
+              { to: '/mall/reports', label: 'Store reports', show: canAny('mall.reports.view', 'reports.view.all', 'admin.dashboard') || isAdministrative },
+              { to: '/analytics', label: 'Analytics', show: isAdministrative && canAny('analytics.view', 'analytics.view.all', 'admin.dashboard') },
+            ]),
+            combined('Organisation', 'org', [
+              { to: '/mall/floor-sections', label: 'Floors and sections', show: viewTeam || canAny('org.manage', 'locations.manage', 'hierarchy.manage', 'employees.manage') },
+              { to: '/organization', label: 'Reporting lines', show: isAdministrative && canAny('org.manage', 'locations.manage', 'hierarchy.view.all', 'employees.view.all') },
+              { to: '/admin/store-structure', label: 'Store structure', show: isAdministrative && canAny('org.manage', 'locations.manage', 'hierarchy.manage', 'employees.manage') },
+              { to: '/groups', label: 'Groups and teams', show: isAdministrative && (viewTeam || canAny('groups.view.own', 'groups.view.all', 'groups.manage')) },
+              { to: '/admin/office-times', label: 'Office times', show: isAdministrative && (canAny('settings.manage', 'org.manage') || level >= 60) },
+            ]),
             { to: '/mall/store-directory', label: 'Store Directory', icon: 'building', show: canAny('mall.overview.view', 'checklist.view.all', 'checklist.view.own') || isAdministrative },
           ],
         },
         {
           label: 'Workspace',
           items: [
-            { to: '/', label: 'Dashboard', icon: 'dashboard', show: has('dashboard.view') },
-            { to: '/attendance', label: 'Attendance', icon: 'clock', show: true },
-            { to: '/tasks', label: 'Tasks', icon: 'tasks', show: canAny('tasks.view.own', 'tasks.view.team', 'tasks.view.all') },
-            { to: '/store-tasks', label: 'Store Tasks', icon: 'tasks', show: true },
-            { to: '/department-issues', label: 'Dept. Issues & Queries', icon: 'report', show: true },
-            { to: '/department-eod', label: 'Dept. EOD Report', icon: 'report', show: true },
-            { to: '/consolidated-eod', label: 'Consolidated EOD', icon: 'report', show: canAny('reports.review', 'admin.dashboard') || (user?.roleLevel ?? 0) >= 45 },
-            { to: '/whatsapp-eod', label: 'WhatsApp EOD', icon: 'chat', show: canAny('reports.review', 'admin.dashboard') || (user?.roleLevel ?? 0) >= 35 },
-            { to: '/reports', label: 'Daily Reports', icon: 'report', show: canAny('reports.view.own', 'reports.view.team', 'reports.view.all') },
+            combined('Tasks', 'list', [
+              { to: '/tasks', label: 'Tasks', show: canAny('tasks.view.own', 'tasks.view.team', 'tasks.view.all') },
+              { to: '/store-tasks', label: 'Store tasks', show: true },
+            ]),
+            combined('Issues', 'alertTriangle', [
+              { to: '/department-issues', label: 'Department issues and queries', show: true },
+              { to: '/issues', label: 'Issues and escalation', show: true },
+              { to: '/tickets', label: 'Tickets', show: canAny('tickets.create', 'tickets.view.own', 'tickets.view.all') },
+            ]),
             { to: '/chat', label: 'Messages', icon: 'chat', show: has('chat.use') },
             { to: '/mailbox', label: 'Email', icon: 'mail', show: true },
-            { to: '/tickets', label: 'Tickets', icon: 'ticket', show: canAny('tickets.create', 'tickets.view.own', 'tickets.view.all') },
-            { to: '/issues', label: 'Issues & Escalation', icon: 'alertTriangle', show: true },
             { to: '/calendar', label: 'Calendar', icon: 'calendar', show: true },
             { to: '/meetings', label: 'Meetings', icon: 'video', show: true },
             { to: '/kpi', label: 'Performance', icon: 'kpi', show: has('kpi.view.own') },
-            { to: '/activity', label: 'Activity', icon: 'activity', show: canAny('activity.view.own', 'activity.view.team', 'activity.view.all') },
+            combined('Activity', 'activity', [
+              { to: '/activity', label: 'Activity', show: canAny('activity.view.own', 'activity.view.team', 'activity.view.all') },
+              { to: '/activity-tracking', label: 'User activity tracking', show: isHrOrAdmin },
+            ]),
             { to: '/leave', label: 'Leave', icon: 'leave', show: has('leave.apply') },
             { to: '/projects', label: 'Projects', icon: 'project', show: has('projects.view') },
-            {
-              to: '/collections',
-              label: 'Collections',
-              icon: 'wallet',
-              show: canAny('collections.view.own', 'collections.view.team', 'collections.view.all'),
-            },
+            { to: '/collections', label: 'Collections', icon: 'wallet', show: canAny('collections.view.own', 'collections.view.team', 'collections.view.all') },
           ],
         },
-        ...(isHrOrAdmin
-          ? [
-            {
-              label: 'User Activity Tracking',
-              items: [
-                { to: '/activity-tracking', label: 'User Activity Tracking', icon: 'activity', show: true },
-              ],
-            },
-          ]
-          : []),
         ...(isAdministrative
           ? [
             {
               label: 'Administration',
               items: [
-                {
-                  to: '/groups',
-                  label: 'Groups & Teams',
-                  icon: 'users',
-                  show: canAny('groups.view.own', 'groups.view.all', 'groups.manage', 'employees.view.team', 'employees.view.all'),
-                },
-                {
-                  to: '/organization',
-                  label: 'Organisation',
-                  icon: 'org',
-                  show: canAny('org.manage', 'locations.manage', 'hierarchy.view.all', 'employees.view.all'),
-                },
-                {
-                  to: '/admin/office-times',
-                  label: 'Office times',
-                  icon: 'clock',
-                  show: canAny('settings.manage', 'org.manage') || (user?.roleLevel ?? 0) >= 60 || user?.roleSlug === 'super_admin',
-                },
-                {
-                  to: '/analytics',
-                  label: 'Analytics',
-                  icon: 'chart',
-                  show: canAny('analytics.view', 'analytics.view.all', 'admin.dashboard'),
-                },
                 { to: '/admin/roles', label: 'Roles & Access', icon: 'shield', show: has('roles.manage') },
-                { to: '/admin/store-structure', label: 'Store Structure', icon: 'building', show: canAny('org.manage', 'locations.manage', 'hierarchy.manage', 'employees.manage') },
-                { to: '/admin/user-access', label: 'User Access & ID Card', icon: 'shield', show: canAny('roles.manage', 'employees.manage', 'admin.dashboard') },
+                { to: '/admin/user-access', label: 'User Access', icon: 'shield', show: canAny('roles.manage', 'employees.manage', 'admin.dashboard') },
                 { to: '/admin/backups', label: 'Backups', icon: 'folder', show: user?.roleSlug === 'super_admin' },
                 { to: '/admin/qr-codes', label: 'QR Code Management', icon: 'building', show: canAny('roles.manage', 'locations.manage', 'org.manage') },
-                {
-                  to: '/admin/email',
-                  label: 'Email delivery',
-                  icon: 'mail',
-                  show: canAny('settings.manage', 'admin.dashboard'),
-                },
+                { to: '/admin/email', label: 'Email delivery', icon: 'mail', show: canAny('settings.manage', 'admin.dashboard') },
               ],
             },
           ]
@@ -505,18 +493,21 @@ export function AppShell() {
     [has, canAny, user, isAdministrative, isHrOrAdmin, isHead, headFirst, canAudit, decides, approvals],
   );
 
+  // Whole path segments only, longest match first ('/activity' must not claim '/activity-tracking').
+  const current = useMemo(() => nav
+    .flatMap((group) => group.items.filter((item) => item.show))
+    .flatMap((item) => (item.tabs ?? [item]).map((page) => ({ item, page })))
+    .filter(({ page }) => location.pathname === page.to || (page.to !== '/' && location.pathname.startsWith(`${page.to}/`)))
+    .sort((a, b) => b.page.to.length - a.page.to.length)[0], [location.pathname, nav]);
+  const pageTabs = current?.item.tabs && current.item.tabs.length > 1 ? current.item.tabs : null;
+
   const activeTitle = useMemo(() => {
-    const all = nav.flatMap((group) => group.items);
-    // Whole path segments only, longest match first ('/activity' must not claim '/activity-tracking').
-    const match = all
-      .filter((item) => (item.to === '/' ? location.pathname === '/' : location.pathname === item.to || location.pathname.startsWith(`${item.to}/`)))
-      .sort((a, b) => b.to.length - a.to.length)[0];
-    if (match) return match.label;
+    if (current) return current.item.label;
     if (location.pathname.startsWith('/meetings/')) return 'Meeting room';
     if (location.pathname.startsWith('/profile')) return 'My profile';
     if (location.pathname.startsWith('/notifications')) return 'Notifications';
     return 'Workforce';
-  }, [location.pathname, nav]);
+  }, [location.pathname, current]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -663,12 +654,12 @@ export function AppShell() {
               {!isGroupCollapsed && (
                 <div className="space-y-0.5">
                   {items.map((item) => (
-                    <NavLink
+                    <Link
                       key={item.to}
                       to={item.to}
-                      end={item.to === '/' || item.to === '/my-section'}
+                      aria-current={current?.item === item ? 'page' : undefined}
                       title={collapsedMode ? item.label : undefined}
-                      className={({ isActive }) => cx('nav-link', isActive && 'nav-link-active', collapsedMode && 'justify-center px-2')}
+                      className={cx('nav-link', current?.item === item && 'nav-link-active', collapsedMode && 'justify-center px-2')}
                     >
                       <Icon name={item.icon} size={16} />
                       {!collapsedMode && <span className="flex-1 truncate" title={item.label}>{item.label}</span>}
@@ -676,7 +667,7 @@ export function AppShell() {
                       {!collapsedMode && item.to === '/chat' && user && (
                         <span className="text-[11px] tabular-nums text-white/75">{onlineIds.length}</span>
                       )}
-                    </NavLink>
+                    </Link>
                   ))}
                 </div>
               )}
@@ -1102,6 +1093,16 @@ export function AppShell() {
         <NotificationPermissionBanner />
 
         <main className={cx('mx-auto w-full flex-1 px-4 py-4 sm:px-5 sm:py-5', location.pathname === '/mall/employee-records' ? 'max-w-[2200px]' : 'max-w-[1680px]', isNative ? 'pb-[calc(5rem+env(safe-area-inset-bottom))]' : headFirst && 'max-lg:pb-[calc(5rem+env(safe-area-inset-bottom))]')}>
+          {pageTabs && (
+            <nav aria-label={`${current!.item.label} pages`} className="no-print mb-4 flex flex-wrap gap-2">
+              {pageTabs.map((page) => (
+                <Link key={page.to} to={page.to} aria-current={page === current!.page ? 'page' : undefined}
+                  className={cx('inline-flex min-h-11 items-center rounded-lg border px-3 text-sm font-medium sm:min-h-9', page === current!.page ? 'border-brand-600 bg-brand-600 text-white' : 'border-ink-200 bg-surface text-ink-700 hover:border-brand-600')}>
+                  {page.label}
+                </Link>
+              ))}
+            </nav>
+          )}
           {isNative ? (
             <PullToRefresh onRefresh={pullRefresh}>
               <ErrorBoundary key={`${refreshKey}-${locationVersion}`}>

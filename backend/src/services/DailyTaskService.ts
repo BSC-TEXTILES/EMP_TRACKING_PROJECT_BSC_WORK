@@ -2152,8 +2152,14 @@ export class DailyTaskService {
     const overdueOpen = n(stats?.overdue_open);
     const rejected = n(stats?.rejected);
     const reviewed = n(stats?.reviewed);
-    const evidenceRequired = n(stats?.evidence_required);
     const evidenceGiven = n(stats?.evidence_given);
+    // Heads do not have to add photos, for themselves or for staff without a login, so a missing one costs no points.
+    const optional = await queryOne<{ id: number }>(
+      `SELECT e.id FROM employees e WHERE e.id = ? AND (e.app_access <> 1 OR EXISTS (
+         SELECT 1 FROM supervisor_assignments sa WHERE sa.employee_id = e.id AND sa.is_active = 1 AND sa.scope_type IN ('department','section')))`,
+      [employeeId],
+    );
+    const evidenceRequired = optional ? evidenceGiven : n(stats?.evidence_required);
 
     // 1. Task completion (30): verified-complete share of the day's tasks.
     add(

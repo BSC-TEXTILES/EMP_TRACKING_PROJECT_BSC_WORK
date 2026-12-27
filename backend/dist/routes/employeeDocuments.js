@@ -20,6 +20,7 @@ const listSchema = z.object({
     sectionId: id,
     show: z.enum(['missing', 'waiting', 'complete']).optional(),
     missing: z.enum(REQUIRED_DOCUMENTS).optional(),
+    sortBy: z.enum(['name_asc', 'name_desc', 'code', 'missing_first']).optional(),
     page: z.coerce.number().int().min(1).default(1),
     pageSize: z.coerce.number().int().min(1).max(500).default(50),
 });

@@ -579,7 +579,8 @@ export class TaskService {
                 if (!payload.completionNote || payload.completionNote.trim().length < 5) {
                     throw ApiError.badRequest('Describe the completed work before submitting for approval.');
                 }
-                if (Number(task.requires_evidence) === 1 && !payload.evidenceFileId && !task.evidence_file_id) {
+                // Section and department heads may add a photo, but do not have to.
+                if (!user.isSectionHead && Number(task.requires_evidence) === 1 && !payload.evidenceFileId && !task.evidence_file_id) {
                     throw ApiError.badRequest('This SOP task needs proof (photo or document) before it can be submitted.');
                 }
                 await transaction(async (conn) => {
