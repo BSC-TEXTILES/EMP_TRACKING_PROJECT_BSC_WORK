@@ -51,14 +51,14 @@ export class DepartmentEodService {
             attParams.push(input.sectionId);
         }
         const attRow = await queryOne(`SELECT COUNT(e.id) AS total,
-              SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) AS present_cnt,
+              SUM(CASE WHEN a.status IN ('present','late','remote','on_duty') THEN 1 ELSE 0 END) AS present_cnt,
               SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END) AS absent_cnt,
               SUM(CASE WHEN a.status = 'half_day' THEN 1 ELSE 0 END) AS half_day_cnt,
-              SUM(CASE WHEN a.status = 'leave' THEN 1 ELSE 0 END) AS leave_cnt,
-              SUM(CASE WHEN a.status = 'weekly_off' THEN 1 ELSE 0 END) AS weekly_off_cnt,
+              SUM(CASE WHEN a.status IN ('leave','on_leave') THEN 1 ELSE 0 END) AS leave_cnt,
+              SUM(CASE WHEN a.status IN ('weekly_off','holiday') THEN 1 ELSE 0 END) AS weekly_off_cnt,
               SUM(CASE WHEN a.status IS NULL THEN 1 ELSE 0 END) AS not_marked_cnt
        FROM employees e
-       LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ?
+       LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ? AND a.session_number = 1
        WHERE e.status = 'active' AND e.location_id = ? AND e.department_id = ? ${secClause}`, attParams);
         const attendance = {
             totalStaff: Number(attRow?.total ?? 0),
