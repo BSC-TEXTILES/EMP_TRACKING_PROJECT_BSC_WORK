@@ -149,7 +149,7 @@ export function PWAInstallPrompt() {
   return (
     <Popup labelledBy="pwa-install-title">
       <div className="flex items-start gap-3 p-4">
-        <img src="/icons/icon-192.png" alt="" width={48} height={48} className="h-12 w-12 shrink-0 rounded-xl shadow-sm" />
+        <img src="/icons/bsc-app-192.png" alt="" width={48} height={48} className="h-12 w-12 shrink-0 rounded-xl shadow-sm" />
         <div className="min-w-0 flex-1">
           <p id="pwa-install-title" className="text-sm font-semibold text-ink-900">Install the BSC Workforce app</p>
           <p className="mt-0.5 text-xs text-ink-500">Opens in its own window from your home screen or desktop, starts faster, and keeps you signed in.</p>

@@ -941,7 +941,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       if (document.visibilityState !== 'visible') {
         void showDesktopNotification(payload.caller.name, {
           body: `Incoming ${payload.type === 'video' ? 'video' : 'voice'} call`,
-          icon: payload.caller.photoUrl || '/icons/icon-192.png',
+          icon: payload.caller.photoUrl || '/icons/bsc-app-192.png',
           tag: `call-${payload.callId}`,
           link: `/calls?incoming=${payload.callId}`,
           urgent: true,
