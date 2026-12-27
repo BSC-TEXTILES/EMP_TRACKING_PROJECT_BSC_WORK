@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
-import { closePool, queryOne } from '../src/db/index.js';
+import { closePool, execute, queryOne } from '../src/db/index.js';
 import { createApp } from '../src/index.js';
 
 const app = createApp();
@@ -148,7 +148,7 @@ describe('User-Wise Module Access, Full Project Access, ID Card Access & Store/F
        JOIN employees t ON t.id <> d.id
        JOIN roles tr ON tr.id = t.role_id
        WHERE dr.slug = 'employee' AND d.status = 'active'
-         AND tr.slug <> 'super_admin' AND t.status = 'active'
+         AND tr.slug = 'employee' AND t.status = 'active'
        LIMIT 1`,
     );
     expect(pair, 'need two ordinary employees').toBeTruthy();
@@ -195,5 +195,15 @@ describe('User-Wise Module Access, Full Project Access, ID Card Access & Store/F
     // But the Super Admin stays off-limits to a delegated administrator.
     const superRow = await queryOne<{ id: number }>("SELECT e.id FROM employees e JOIN roles r ON r.id = e.role_id WHERE r.slug = 'super_admin' LIMIT 1");
     expect((await delegate.get(`/api/user-access/employees/${superRow!.id}`)).status).toBe(403);
+
+    // And so does everybody from General Manager up, whichever way it is tried.
+    const target = await queryOne<{ role_id: number }>('SELECT role_id FROM employees WHERE id = ?', [pair!.target_id]);
+    for (const slug of ['general_manager', 'company_owner']) {
+      await execute('UPDATE employees SET role_id = (SELECT id FROM roles WHERE slug = ?) WHERE id = ?', [slug, pair!.target_id]);
+      expect((await delegate.get(`/api/user-access/employees/${pair!.target_id}`)).status, slug).toBe(403);
+      expect((await delegate.put(`/api/user-access/employees/${pair!.target_id}`).send({ permissionMode: 'role_default', modules: [] })).status, slug).toBe(403);
+      expect((await delegate.post('/api/user-access/app-access').send({ employeeIds: [pair!.target_id], give: false })).body, slug).toMatchObject({ changed: 0, notAllowed: 1 });
+    }
+    await execute('UPDATE employees SET role_id = ? WHERE id = ?', [target!.role_id, pair!.target_id]);
   });
 });
