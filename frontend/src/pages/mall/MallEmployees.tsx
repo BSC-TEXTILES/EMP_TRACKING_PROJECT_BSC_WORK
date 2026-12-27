@@ -299,11 +299,11 @@ export default function MallEmployees() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
             {structure && structure.locations.length > 1 && (
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 max-w-full items-center gap-2">
                 <span className="text-xs font-semibold text-ink-600">Location:</span>
-                <select aria-label="Filter by location" className="input h-8 w-auto py-0 text-xs" value={locationId} onChange={(e) => { setLocationId(e.target.value); setDepartmentId(''); setFloorId(''); setSectionId(''); setPage(1); }}>
+                <select aria-label="Filter by location" className="input h-8 w-auto min-w-0 max-w-full py-0 text-xs" value={locationId} onChange={(e) => { setLocationId(e.target.value); setDepartmentId(''); setFloorId(''); setSectionId(''); setPage(1); }}>
                   <option value="">All Permitted Locations</option>
                   {structure.locations.map((l) => <option key={l.id} value={l.id}>{l.code} · {l.name}</option>)}
                 </select>
@@ -311,7 +311,7 @@ export default function MallEmployees() {
             )}
             <select
               aria-label="Filter by department"
-              className="input h-8 w-auto py-0 text-xs"
+              className="input h-8 w-auto min-w-0 max-w-full py-0 text-xs"
               value={departmentId}
               onChange={(e) => { setDepartmentId(e.target.value); setPage(1); }}
             >
@@ -403,7 +403,7 @@ export default function MallEmployees() {
             </div>
             <select
               aria-label="Sort employees"
-              className="input h-8 w-auto py-0 text-xs"
+              className="input h-8 w-auto min-w-0 max-w-full py-0 text-xs"
               value={sortBy}
               onChange={(e) => { setSortBy(e.target.value as 'name_asc' | 'name_desc' | 'code_asc' | 'code_desc' | 'floor_asc' | 'status'); setPage(1); }}
             >
@@ -416,7 +416,7 @@ export default function MallEmployees() {
             </select>
             <select
               aria-label="Show employees per page"
-              className="input h-8 w-auto py-0 text-xs"
+              className="input h-8 w-auto min-w-0 max-w-full py-0 text-xs"
               value={pageSize}
               onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
             >

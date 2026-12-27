@@ -546,7 +546,7 @@ export default function QrManagement() {
       )}
 
       {tab === 'codes' && (
-        <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_360px]">
           <Card>
             {loading && !data ? <div className="p-5"><Skeleton lines={8} /></div> : visible.length === 0 ? <EmptyState title="No QR codes found" description="Clear the filters or create a QR code." /> : (
               <div className="overflow-x-auto">
