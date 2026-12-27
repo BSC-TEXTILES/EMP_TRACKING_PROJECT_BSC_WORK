@@ -48,6 +48,15 @@ function Team({ unit, url, onAsk, open, onSent }: { unit: { id: number; name: st
   }, [url]);
   useEffect(() => { void load(); }, [load]);
   useSocketEvent('employees:updated', () => void load());
+  // "Left the company" in the pop-up about long absences opens the resignation of that person.
+  const resigned = Number(params.get('resigned')) || null;
+  useEffect(() => {
+    const person = resigned && team?.find((m) => m.employeeId === resigned);
+    if (!person) return;
+    setChosen({ person, what: open.some((r) => r.employeeId === resigned) ? 'menu' : 'resigned' });
+    setParams({}, { replace: true });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resigned, team]);
   if (error && !team) return <p role="alert" className="card p-4 text-sm text-red-700">{error}</p>;
   if (!team) return <div className="card p-4"><Skeleton lines={6} /></div>;
   const request = (m: TeamMemberRow) => open.find((r) => r.employeeId === m.employeeId);

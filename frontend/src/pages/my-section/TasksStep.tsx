@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../../lib/api';
-import { cx, formatDate } from '../../lib/format';
+import { cx, formatDate, todayDateString } from '../../lib/format';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Avatar, EmptyState, Field, Modal, Skeleton } from '../../components/ui';
@@ -12,14 +13,17 @@ export interface DayTask {
   id: number; title: string; description: string | null; status: string; done: boolean; overdue: boolean; dueDate: string | null; dueTime: string | null;
   needsPhoto: boolean; needsNumber: boolean; numberLabel: string | null; numberUnit: string | null; rejectionReason: string | null;
 }
-interface StaffMember { id: number; name: string; photoUrl: string | null; designation: string | null; total: number; done: number; overdue: number; open: string[] }
+interface StaffMember { id: number; name: string; photoUrl: string | null; designation: string | null; total: number; done: number; overdue: number; open: string[]; openTasks: { id: number; title: string; canFinish: boolean }[] }
 
 const canStart = ['assigned', 'not_started', 'acknowledged', 'accepted', 'pending', 'overdue', 'delayed', 'rejected', 'on_hold'];
 
-export function TasksStep() {
+export function TasksStep({ unit, registerUrl }: { unit: { departmentId: number | null }; registerUrl: string }) {
   const [view, setView] = useState<'mine' | 'staff'>('mine');
+  const [adding, setAdding] = useState(false);
   return (
     <>
+      <button type="button" className="btn-primary min-h-12 w-full text-base" onClick={() => setAdding(true)}><Icon name="plus" size={20} /> Add a task</button>
+      {adding && <AddTask departmentId={unit.departmentId} registerUrl={registerUrl} onClose={() => setAdding(false)} onSaved={(forMe) => { setAdding(false); setView(forMe ? 'mine' : 'staff'); }} />}
       <div className="grid grid-cols-2 gap-1 rounded-lg bg-ink-100 p-1" role="tablist" aria-label="My tasks or my staff">
         {([['mine', 'My tasks'], ['staff', 'My staff']] as const).map(([v, label]) => (
           <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
@@ -28,6 +32,51 @@ export function TasksStep() {
       </div>
       {view === 'mine' ? <MyTasks /> : <Staff />}
     </>
+  );
+}
+
+/** Work for the head themselves or for people of their team. */
+function AddTask({ departmentId, registerUrl, onClose, onSaved }: { departmentId: number | null; registerUrl: string; onClose: () => void; onSaved: (forMe: boolean) => void }) {
+  const { user } = useAuth();
+  const { toast } = useToast();
+  const [team, setTeam] = useState<{ employeeId: number; fullName: string }[]>([]);
+  const [title, setTitle] = useState('');
+  const [details, setDetails] = useState('');
+  const [who, setWho] = useState('me');
+  const [date, setDate] = useState(todayDateString());
+  const [time, setTime] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { api.get<{ records: { employeeId: number; fullName: string }[] }>(registerUrl).then((r) => setTeam(r.records.filter((p) => p.employeeId !== user?.id))).catch(() => {}); }, [registerUrl, user?.id]);
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.post('/tasks', { title: title.trim(), description: details.trim() || undefined, departmentId, assigneeIds: who === 'me' ? [user!.id] : [Number(who)], startDate: todayDateString(), dueDate: date, dueTime: time || undefined });
+      toast('Task added.', 'success');
+      onSaved(who === 'me');
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal open size="sm" onClose={onClose} title="Add a task">
+      <form className="touch space-y-4" onSubmit={(e) => void save(e)}>
+        <Field label="What has to be done?" required><input className="input" required minLength={3} maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
+        <Field label="Who does it?"><select className="input" value={who} onChange={(e) => setWho(e.target.value)}><option value="me">Me</option>{team.map((p) => <option key={p.employeeId} value={p.employeeId}>{p.fullName}</option>)}</select></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Until" required><input type="date" className="input" required min={todayDateString()} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+          <Field label="Time (optional)"><input type="time" className="input" value={time} onChange={(e) => setTime(e.target.value)} /></Field>
+        </div>
+        <Field label="More information (optional)"><textarea className="input min-h-20" maxLength={2000} value={details} onChange={(e) => setDetails(e.target.value)} /></Field>
+        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn-primary" disabled={busy || title.trim().length < 3}>{busy ? 'Saving…' : 'Add task'}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -190,6 +239,11 @@ function FinishModal({ task, busy, onClose, onDone }: { task: DayTask; busy: boo
 }
 
 function Staff() {
+  const { toast } = useToast();
+  const finish = async (id: number) => {
+    try { await api.post(`/store-tasks/team-tasks/${id}/done`, {}); toast('Done.', 'success'); } catch (err) { toast(errorMessage(err), 'error'); }
+    await load();
+  };
   const [people, setPeople] = useState<StaffMember[] | null>(null);
   const [error, setError] = useState('');
   const [open, setOpen] = useState<number | null>(null);
@@ -202,6 +256,8 @@ function Staff() {
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  useSocketEvent('task:created', () => void load());
+  useSocketEvent('task:updated', () => void load());
 
   if (error && !people) return <Problem message={error} onRetry={() => void load()} />;
   if (!people) return <div className="card p-4"><Skeleton lines={6} /></div>;
@@ -221,7 +277,7 @@ function Staff() {
           {open === p.id && p.open.length > 0 && (
             <div className="px-3.5 pb-3.5">
               <p className="text-sm font-medium text-ink-900">Not done yet</p>
-              <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-ink-700">{p.open.map((title, i) => <li key={i} className="break-words">{title}</li>)}</ul>
+              <ul className="mt-1 divide-y divide-ink-100 text-sm text-ink-800">{p.openTasks.map((t) => <li key={t.id} className="flex min-h-12 items-center gap-3 py-1"><span className="min-w-0 flex-1 break-words">{t.title}</span>{t.canFinish && <button type="button" className="btn-secondary min-h-11 shrink-0" aria-label={`Done ${t.title}`} onClick={() => void finish(t.id)}>Done</button>}</li>)}</ul>
             </div>
           )}
         </li>

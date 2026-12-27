@@ -14,6 +14,7 @@ interface DirectoryItem {
 
 interface DirectorySection {
   id: number;
+  department: string | null;
   canEdit: boolean;
   slug: string;
   name: string;
@@ -35,6 +36,7 @@ interface DirectoryResponse {
   canManage: boolean;
   /** Heads add sections and products and change their own; managers change and remove everything. */
   canAdd: boolean;
+  departments: string[];
   completionPercent: number;
   progress: Record<number, boolean>;
   floors: DirectoryFloor[];
@@ -49,7 +51,7 @@ export default function StoreDirectory() {
   const [selectedFloorId, setSelectedFloorId] = useState<number | null>(null);
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
-  const [viewMode, setViewMode] = useState<'cards' | 'floor_wise'>('cards');
+  const [viewMode, setViewMode] = useState<'cards' | 'floor_wise' | 'department_wise'>('cards');
   const [sortBy, setSortBy] = useState<'default' | 'az' | 'za' | 'count_desc'>('az');
 
   // Modals
@@ -59,6 +61,7 @@ export default function StoreDirectory() {
 
   const [addSectionOpen, setAddSectionOpen] = useState(false);
   const [sectionName, setSectionName] = useState('');
+  const [sectionDepartment, setSectionDepartment] = useState('');
   const [renaming, setRenaming] = useState<DirectorySection | null>(null);
 
   const [itemModal, setItemModal] = useState<{ mode: 'add' | 'edit'; item?: DirectoryItem } | null>(null);
@@ -128,6 +131,20 @@ export default function StoreDirectory() {
     return list;
   }, [currentFloor, search, sortBy]);
 
+  const byDepartment = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const none = 'Other sections';
+    const groups = new Map<string, { floor: DirectoryFloor; section: DirectorySection }[]>();
+    for (const floor of data?.floors ?? []) {
+      for (const section of floor.sections) {
+        const name = section.department ?? none;
+        if (q && ![name, section.name, ...section.items.map((i) => i.name)].some((t) => t.toLowerCase().includes(q))) continue;
+        groups.set(name, [...(groups.get(name) ?? []), { floor, section }]);
+      }
+    }
+    return [...groups.entries()].sort((a, b) => Number(a[0] === none) - Number(b[0] === none) || a[0].localeCompare(b[0]));
+  }, [data, search]);
+
   const filteredItems = useMemo(() => {
     if (!currentSection) return [];
     const q = search.trim().toLowerCase();
@@ -187,8 +204,8 @@ export default function StoreDirectory() {
     if (!currentFloor) return;
     setBusy(true);
     try {
-      if (renaming) await api.patch(`/mall/directory/sections/${renaming.id}`, { name: sectionName });
-      else await api.post('/mall/directory/sections', { floorId: currentFloor.id, name: sectionName });
+      if (renaming) await api.patch(`/mall/directory/sections/${renaming.id}`, { name: sectionName, department: sectionDepartment || null });
+      else await api.post('/mall/directory/sections', { floorId: currentFloor.id, name: sectionName, department: sectionDepartment || null });
       toast.success(renaming ? 'Name changed.' : 'Section added.');
       setAddSectionOpen(false);
       setSectionName('');
@@ -339,7 +356,7 @@ export default function StoreDirectory() {
 
           <div className="flex flex-wrap items-center gap-3">
             {!currentFloor && (
-              <div className="inline-flex rounded-md border border-ink-300 bg-ink-50 p-0.5">
+              <div className="flex max-w-full flex-wrap rounded-md border border-ink-300 bg-ink-50 p-0.5">
                 <button
                   type="button"
                   onClick={() => setViewMode('cards')}
@@ -357,6 +374,15 @@ export default function StoreDirectory() {
                   }`}
                 >
                   Floor-wise View
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('department_wise')}
+                  className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+                    viewMode === 'department_wise' ? 'bg-brand-700 text-white' : 'text-ink-600 hover:text-ink-900'
+                  }`}
+                >
+                  Department-wise
                 </button>
               </div>
             )}
@@ -440,6 +466,27 @@ export default function StoreDirectory() {
               </Card>
             );
           })}
+        </div>
+      )}
+
+      {!currentFloor && data && viewMode === 'department_wise' && (
+        <div className="space-y-4">
+          {byDepartment.map(([department, list]) => (
+            <Card key={department} className="p-4 sm:p-5">
+              <h2 className="text-base font-semibold text-ink-900">{department}</h2>
+              <p className="mb-3 text-sm text-ink-600">{list.length} {list.length === 1 ? 'section' : 'sections'}, {list.reduce((n, x) => n + x.section.items.length, 0)} items</p>
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {list.map(({ floor, section }) => (
+                  <button key={section.id} type="button" onClick={() => { setSelectedFloorId(floor.id); setSelectedSectionId(section.id); }}
+                    className="flex min-h-14 items-center justify-between gap-2 rounded-md border border-ink-200 bg-ink-50/60 px-3 py-2 text-left hover:border-brand-500">
+                    <span className="min-w-0"><span className="block break-words text-sm font-medium text-ink-900">{section.name}</span><span className="block text-xs text-ink-600">{floor.level}</span></span>
+                    <Badge tone="neutral">{section.items.length}</Badge>
+                  </button>
+                ))}
+              </div>
+            </Card>
+          ))}
+          {byDepartment.length === 0 && <Card className="p-6 text-center text-sm text-ink-600">Nothing matches your search.</Card>}
         </div>
       )}
 
@@ -542,7 +589,7 @@ export default function StoreDirectory() {
                     Open Department →
                   </button>
                   {adminMode && sec.canEdit && (
-                    <button type="button" className="text-xs font-medium text-brand-700 hover:underline" onClick={() => { setRenaming(sec); setSectionName(sec.name); setAddSectionOpen(true); }}>Edit name</button>
+                    <button type="button" className="text-xs font-medium text-brand-700 hover:underline" onClick={() => { setRenaming(sec); setSectionName(sec.name); setSectionDepartment(sec.department ?? ''); setAddSectionOpen(true); }}>Edit name</button>
                   )}
                   {adminMode && data?.canManage && (
                     <button
@@ -560,7 +607,7 @@ export default function StoreDirectory() {
             {adminMode && (
               <button
                 type="button"
-                onClick={() => { setRenaming(null); setSectionName(''); setAddSectionOpen(true); }}
+                onClick={() => { setRenaming(null); setSectionName(''); setSectionDepartment(''); setAddSectionOpen(true); }}
                 className="flex min-h-[120px] flex-col items-center justify-center rounded-lg border-2 border-dashed border-ink-300 bg-ink-50/50 p-4 text-sm font-medium text-ink-600 hover:border-brand-600 hover:text-brand-800"
               >
                 + Add Section
@@ -700,6 +747,9 @@ export default function StoreDirectory() {
         <form onSubmit={handleCreateSection} className="space-y-3">
           <Field label="Section name" required>
             <input className="input" value={sectionName} onChange={(e) => setSectionName(e.target.value)} placeholder="e.g. Bridal Silk Counter" required />
+          </Field>
+          <Field label="Department">
+            <select className="input" value={sectionDepartment} onChange={(e) => setSectionDepartment(e.target.value)}><option value="">Not set</option>{data?.departments.map((d) => <option key={d}>{d}</option>)}</select>
           </Field>
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" className="btn-secondary" onClick={() => setAddSectionOpen(false)}>Cancel</button>

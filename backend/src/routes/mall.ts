@@ -998,18 +998,19 @@ mallRouter.post(
       z.object({
         floorId: z.coerce.number().int().positive(),
         name: z.string().trim().min(2).max(160),
+        department: z.string().trim().max(160).nullable().optional(),
       }),
       req.body,
     );
-    res.status(201).json(await StoreDirectoryService.createSection(currentUser(req), body.floorId, body.name, clientIp(req)));
+    res.status(201).json(await StoreDirectoryService.createSection(currentUser(req), body.floorId, body.name, clientIp(req), body.department));
   }),
 );
 
 mallRouter.patch(
   '/directory/sections/:id',
   asyncHandler(async (req: AuthedRequest, res) => {
-    const { name } = parseBody(z.object({ name: z.string().trim().min(2).max(160) }), req.body);
-    res.json(await StoreDirectoryService.renameSection(currentUser(req), intParam(req.params.id, 'id'), name, clientIp(req)));
+    const { name, department } = parseBody(z.object({ name: z.string().trim().min(2).max(160), department: z.string().trim().max(160).nullable().optional() }), req.body);
+    res.json(await StoreDirectoryService.renameSection(currentUser(req), intParam(req.params.id, 'id'), name, clientIp(req), department));
   }),
 );
 

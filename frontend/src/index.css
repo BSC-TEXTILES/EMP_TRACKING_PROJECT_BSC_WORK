@@ -294,9 +294,9 @@ html[data-native] #root > div:not(.app-shell) {
 @media print {
   body:has(> #print-root) > *:not(#print-root) { display: none !important; }
   #print-root { display: block; }
-  .id-sheet { display: grid; grid-template-columns: repeat(3, 54mm); grid-auto-rows: 86mm; gap: 4mm; justify-content: center; padding-top: 6mm; break-after: page; }
+  .id-sheet { display: grid; grid-template-columns: repeat(3, 54mm); grid-auto-rows: 86mm; gap: 3mm 4mm; justify-content: center; padding-top: 2mm; break-after: page; }
   .id-sheet:last-child { break-after: auto; }
-  .id-card { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .id-card { break-inside: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 @page { margin: 8mm; }
 

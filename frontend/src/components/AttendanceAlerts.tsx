@@ -1,28 +1,34 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../lib/api';
+import { api, errorMessage } from '../lib/api';
 import { formatDate, todayDateString } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import { useLocationScope } from '../contexts/LocationContext';
 import { useSocketEvent } from '../contexts/RealtimeContext';
-import { hasOpenDialog, Modal } from './ui';
+import { Field, hasOpenDialog, Modal } from './ui';
 import { Icon } from './icons';
 
 interface Someone { id: number; code: string; name: string; place: string; store: string }
 interface Alerts {
   date: string; weekend: [string, string]; moreThan: number;
-  long: (Someone & { days: number; since: string })[];
+  long: (Someone & { days: number; since: string; asked: boolean })[];
   often: (Someone & { days: number })[];
   away: (Someone & { days: number; since: string; kind: 'absent' | 'leave' })[];
-  weekendOff: (Someone & { dates: string[] })[];
+  weekendOff: (Someone & { dates: { date: string; what: 'off' | 'absent' | 'leave' }[] })[];
 }
 
 const FIRST = 6;
+const WHAT = { off: 'weekly off', absent: 'absent', leave: 'on leave' };
 const days = (n: number) => (n === 1 ? '1 day' : `${n} days`);
 
 /** People who are away too much. Opens by itself once a day; after that the line on top opens it. */
-export function AttendanceAlerts() {
+export function AttendanceAlerts({ onLong }: { onLong?: (count: number) => void }) {
   const { user } = useAuth();
+  const { toast } = useToast();
+  const [asking, setAsking] = useState<Alerts['long'][number] | null>(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
   const { selectedLocationId } = useLocationScope();
   const [data, setData] = useState<Alerts | null>(null);
   const [open, setOpen] = useState(false);
@@ -31,16 +37,33 @@ export function AttendanceAlerts() {
 
   const load = useCallback(async () => {
     // Extra information: a problem here must not get in the way of the page.
-    setData(await api.get<Alerts>('/attendance-reports/alerts').catch(() => null));
-  }, []);
+    const next = await api.get<Alerts>('/attendance-reports/alerts').catch(() => null);
+    setData(next);
+    if (next) onLong?.(next.long.length);
+  }, [onLong]);
   useEffect(() => { void load(); }, [load, selectedLocationId]);
   useSocketEvent('leave:updated', () => void load());
+
+  const ask = async () => {
+    if (!asking) return;
+    setBusy(true);
+    try {
+      const { sentTo } = await api.post<{ sentTo: string }>(`/attendance-reports/alerts/${asking.id}/query`, { note: note.trim() || null });
+      toast(`Sent to ${sentTo}.`, 'success');
+      setAsking(null); setNote('');
+      await load();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const lists = !data ? [] : [
     { key: 'long', title: 'Absent for a week or more', urgent: true, rows: data.long.map((p) => ({ ...p, text: days(p.days), detail: `Since ${formatDate(p.since)}` })) },
     { key: 'often', title: `Absent more than ${data.moreThan} days this month`, urgent: true, rows: data.often.map((p) => ({ ...p, text: days(p.days), detail: '' })) },
-    { key: 'away', title: 'Absent or on leave today', urgent: false, rows: data.away.map((p) => ({ ...p, text: p.kind === 'leave' ? 'On leave' : 'Absent', detail: p.days > 1 ? `${p.days} days in a row` : 'First day' })) },
-    { key: 'weekend', title: 'Weekly off on Saturday or Sunday', urgent: false, rows: data.weekendOff.map((p) => ({ ...p, text: p.dates.map((d) => (d === data.weekend[0] ? 'Saturday' : 'Sunday')).join(', '), detail: '' })) },
+    { key: 'away', title: 'Away more than 1 day in a row', urgent: false, rows: data.away.map((p) => ({ ...p, text: p.kind === 'leave' ? 'On leave' : 'Absent', detail: `${p.days} days in a row` })) },
+    { key: 'weekend', title: 'Off or absent on Saturday or Sunday', urgent: false, rows: data.weekendOff.map((p) => ({ ...p, text: p.dates.map((d) => (d.date === data.weekend[0] ? 'Saturday' : 'Sunday')).join(', '), detail: [...new Set(p.dates.map((d) => WHAT[d.what]))].join(', ') })) },
   ].filter((l) => l.rows.length > 0);
   const some = lists.length > 0;
 
@@ -80,7 +103,8 @@ export function AttendanceAlerts() {
                   <h3 className={`mb-1 text-sm font-semibold ${l.urgent ? 'text-red-800' : 'text-ink-900'}`}><span>{l.title}</span> <span className="tabular-nums">({l.rows.length})</span></h3>
                   <ul className="divide-y divide-ink-100 rounded-lg border border-ink-200">
                     {rows.map((p) => (
-                      <li key={p.id} className="flex items-center gap-3 px-3 py-2.5">
+                      <li key={p.id} className="px-3 py-2.5">
+                       <div className="flex items-center gap-3">
                         <span className="min-w-0 flex-1">
                           <span className="block break-words text-sm font-medium text-ink-900">{p.name}</span>
                           <span className="block break-words text-xs text-ink-600">{[p.code, p.place, !user?.headView && p.store].filter(Boolean).join(' · ')}</span>
@@ -89,6 +113,14 @@ export function AttendanceAlerts() {
                           <span className="block text-sm font-semibold text-ink-900">{p.text}</span>
                           {p.detail && <span className="block text-xs text-ink-600">{p.detail}</span>}
                         </span>
+                       </div>
+                        {l.key === 'long' && (
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            {'asked' in p && p.asked ? <span className="text-sm text-amber-800">Query sent, waiting for an answer</span>
+                              : <button type="button" className="btn-secondary" onClick={() => { setOpen(false); setAsking(data.long.find((x) => x.id === p.id) ?? null); }}>Raise a query</button>}
+                            {user?.headView && <Link to={`/my-section/team?resigned=${p.id}`} className="btn-secondary" onClick={() => setOpen(false)}>Left the company</Link>}
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -101,6 +133,18 @@ export function AttendanceAlerts() {
               <button type="button" className="btn-primary" onClick={() => setOpen(false)}>Close</button>
             </div>
           </div>
+        </Modal>
+      )}
+      {asking && (
+        <Modal open size="sm" onClose={() => setAsking(null)} title={`Ask about ${asking.name}`} description={user?.headView ? 'Goes to the HR of your store.' : 'Goes to the head of their department.'}>
+          <form className="touch space-y-4" onSubmit={(e) => { e.preventDefault(); void ask(); }}>
+            <p className="text-sm text-ink-800">Absent for {asking.days} days, since {formatDate(asking.since)}. Did they leave the company, or is there a reason?</p>
+            <Field label="More information (optional)"><textarea className="input min-h-20" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn-secondary" onClick={() => setAsking(null)}>Cancel</button>
+              <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Sending…' : 'Send query'}</button>
+            </div>
+          </form>
         </Modal>
       )}
     </>

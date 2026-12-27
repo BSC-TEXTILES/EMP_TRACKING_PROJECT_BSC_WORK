@@ -74,7 +74,22 @@ const DEFAULT_STORE_DIRECTORY: Array<{
   },
 ];
 
-export async function ensureStoreDirectorySchemaAndSeed(): Promise<void> {
+/** Which department the sections that come with the app belong to. Home Furnishing has none. */
+const DEPARTMENT_OF: [string, string[]][] = [
+  ['Saree Department', ['sec_g_1', 'sec_g_2', 'sec_g_3', 'sec_g_4', 'sec_g_5', 'sec_1_1', 'sec_1_2', 'sec_1_3', 'sec_1_4', 'sec_1_5']],
+  ['Ladies Department', ['sec_1_6', 'sec_2_1', 'sec_2_2', 'sec_2_3', 'sec_2_4']],
+  ['Kids Department', ['sec_2_5']],
+  ['Mens Department', ['sec_3_1', 'sec_3_2', 'sec_3_3', 'sec_3_4', 'sec_3_5', 'sec_3_6']],
+];
+
+let ready: Promise<void> | null = null;
+/** Once for each start of the server. */
+export function ensureStoreDirectorySchemaAndSeed(): Promise<void> {
+  ready ??= prepare().catch((err) => { ready = null; throw err; });
+  return ready;
+}
+
+async function prepare(): Promise<void> {
   await execute(`CREATE TABLE IF NOT EXISTS store_directory_floors (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     slug VARCHAR(64) NOT NULL,
@@ -118,6 +133,8 @@ export async function ensureStoreDirectorySchemaAndSeed(): Promise<void> {
   // Who added it: a head changes what heads of their store added, never the managers' own list.
   await execute('ALTER TABLE store_directory_sections ADD COLUMN created_by BIGINT UNSIGNED NULL').catch(() => {});
   await execute('ALTER TABLE store_directory_items ADD COLUMN created_by BIGINT UNSIGNED NULL').catch(() => {});
+  // The directory is one list for all stores, and each store has its own department rows: the name links them.
+  const departmentIsNew = await execute('ALTER TABLE store_directory_sections ADD COLUMN department_name VARCHAR(160) NULL').then(() => true, () => false);
 
   await execute(`CREATE TABLE IF NOT EXISTS store_directory_progress (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -153,6 +170,12 @@ export async function ensureStoreDirectorySchemaAndSeed(): Promise<void> {
           );
         }
       }
+    }
+  }
+  // Only when the column is new, so a department somebody changed or emptied later stays as it is.
+  if (departmentIsNew) {
+    for (const [name, slugs] of DEPARTMENT_OF) {
+      await execute(`UPDATE store_directory_sections SET department_name = ? WHERE department_name IS NULL AND slug IN (${slugs.map(() => '?').join(',')})`, [name, ...slugs]);
     }
   }
 }

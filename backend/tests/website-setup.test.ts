@@ -25,8 +25,9 @@ beforeAll(async () => {
   host = config.db.host; port = config.db.port;
   root = await mysql.createConnection({ ...config.db });
   await root.query(`CREATE DATABASE \`${database}\``);
-  await root.query('CREATE USER ?@? IDENTIFIED BY ?', [username, 'localhost', dbPassword]);
-  await root.query(`GRANT ALL ON \`${database}\`.* TO ?@?`, [username, 'localhost']);
+  // The driver refuses the newer sign-in method on a connection without TLS, as the test server has.
+  await root.query('CREATE USER ?@? IDENTIFIED WITH mysql_native_password BY ?', [username, '%', dbPassword]);
+  await root.query(`GRANT ALL ON \`${database}\`.* TO ?@?`, [username, '%']);
   temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'workforce-setup-'));
   vi.stubEnv('WORKFORCE_CONFIG_DIR', temporary);
   vi.stubEnv('WEB_SETUP_ENABLED', 'true');
@@ -44,7 +45,7 @@ afterAll(async () => {
   if (root) {
     // Only the uniquely named database/user created by this test are removed.
     await root.query(`DROP DATABASE IF EXISTS \`${database}\``);
-    await root.query('DROP USER IF EXISTS ?@?', [username, 'localhost']);
+    await root.query('DROP USER IF EXISTS ?@?', [username, '%']);
     await root.end();
   }
   if (temporary) await fs.rm(temporary, { recursive: true, force: true });

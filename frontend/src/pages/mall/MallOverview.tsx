@@ -5,6 +5,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useLocationScope } from '../../contexts/LocationContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Badge, Card, Skeleton, PageHeader, StatCard } from '../../components/ui';
+import { AttendanceAlerts } from '../../components/AttendanceAlerts';
 import { Donut, LineChart } from '../../components/Charts';
 import { Icon } from '../../components/icons';
 
@@ -79,6 +80,7 @@ export default function MallOverview() {
   const { selectedLocationId: locationId, setSelectedLocationId: setLocationId } = useLocationScope();
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [error, setError] = useState('');
+  const [longAbsent, setLongAbsent] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -185,6 +187,14 @@ export default function MallOverview() {
       to: '/mall/attendance',
     },
     {
+      title: 'Long Absent',
+      value: longAbsent === null ? '—' : String(longAbsent),
+      sub: 'Absent for a week or more',
+      icon: 'user' as const,
+      tone: 'danger' as const,
+      to: '/attendance-report',
+    },
+    {
       title: 'Grooming Compliance',
       value: cards.groomingCompliancePercent != null ? `${cards.groomingCompliancePercent}%` : '—',
       sub: `${cards.groomingCompliantEmployees ?? 0}/${cards.groomingEmployees ?? 0} fully compliant · ${cards.groomingPendingItems ?? 0} item(s) pending`,
@@ -280,6 +290,8 @@ export default function MallOverview() {
             )}
           </>
         } />
+
+      <AttendanceAlerts onLong={setLongAbsent} />
 
       {/* Live number cards; each opens its page */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5">

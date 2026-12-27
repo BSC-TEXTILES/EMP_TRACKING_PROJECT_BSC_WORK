@@ -2,9 +2,12 @@ import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import { recordAudit } from '../lib/audit.js';
 import { isValidIsoDate } from '../lib/calendar.js';
+import { query, queryOne } from '../db/index.js';
 import { today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import type { AuthUser } from './AuthService.js';
+import { DepartmentIssueQueryService } from './DepartmentIssueQueryService.js';
+import { SupportRequestService } from './SupportRequestService.js';
 import { AttendanceRegisterService, statusLabel, type EffectiveStatus, type RegisterFilters } from './AttendanceRegisterService.js';
 
 /**
@@ -34,6 +37,7 @@ const shown = (iso: string) => iso.split('-').reverse().join('-');
 const back = (iso: string, days: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - days); return d.toISOString().slice(0, 10); };
 const ABSENT_DAYS = 4;
 const LONG_DAYS = 7;
+const aboutAbsence = (name: string, code: string) => `Long absence: ${name} (${code})`.slice(0, 200);
 
 async function people(user: AuthUser, f: RegisterFilters, month: string): Promise<Person[]> {
   const { rows } = await AttendanceRegisterService.monthlyEmployees(user, { ...f, month }, false);
@@ -115,8 +119,8 @@ export class AttendanceReportService {
     const done = new Promise<Buffer>((resolve) => doc.on('end', () => resolve(Buffer.concat(chunks))));
     const left = 32;
     const width = doc.page.width - 64;
-    const widths = r.day ? [28, 80, 170, 143, 110] : [26, 72, 128, 101, 34, 32, 34, 30, 38, 36];
-    const small = r.day ? heads : ['No.', 'Emp ID', 'Name', 'Designation', 'Present', 'Half', 'Absent', 'Leave', 'Off', 'Open'];
+    const widths = r.day ? [28, 80, 170, 143, 110] : [26, 72, 128, 92, 36, 30, 36, 30, 32, 49];
+    const small = r.day ? heads : ['No.', 'Emp ID', 'Name', 'Designation', 'Present', 'Half', 'Absent', 'Leave', 'Off', 'Unmarked'];
     const bottom = doc.page.height - 44;
     let y = left;
     const line = (values: string[], bold = false) => {
@@ -155,6 +159,25 @@ export class AttendanceReportService {
     return { buffer: await done, filename, contentType: 'application/pdf' };
   }
 
+  /** "Did they leave, or is there a reason?" A head asks HR; HR and managers ask the head of that person. */
+  static async askAbout(user: AuthUser, employeeId: number, note: string | null, ip?: string) {
+    const person = (await AttendanceReportService.alerts(user)).long.find((p) => p.id === employeeId);
+    if (!person) throw ApiError.notFound('This person is not absent for a week, or is not in your team.');
+    if (person.asked) throw ApiError.conflict('Somebody already asked about this person. The answer is still open.');
+    const subject = aboutAbsence(person.name, person.code);
+    const text = `${person.name} (${person.code}) is absent for ${person.days} days, since ${shown(person.since)}. Did they leave the company, or is there a reason?${note ? `\n${note}` : ''}`;
+    const e = await queryOne<{ location_id: number; department_id: number | null; section_id: number | null }>('SELECT location_id, department_id, section_id FROM employees WHERE id = ?', [employeeId]);
+    if (user.headView) {
+      const unit = await queryOne<{ id: number }>(
+        `SELECT id FROM supervisor_assignments WHERE employee_id = ? AND is_active = 1 AND location_id = ? AND ((scope_type = 'department' AND department_id = ?) OR (scope_type = 'section' AND section_id = ?)) LIMIT 1`,
+        [user.id, e!.location_id, e!.department_id, e!.section_id]);
+      await SupportRequestService.create(user, { kind: 'hr', unitId: unit ? Number(unit.id) : null, subject, details: text }, ip);
+      return { sentTo: 'HR' };
+    }
+    await DepartmentIssueQueryService.createQuery(user, { locationId: Number(e!.location_id), departmentId: e!.department_id ? Number(e!.department_id) : null, targetRole: 'department_head', subject, question: text }, ip);
+    return { sentTo: 'the department head' };
+  }
+
   /** The names that appear by themselves when a head or a manager opens the first page. */
   static async alerts(user: AuthUser) {
     const now = today();
@@ -167,7 +190,7 @@ export class AttendanceReportService {
     const often: (ReturnType<typeof card> & { days: number })[] = [];
     const away: (ReturnType<typeof card> & { days: number; since: string; kind: 'absent' | 'leave' })[] = [];
     const long: (ReturnType<typeof card> & { days: number; since: string })[] = [];
-    const weekend: (ReturnType<typeof card> & { dates: string[] })[] = [];
+    const weekend: (ReturnType<typeof card> & { dates: { date: string; what: 'off' | 'absent' | 'leave' }[] })[] = [];
 
     // Saturday and Sunday of this week.
     const weekday = new Date(`${now}T00:00:00Z`).getUTCDay();
@@ -194,16 +217,25 @@ export class AttendanceReportService {
         if (cell.code === 'L') onlyAbsent = false;
         count += 1; since = date;
       }
-      if (kind && latest === now) away.push({ ...card(p), days: count, since, kind });
+      // Still away as far as anybody marked; in the morning today is often not marked yet.
+      if (kind && count > 1) away.push({ ...card(p), days: count, since, kind });
       if (kind && onlyAbsent) {
         const span = Math.round((Date.parse(latest === now ? now : latest) - Date.parse(since)) / 86_400_000) + 1;
         if (span >= LONG_DAYS) long.push({ ...card(p), days: span, since });
       }
       // Only what somebody entered: Sunday is the usual weekly off of everybody nobody set.
-      const dates = weekendDays.filter((d) => { const c = d.startsWith(month) || d < now ? cellOn(p, d) : undefined; return c?.code === 'WO' && !c.auto; });
+      const dates = weekendDays.flatMap((date) => {
+        const c = date.startsWith(month) || date < now ? cellOn(p, date) : undefined;
+        const what = c?.code === 'WO' && !c.auto ? 'off' as const : c?.code === 'A' ? 'absent' as const : c?.code === 'L' ? 'leave' as const : null;
+        return what ? [{ date, what }] : [];
+      });
       if (dates.length > 0) weekend.push({ ...card(p), dates });
     }
+    const subjects = long.map((p) => aboutAbsence(p.name, p.code));
+    const asked = new Set(subjects.length === 0 ? [] : (await query<{ subject: string }>(
+      `SELECT subject FROM support_requests WHERE status IN ('open','in_progress') AND subject IN (?)
+       UNION SELECT subject FROM department_queries WHERE status = 'open' AND subject IN (?)`, [subjects, subjects])).map((r) => r.subject));
     const most = <T extends { days: number; name: string }>(list: T[]) => list.sort((a, b) => b.days - a.days || a.name.localeCompare(b.name));
-    return { date: now, weekend: weekendDays, moreThan: ABSENT_DAYS, often: most(often), away: most(away), long: most(long), weekendOff: weekend.sort((a, b) => a.name.localeCompare(b.name)) };
+    return { date: now, weekend: weekendDays, moreThan: ABSENT_DAYS, often: most(often), away: most(away), long: most(long).map((p) => ({ ...p, asked: asked.has(aboutAbsence(p.name, p.code)) })), weekendOff: weekend.sort((a, b) => a.name.localeCompare(b.name)) };
   }
 }

@@ -76,7 +76,7 @@ export default function IdCards() {
       {error && <p role="alert" className="card p-4 text-sm text-red-700">{error}</p>}
       {!people && !error && <div className="card p-4"><Skeleton lines={8} /></div>}
       {people && (
-        <div className="grid items-start gap-4 lg:grid-cols-[1fr_260px]">
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_260px]">
           <div className="card">
             {shown.length === 0 ? <EmptyState title="Nobody found" description="Change the filters or the search." /> : (
               <>

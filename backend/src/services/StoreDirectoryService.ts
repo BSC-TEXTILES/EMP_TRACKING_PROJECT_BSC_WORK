@@ -45,7 +45,8 @@ export class StoreDirectoryService {
         name: string;
         sort_order: number;
         created_by: number | null;
-      }>('SELECT id, floor_id, slug, name, sort_order, created_by FROM store_directory_sections ORDER BY sort_order ASC, id ASC'),
+        department_name: string | null;
+      }>('SELECT id, floor_id, slug, name, sort_order, created_by, department_name FROM store_directory_sections ORDER BY sort_order ASC, id ASC'),
       query<{
         id: number;
         section_id: number;
@@ -70,13 +71,14 @@ export class StoreDirectoryService {
       itemsBySection.set(item.section_id, list);
     }
 
-    const sectionsByFloor = new Map<number, Array<{ id: number; slug: string; name: string; canEdit: boolean; items: Array<{ id: number; name: string; canEdit: boolean; imageUrl: string | null; videoUrl: string | null; notes: string | null }> }>>();
+    const sectionsByFloor = new Map<number, Array<{ id: number; slug: string; name: string; department: string | null; canEdit: boolean; items: Array<{ id: number; name: string; canEdit: boolean; imageUrl: string | null; videoUrl: string | null; notes: string | null }> }>>();
     for (const sec of sections) {
       const list = sectionsByFloor.get(sec.floor_id) ?? [];
       list.push({
         id: sec.id,
         slug: sec.slug,
         name: sec.name,
+        department: sec.department_name,
         canEdit: mayChange(sec.created_by),
         items: (itemsBySection.get(sec.id) ?? []).map((it) => ({
           id: it.id,
@@ -101,6 +103,7 @@ export class StoreDirectoryService {
     return {
       canManage: canManageDirectory(user),
       canAdd: canAdd(user),
+      departments: (await query<{ name: string }>('SELECT DISTINCT name FROM departments WHERE is_active = 1 ORDER BY name')).map((d) => d.name),
       completionPercent,
       progress: progressMap,
       floors: floors.map((f) => ({
@@ -156,27 +159,34 @@ export class StoreDirectoryService {
     return { floorId, completed };
   }
 
-  static async createSection(user: AuthUser, floorId: number, name: string, ip?: string) {
+  static async createSection(user: AuthUser, floorId: number, name: string, ip?: string, department?: string | null) {
     if (!canAdd(user)) throw ApiError.forbidden('Only managers and heads can add sections.');
     const floor = await queryOne<{ id: number }>('SELECT id FROM store_directory_floors WHERE id = ?', [floorId]);
     if (!floor) throw ApiError.notFound('Floor not found.');
     const slug = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${Date.now().toString(36)}`.slice(0, 75);
     const maxSort = await queryOne<{ m: number }>('SELECT COALESCE(MAX(sort_order), 0) AS m FROM store_directory_sections WHERE floor_id = ?', [floorId]);
     const res = await execute(
-      'INSERT INTO store_directory_sections (floor_id, slug, name, sort_order, created_by) VALUES (?, ?, ?, ?, ?)',
-      [floorId, slug, name.trim(), Number(maxSort?.m ?? 0) + 1, user.id],
+      'INSERT INTO store_directory_sections (floor_id, slug, name, sort_order, created_by, department_name) VALUES (?, ?, ?, ?, ?, ?)',
+      [floorId, slug, name.trim(), Number(maxSort?.m ?? 0) + 1, user.id, await StoreDirectoryService.department(department)],
     );
     await recordAudit({ actorId: user.id, action: 'store_directory.section.create', entityType: 'store_directory_section', entityId: res.insertId, after: { floorId, name }, ip });
     broadcastEvent('mall:updated', { module: 'directory' });
     return { id: res.insertId };
   }
 
-  static async renameSection(user: AuthUser, sectionId: number, name: string, ip?: string) {
-    const row = await queryOne<{ id: number; name: string; created_by: number | null }>('SELECT id, name, created_by FROM store_directory_sections WHERE id = ?', [sectionId]);
+  private static async department(name: string | null | undefined): Promise<string | null> {
+    if (!name?.trim()) return null;
+    const known = await queryOne<{ name: string }>('SELECT name FROM departments WHERE name = ? AND is_active = 1 LIMIT 1', [name.trim()]);
+    if (!known) throw ApiError.badRequest('Choose a department from the list.');
+    return known.name;
+  }
+
+  static async renameSection(user: AuthUser, sectionId: number, name: string, ip?: string, department?: string | null) {
+    const row = await queryOne<{ id: number; name: string; created_by: number | null; department_name: string | null }>('SELECT id, name, created_by, department_name FROM store_directory_sections WHERE id = ?', [sectionId]);
     if (!row) throw ApiError.notFound('Section not found.');
     await assertMayChange(user, row.created_by === null ? null : Number(row.created_by), 'sections');
-    await execute('UPDATE store_directory_sections SET name = ? WHERE id = ?', [name.trim(), sectionId]);
-    await recordAudit({ actorId: user.id, action: 'store_directory.section.update', entityType: 'store_directory_section', entityId: sectionId, before: { name: row.name }, after: { name }, ip });
+    await execute('UPDATE store_directory_sections SET name = ?, department_name = ? WHERE id = ?', [name.trim(), department === undefined ? row.department_name : await StoreDirectoryService.department(department), sectionId]);
+    await recordAudit({ actorId: user.id, action: 'store_directory.section.update', entityType: 'store_directory_section', entityId: sectionId, before: { name: row.name, department: row.department_name }, after: { name, department }, ip });
     broadcastEvent('mall:updated', { module: 'directory' });
     return { ok: true };
   }

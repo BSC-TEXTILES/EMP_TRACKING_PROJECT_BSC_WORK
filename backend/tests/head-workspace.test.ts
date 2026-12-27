@@ -98,6 +98,37 @@ describe('information of an employee', () => {
   });
 });
 
+describe('people and tasks of the unit', () => {
+  it('puts several people into a section at once, own department only', async () => {
+    const sections = (await as.head.get(`/api/my-unit/${deptUnit}/sections`)).body.sections as { id: number }[];
+    const to = sections.find((s) => s.id !== unit.id)!.id;
+    const url = `/api/my-unit/${deptUnit}/sections/${to}/people`;
+    const res = await as.head.post(url).send({ employeeIds: [who.a.id, who.b.id, who.sect.id] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.moved).toBe(2);
+    expect(res.body.refused).toHaveLength(1);
+    expect((await as.head.post(url).send({ employeeIds: [who.stranger.id] })).status).toBe(403);
+    expect((await as.sect.post(`/api/my-unit/${sectUnit}/sections/${unit.id}/people`).send({ employeeIds: [who.a.id] })).status).toBe(403);
+    expect((await as.head.post(`/api/my-unit/${deptUnit}/sections/${unit.id}/people`).send({ employeeIds: [who.a.id, who.b.id] })).body.moved).toBe(2);
+  });
+
+  it('lets a head add a task for their people and tick it off for somebody without a login', async () => {
+    const task = (ids: number[]) => as.sect.post('/api/tasks').send({ title: 'Fold the sarees', assigneeIds: ids, dueDate: day });
+    const made = await task([who.a.id]);
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect((await task([who.stranger.id])).status).toBe(403);
+    const mine = await task([who.sect.id]);
+    expect(mine.status).toBe(201);
+    const row = (await as.sect.get('/api/store-tasks/team-progress')).body.people.find((p: { id: number }) => p.id === who.a.id);
+    expect(row.openTasks).toContainEqual({ id: made.body.id, title: 'Fold the sarees', canFinish: true });
+    expect((await as.sect.post(`/api/store-tasks/team-tasks/${mine.body.id}/done`).send({})).status).toBe(403);
+    expect((await as.hr.post(`/api/store-tasks/team-tasks/${made.body.id}/done`).send({})).status).toBe(403);
+    expect((await as.sect.post(`/api/store-tasks/team-tasks/${made.body.id}/done`).send({})).status).toBe(200);
+    expect((await as.sect.post(`/api/store-tasks/team-tasks/${made.body.id}/done`).send({})).status).toBe(409);
+    expect(await queryOne('SELECT status FROM tasks WHERE id = ?', [made.body.id])).toMatchObject({ status: 'completed' });
+  });
+});
+
 describe('checklist of a section', () => {
   it('is made and ticked by its head, and a line taken off keeps its days', async () => {
     const url = `/api/my-unit/${sectUnit}/checklist`;
@@ -144,21 +175,41 @@ describe('attendance reports', () => {
 
   it('name who is away often, away now, away for a week, and off at the weekend', async () => {
     for (let i = 0; i < 9; i += 1) await attend(who.d, back(i), 'absent');
-    await attend(who.c, back(1), 'present'); await attend(who.c, day, 'on_leave');
+    await attend(who.c, back(2), 'present'); await attend(who.c, back(1), 'on_leave'); await attend(who.c, day, 'on_leave');
     await attend(who.b, back(1), 'present');
     const res = (await as.head.get('/api/attendance-reports/alerts')).body;
     const ids = (list: { id: number }[]) => list.map((p) => p.id);
     expect(res.long.find((p: { id: number }) => p.id === who.d.id)).toMatchObject({ days: 9, since: back(8) });
     expect(ids(res.long)).not.toContain(who.b.id);
-    expect(res.away.find((p: { id: number }) => p.id === who.c.id)).toMatchObject({ days: 1, kind: 'leave' });
-    expect(res.away.find((p: { id: number }) => p.id === who.b.id)).toMatchObject({ days: 1, kind: 'absent' });
+    expect(res.away.find((p: { id: number }) => p.id === who.c.id)).toMatchObject({ days: 2, kind: 'leave' });
+    // One day alone is not in the pop-up.
+    expect(ids(res.away)).not.toContain(who.b.id);
     const inMonth = Math.min(9, Number(day.slice(8)));
     expect(ids(res.often).includes(who.d.id)).toBe(inMonth > 4);
     await attend(who.a, res.weekend[0], 'weekly_off');
     const again = (await as.head.get('/api/attendance-reports/alerts')).body;
-    if (res.weekend[0].slice(0, 7) <= day.slice(0, 7)) expect(ids(again.weekendOff)).toContain(who.a.id);
+    if (res.weekend[0].slice(0, 7) <= day.slice(0, 7)) expect(again.weekendOff.find((p: { id: number }) => p.id === who.a.id).dates).toContainEqual({ date: res.weekend[0], what: 'off' });
+    if (res.weekend[1] === day) expect(again.weekendOff.find((p: { id: number }) => p.id === who.d.id).dates).toContainEqual({ date: day, what: 'absent' });
     expect(ids((await as.hr.get('/api/attendance-reports/alerts')).body.long)).toContain(who.d.id);
     expect(ids((await as.far.get('/api/attendance-reports/alerts')).body.long)).not.toContain(who.d.id);
+  });
+});
+
+describe('somebody absent for more than a week', () => {
+  it('is asked about once: a head asks HR, a manager asks the head', async () => {
+    const url = (p: Person) => `/api/attendance-reports/alerts/${p.id}/query`;
+    expect((await as.head.post(url(who.b)).send({})).status).toBe(404);
+    expect((await as.far.post(url(who.d)).send({})).status).toBe(404);
+    const sent = await as.sm.post(url(who.d)).send({ note: 'Please call' });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+    const row = await queryOne<{ assigned_to: number; question: string }>("SELECT assigned_to, question FROM department_queries WHERE subject LIKE 'Long absence:%'");
+    expect(Number(row!.assigned_to)).toBe(who.head.id);
+    expect(row!.question).toContain('Please call');
+    expect((await as.head.get('/api/attendance-reports/alerts')).body.long.find((p: { id: number }) => p.id === who.d.id).asked).toBe(true);
+    expect((await as.head.post(url(who.d)).send({})).status).toBe(409);
+    await execute("UPDATE department_queries SET status = 'closed' WHERE subject LIKE 'Long absence:%'");
+    expect((await as.head.post(url(who.d)).send({})).body.sentTo).toBe('HR');
+    expect(await told(who.hr.id, 'HR request')).toHaveLength(1);
   });
 });
 
@@ -168,10 +219,12 @@ describe('requests to HR, maintenance and for stationery', () => {
 
   it('each go to the right person of the store', async () => {
     const hr = (await ask({ kind: 'hr', subject: 'Salary slip missing for Asha' })).body.id;
-    const fix = (await ask({ kind: 'maintenance', subject: 'AC is not cooling', urgent: true })).body.id;
+    const fix = (await ask({ kind: 'maintenance', subject: 'AC is not cooling', urgent: true, items: [{ name: 'Remote', quantity: 1 }] })).body.id;
     const paper = await ask({ kind: 'stationery', items: [{ name: 'Bill rolls', quantity: 10 }, { name: 'Pens', quantity: 5 }] });
     expect(paper.status, JSON.stringify(paper.body)).toBe(201);
-    expect((await told(who.hr.id, 'HR request%'))[0].body).toContain('Salary slip');
+    expect((await told(who.hr.id, 'HR request%')).some((n) => n.body.includes('Salary slip'))).toBe(true);
+    const line = ((await as.head.get('/api/support-requests')).body.requests as { id: number; line: { role: string; names: string }[] }[]).find((r) => r.id === paper.body.id)!.line;
+    expect(line.map((l) => l.role)).toEqual(['Junior Admin Manager', 'Store Manager', 'Super Admin']);
     expect(await told(who.fix.id, 'Maintenance request, urgent')).toHaveLength(1);
     expect((await told(who.jam.id, 'Stationery request%'))[0].body).toContain('10 Bill rolls, 5 Pens');
     expect(await seen(as.hr, hr)).toMatchObject({ canAnswer: true });
@@ -203,7 +256,9 @@ describe('store directory', () => {
   it('lets a head add sections and products and change only their own', async () => {
     const dir = (await as.head.get('/api/mall/directory')).body;
     expect(dir).toMatchObject({ canManage: false, canAdd: true });
-    const sec = await as.head.post('/api/mall/directory/sections').send({ floorId: dir.floors[0].id, name: 'Wedding corner' });
+    expect(dir.floors[0].sections[0].department).toBe('Saree Department');
+    expect((await as.head.post('/api/mall/directory/sections').send({ floorId: dir.floors[0].id, name: 'Wrong', department: 'Nowhere' })).status).toBe(400);
+    const sec = await as.head.post('/api/mall/directory/sections').send({ floorId: dir.floors[0].id, name: 'Wedding corner', department: 'Saree Department' });
     expect(sec.status).toBe(201);
     const item = await as.head.post('/api/mall/directory/items').send({ sectionId: sec.body.id, name: 'Kanchi silk', notes: 'Second rack' });
     expect(item.status).toBe(201);

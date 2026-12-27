@@ -77,6 +77,7 @@ export default function MySection() {
   const [error, setError] = useState('');
   const [unitId, setUnitId] = useState<number | null>(() => Number(sessionStorage.getItem('my_section_unit')) || null);
   const [date, setDate] = useState(todayDateString);
+  const [longAbsent, setLongAbsent] = useState<number | null>(null);
   useDocumentTitle('My Section');
 
   const load = useCallback(async () => {
@@ -120,15 +121,21 @@ export default function MySection() {
           Your role cannot {[!mine.ready.attendance && 'mark attendance', !mine.ready.stock && 'enter stock'].filter(Boolean).join(' or ')} yet. Ask your administrator to give you a head role.
         </p>
       )}
-      {active === 'home' && <><AttendanceAlerts /><MyDuty /><Today unit={unit} date={date} /></>}
+      {active === 'home' && (
+        <div className="flex flex-col gap-4">
+          <div className="-order-3 empty:hidden"><AttendanceAlerts onLong={setLongAbsent} /></div>
+          <div className="-order-1 space-y-4 empty:hidden"><MyDuty /></div>
+          <Today unit={unit} date={date} longAbsent={longAbsent} />
+        </div>
+      )}
       {active === 'team' && <TeamStep key={unit.id} unit={unit} registerUrl={registerPath(unit, todayDateString())} />}
       {active === 'documents' && <EmployeeDocumentList key={unit.id} unit={{ locationId: unit.locationId, departmentId: unit.departmentId, sectionId: unit.scopeType === 'section' ? unit.sectionId : null }} />}
       {active === 'attendance' && <AttendanceStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.attendance} />}
       {active === 'stock' && <StockStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.stock} />}
-      {active === 'sections' && <SectionsStep key={unit.id} unit={unit} />}
+      {active === 'sections' && <SectionsStep key={unit.id} unit={unit} registerUrl={registerPath(unit, todayDateString())} />}
       {active === 'checklist' && <ChecklistStep key={`${unit.id}-${date}`} unit={unit} date={date} />}
       {active === 'sop' && <SopStep key={date} date={date} />}
-      {active === 'tasks' && <TasksStep />}
+      {active === 'tasks' && <TasksStep unit={unit} registerUrl={registerPath(unit, todayDateString())} />}
     </div>
   );
 }
@@ -144,7 +151,7 @@ function LoadError({ message, onRetry }: { message: string; onRetry: () => void 
 
 // ------------------------------------------------------------------ Today
 
-function Today({ unit, date }: { unit: Unit; date: string }) {
+function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsent: number | null }) {
   const [att, setAtt] = useState<Register | null>(null);
   const [stock, setStock] = useState<StockDay[] | null>(null);
   const [sop, setSop] = useState<SopDay | null>(null);
@@ -189,8 +196,8 @@ function Today({ unit, date }: { unit: Unit; date: string }) {
   return (
     <>
       {att.summary.total > 0 && (
-        <Link to="/my-section/attendance" className="card grid grid-cols-4 divide-x divide-ink-100 py-3 text-center">
-          {([['Present', att.summary.present + att.summary.holidayPresent, 'text-emerald-700'], ['Absent', att.summary.absent, 'text-red-700'], ['Half day', att.summary.halfDay, 'text-ink-900'], ['Not marked', att.summary.notMarked, att.summary.notMarked ? 'text-amber-800' : 'text-ink-900']] as const).map(([label, n, tone]) => (
+        <Link to="/my-section/attendance" className="card -order-2 grid grid-cols-5 divide-x divide-ink-100 py-3 text-center">
+          {([['Present', att.summary.present + att.summary.holidayPresent, 'text-emerald-700'], ['Absent', att.summary.absent, 'text-red-700'], ['Half day', att.summary.halfDay, 'text-ink-900'], ['Long absent', longAbsent ?? '—', longAbsent ? 'text-red-700' : 'text-ink-900'], ['Not marked', att.summary.notMarked, att.summary.notMarked ? 'text-amber-800' : 'text-ink-900']] as const).map(([label, n, tone]) => (
             <span key={label} className="min-w-0 px-1"><span className={cx('block text-2xl font-semibold tabular-nums', tone)}>{n}</span><span className="block text-xs text-ink-600">{label}</span></span>
           ))}
         </Link>

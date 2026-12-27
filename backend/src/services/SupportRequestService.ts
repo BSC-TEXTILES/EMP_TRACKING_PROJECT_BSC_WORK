@@ -20,6 +20,7 @@ export const SUPPORT_ANSWERS = ['in_progress', 'done', 'declined'] as const;
 const LABEL: Record<SupportKind, string> = { hr: 'HR request', maintenance: 'Maintenance request', stationery: 'Stationery request' };
 const SEES_ALL = new Set(['super_admin', 'data_analyst', 'company_owner']);
 const HOUR = 3_600_000;
+const HANDLER: Record<SupportKind, string> = { hr: 'HR', maintenance: 'Maintenance head', stationery: 'Junior Admin Manager' };
 
 const ids = (rows: { id: number }[]) => rows.map((r) => Number(r.id));
 const superAdmins = async () => ids(await query<{ id: number }>("SELECT e.id FROM employees e JOIN roles r ON r.id = e.role_id WHERE r.slug = 'super_admin' AND e.status = 'active'"));
@@ -50,7 +51,7 @@ export class SupportRequestService {
     const unit = input.unitId ? await ownUnit(user, input.unitId) : null;
     const locationId = unit?.locationId ?? (user.locationId ? Number(user.locationId) : null);
     if (!locationId) throw ApiError.badRequest('No store is set for you. Ask your administrator.');
-    const items = input.kind === 'stationery' ? (input.items ?? []).map((i) => ({ name: i.name.trim(), quantity: i.quantity })).filter((i) => i.name) : [];
+    const items = input.kind !== 'hr' ? (input.items ?? []).map((i) => ({ name: i.name.trim(), quantity: i.quantity })).filter((i) => i.name) : [];
     if (input.kind === 'stationery' && items.length === 0) throw ApiError.badRequest('Write at least one thing you need.');
     const subject = input.kind === 'stationery' ? items.map((i) => `${i.quantity} ${i.name}`).join(', ').slice(0, 200) : input.subject?.trim() ?? '';
     if (subject.length < 3) throw ApiError.badRequest('Write in a few words what you need.');
@@ -96,6 +97,18 @@ export class SupportRequestService {
       const canAnswer = await SupportRequestService.mayAnswer(user, { kind: row.kind as SupportKind, location_id: Number(row.location_id), raised_by: Number(row.raised_by) }, cache);
       if (canAnswer || Number(row.raised_by) === user.id) seen.push({ row, canAnswer });
     }
+    // Who has it first and where it goes when nobody answers, with the names of today.
+    const lines = new Map<string, { role: string; names: string }[]>();
+    for (const { row } of seen) {
+      const key = `${row.kind}:${row.location_id}`;
+      if (lines.has(key)) continue;
+      const kind = row.kind as SupportKind;
+      const steps = [{ role: HANDLER[kind], to: await handlers(kind, Number(row.location_id)) }, { role: 'Store Manager', to: await storeManagerIds(Number(row.location_id)) }, { role: 'Super Admin', to: await superAdmins() }].filter((s) => s.to.length > 0)
+        // Without such a person in any store the managers have it from the start.
+        .filter((s, i, all) => i > 0 || !all.slice(1).some((o) => o.to.join() === s.to.join()));
+      const names = new Map((await query<{ id: number; full_name: string }>('SELECT id, full_name FROM employees WHERE id IN (?)', [[0, ...steps.flatMap((s) => s.to)]])).map((e) => [Number(e.id), e.full_name]));
+      lines.set(key, steps.map((s) => ({ role: s.role, names: `${s.to.slice(0, 2).map((id) => names.get(id)).join(', ')}${s.to.length > 2 ? ` and ${s.to.length - 2} more` : ''}` })));
+    }
     const updates = seen.length === 0 ? [] : await query<{ request_id: number; status: string; note: string | null; created_at: string; full_name: string }>(
       'SELECT u.request_id, u.status, u.note, u.created_at, e.full_name FROM support_request_updates u JOIN employees e ON e.id = u.employee_id WHERE u.request_id IN (?) ORDER BY u.id', [seen.map((s) => Number(s.row.id))]);
     return {
@@ -104,6 +117,7 @@ export class SupportRequestService {
         items: (typeof r.items === 'string' ? JSON.parse(r.items) : r.items ?? []) as { name: string; quantity: number }[],
         urgent: Number(r.urgent) === 1, status: String(r.status), storeName: String(r.store), unitName: r.unit ? String(r.unit) : null,
         raisedBy: String(r.full_name), mine: Number(r.raised_by) === user.id, createdAt: toIso(String(r.created_at)) ?? '', sentTo: r.sent_to ? String(r.sent_to) : null,
+        line: lines.get(`${r.kind}:${r.location_id}`) ?? [],
         canAnswer: canAnswer && ['open', 'in_progress'].includes(String(r.status)),
         updates: updates.filter((u) => Number(u.request_id) === Number(r.id)).map((u) => ({ status: u.status, note: u.note, by: u.full_name, at: toIso(u.created_at) ?? '' })),
       })),

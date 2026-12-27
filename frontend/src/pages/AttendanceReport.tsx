@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { api, downloadFile, errorMessage } from '../lib/api';
 import { formatDate, todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
+import { reportPictures, savePictures } from '../lib/reportPicture';
 import { useLocationScope } from '../contexts/LocationContext';
 import { useToast } from '../contexts/ToastContext';
 import { EmptyState, Field, PageHeader, Skeleton, StatCard, Tabs } from '../components/ui';
@@ -55,12 +56,31 @@ export default function AttendanceReport() {
     }
   };
 
+  const picture = async () => {
+    if (!report) return;
+    setBusy('jpg');
+    try {
+      await savePictures(await reportPictures({
+        title: `BSC Textiles, attendance by ${report.groupBy}`,
+        period: report.day ? formatDate(report.day) : `${formatDate(report.from)} to ${formatDate(report.to)}`,
+        summary: `${report.employees} employees. ${line(report.total)}`,
+        headings: ['No.', 'Emp ID', 'Name', 'Designation', ...(report.day ? ['Status'] : ['Present', 'Half', 'Absent', 'Leave', 'Off', 'Unmarked'])],
+        groups: report.groups.map((g) => ({ name: g.name, summary: line(g.totals), rows: g.people.map((p, i) => [String(i + 1), p.code, p.name, p.designation, ...(report.day ? [p.status ?? ''] : COLUMNS.map(([k]) => String(p.totals[k])))]) })),
+      }), `BSC-attendance-${report.groupBy}-${report.day ?? report.month}`);
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setBusy('');
+    }
+  };
+
   return (
     <div className="touch mx-auto max-w-5xl space-y-4">
       <PageHeader title="Attendance report" description={report ? `${report.day ? formatDate(report.day) : `${formatDate(report.from)} to ${formatDate(report.to)}`}, ${report.employees} employees` : 'By section, floor or department'}
         actions={(
           <div className="flex w-full gap-2 sm:w-auto">
             <button type="button" className="btn-primary flex-1" disabled={!report?.employees || Boolean(busy)} onClick={() => void download('pdf')}><Icon name="download" size={18} /> {busy === 'pdf' ? 'Making…' : 'PDF'}</button>
+            <button type="button" className="btn-secondary flex-1" disabled={!report?.employees || Boolean(busy)} onClick={() => void picture()}><Icon name="image" size={18} /> {busy === 'jpg' ? 'Making…' : 'JPEG'}</button>
             <button type="button" className="btn-secondary flex-1" disabled={!report?.employees || Boolean(busy)} onClick={() => void download('xlsx')}><Icon name="download" size={18} /> {busy === 'xlsx' ? 'Making…' : 'Excel'}</button>
           </div>
         )} />

@@ -38,6 +38,10 @@ myUnitRouter.patch('/:unitId/sections/:id', asyncHandler(async (req: AuthedReque
   const { name } = parseBody(z.object({ name: sectionName }), req.body);
   res.json(await HeadUnitService.renameSection(currentUser(req), intParam(req.params.unitId), intParam(req.params.id), name, clientIp(req)));
 }));
+myUnitRouter.post('/:unitId/sections/:id/people', asyncHandler(async (req: AuthedRequest, res) => {
+  const { employeeIds } = parseBody(z.object({ employeeIds: z.array(z.number().int().positive()).min(1).max(200) }), req.body);
+  res.json(await HeadUnitService.putPeople(currentUser(req), intParam(req.params.unitId), intParam(req.params.id), employeeIds, clientIp(req)));
+}));
 
 myUnitRouter.get('/:unitId/checklist', asyncHandler(async (req: AuthedRequest, res) => {
   const { date } = parseBody(z.object({ date: day.optional() }), req.query);
@@ -76,6 +80,10 @@ attendanceReportsRouter.get('/export', asyncHandler(async (req: AuthedRequest, r
 }));
 attendanceReportsRouter.get('/alerts', asyncHandler(async (req: AuthedRequest, res) => {
   res.json(await AttendanceReportService.alerts(currentUser(req)));
+}));
+attendanceReportsRouter.post('/alerts/:employeeId/query', asyncHandler(async (req: AuthedRequest, res) => {
+  const { note } = parseBody(z.object({ note: text(500) }), req.body);
+  res.status(201).json(await AttendanceReportService.askAbout(currentUser(req), intParam(req.params.employeeId), note ?? null, clientIp(req)));
 }));
 
 /** Requests to HR, the maintenance head and, for stationery, the Junior Admin Manager. */

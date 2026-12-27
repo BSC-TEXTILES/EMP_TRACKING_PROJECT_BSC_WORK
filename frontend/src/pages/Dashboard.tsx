@@ -45,6 +45,7 @@ function StoresToday({ tabs }: { tabs: React.ReactNode }) {
   const [data, setData] = useState<StoreDashboard | null>(null);
   const [error, setError] = useState('');
   const [showAll, setShowAll] = useState(false);
+  const [longAbsent, setLongAbsent] = useState<number | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const seq = useRef(0);
 
@@ -103,12 +104,13 @@ function StoresToday({ tabs }: { tabs: React.ReactNode }) {
         </Link>
       )}
 
-      <AttendanceAlerts />
+      <AttendanceAlerts onLong={setLongAbsent} />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 2xl:grid-cols-7">
         <StatCard label="Present" value={t.atWork} hint={`of ${t.staff} employees`} tone="success" to={register({})} />
         <StatCard label="Absent" value={t.absent} tone="danger" to={register({ status: 'absent' })} />
         <StatCard label="Half day" value={t.half} hint="also counted as present" to={register({ status: 'half_day' })} />
+        <StatCard label="Long absent" value={longAbsent ?? '—'} hint="a week or more" tone={longAbsent ? 'danger' : 'neutral'} to="/attendance-report" />
         <StatCard label="On leave" value={t.leave} hint={`${t.off} on holiday or weekly off`} to={register({ status: 'on_leave' })} />
         <StatCard label="Attendance not marked" value={t.notMarked} tone={t.notMarked ? 'warning' : 'neutral'} to={register({ status: 'not_marked' })} />
         <StatCard label="End-of-day reports in" value={reports(t)} hint="departments with employees" to="/consolidated-eod" />

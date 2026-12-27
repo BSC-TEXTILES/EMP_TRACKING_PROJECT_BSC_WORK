@@ -35,6 +35,8 @@ export function headAccess(input: { isHead: boolean; roleSlug: string; roleLevel
   const allowed = permissions.filter((p) => HEAD_PERMISSIONS.has(p));
   // This role marks attendance and stock through its level, which is lowered here.
   if (departmentHead) allowed.push('attendance.manage', 'stock.view', 'stock.manage');
+  // Every head can write down work for their own people; who those are is checked with each task.
+  allowed.push('tasks.create', 'tasks.assign');
   return { headView: true, roleLevel: Math.min(roleLevel, HEAD_LEVEL), permissions: [...new Set(allowed)].sort() };
 }
 

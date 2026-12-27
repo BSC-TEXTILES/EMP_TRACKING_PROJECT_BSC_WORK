@@ -99,6 +99,30 @@ export class HeadUnitService {
     return { id: sectionId, name };
   }
 
+  /** Puts people of the department into one of its sections; the same rules as changing one person. */
+  static async putPeople(user: AuthUser, unitId: number, sectionId: number, employeeIds: number[], ip?: string) {
+    const u = await ownUnit(user, unitId);
+    if (u.scope !== 'department') throw ApiError.forbidden('Only the head of a whole department can move people between sections.');
+    const section = await queryOne<{ id: number }>('SELECT s.id FROM mall_sections s WHERE s.id = ? AND s.is_active = 1 AND s.department_id = ? AND (s.location_id = ? OR s.location_id IS NULL)', [sectionId, u.departmentId, u.locationId]);
+    if (!section) throw ApiError.forbidden('This section is not in your department.');
+    let moved = 0;
+    const refused: string[] = [];
+    for (const id of [...new Set(employeeIds)]) {
+      const e = await queryOne<{ full_name: string; section_id: number | null; department_id: number | null; location_id: number | null }>('SELECT full_name, section_id, department_id, location_id FROM employees WHERE id = ?', [id]);
+      if (!e || num(e.department_id) !== u.departmentId || num(e.location_id) !== u.locationId) throw ApiError.forbidden('You can only do this for an employee of your own team.');
+      if (num(e.section_id) === sectionId) continue;
+      try {
+        await HeadUnitService.updateEmployee(user, id, { sectionId }, ip);
+        moved += 1;
+      } catch (err) {
+        // Heads and managers stay where the administrators put them; the others still move.
+        if (!(err instanceof ApiError)) throw err;
+        refused.push(e.full_name);
+      }
+    }
+    return { moved, refused };
+  }
+
   // ---------------------------------------------------------------- employees
   /** One of the head's own people. Other heads and everybody above are left to the administrators. */
   private static async person(user: AuthUser, employeeId: number) {

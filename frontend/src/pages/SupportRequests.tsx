@@ -13,7 +13,7 @@ type Kind = 'hr' | 'maintenance' | 'stationery';
 type Status = 'open' | 'in_progress' | 'done' | 'declined' | 'cancelled';
 interface Request {
   id: number; kind: Kind; subject: string; details: string | null; items: { name: string; quantity: number }[]; urgent: boolean; status: Status;
-  storeName: string; unitName: string | null; raisedBy: string; mine: boolean; createdAt: string; sentTo: string | null; canAnswer: boolean;
+  storeName: string; unitName: string | null; raisedBy: string; mine: boolean; createdAt: string; sentTo: string | null; canAnswer: boolean; line: { role: string; names: string }[];
   updates: { status: Status; note: string | null; by: string; at: string }[];
 }
 interface Unit { id: number; name: string; locationName: string }
@@ -25,6 +25,7 @@ const KINDS: { kind: Kind; title: string; to: string; icon: string; subject: str
 ];
 const STATUS: Record<Status, [string, string]> = { open: ['Waiting', 'warning'], in_progress: ['Being worked on', 'info'], done: ['Done', 'success'], declined: ['Not accepted', 'danger'], cancelled: ['Taken back', 'neutral'] };
 const USUAL_ITEMS = ['Bill rolls', 'Carry bags', 'Price tags', 'Barcode stickers', 'Pens', 'Markers', 'Registers', 'A4 paper', 'Tape', 'Stapler pins', 'Scissors', 'Measuring tape'];
+const SPARE_PARTS = ['Tube light', 'LED bulb', 'Fan', 'Switch', 'Socket', 'AC remote', 'Lock', 'Door handle', 'Mirror', 'Hanger rod', 'Trolley wheel'];
 const isOpen = (r: Request) => r.status === 'open' || r.status === 'in_progress';
 
 /** Requests to HR, the maintenance head and, for stationery, the Junior Admin Manager of the store. */
@@ -83,12 +84,19 @@ export default function SupportRequests() {
                     <Badge tone={STATUS[r.status][1]}>{STATUS[r.status][0]}</Badge>
                     {r.urgent && isOpen(r) && <Badge tone="danger">Urgent</Badge>}
                   </p>
-                  {r.items.length > 0
-                    ? <ul className="mt-1 text-base text-ink-900">{r.items.map((i) => <li key={i.name}><strong className="font-semibold tabular-nums">{i.quantity}</strong> {i.name}</li>)}</ul>
-                    : <p className="mt-1 break-words text-base font-medium text-ink-900">{r.subject}</p>}
+                  {(r.kind !== 'stationery' || r.items.length === 0) && <p className="mt-1 break-words text-base font-medium text-ink-900">{r.subject}</p>}
+                  {r.items.length > 0 && <ul className="mt-1 text-base text-ink-900">{r.items.map((i) => <li key={i.name}><strong className="font-semibold tabular-nums">{i.quantity}</strong> {i.name}</li>)}</ul>}
                   {r.details && <p className="whitespace-pre-line break-words text-sm text-ink-800">{r.details}</p>}
                   <p className="mt-1 text-xs text-ink-600">{r.mine ? '' : `${r.raisedBy}, `}{r.unitName ? `${r.unitName}, ` : ''}{r.storeName}. {formatDateTime(r.createdAt)}{r.sentTo && isOpen(r) ? `. Nobody answered, so it went to: ${r.sentTo}` : ''}</p>
                 </div>
+                {isOpen(r) && r.line.length > 0 && (
+                  <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-ink-600" aria-label="Who answers">
+                    {r.line.map((step, i) => {
+                      const now = step.role === (r.sentTo ?? r.line[0].role);
+                      return <li key={step.role} className="flex items-center gap-1.5">{i > 0 && <Icon name="chevronRight" size={12} />}<span className={now ? 'rounded bg-brand-50 px-1.5 py-0.5 font-semibold text-brand-800' : ''} title={step.names}>{step.role}{now ? `: ${step.names}` : ''}</span></li>;
+                    })}
+                  </ol>
+                )}
                 {r.updates.map((u) => (
                   <p key={u.at} className="border-l-2 border-ink-200 pl-3 text-sm text-ink-700"><strong className="font-semibold">{STATUS[u.status][0]}</strong>, {u.by}, {formatDateTime(u.at)}{u.note ? <span className="block break-words text-ink-900">{u.note}</span> : null}</p>
                 ))}
@@ -127,7 +135,8 @@ function AskModal({ kind, units, onClose, onSent }: { kind: Kind; units: Unit[];
     try {
       await api.post('/support-requests', {
         kind, unitId: Number(unitId || units[0]?.id) || null, details: details.trim() || null, urgent,
-        ...(kind === 'stationery' ? { items: items.filter((i) => i.name.trim()).map((i) => ({ name: i.name.trim(), quantity: Number(i.quantity) || 1 })) } : { subject: subject.trim() }),
+        ...(kind !== 'hr' ? { items: items.filter((i) => i.name.trim()).map((i) => ({ name: i.name.trim(), quantity: Number(i.quantity) || 1 })) } : {}),
+        ...(kind !== 'stationery' ? { subject: subject.trim() } : {}),
       });
       onSent();
     } catch (err) {
@@ -139,20 +148,21 @@ function AskModal({ kind, units, onClose, onSent }: { kind: Kind; units: Unit[];
     <Modal open size="sm" onClose={onClose} title={kind === 'stationery' ? 'Ask for stationery' : kind === 'hr' ? 'Ask HR' : 'Ask maintenance'} description={`${about.to}.`}>
       <form className="touch space-y-4" onSubmit={(e) => void send(e)}>
         {units.length > 1 && <Field label="For"><select className="input" value={unitId} onChange={(e) => setUnitId(e.target.value)}>{units.map((u) => <option key={u.id} value={u.id}>{u.name}, {u.locationName}</option>)}</select></Field>}
-        {kind === 'stationery' ? (
+        {kind !== 'stationery' && <Field label={about.subject} required><input className="input" required minLength={3} maxLength={200} value={subject} onChange={(e) => setSubject(e.target.value)} /></Field>}
+        {kind !== 'hr' && (
           <fieldset className="space-y-2">
-            <legend className="mb-1 text-sm font-medium text-ink-800">What do you need?</legend>
-            <datalist id="stationery-items">{USUAL_ITEMS.map((i) => <option key={i} value={i} />)}</datalist>
+            <legend className="mb-1 text-sm font-medium text-ink-800">{kind === 'stationery' ? 'What do you need?' : 'Items needed (optional)'}</legend>
+            <datalist id="stationery-items">{(kind === 'stationery' ? USUAL_ITEMS : SPARE_PARTS).map((i) => <option key={i} value={i} />)}</datalist>
             {items.map((x, i) => (
               <div key={i} className="flex gap-2">
-                <input className="input min-w-0 flex-1" list="stationery-items" maxLength={80} required={i === 0} placeholder="Name of the item" aria-label={`Item ${i + 1}`} value={x.name} onChange={(e) => item(i, { name: e.target.value })} />
+                <input className="input min-w-0 flex-1" list="stationery-items" maxLength={80} required={i === 0 && kind === 'stationery'} placeholder="Name of the item" aria-label={`Item ${i + 1}`} value={x.name} onChange={(e) => item(i, { name: e.target.value })} />
                 <input className="input w-20 shrink-0" type="number" inputMode="numeric" min={1} max={9999} required aria-label={`Number of item ${i + 1}`} value={x.quantity} onChange={(e) => item(i, { quantity: e.target.value })} />
                 {items.length > 1 && <button type="button" className="btn-ghost shrink-0 px-2" aria-label={`Remove item ${i + 1}`} onClick={() => setItems((list) => list.filter((_, n) => n !== i))}><Icon name="close" size={18} /></button>}
               </div>
             ))}
             {items.length < 30 && <button type="button" className="btn-ghost -ml-2" onClick={() => setItems((list) => [...list, { name: '', quantity: '1' }])}><Icon name="plus" size={18} /> Add another item</button>}
           </fieldset>
-        ) : <Field label={about.subject} required><input className="input" required minLength={3} maxLength={200} value={subject} onChange={(e) => setSubject(e.target.value)} /></Field>}
+        )}
         <Field label="More information (optional)"><textarea className="input min-h-24" maxLength={2000} value={details} onChange={(e) => setDetails(e.target.value)} /></Field>
         <label className="flex min-h-11 items-center gap-3 text-sm font-medium text-ink-800"><input type="checkbox" className="h-5 w-5 accent-brand-700" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} /> <span>This is urgent</span></label>
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
