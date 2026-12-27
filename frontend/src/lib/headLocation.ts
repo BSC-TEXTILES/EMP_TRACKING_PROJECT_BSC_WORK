@@ -24,7 +24,7 @@ export async function refreshMyPlace(): Promise<void> {
 }
 
 export async function sendMyPlace(): Promise<void> {
-  if (sending || !state.mine?.sharing || state.mine.duty !== 'on') return;
+  if (sending || state.mine?.duty !== 'on') return;
   sending = true;
   try {
     const { coords } = await readPlace();

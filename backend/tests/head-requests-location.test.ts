@@ -198,12 +198,10 @@ describe('where heads are', () => {
   });
   afterAll(() => execute('UPDATE locations SET latitude = ?, longitude = ?, geofence_radius_m = ? WHERE id = ?', [old.latitude, old.longitude, old.geofence_radius_m, dav]));
 
-  it('keeps nothing before the head turns it on and checks in', async () => {
-    expect((await send('sectionHead', 14.46, 75.92)).body).toMatchObject({ saved: false, reason: 'off' });
-    await who.sectionHead.agent.post('/api/head-location/sharing').send({ on: true });
+  it('keeps nothing until the head checks in', async () => {
     expect((await send('sectionHead', 14.46, 75.92)).body).toMatchObject({ saved: false, reason: 'not_checked_in' });
     expect(await count()).toBe(0);
-    expect((await who.employee.agent.post('/api/head-location/sharing').send({ on: true })).status).toBe(403);
+    expect((await who.employee.agent.post('/api/head-location/point').send({ latitude: 14.46, longitude: 75.92, accuracyM: 20 })).status).toBe(403);
   });
 
   it('shows in the store and away to the manager while on duty', async () => {
@@ -236,10 +234,6 @@ describe('where heads are', () => {
     expect((await send('sectionHead', 14.46, 75.92)).body.reason).toBe('break');
     expect(await seen('manager')).toMatchObject({ state: 'on_break', place: null });
     await who.sectionHead.agent.post('/api/attendance/break/end').send({});
-    await who.sectionHead.agent.post('/api/head-location/sharing').send({ on: false });
-    expect((await send('sectionHead', 14.46, 75.92)).body.reason).toBe('off');
-    expect(await seen('manager')).toMatchObject({ state: 'turned_off', place: null });
-    await who.sectionHead.agent.post('/api/head-location/sharing').send({ on: true });
     await who.sectionHead.agent.post('/api/attendance/check-out').send({});
     expect((await send('sectionHead', 14.46, 75.92)).body.reason).toBe('not_checked_in');
     expect(await seen('manager')).toMatchObject({ state: 'not_on_duty', place: null });
