@@ -769,6 +769,7 @@ mallRouter.get(
         locationId: z.coerce.number().int().positive(),
         date: isoDate,
         floorId: z.coerce.number().int().positive().optional(),
+        departmentId: z.coerce.number().int().positive().optional(),
         sectionId: z.coerce.number().int().positive().optional(),
         search: z.string().max(80).optional(),
         compliance: z.enum(['all', 'pending', 'compliant', 'gender_missing']).optional(),

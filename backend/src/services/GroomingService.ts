@@ -195,7 +195,7 @@ export class GroomingService {
   /** Shop grooming checklist for one location and date: every active employee of that shop. */
   static async roster(
     user: AuthUser,
-    f: { locationId: number; date: string; floorId?: number; sectionId?: number; search?: string; complianceFilter?: string },
+    f: { locationId: number; date: string; floorId?: number; departmentId?: number; sectionId?: number; search?: string; complianceFilter?: string },
   ) {
     if (!isValidIsoDate(f.date)) throw ApiError.badRequest('Select a valid date.');
     const allowed = await allowedLocationIds(user);
@@ -205,6 +205,7 @@ export class GroomingService {
     const where = ["e.status = 'active'", 'e.location_id = ?'];
     const params: unknown[] = [f.date, f.locationId];
     if (f.floorId) { where.push('e.floor_id = ?'); params.push(f.floorId); }
+    if (f.departmentId) { where.push('e.department_id = ?'); params.push(f.departmentId); }
     if (f.sectionId) { where.push('e.section_id = ?'); params.push(f.sectionId); }
     if (f.search?.trim()) {
       where.push('(e.full_name LIKE ? OR e.employee_code LIKE ?)');

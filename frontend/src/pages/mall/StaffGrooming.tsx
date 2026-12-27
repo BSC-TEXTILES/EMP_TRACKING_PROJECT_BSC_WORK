@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { Card, PageHeader, Skeleton } from '../../components/ui';
-import StaffGroomingChecklist from './StaffGroomingChecklist';
+import StaffGroomingChecklist, { type GroomingTeam } from './StaffGroomingChecklist';
 
 interface Structure {
   floors: { id: number; name: string; locationId: number | null }[];
@@ -13,8 +13,12 @@ interface Structure {
 export default function StaffGrooming() {
   const { user } = useAuth();
   const [structure, setStructure] = useState<Structure | null>(null);
+  const [teams, setTeams] = useState<GroomingTeam[] | null>(null);
   const [error, setError] = useState('');
+  const isHead = Boolean(user?.headView);
   useEffect(() => { api.get<Structure>('/mall/structure').then(setStructure).catch((e) => setError(errorMessage(e))); }, []);
+  // A head works team by team, as on their Attendance page.
+  useEffect(() => { if (isHead) api.get<{ units: GroomingTeam[] }>('/store-org/my-section').then((r) => setTeams(r.units)).catch((e) => setError(errorMessage(e))); }, [isHead]);
   const setup = useMemo(() => {
     if (!structure) return null;
     const locations = structure.locations.filter((l) => l.code !== 'ALL');
@@ -25,8 +29,8 @@ export default function StaffGrooming() {
     <div className="touch space-y-4">
       <PageHeader title="Staff Grooming" description="Daily grooming checks, shared with the attendance register." />
       {error && <Card className="card-pad text-sm text-red-700">{error}</Card>}
-      {!setup && !error && <Card className="card-pad"><Skeleton lines={6} /></Card>}
-      {setup && <StaffGroomingChecklist setup={setup} />}
+      {(!setup || (isHead && !teams)) && !error && <Card className="card-pad"><Skeleton lines={6} /></Card>}
+      {setup && (!isHead || teams) && <StaffGroomingChecklist setup={setup} teams={teams?.length ? teams : undefined} />}
     </div>
   );
 }

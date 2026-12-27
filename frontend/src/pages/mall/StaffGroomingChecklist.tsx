@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, errorMessage } from '../../lib/api';
 import { cx, todayDateString } from '../../lib/format';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
+import { Icon } from '../../components/icons';
 import { Badge, Card, EmptyState, Field, Skeleton, StatCard } from '../../components/ui';
 
 /**
@@ -34,6 +35,11 @@ interface SetupLike {
   defaultLocationId: number | null;
 }
 
+/** A section or department that somebody heads. */
+export interface GroomingTeam { id: number; scopeType: 'department' | 'section'; name: string; locationId: number; locationName: string; departmentId: number | null; sectionId: number | null }
+/** The team chosen on the head's other pages. */
+const TEAM_KEY = 'my_section_unit';
+
 type CellState = { state: 'saving' } | { state: 'failed'; status: GroomStatus; message: string };
 
 const ATT_LABEL: Record<string, { label: string; tone: string }> = {
@@ -51,8 +57,12 @@ const ATT_LABEL: Record<string, { label: string; tone: string }> = {
 
 const cellKey = (employeeId: number, itemKey: string) => `${employeeId}:${itemKey}`;
 
-export default function StaffGroomingChecklist({ setup }: { setup: SetupLike }) {
-  const [locationId, setLocationId] = useState(String(setup.defaultLocationId ?? setup.locations[0]?.id ?? ''));
+export default function StaffGroomingChecklist({ setup, teams }: { setup: SetupLike; teams?: GroomingTeam[] }) {
+  const [teamId, setTeamId] = useState(() => Number(sessionStorage.getItem(TEAM_KEY)) || 0);
+  const team = teams && (teams.find((t) => t.id === teamId) ?? teams[0]);
+  const [shopId, setLocationId] = useState(String(setup.defaultLocationId ?? setup.locations[0]?.id ?? ''));
+  const locationId = team ? String(team.locationId) : shopId;
+  const teamFilter = !team ? '' : team.scopeType === 'section' ? `&sectionId=${team.sectionId}` : `&departmentId=${team.departmentId}`;
   const [date, setDate] = useState(todayDateString());
   const [floorId, setFloorId] = useState('');
   const [search, setSearch] = useState('');
@@ -72,14 +82,14 @@ export default function StaffGroomingChecklist({ setup }: { setup: SetupLike }) 
     if (floorId) q.set('floorId', floorId);
     if (search.trim()) q.set('search', search.trim());
     try {
-      const res = await api.get<Roster>(`/mall/grooming?${q}`);
+      const res = await api.get<Roster>(`/mall/grooming?${q}${teamFilter}`);
       if (id === reqId.current) { setRoster(res); setError(''); }
     } catch (e) {
       if (id === reqId.current) setError(errorMessage(e));
     } finally {
       if (id === reqId.current) setLoading(false);
     }
-  }, [locationId, date, floorId, search, compliance]);
+  }, [locationId, teamFilter, date, floorId, search, compliance]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void load(), search ? 300 : 0);
@@ -134,6 +144,10 @@ export default function StaffGroomingChecklist({ setup }: { setup: SetupLike }) 
     }
   }, [date, locationId, patchEmployee]);
 
+  const tickAll = async (emp: RosterEmployee) => {
+    for (const item of emp.items) if (item.status === 'pending') await save(emp, item.key, 'completed');
+  };
+
   const failed = useMemo(() => Object.entries(cells).filter(([, v]) => v.state === 'failed') as [string, Extract<CellState, { state: 'failed' }>][], [cells]);
   const saving = Object.values(cells).some((v) => v.state === 'saving');
 
@@ -186,22 +200,28 @@ export default function StaffGroomingChecklist({ setup }: { setup: SetupLike }) 
   return (
     <div className="space-y-4">
       <Card className="card-pad">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <Field label="Shop">
+        <div className={cx('grid grid-cols-2 gap-3', team ? 'lg:grid-cols-4' : 'lg:grid-cols-5')}>
+          {team ? (
+            <div className="col-span-2 lg:col-span-1"><Field label="Team">
+              <select className="input" value={team.id} onChange={(e) => { setTeamId(Number(e.target.value)); sessionStorage.setItem(TEAM_KEY, e.target.value); }}>
+                {teams!.map((t) => <option key={t.id} value={t.id}>{t.name}, {t.locationName}</option>)}
+              </select>
+            </Field></div>
+          ) : <div className="col-span-2 sm:col-span-1"><Field label="Shop">
             <select className="input" value={locationId} onChange={(e) => { setLocationId(e.target.value); setFloorId(''); }}>
               {setup.locations.length === 0 && <option value="">No shop assigned</option>}
               {setup.locations.map((l) => <option key={l.id} value={l.id}>{l.code} – {l.name}</option>)}
             </select>
-          </Field>
+          </Field></div>}
           <Field label="Date">
             <input type="date" className="input" value={date} max={todayDateString()} onChange={(e) => e.target.value && setDate(e.target.value)} />
           </Field>
-          <Field label="Floor">
+          {!team && <Field label="Floor">
             <select className="input" value={floorId} onChange={(e) => setFloorId(e.target.value)}>
               <option value="">All floors</option>
               {floors.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
             </select>
-          </Field>
+          </Field>}
           <Field label="Show">
             <select className="input" value={compliance} onChange={(e) => setCompliance(e.target.value as typeof compliance)}>
               <option value="all">All employees</option>
@@ -210,14 +230,21 @@ export default function StaffGroomingChecklist({ setup }: { setup: SetupLike }) 
               <option value="gender_missing">Gender not recorded</option>
             </select>
           </Field>
-          <Field label="Search">
+          <div className={cx('lg:col-span-1', team && 'col-span-2')}><Field label="Search">
             <input className="input" placeholder="Name or employee ID" value={search} onChange={(e) => setSearch(e.target.value)} />
-          </Field>
+          </Field></div>
         </div>
       </Card>
 
       {roster && (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <p className="text-sm text-ink-700 sm:hidden" aria-live="polite">
+          <strong className="font-semibold text-ink-900">{roster.summary.compliant} of {roster.summary.employees} complete.</strong>
+          {roster.summary.pendingItems > 0 && ` ${roster.summary.pendingItems} items left to check.`}
+          {roster.summary.genderMissing > 0 && <span className="text-red-700"> Gender not recorded for {roster.summary.genderMissing}.</span>}
+        </p>
+      )}
+      {roster && (
+        <div className="hidden grid-cols-2 gap-3 sm:grid lg:grid-cols-5">
           <StatCard label="Employees" value={roster.summary.employees} tone="neutral" />
           <StatCard label="Fully compliant" value={roster.summary.compliant} tone="success" onClick={() => setCompliance('compliant')} />
           <StatCard label="With pending items" value={roster.summary.pendingEmployees} tone="warning" onClick={() => setCompliance('pending')} />
@@ -230,7 +257,7 @@ export default function StaffGroomingChecklist({ setup }: { setup: SetupLike }) 
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 px-4 py-3">
           <div>
             <h3 className="text-sm font-semibold text-ink-800">Staff grooming checklist</h3>
-            <p className="text-xs text-ink-500">Hair Tied applies to women only. Items count toward compliance unless marked N/A.</p>
+            <p className="hidden text-xs text-ink-500 sm:block">Hair Tied applies to women only. Items count toward compliance unless marked N/A.</p>
           </div>
           {saveState}
         </div>
@@ -241,7 +268,44 @@ export default function StaffGroomingChecklist({ setup }: { setup: SetupLike }) 
           <EmptyState title="No employees" description="No active employees match this shop and filter." compact />
         )}
         {roster && roster.employees.length > 0 && (
-          <div className="overflow-x-auto">
+          <ul className="divide-y divide-ink-100 lg:hidden">
+            {roster.employees.map((emp) => {
+              const att = ATT_LABEL[emp.attendanceStatus] ?? ATT_LABEL.not_marked;
+              const saving = emp.items.some((i) => cells[cellKey(emp.employeeId, i.key)]?.state === 'saving');
+              return (
+                <li key={emp.employeeId} className="space-y-2 px-3.5 py-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-base font-medium text-ink-900">{emp.fullName}</p>
+                      <p className="truncate text-xs text-ink-500">{emp.employeeCode} · {team ? emp.designationTitle : `${emp.floorName}, ${emp.sectionName}`}</p>
+                    </div>
+                    <Badge tone={att.tone}>{att.label}</Badge>
+                  </div>
+                  {emp.genderMissing && <p className="text-xs text-red-700">Gender not recorded. Ask your administrator to add it.</p>}
+                  <div className="grid grid-cols-2 gap-1.5" role="group" aria-label={`Grooming of ${emp.fullName}`}>
+                    {emp.items.map((item) => {
+                      const cell = cells[cellKey(emp.employeeId, item.key)];
+                      const on = item.status === 'completed';
+                      return (
+                        <button key={item.key} type="button" aria-pressed={on} disabled={!editable || saving || item.status === 'not_applicable'}
+                          onClick={() => void save(emp, item.key, on ? 'pending' : 'completed')}
+                          className={cx('flex min-h-11 items-center gap-2 rounded-lg border px-2.5 text-left text-sm font-medium leading-tight', cell?.state === 'failed' ? 'border-red-400 bg-red-50 text-red-800' : on ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-ink-300 bg-surface text-ink-700')}>
+                          <span className={cx('flex h-5 w-5 shrink-0 items-center justify-center rounded border', on ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-ink-400')}>{on && <Icon name="check" size={14} />}</span>
+                          <span className="min-w-0">{item.label}{cell?.state === 'failed' ? ' (not saved)' : item.status === 'not_applicable' ? ' (N/A)' : ''}</span>
+                        </button>
+                      );
+                    })}
+                    {editable && emp.compliance.pending > 1 && (
+                      <button type="button" disabled={saving} aria-label={`All good for ${emp.fullName}`} className="min-h-11 rounded-lg bg-brand-50 px-2.5 text-sm font-semibold text-brand-700" onClick={() => void tickAll(emp)}>All good</button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {roster && roster.employees.length > 0 && (
+          <div className="hidden overflow-x-auto lg:block">
             <table className="table-base min-w-[900px]">
               <thead>
                 <tr>
