@@ -96,6 +96,11 @@ function StoresToday({ tabs }: { tabs: React.ReactNode }) {
     <div className="touch space-y-5">
       {header}
       {error && <p role="alert" className="text-sm text-red-700">These numbers may be old. {error}</p>}
+      {user?.roleSlug === 'super_admin' && !user.mfaEnabled && (
+        <Link to="/profile?tab=security#sign-in-code" className="card flex min-h-14 items-center gap-3 border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <Icon name="shield" size={20} className="shrink-0" /><span className="flex-1"><strong className="font-semibold">Protect your account.</strong> Anybody who learns your password can open everything. Add a code from your phone; it takes two minutes.</span><Icon name="chevronRight" size={18} className="shrink-0" />
+        </Link>
+      )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatCard label="At work" value={t.atWork} hint={`of ${t.staff} employees`} tone="success" to={register({})} />

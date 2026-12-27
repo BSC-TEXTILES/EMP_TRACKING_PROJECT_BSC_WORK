@@ -474,6 +474,7 @@ export function AppShell() {
                 { to: '/admin/roles', label: 'Roles & Access', icon: 'shield', show: has('roles.manage') },
                 { to: '/admin/store-structure', label: 'Store Structure', icon: 'building', show: canAny('org.manage', 'locations.manage', 'hierarchy.manage', 'employees.manage') },
                 { to: '/admin/user-access', label: 'User Access & ID Card', icon: 'shield', show: canAny('roles.manage', 'employees.manage', 'admin.dashboard') },
+                { to: '/admin/backups', label: 'Backups', icon: 'folder', show: user?.roleSlug === 'super_admin' },
                 { to: '/admin/qr-codes', label: 'QR Code Management', icon: 'building', show: canAny('roles.manage', 'locations.manage', 'org.manage') },
                 {
                   to: '/admin/email',

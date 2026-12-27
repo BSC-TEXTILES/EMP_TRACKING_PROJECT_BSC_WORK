@@ -68,6 +68,7 @@ const Approvals = lazyWithRetry(() => import('./pages/Approvals'), 'approvals');
 const PeopleLeaving = lazyWithRetry(() => import('./pages/PeopleLeaving'), 'people-leaving');
 const IdCards = lazyWithRetry(() => import('./pages/IdCards'), 'id-cards');
 const StoreComparison = lazyWithRetry(() => import('./pages/StoreComparison'), 'store-comparison');
+const Backups = lazyWithRetry(() => import('./pages/Backups'), 'backups');
 const HeadLocations = lazyWithRetry(() => import('./pages/HeadLocations'), 'head-locations');
 const StoreTasks = lazyWithRetry(() => import('./pages/StoreTasks'), 'store-tasks');
 const DepartmentIssues = lazyWithRetry(() => import('./pages/DepartmentIssues'), 'department-issues');
@@ -203,6 +204,7 @@ export function App() {
           <Route path="leaving" element={<PeopleLeaving />} />
           <Route path="id-cards" element={<RequireAdmin><IdCards /></RequireAdmin>} />
           <Route path="store-comparison" element={<RequireAdmin><StoreComparison /></RequireAdmin>} />
+          <Route path="admin/backups" element={<RequireAdmin><Backups /></RequireAdmin>} />
           <Route path="employee-requests" element={<RequireFlag flag="decidesEmployeeRequests"><EmployeeRequests /></RequireFlag>} />
           <Route path="head-locations" element={<RequireFlag flag="seesHeadLocations"><HeadLocations /></RequireFlag>} />
           <Route path="mall/overview" element={<RequireAdmin><MallOverview /></RequireAdmin>} />

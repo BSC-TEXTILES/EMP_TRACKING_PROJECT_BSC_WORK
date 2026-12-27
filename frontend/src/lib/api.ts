@@ -521,8 +521,9 @@ export function downloadReport(params: Record<string, string | number | undefine
  * using the same credentials as every other API call. Server error messages are
  * surfaced as ApiError so callers can show them.
  */
-export async function downloadFile(path: string, fallbackName: string): Promise<void> {
-  const response = await fetch(`${BASE}${path}`, { credentials: CREDENTIALS, headers: authHeaders() });
+export async function downloadFile(path: string, fallbackName: string, body?: unknown): Promise<void> {
+  const response = await fetch(`${BASE}${path}`, body === undefined ? { credentials: CREDENTIALS, headers: authHeaders() }
+    : { method: 'POST', credentials: CREDENTIALS, headers: authHeaders(new Headers({ 'Content-Type': 'application/json' })), body: JSON.stringify(body) });
   if (!response.ok) {
     let message = `Download failed (${response.status})`;
     try {

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import QRCode from 'qrcode';
 import { config } from '../config.js';
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
@@ -97,7 +98,8 @@ export class MfaService {
   private static async assertPassword(employeeId: number, password: string) {
     const row = await queryOne<{ password_hash: string }>('SELECT password_hash FROM employees WHERE id = ?', [employeeId]);
     if (!row || !password || !(await verifyPassword(password, row.password_hash))) {
-      throw ApiError.unauthorized('Your current password is incorrect.');
+      // Not 401: the app would take that for an ended session and sign the person out.
+      throw ApiError.badRequest('Your password is not right.');
     }
   }
 
@@ -162,7 +164,8 @@ export class MfaService {
        ON DUPLICATE KEY UPDATE totp_pending_enc = VALUES(totp_pending_enc), totp_pending_expires_at = VALUES(totp_pending_expires_at)`,
       [user.id, configStore.encryptField(secret)],
     );
-    return { secret, otpauthUrl: otpauthUrl(secret, user.email, config.appName), expiresInMinutes: 15 };
+    const url = otpauthUrl(secret, user.email, config.appName);
+    return { secret, otpauthUrl: url, qr: await QRCode.toDataURL(url, { margin: 1, width: 240 }), expiresInMinutes: 15 };
   }
 
   static async confirmTotpEnrollment(user: AuthUser, code: string, ip?: string) {
