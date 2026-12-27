@@ -257,18 +257,6 @@ employeesRouter.post(
   }),
 );
 
-employeesRouter.post(
-  '/resigned',
-  requireAny('employees.manage'),
-  asyncHandler(async (req: AuthedRequest, res) => {
-    const body = parseBody(
-      z.object({ employeeIds: z.array(z.number().int().positive()).min(1).max(200), lastDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), note: z.string().trim().max(200).optional() }),
-      req.body,
-    );
-    res.json(await EmployeeService.markResigned(body.employeeIds, currentUser(req), body.lastDay, body.note));
-  }),
-);
-
 employeesRouter.patch(
   '/:id/org-assignment',
   requireAny('employees.manage'),

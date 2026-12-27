@@ -1,17 +1,21 @@
 import { execute, query, queryOne, transaction, txExecute, txQuery } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
-import { toIso } from '../lib/dates.js';
+import { isValidIsoDate } from '../lib/calendar.js';
+import { toIso, today } from '../lib/dates.js';
 import { decidesEmployeeRequests } from '../lib/headAccess.js';
 import { ApiError } from '../lib/http.js';
-import { allowedLocationIds, rawAllowedLocationIds } from '../lib/scope.js';
+import { allowedLocationIds, rawAllowedLocationIds, storeManagerIds } from '../lib/scope.js';
 import { broadcastEvent, emitToEmployee } from '../realtime/io.js';
 import type { AuthUser } from './AuthService.js';
+import { EmployeeService } from './EmployeeService.js';
 import { NotificationService } from './NotificationService.js';
 import { SectionHeadService } from './SectionHeadService.js';
 
 /**
  * A head asks for an employee of their store who works in another department, section or floor.
  * The Data Analyst or the Super Admin decides; one approval is enough and moves the employee.
+ * The same way a head reports that somebody of their team resigned: after approval the person
+ * leaves the working lists once the last working day has passed.
  * Nobody decides a request they made, or one about themselves.
  */
 
@@ -51,8 +55,13 @@ async function deciderIds(locationId: number, except: number[]): Promise<number[
          OR EXISTS (SELECT 1 FROM user_access_profiles p WHERE p.employee_id = e.id AND p.all_locations = 1))))`,
     [locationId, locationId],
   );
-  return rows.map((r) => Number(r.id)).filter((id) => !except.includes(id));
+  return [...new Set([...(await storeManagerIds(locationId)), ...rows.map((r) => Number(r.id))])].filter((id) => !except.includes(id));
 }
+
+const day = (v: unknown) => (v instanceof Date ? `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}` : String(v).slice(0, 10));
+const plain = (iso: string) => iso.split('-').reverse().join('-');
+/** A longer notice than this is a typing mistake. */
+const MAX_DAYS_OFF = 180;
 
 const changed = () => broadcastEvent('mall:updated', { module: 'employee-request' });
 
@@ -110,10 +119,56 @@ export class EmployeeRequestService {
     return { id, status: 'pending' };
   }
 
+  /** A head reports that somebody of their own team resigned. */
+  static async resign(user: AuthUser, input: { unitId: number; employeeId: number; lastDay: string; reason?: string | null }, ip?: string) {
+    const unit = await ownUnit(user, input.unitId);
+    if (input.employeeId === user.id) throw ApiError.badRequest('You cannot send this for yourself. Ask your manager or HR.');
+    const away = Math.abs(Date.parse(input.lastDay) - Date.parse(today())) / 86_400_000;
+    if (!isValidIsoDate(input.lastDay) || away > MAX_DAYS_OFF) throw ApiError.badRequest('Check the last working day.');
+    const reason = input.reason?.trim() || null;
+    const { id, name } = await transaction(async (conn) => {
+      const [emp] = await txQuery<{ full_name: string; department_id: number | null; section_id: number | null; floor_id: number | null }>(
+        conn, `SELECT e.full_name, e.department_id, e.section_id, e.floor_id FROM employees e JOIN roles r ON r.id = e.role_id
+               WHERE e.id = ? AND e.status = 'active' AND r.level < 40 AND e.location_id = ? AND e.${unit.scope_type === 'section' ? 'section_id' : 'department_id'} = ? FOR UPDATE`,
+        [input.employeeId, unit.location_id, unit.scope_type === 'section' ? unit.section_id : unit.department_id]);
+      if (!emp) throw ApiError.forbidden('You can only do this for an employee of your own team.');
+      const [open] = await txQuery<{ id: number }>(
+        conn, "SELECT id FROM employee_requests WHERE employee_id = ? AND (status = 'pending' OR (kind = 'resign' AND status = 'approved' AND applied_at IS NULL))", [input.employeeId]);
+      if (open) throw ApiError.conflict('There is already an open request for this person.');
+      const res = await txExecute(conn,
+        `INSERT INTO employee_requests (kind, last_day, employee_id, location_id, assignment_id, from_department_id, from_section_id, from_floor_id, reason, pending_key, requested_by)
+         VALUES ('resign', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [input.lastDay, input.employeeId, unit.location_id, unit.id, emp.department_id, emp.section_id, emp.floor_id, reason, input.employeeId, user.id]);
+      return { id: Number(res.insertId), name: emp.full_name };
+    });
+    await recordAudit({ actorId: user.id, action: 'employee_request.resignation', entityType: 'employee', entityId: input.employeeId, after: { requestId: id, unit: unit.name, lastDay: input.lastDay, reason }, ip });
+    await NotificationService.notify({
+      employeeIds: await deciderIds(unit.location_id, [user.id, input.employeeId]), type: 'employee', actorId: user.id, link: DECIDE_LINK,
+      title: `Resignation: ${name}`, body: `${user.fullName} reports that ${name} of ${unit.name} resigned. Last working day ${plain(input.lastDay)}.${reason ? ` ${reason}` : ''}`,
+    });
+    changed();
+    return { id, status: 'pending' };
+  }
+
+  /** Approved resignations whose last working day has passed. Runs every night. */
+  static async applyDueResignations(): Promise<number> {
+    const due = await query<{ id: number }>("SELECT id FROM employee_requests WHERE kind = 'resign' AND status = 'approved' AND applied_at IS NULL AND last_day < ?", [today()]);
+    for (const row of due) await EmployeeRequestService.applyResignation(Number(row.id));
+    if (due.length > 0) changed();
+    return due.length;
+  }
+
+  private static async applyResignation(id: number) {
+    const row = await queryOne<{ employee_id: number; reviewed_by: number; last_day: unknown; reason: string | null }>('SELECT employee_id, reviewed_by, last_day, reason FROM employee_requests WHERE id = ?', [id]);
+    if (!row) return;
+    await EmployeeService.applyResignation(Number(row.employee_id), Number(row.reviewed_by), day(row.last_day), row.reason);
+    await execute('UPDATE employee_requests SET applied_at = NOW(3) WHERE id = ?', [id]);
+  }
+
   static async review(user: AuthUser, id: number, input: { approve: boolean; note?: string | null }, ip?: string) {
-    if (!decidesEmployeeRequests(user)) throw ApiError.forbidden('Employee requests are decided by the Data Analyst or the Super Admin.');
-    const row = await queryOne<{ employee_id: number; requested_by: number; location_id: number; assignment_id: number; full_name: string; assigned_supervisor_id: number | null; unit: string | null }>(
-      `SELECT q.employee_id, q.requested_by, q.location_id, q.assignment_id, e.full_name, e.assigned_supervisor_id, COALESCE(s.name, d.name) AS unit
+    if (!decidesEmployeeRequests(user)) throw ApiError.forbidden('Employee requests are decided by the store managers, the Data Analyst or the Super Admin.');
+    const row = await queryOne<{ kind: 'move' | 'resign'; last_day: unknown; employee_id: number; requested_by: number; location_id: number; assignment_id: number; full_name: string; assigned_supervisor_id: number | null; unit: string | null }>(
+      `SELECT q.kind, q.last_day, q.employee_id, q.requested_by, q.location_id, q.assignment_id, e.full_name, e.assigned_supervisor_id, COALESCE(s.name, d.name) AS unit
        FROM employee_requests q JOIN employees e ON e.id = q.employee_id
        LEFT JOIN mall_sections s ON s.id = q.to_section_id LEFT JOIN departments d ON d.id = q.to_department_id WHERE q.id = ?`, [id]);
     if (!row) throw ApiError.notFound('Request not found.');
@@ -127,6 +182,20 @@ export class EmployeeRequestService {
       [input.approve ? 'approved' : 'rejected', user.id, note, id]);
     if (taken.affectedRows === 0) throw ApiError.conflict('This request was already decided.');
     const employeeId = Number(row.employee_id);
+    if (row.kind === 'resign') {
+      const lastDay = day(row.last_day);
+      // On the last day or later it takes effect now; before that the person works on.
+      const now = input.approve && lastDay <= today();
+      if (now) await EmployeeRequestService.applyResignation(id);
+      await recordAudit({ actorId: user.id, action: input.approve ? 'employee_request.approved' : 'employee_request.rejected', entityType: 'employee', entityId: employeeId, after: { requestId: id, resignation: true, lastDay, note }, ip });
+      await NotificationService.notify({
+        employeeIds: [Number(row.requested_by)].filter((e) => e !== user.id), type: 'employee', actorId: user.id, link: ASK_LINK,
+        title: `Resignation of ${row.full_name} ${input.approve ? 'accepted' : 'not accepted'}`,
+        body: `${!input.approve ? 'They stay in your team.' : now ? 'They are no longer in your team list.' : `They stay in your team list until ${plain(lastDay)}.`}${note ? ` ${note}` : ''}`,
+      });
+      changed();
+      return { ok: true, status: input.approve ? 'approved' : 'rejected' };
+    }
     if (input.approve) {
       try {
         await SectionHeadService.moveApproved(user, { assignmentId: Number(row.assignment_id), headId: Number(row.requested_by), employeeId }, ip);
@@ -160,7 +229,7 @@ export class EmployeeRequestService {
     return { ok: true };
   }
 
-  /** Own requests, and for the Data Analyst and the Super Admin those of their stores. */
+  /** Own requests, and for those who decide the ones of their stores. */
   static async list(user: AuthUser) {
     const decides = decidesEmployeeRequests(user);
     const stores = decides ? await allowedLocationIds(user) : [];
@@ -185,7 +254,7 @@ export class EmployeeRequestService {
         const mine = Number(r.requested_by) === user.id;
         const pending = r.status === 'pending';
         return {
-          id: Number(r.id), employeeId: Number(r.employee_id), employeeName: String(r.full_name), employeeCode: String(r.employee_code), photoUrl: text(r.photo_url),
+          id: Number(r.id), kind: r.kind === 'resign' ? 'resign' : 'move', lastDay: r.last_day ? day(r.last_day) : null, applied: Boolean(r.applied_at), employeeId: Number(r.employee_id), employeeName: String(r.full_name), employeeCode: String(r.employee_code), photoUrl: text(r.photo_url),
           designation: text(r.designation), storeName: String(r.store), from: place(r.from_section, r.from_department, r.from_floor), to: place(r.to_unit, r.to_floor),
           reason: text(r.reason), status: String(r.status), requestedByName: text(r.requested_by_name), reviewedByName: text(r.reviewed_by_name), reviewNote: text(r.review_note),
           createdAt: toIso(String(r.created_at)), reviewedAt: r.reviewed_at ? toIso(String(r.reviewed_at)) : null,

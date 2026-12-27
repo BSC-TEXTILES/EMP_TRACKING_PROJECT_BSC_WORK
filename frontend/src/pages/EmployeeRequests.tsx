@@ -11,7 +11,7 @@ export default function EmployeeRequests() {
   const waiting = rows?.filter((r) => r.status === 'pending') ?? null;
   return (
     <div className="space-y-4">
-      <PageHeader title="Employee Requests" description="Heads ask here for an employee who works in another department or floor. When you approve, the employee moves at once." />
+      <PageHeader title="Employee Requests" description="Heads ask here for an employee from another department, or report that somebody resigned. Nothing changes until you approve." />
       <div className="touch">
         <Tabs ariaLabel="Requests" value={tab} onChange={setTab} tabs={[{ value: 'waiting', label: 'Waiting', count: waiting?.length || undefined }, { value: 'done', label: 'Decided' }]} />
       </div>

@@ -437,6 +437,8 @@ export interface ProjectSummary {
 }
 
 export interface LeaveItem {
+  /** The head who applied for this employee. */
+  filedByName: string | null;
   documentFileId: number | null;
   locationName: string | null;
   managerName: string | null;

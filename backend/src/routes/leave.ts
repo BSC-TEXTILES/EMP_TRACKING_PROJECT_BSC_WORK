@@ -249,6 +249,27 @@ leaveRouter.post(
   }),
 );
 
+/** A section or department head applies for an employee of the own team. */
+leaveRouter.get('/for/:employeeId', asyncHandler(async (req: AuthedRequest, res) => {
+  res.json(await LeaveService.optionsFor(currentUser(req), intParam(req.params.employeeId)));
+}));
+leaveRouter.post('/for/:employeeId', asyncHandler(async (req: AuthedRequest, res) => {
+  const body = parseBody(
+    z.object({
+      hrApproverId: z.number().int().positive().optional(),
+      leaveTypeId: z.number().int().positive(),
+      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      reason: z.string().max(2000).nullable().optional(),
+      documentFileId: z.number().int().positive().nullable().optional(),
+      isHalfDay: z.boolean().optional(),
+      halfDaySlot: z.enum(['first_half', 'second_half']).optional(),
+    }),
+    req.body,
+  );
+  res.status(201).json(await LeaveService.applyFor(currentUser(req), intParam(req.params.employeeId), body, { ip: clientIp(req), userAgent: req.get('user-agent') ?? undefined }));
+}));
+
 leaveRouter.post(
   '/bulk-decide',
   requireAny('leave.approve.manager', 'leave.approve.hr'),

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, errorMessage, fileUrl } from '../lib/api';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
@@ -511,6 +512,7 @@ export default function Leave() {
             {has('leave.manage') && (
               <button type="button" className="btn-secondary btn-sm" onClick={() => setPolicyOpen(true)}><Icon name="settings" size={15} /> Weekly off policy</button>
             )}
+            {user?.isSectionHead && <Link to="/my-section/team" className="btn-secondary btn-sm"><Icon name="users" size={15} /> Apply for an employee</Link>}
             {has('leave.apply') && <button type="button" className="btn-primary btn-sm" onClick={() => setApplyOpen(true)}><Icon name="plus" size={15} /> Apply for leave</button>}
           </>
         }
@@ -756,6 +758,7 @@ export default function Leave() {
                               {leave.employeeName} ({leave.employeeCode})
                             </Badge>
                           )}
+                          {leave.filedByName && <Badge tone="info">Applied by {leave.filedByName}</Badge>}
                           {leave.locationCode && (
                             <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800 border border-amber-200">
                               {leave.locationCode}

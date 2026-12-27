@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../../lib/api';
+import { todayDateString } from '../../lib/format';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
+import { ImageUpload } from '../../components/ImageUpload';
+import { Icon } from '../../components/icons';
+import { LeaveFor } from './LeaveFor';
 import { Avatar, EmptyState, Field, Modal, Skeleton, Tabs } from '../../components/ui';
-import { EmployeeRequestList, useEmployeeRequests } from '../../components/EmployeeRequestList';
+import { EmployeeRequestList, useEmployeeRequests, type EmployeeRequest } from '../../components/EmployeeRequestList';
 
 export interface TeamMemberRow { employeeId: number; employeeCode: string; fullName: string; photoUrl: string | null; designationTitle: string | null; shiftCode: string | null }
 interface Person { id: number; fullName: string; employeeCode: string; photoUrl: string | null; designation: string | null; place: string | null; asked: 'mine' | 'other' | null }
@@ -21,14 +26,17 @@ export function TeamStep({ unit, registerUrl }: { unit: { id: number; name: stri
       <div className="touch">
         <Tabs ariaLabel="My team" value={view} onChange={show} tabs={[{ value: 'team', label: 'My team' }, { value: 'ask', label: 'Ask for someone' }, { value: 'requests', label: 'Requests', count: waiting || undefined }]} />
       </div>
-      {view === 'team' && <Team unit={unit} url={registerUrl} onAsk={() => show('ask')} />}
+      {view === 'team' && <Team unit={unit} url={registerUrl} onAsk={() => show('ask')} open={(rows ?? []).filter((r) => r.status === 'pending' || (r.kind === 'resign' && r.status === 'approved' && !r.applied))} onSent={() => { void load(); show('requests'); }} />}
       {view === 'ask' && <Ask unit={unit} onSent={() => { void load(); show('requests'); }} />}
-      {view === 'requests' && <EmployeeRequestList rows={rows} error={error} reload={load} empty={{ title: 'You have not asked for anyone', description: 'Use Ask for someone when an employee of another department should join your team.' }} />}
+      {view === 'requests' && <EmployeeRequestList rows={rows} error={error} reload={load} empty={{ title: 'No requests yet', description: 'Requests for employees of other departments, and resignations you send, appear here.' }} />}
     </>
   );
 }
 
-function Team({ unit, url, onAsk }: { unit: { name: string }; url: string; onAsk: () => void }) {
+function Team({ unit, url, onAsk, open, onSent }: { unit: { id: number; name: string }; url: string; onAsk: () => void; open: EmployeeRequest[]; onSent: () => void }) {
+  const { user } = useAuth();
+  const [chosen, setChosen] = useState<{ person: TeamMemberRow; what: 'menu' | 'leave' | 'resigned' } | null>(null);
+  const close = () => setChosen(null);
   const [team, setTeam] = useState<TeamMemberRow[] | null>(null);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -39,29 +47,85 @@ function Team({ unit, url, onAsk }: { unit: { name: string }; url: string; onAsk
   useSocketEvent('employees:updated', () => void load());
   if (error && !team) return <p role="alert" className="card p-4 text-sm text-red-700">{error}</p>;
   if (!team) return <div className="card p-4"><Skeleton lines={6} /></div>;
+  const request = (m: TeamMemberRow) => open.find((r) => r.employeeId === m.employeeId);
   const q = search.trim().toLowerCase();
   const shown = team.filter((m) => !q || m.fullName.toLowerCase().includes(q) || m.employeeCode.toLowerCase().includes(q));
   return (
     <>
-      <p className="text-sm text-ink-700"><strong className="font-semibold text-ink-900">{team.length} {team.length === 1 ? 'person works' : 'people work'}</strong> in {unit.name}.</p>
+      <p className="text-sm text-ink-700"><strong className="font-semibold text-ink-900">{team.length} {team.length === 1 ? 'person works' : 'people work'}</strong> in {unit.name}. Tap a name for leave, photo or resignation.</p>
       {team.length > 8 && <input type="search" className="input h-11 text-base" placeholder="Find by name or ID" aria-label="Find in my team" value={search} onChange={(e) => setSearch(e.target.value)} />}
       {shown.length === 0
         ? <div className="card"><EmptyState title={q ? 'Nobody matches that' : 'Nobody is in your team yet'} description={q ? 'Try another name or ID.' : 'Ask for an employee, or ask your administrator to add them.'} /></div>
         : (
           <ul className="card divide-y divide-ink-100">
             {shown.map((m) => (
-              <li key={m.employeeId} className="flex items-center gap-3 px-4 py-3">
-                <Avatar name={m.fullName} src={m.photoUrl} size={38} />
+              <li key={m.employeeId}>
+                <button type="button" disabled={m.employeeId === user?.id} className="row-tap flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left" aria-label={`Open ${m.fullName}`} onClick={() => setChosen({ person: m, what: 'menu' })}>
+                <Avatar name={m.fullName} src={m.photoUrl} size={42} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-base font-medium text-ink-900">{m.fullName}</p>
                   <p className="truncate text-sm text-ink-600">{[m.employeeCode, m.designationTitle, m.shiftCode].filter(Boolean).join(' · ')}</p>
                 </div>
+                {request(m) && <span className="shrink-0 text-sm text-amber-800">{request(m)!.kind === 'resign' ? 'Resignation sent' : 'Asked for'}</span>}
+                {m.employeeId === user?.id ? <span className="shrink-0 text-sm text-ink-600">You</span> : <Icon name="chevronRight" size={18} className="shrink-0 text-ink-400" />}
+                </button>
               </li>
             ))}
           </ul>
         )}
+      {chosen?.what === 'menu' && (
+        <Modal open size="sm" onClose={close} title={chosen.person.fullName} description={[chosen.person.employeeCode, chosen.person.designationTitle].filter(Boolean).join(' · ')}>
+          <div className="touch space-y-4">
+            <ImageUpload employeeId={chosen.person.employeeId} name={chosen.person.fullName} photoUrl={chosen.person.photoUrl} size={80}
+              onUploaded={(photoUrl) => { setChosen((c) => c && { ...c, person: { ...c.person, photoUrl } }); void load(); }}
+              onRemoved={() => { setChosen((c) => c && { ...c, person: { ...c.person, photoUrl: null } }); void load(); }} />
+            <div className="grid gap-2">
+              <button type="button" className="btn-secondary min-h-12 justify-start text-base" onClick={() => setChosen((c) => c && { ...c, what: 'leave' })}><Icon name="leave" size={20} /> Apply for leave</button>
+              <Link to="/my-section/documents" className="btn-secondary min-h-12 justify-start text-base"><Icon name="file" size={20} /> Documents</Link>
+              {!request(chosen.person) && <button type="button" className="btn-secondary min-h-12 justify-start text-base text-red-700" onClick={() => setChosen((c) => c && { ...c, what: 'resigned' })}><Icon name="logout" size={20} /> Resigned</button>}
+            </div>
+          </div>
+        </Modal>
+      )}
+      {chosen?.what === 'leave' && <LeaveFor employeeId={chosen.person.employeeId} name={chosen.person.fullName} onClose={close} onDone={close} />}
+      {chosen?.what === 'resigned' && <Resignation unitId={unit.id} person={chosen.person} onClose={close} onSent={onSent} />}
+      <Link to="/leave?tab=team" className="btn-secondary min-h-12 w-full text-base">Leave of my team</Link>
       <button type="button" className="btn-secondary min-h-12 w-full text-base" onClick={onAsk}>Ask for someone from another department</button>
     </>
+  );
+}
+
+/** Tells the Data Analyst and the Super Admin that somebody resigned; they accept it. */
+function Resignation({ unitId, person, onClose, onSent }: { unitId: number; person: TeamMemberRow; onClose: () => void; onSent: () => void }) {
+  const { toast } = useToast();
+  const [lastDay, setLastDay] = useState(todayDateString());
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.post('/employee-requests/resignation', { unitId, employeeId: person.employeeId, lastDay, reason: reason.trim() || null });
+      toast('Sent. You are told when it is accepted.', 'success');
+      onSent();
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal open size="sm" onClose={onClose} title={`${person.fullName} resigned?`} description="The store managers, the Data Analyst or the Super Admin accept it. Until then nothing changes.">
+      <form className="touch space-y-4" onSubmit={(e) => void send(e)}>
+        <Field label="Last working day" required><input type="date" className="input" required value={lastDay} onChange={(e) => setLastDay(e.target.value)} /></Field>
+        <Field label="Reason (optional)"><input className="input" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn-primary" disabled={busy || !lastDay}>{busy ? 'Sending…' : 'Send request'}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -101,7 +165,7 @@ function Ask({ unit, onSent }: { unit: { id: number; name: string }; onSent: () 
 
   return (
     <>
-      <p className="text-sm text-ink-700">Choose an employee of your store. The Data Analyst or the Super Admin decides, and after approval they move to {unit.name}.</p>
+      <p className="text-sm text-ink-700">Choose an employee of your store. The store managers, the Data Analyst or the Super Admin decide, and after approval they move to {unit.name}.</p>
       <input type="search" className="input h-11 text-base" placeholder="Name, ID, department or section" aria-label="Find an employee of the store" value={search} onChange={(e) => setSearch(e.target.value)} />
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       {!people ? !error && <div className="card p-4"><Skeleton lines={6} /></div> : people.length === 0
