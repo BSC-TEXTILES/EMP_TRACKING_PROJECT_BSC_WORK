@@ -129,7 +129,7 @@ export default function MySection() {
         </div>
       )}
       {active === 'team' && <TeamStep key={unit.id} unit={unit} registerUrl={registerPath(unit, todayDateString())} />}
-      {active === 'documents' && <EmployeeDocumentList key={unit.id} unit={{ locationId: unit.locationId, departmentId: unit.departmentId, sectionId: unit.scopeType === 'section' ? unit.sectionId : null }} />}
+      {active === 'documents' && <EmployeeDocumentList key={unit.id} unit={{ id: unit.id, locationId: unit.locationId, departmentId: unit.departmentId, sectionId: unit.scopeType === 'section' ? unit.sectionId : null }} />}
       {active === 'attendance' && <AttendanceStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.attendance} />}
       {active === 'stock' && <StockStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.stock} />}
       {active === 'sections' && <SectionsStep key={unit.id} unit={unit} registerUrl={registerPath(unit, todayDateString())} />}

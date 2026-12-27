@@ -41,6 +41,8 @@ function Team({ unit, url, onAsk, open, onSent }: { unit: { id: number; name: st
   const [team, setTeam] = useState<TeamMemberRow[] | null>(null);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [sort, setSort] = useState('name_asc');
+  const [job, setJob] = useState('');
   const [params, setParams] = useSearchParams();
   const section = params.get('section') ?? '';
   const load = useCallback(async () => {
@@ -62,20 +64,51 @@ function Team({ unit, url, onAsk, open, onSent }: { unit: { id: number; name: st
   const request = (m: TeamMemberRow) => open.find((r) => r.employeeId === m.employeeId);
   const q = search.trim().toLowerCase();
   const sections = [...new Map(team.map((m) => [String(m.sectionId ?? 'none'), m.sectionName ?? 'No section'])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  const shown = team.filter((m) => !section || String(m.sectionId ?? 'none') === section).filter((m) => !q || m.fullName.toLowerCase().includes(q) || m.employeeCode.toLowerCase().includes(q));
+  const jobs = [...new Set(team.map((m) => m.designationTitle).filter((d): d is string => Boolean(d)))].sort((a, b) => a.localeCompare(b));
+  const compare: Record<string, (a: TeamMemberRow, b: TeamMemberRow) => number> = {
+    name_asc: (a, b) => a.fullName.localeCompare(b.fullName),
+    name_desc: (a, b) => b.fullName.localeCompare(a.fullName),
+    code: (a, b) => a.employeeCode.localeCompare(b.employeeCode, undefined, { numeric: true }),
+    section: (a, b) => (a.sectionName ?? '~').localeCompare(b.sectionName ?? '~') || a.fullName.localeCompare(b.fullName),
+    job: (a, b) => (a.designationTitle ?? '~').localeCompare(b.designationTitle ?? '~') || a.fullName.localeCompare(b.fullName),
+  };
+  const shown = team
+    .filter((m) => !section || String(m.sectionId ?? 'none') === section)
+    .filter((m) => !job || m.designationTitle === job)
+    .filter((m) => !q || m.fullName.toLowerCase().includes(q) || m.employeeCode.toLowerCase().includes(q))
+    .sort(compare[sort] ?? compare.name_asc);
+  const filtersShown = team.length > 1 || Boolean(section);
   return (
     <>
       <p className="text-sm text-ink-700"><strong className="font-semibold text-ink-900">{team.length} {team.length === 1 ? 'person works' : 'people work'}</strong> in {unit.name}. Tap a name to change information, photo or leave.</p>
       {team.length > 8 && <input type="search" className="input h-11 text-base" placeholder="Find by name or ID" aria-label="Find in my team" value={search} onChange={(e) => setSearch(e.target.value)} />}
-      {(sections.length > 1 || section) && (
-        <select className="input h-11 text-base" aria-label="Section" value={section} onChange={(e) => setParams(e.target.value ? { section: e.target.value } : {}, { replace: true })}>
-          <option value="">All sections</option>
-          {section && !sections.some(([id]) => id === section) && <option value={section}>Section without people</option>}
-          {sections.map(([id, label]) => <option key={id} value={id}>{label} ({team.filter((m) => String(m.sectionId ?? 'none') === id).length})</option>)}
-        </select>
+      {filtersShown && (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {(sections.length > 1 || section) && (
+            <select className="input h-11 text-base" aria-label="Section" value={section} onChange={(e) => setParams(e.target.value ? { section: e.target.value } : {}, { replace: true })}>
+              <option value="">All sections</option>
+              {section && !sections.some(([id]) => id === section) && <option value={section}>Section without people</option>}
+              {sections.map(([id, label]) => <option key={id} value={id}>{label} ({team.filter((m) => String(m.sectionId ?? 'none') === id).length})</option>)}
+            </select>
+          )}
+          {jobs.length > 1 && (
+            <select className="input h-11 text-base" aria-label="Job" value={job} onChange={(e) => setJob(e.target.value)}>
+              <option value="">All jobs</option>
+              {jobs.map((d) => <option key={d} value={d}>{d} ({team.filter((m) => m.designationTitle === d).length})</option>)}
+            </select>
+          )}
+          <select className="input h-11 text-base" aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value)}>
+            <option value="name_asc">Name A–Z</option>
+            <option value="name_desc">Name Z–A</option>
+            <option value="code">Employee ID</option>
+            {sections.length > 1 && <option value="section">Section</option>}
+            {jobs.length > 1 && <option value="job">Job</option>}
+          </select>
+        </div>
       )}
+      {(section || job || q) && <p className="text-sm text-ink-600"><span>{`Showing ${shown.length} of ${team.length}.`}</span> <button type="button" className="min-h-11 px-2 font-medium text-brand-700 underline" onClick={() => { setParams({}, { replace: true }); setJob(''); setSearch(''); }}>Clear filters</button></p>}
       {shown.length === 0
-        ? <div className="card"><EmptyState title={q ? 'Nobody matches that' : 'Nobody is in your team yet'} description={q ? 'Try another name or ID.' : 'Ask for an employee, or ask your administrator to add them.'} /></div>
+        ? <div className="card"><EmptyState title={q || section || job ? 'Nobody matches that' : 'Nobody is in your team yet'} description={q || section || job ? 'Try another name or filter.' : 'Ask for an employee, or ask your administrator to add them.'} /></div>
         : (
           <ul className="card divide-y divide-ink-100">
             {shown.map((m) => (

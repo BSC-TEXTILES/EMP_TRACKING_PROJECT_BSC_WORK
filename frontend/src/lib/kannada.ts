@@ -236,6 +236,15 @@ Remarks = ಟಿಪ್ಪಣಿ
 Note = ಟಿಪ್ಪಣಿ
 Note (optional) = ಟಿಪ್ಪಣಿ (ಬೇಕಿದ್ದರೆ)
 Photo (optional) = ಫೋಟೋ (ಬೇಕಿದ್ದರೆ)
+Sort by = ಕ್ರಮ
+All jobs = ಎಲ್ಲ ಕೆಲಸಗಳು
+Job = ಕೆಲಸ
+Name A–Z = ಹೆಸರು A–Z
+Name Z–A = ಹೆಸರು Z–A
+Most missing first = ಹೆಚ್ಚು ಬಾಕಿ ಇರುವವರು ಮೊದಲು
+Clear filters = ಫಿಲ್ಟರ್ ತೆಗೆಯಿರಿ
+Try another name or filter. = ಬೇರೆ ಹೆಸರು ಅಥವಾ ಫಿಲ್ಟರ್ ನೋಡಿ.
+Not linked to your department yet. An administrator can link it. = ಇದು ಇನ್ನೂ ನಿಮ್ಮ ವಿಭಾಗಕ್ಕೆ ಸೇರಿಲ್ಲ. ಅಡ್ಮಿನ್ ಸೇರಿಸಬಹುದು.
 Send to = ಯಾರಿಗೆ
 Another store or department = ಬೇರೆ ಅಂಗಡಿ ಅಥವಾ ವಿಭಾಗ
 Outside (supplier return, other) = ಹೊರಗೆ (ಸರಬರಾಜುದಾರ, ಇತರೆ)
@@ -540,6 +549,7 @@ export const patterns: [RegExp, string][] = [
   [/^(\d+) left to mark\.$/, '$1 ಬಾಕಿ.'],
   [/^(\d+) present, (\d+) absent, (\d+) half day$/, '$1 ಹಾಜರು, $2 ಗೈರು, $3 ಅರ್ಧ ದಿನ'],
   [/^(\d+) present, (\d+) absent$/, '$1 ಹಾಜರು, $2 ಗೈರು'],
+  [/^Showing (\d+) of (\d+)\.$/, '$2 ರಲ್ಲಿ $1.'],
   [/^1 person$/, '1 ವ್ಯಕ್ತಿ'], [/^(\d+) people$/, '$1 ಜನ'],
   [/^Mark remaining (\d+) present$/, 'ಉಳಿದ $1 ಜನ ಹಾಜರು'],
   [/^Mark the (\d+) not marked as Present$/, 'ಉಳಿದ $1 ಜನರಿಗೆ ಹಾಜರು ಹಾಕಿ'],

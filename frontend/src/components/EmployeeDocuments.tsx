@@ -37,19 +37,22 @@ const STATE: Record<State, { text: string; tone: string }> = {
 const SHORT: Record<Required, string> = { id_photo: 'Photo', aadhaar: 'Aadhaar', bank_proof: 'Passbook' };
 
 /** Employees and what each has handed in. `unit` limits it to one section or department of a head. */
-export function EmployeeDocumentList({ unit }: { unit?: { locationId: number; departmentId: number | null; sectionId: number | null } }) {
+export function EmployeeDocumentList({ unit }: { unit?: { id: number; locationId: number; departmentId: number | null; sectionId: number | null } }) {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [show, setShow] = useState('');
   const [missing, setMissing] = useState('');
+  const [sortBy, setSortBy] = useState('name_asc');
   const [storeId, setStoreId] = useState('');
+  const [sectionId, setSectionId] = useState('');
+  const [sections, setSections] = useState<{ id: number; name: string; people: number }[]>([]);
   const [stores, setStores] = useState<{ id: number; name: string }[]>([]);
   const [page, setPage] = useState(1);
   const [openId, setOpenId] = useState<number | null>(null);
   const pageSize = 50;
   const isTeam = Boolean(unit);
-  const place = unit ? `&locationId=${unit.locationId}${unit.sectionId ? `&sectionId=${unit.sectionId}` : unit.departmentId ? `&departmentId=${unit.departmentId}` : ''}` : storeId ? `&locationId=${storeId}` : '';
+  const place = unit ? `&locationId=${unit.locationId}${unit.sectionId ? `&sectionId=${unit.sectionId}` : unit.departmentId ? `&departmentId=${unit.departmentId}` : ''}${sectionId ? `&sectionId=${sectionId}` : ''}` : storeId ? `&locationId=${storeId}` : '';
 
   const latest = useRef(0);
   const load = useCallback(async () => {
@@ -58,13 +61,14 @@ export function EmployeeDocumentList({ unit }: { unit?: { locationId: number; de
     if (search.trim()) q.set('search', search.trim());
     if (show) q.set('show', show);
     if (missing) q.set('missing', missing);
+    if (sortBy && sortBy !== 'name_asc') q.set('sortBy', sortBy);
     try {
       const res = await api.get<Overview>(`/employee-documents?${q}${place}`);
       if (turn === latest.current) { setData(res); setError(''); }
     } catch (err) {
       if (turn === latest.current) setError(errorMessage(err));
     }
-  }, [page, search, show, missing, place]);
+  }, [page, search, show, missing, sortBy, place]);
   useEffect(() => {
     const t = window.setTimeout(() => void load(), search ? 250 : 0);
     return () => window.clearTimeout(t);
@@ -72,6 +76,10 @@ export function EmployeeDocumentList({ unit }: { unit?: { locationId: number; de
   useEffect(() => {
     if (!isTeam) api.get<{ locations: { id: number; name: string }[] }>('/employees/allowed-locations').then((r) => setStores(r.locations ?? [])).catch(() => undefined);
   }, [isTeam]);
+  const wholeDepartment = unit && !unit.sectionId ? unit.id : null;
+  useEffect(() => {
+    if (wholeDepartment) api.get<{ sections: { id: number; name: string; people: number }[] }>(`/my-unit/${wholeDepartment}/sections`).then((r) => setSections(r.sections.filter((x) => x.people > 0))).catch(() => undefined);
+  }, [wholeDepartment]);
 
   const choose = (set: (v: string) => void, value: string) => { set(value); setPage(1); };
   const s = data?.summary;
@@ -89,12 +97,28 @@ export function EmployeeDocumentList({ unit }: { unit?: { locationId: number; de
           {card('All handed in', s.complete, 'complete', 'success')}
         </div>
       )}
-      <div className={`card grid grid-cols-1 gap-3 p-3 ${isTeam ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
+      <div className={`card grid grid-cols-1 gap-3 p-3 ${isTeam ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-4'}`}>
         <Field label="Find"><input type="search" className="input" placeholder="Name or employee ID" value={search} onChange={(e) => choose(setSearch, e.target.value)} /></Field>
         <Field label="Missing document">
           <select className="input" value={missing} onChange={(e) => choose(setMissing, e.target.value)}>
             <option value="">Any</option>
             {REQUIRED.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
+          </select>
+        </Field>
+        {sections.length > 1 && (
+          <Field label="Section">
+            <select className="input" value={sectionId} onChange={(e) => choose(setSectionId, e.target.value)}>
+              <option value="">All sections</option>
+              {sections.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select>
+          </Field>
+        )}
+        <Field label="Sort by">
+          <select className="input" value={sortBy} onChange={(e) => choose(setSortBy, e.target.value)}>
+            <option value="name_asc">Name A–Z</option>
+            <option value="name_desc">Name Z–A</option>
+            <option value="code">Employee ID</option>
+            <option value="missing_first">Most missing first</option>
           </select>
         </Field>
         {!isTeam && (
