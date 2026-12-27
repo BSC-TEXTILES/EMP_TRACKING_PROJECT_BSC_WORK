@@ -32,7 +32,7 @@
 | CORS | Explicit allow-list from `APP_ORIGIN`, credentials enabled |
 | Headers | Helmet: CSP, `X-Content-Type-Options`, `X-Frame-Options`, HSTS in production, referrer policy |
 | XSS | React escaping by default; no `dangerouslySetInnerHTML`; user text rendered as text |
-| Clickjacking | `frame-ancestors 'none'` / `X-Frame-Options: DENY` |
+| Clickjacking | `X-Frame-Options: SAMEORIGIN` (the app frames itself on phones in "Desktop site" mode) |
 | Body limits | JSON limited to 1 MB, uploads to `MAX_UPLOAD_MB` |
 | Mixed content | Cookies `Secure` and camera/mic only over HTTPS in production |
 

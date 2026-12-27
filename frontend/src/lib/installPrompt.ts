@@ -1,4 +1,5 @@
 import { isNative } from './native';
+import { frameHost } from './phoneFrame';
 
 /**
  * "Install app" support for the website (Progressive Web App).
@@ -17,7 +18,9 @@ interface BeforeInstallPromptEvent extends Event {
 
 export type InstallPlatform = 'one-tap' | 'ios' | 'android-menu' | 'none';
 
-let deferred: BeforeInstallPromptEvent | null = null;
+/** The browser sends the install event to the outermost page only (see phoneFrame.ts). */
+const host = (frameHost() ?? window) as Window & { __installEvent?: BeforeInstallPromptEvent | null };
+let deferred: BeforeInstallPromptEvent | null = host.__installEvent ?? null;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((fn) => fn());
 
@@ -40,15 +43,17 @@ function safeSet(key: string, value: string | null): void {
 }
 
 if (typeof window !== 'undefined' && !isNative) {
-  window.addEventListener('beforeinstallprompt', (event) => {
+  host.addEventListener('beforeinstallprompt', (event) => {
     event.preventDefault(); // show our own popup instead of the browser mini-bar
     deferred = event as BeforeInstallPromptEvent;
+    host.__installEvent = deferred;
     // The browser only offers the prompt when the app is NOT installed.
     safeSet(INSTALLED_KEY, null);
     notify();
   });
-  window.addEventListener('appinstalled', () => {
+  host.addEventListener('appinstalled', () => {
     deferred = null;
+    host.__installEvent = null;
     safeSet(INSTALLED_KEY, 'true');
     notify();
     window.dispatchEvent(new CustomEvent('pwa:installed'));
@@ -82,6 +87,7 @@ export function installPlatform(): InstallPlatform {
 export async function promptInstall(): Promise<boolean> {
   if (!deferred) return false;
   const event = deferred;
+  host.__installEvent = null;
   deferred = null; // a prompt event can only be used once
   notify();
   await event.prompt();
