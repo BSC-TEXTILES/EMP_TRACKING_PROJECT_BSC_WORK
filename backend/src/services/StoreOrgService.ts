@@ -1247,6 +1247,8 @@ export class StoreOrgService {
       floorId?: number;
       departmentId?: number;
       sectionId?: number;
+      designationId?: number;
+      roleId?: number;
       status?: string;
       search?: string;
     } = {},
@@ -1290,6 +1292,14 @@ export class StoreOrgService {
     } else if (sectionIds !== null) {
       clauses.push(`e.section_id IN (${sectionIds.map(() => '?').join(',')})`);
       params.push(...sectionIds);
+    }
+    if (filters.designationId) {
+      clauses.push('e.designation_id = ?');
+      params.push(filters.designationId);
+    }
+    if (filters.roleId) {
+      clauses.push('e.role_id = ?');
+      params.push(filters.roleId);
     }
     if (filters.status) {
       clauses.push('e.status = ?');

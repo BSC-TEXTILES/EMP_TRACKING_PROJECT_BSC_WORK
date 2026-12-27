@@ -264,7 +264,7 @@ export const MODULE_CATALOG: ModuleDefinition[] = [
   },
   {
     key: 'hr_dashboard',
-    label: 'HR Dashboard & Payroll',
+    label: 'Employee Directory & Documents',
     category: 'TRACKING & HR',
     actions: {
       view: ['employees.view.all', 'admin.dashboard'],
@@ -430,7 +430,7 @@ function countRoleDefaultModules(rolePermSet: Set<string>): number {
 export class UserAccessService {
   static async listEmployeesAccessSummary(
     actor: AuthUser,
-    options?: { search?: string; sortBy?: string; page?: number; pageSize?: number },
+    options?: { search?: string; sortBy?: string; page?: number; pageSize?: number; access?: string; state?: string; neverSignedIn?: boolean },
   ) {
     assertCanManageAccess(actor, -1);
     const clauses = ["e.status <> 'deleted'"];
@@ -470,6 +470,12 @@ export class UserAccessService {
       params.push(term, term, term, term);
     }
 
+    if (options?.access === 'none') clauses.push("e.app_access = 0 AND r.slug <> 'super_admin'");
+    if (options?.access === 'given') clauses.push("(e.app_access = 1 OR r.slug = 'super_admin')");
+    if (options?.state === 'active') clauses.push("e.status = 'active'");
+    if (options?.state === 'left') clauses.push("e.status = 'inactive'");
+    if (options?.neverSignedIn) clauses.push('e.last_login_at IS NULL');
+
     const orderBy = (() => {
       switch (options?.sortBy) {
         case 'code_asc':
@@ -494,7 +500,7 @@ export class UserAccessService {
 
     const [rows, totalRow, rolePermRows] = await Promise.all([
       query<Record<string, unknown>>(
-        `SELECT e.id, e.employee_code, e.full_name, e.email, e.status,
+        `SELECT e.id, e.employee_code, e.full_name, e.email, e.status, e.app_access, e.last_login_at, e.exit_date,
                 r.id AS role_id, r.name AS role_name, r.slug AS role_slug, r.level AS role_level,
                 dg.title AS designation_title,
                 l.id AS location_id, l.code AS location_code, l.name AS location_name,
@@ -536,7 +542,11 @@ export class UserAccessService {
       const isSuper = r.role_slug === 'super_admin';
       const full = isSuper && Boolean(r.full_project_access);
       const roleId = Number(r.role_id);
+      const hasAccess = isSuper || Number(r.app_access) === 1;
       return {
+        hasAccess,
+        lastLoginAt: r.last_login_at ? String(r.last_login_at) : null,
+        exitDate: r.exit_date ? String(r.exit_date).slice(0, 10) : null,
         id: Number(r.id),
         employeeCode: String(r.employee_code),
         fullName: String(r.full_name),
@@ -552,7 +562,9 @@ export class UserAccessService {
         permissionMode: full ? 'full_access' : mode,
         fullProjectAccess: full,
         idCardMode: (r.id_card_mode as IdCardMode | null) ?? 'none',
-        assignedModuleCount: full
+        assignedModuleCount: !hasAccess
+          ? 0
+          : full
           ? MODULE_CATALOG.length
           : mode === 'custom'
             ? Number(r.custom_module_count ?? 0)
@@ -568,11 +580,51 @@ export class UserAccessService {
     };
   }
 
+  /**
+   * Gives many people access to the app (with the permissions of their role, or their saved custom ones) or takes
+   * it away. People this administrator may not change are left out and counted.
+   */
+  static async setAppAccess(actor: AuthUser, employeeIds: number[], give: boolean, ip?: string) {
+    assertCanManageAccess(actor, -1);
+    const ids = [...new Set(employeeIds)];
+    const rows = await query<{ id: number; role_slug: string; role_level: number; location_id: number | null; app_access: number }>(
+      `SELECT e.id, r.slug AS role_slug, r.level AS role_level, e.location_id, e.app_access
+       FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.status <> 'deleted' AND e.id IN (?)`,
+      [ids],
+    );
+    const fullAdmin = isFullAccessAdmin(actor);
+    const unrestricted = isUnrestrictedAccessAdmin(actor);
+    const stores = fullAdmin ? null : await rawAllowedLocationIds(actor);
+    const structural = fullAdmin ? null : await structuralEmployeeIds(actor);
+    const allowed = rows.filter((r) =>
+      Number(r.id) !== actor.id && r.role_slug !== 'super_admin'
+      && (unrestricted || Number(r.role_level) < Number(actor.roleLevel ?? 0))
+      && (stores === null || (r.location_id !== null && stores.includes(Number(r.location_id))))
+      && (structural === null || structural.includes(Number(r.id))));
+    const change = allowed.filter((r) => (Number(r.app_access) === 1) !== give).map((r) => Number(r.id));
+    if (change.length > 0) {
+      await transaction(async (conn) => {
+        await conn.query('UPDATE employees SET app_access = ? WHERE id IN (?)', [give ? 1 : 0, change]);
+        if (!give) {
+          await conn.query("UPDATE employee_sessions SET revoked_at = NOW(3), revoked_reason = 'access_removed' WHERE employee_id IN (?) AND revoked_at IS NULL", [change]);
+        }
+        await conn.query(
+          `INSERT INTO permission_change_logs
+             (admin_employee_id, target_employee_id, module_key, action_performed, previous_value, new_value) VALUES ?`,
+          [change.map((id) => [actor.id, id, 'APP_ACCESS', give ? 'GIVE_ACCESS' : 'REMOVE_ACCESS', give ? 'no_access' : 'access', give ? 'access' : 'no_access'])],
+        );
+      });
+      await recordAudit({ actorId: actor.id, action: give ? 'user_access.given' : 'user_access.removed', entityType: 'employee', after: { employeeIds: change }, ip });
+      for (const id of change) emitToEmployee(id, 'permissions:updated', { employeeId: id });
+    }
+    return { changed: change.length, already: allowed.length - change.length, notAllowed: ids.length - allowed.length };
+  }
+
   static async getEmployeeAccess(actor: AuthUser, targetEmployeeId: number) {
     assertCanManageAccess(actor, targetEmployeeId);
 
     const emp = await queryOne<Record<string, unknown>>(
-      `SELECT e.id, e.employee_code, e.full_name, e.email, e.status, e.role_id, e.location_id,
+      `SELECT e.id, e.employee_code, e.full_name, e.email, e.status, e.role_id, e.location_id, e.app_access,
               r.name AS role_name, r.slug AS role_slug, r.level AS role_level, dg.title AS designation_title,
               l.code AS location_code, l.name AS location_name
        FROM employees e
@@ -762,7 +814,9 @@ export class UserAccessService {
         locationCode: emp.location_code ? String(emp.location_code) : null,
         locationName: emp.location_name ? String(emp.location_name) : null,
       },
-      catalog: MODULE_CATALOG,
+      hasAccess: emp.role_slug === 'super_admin' || Number(emp.app_access) === 1,
+      // The travel pages are gone; what was saved for them stays in force.
+      catalog: MODULE_CATALOG.filter((m) => m.key !== 'travel'),
       idCardCatalog: ID_CARD_PERMISSIONS,
       permissionMode,
       fullProjectAccess: permissionMode === 'full_access',
@@ -1019,6 +1073,9 @@ export class UserAccessService {
            updated_by = VALUES(updated_by)`,
         [targetEmployeeId, mode, fullAccess ? 1 : 0, idCardMode, allLocs ? 1 : 0, actor.id],
       );
+
+      // Saving somebody's access is the act of giving it.
+      await conn.query('UPDATE employees SET app_access = 1 WHERE id = ?', [targetEmployeeId]);
 
       // Save module matrix
       await conn.query('DELETE FROM user_module_permissions WHERE employee_id = ?', [targetEmployeeId]);

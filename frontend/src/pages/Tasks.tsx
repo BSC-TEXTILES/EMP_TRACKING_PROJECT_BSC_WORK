@@ -87,8 +87,11 @@ export default function Tasks() {
   };
 
   // Filters live in the URL so links and the back button keep working.
-  const rawView = params.get('view') ?? 'mine';
-  const view = (rawView === 'all' && !canSeeTeam) || (rawView === 'allocated' && !canAllocate) ? 'mine' : rawView;
+  /** The Super Admin gets no tasks; they see everyone's. */
+  const watchesOnly = user?.roleSlug === 'super_admin';
+  const homeView = watchesOnly ? 'all' : 'mine';
+  const rawView = params.get('view') ?? homeView;
+  const view = watchesOnly && rawView === 'mine' ? 'all' : (rawView === 'all' && !canSeeTeam) || (rawView === 'allocated' && !canAllocate) ? 'mine' : rawView;
   const status = params.get('status') ?? '';
   const stage = params.get('stage') ?? '';
   const timeSlot = params.get('timeSlot') ?? '';
@@ -426,10 +429,10 @@ export default function Tasks() {
                 Clear all tasks
               </button>
             )}
-            <button type="button" className="btn-secondary h-10" disabled={generatingDaily} onClick={() => void handleGenerate()} title="Assign today's SOP tasks for your role (existing tasks are never duplicated)">
+            {!watchesOnly && <button type="button" className="btn-secondary h-10" disabled={generatingDaily} onClick={() => void handleGenerate()} title="Assign today's SOP tasks for your role (existing tasks are never duplicated)">
               <Icon name="refresh" size={16} className={generatingDaily ? 'animate-spin' : ''} />
               {generatingDaily ? 'Checking…' : 'Get my tasks for today'}
-            </button>
+            </button>}
             {canGiveDaily && (
               <button type="button" className="btn-secondary h-10" onClick={() => setTodayOpen(true)}>
                 <Icon name="users" size={16} />
@@ -521,7 +524,7 @@ export default function Tasks() {
             <div className="flex flex-col gap-3 border-b border-ink-100 p-3 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
               <div className="flex gap-1 overflow-x-auto rounded-lg bg-ink-100 p-1" role="tablist" aria-label="Task scope">
                 {[
-                  { value: 'mine', label: 'Assigned to me', show: true },
+                  { value: 'mine', label: 'Assigned to me', show: !watchesOnly },
                   { value: 'allocated', label: 'Allocated by me', show: canAllocate },
                   { value: 'all', label: 'All store tasks', show: canSeeTeam },
                 ]
@@ -532,7 +535,7 @@ export default function Tasks() {
                       type="button"
                       role="tab"
                       aria-selected={view === tab.value}
-                      onClick={() => updateParams((next) => (tab.value === 'mine' ? next.delete('view') : next.set('view', tab.value)))}
+                      onClick={() => updateParams((next) => (tab.value === homeView ? next.delete('view') : next.set('view', tab.value)))}
                       className={cx(
                         'shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition',
                         view === tab.value ? 'bg-surface text-ink-900 shadow-sm' : 'text-ink-600 hover:text-ink-900',
@@ -690,7 +693,7 @@ export default function Tasks() {
                         Clear filters
                       </button>
                     ) : (
-                      <button className="btn-secondary btn-sm" onClick={() => void handleGenerate()}>Get my tasks for today</button>
+                      watchesOnly ? undefined : <button className="btn-secondary btn-sm" onClick={() => void handleGenerate()}>Get my tasks for today</button>
                     )}
                     {canAllocate && <button className="btn-primary btn-sm" onClick={() => setCreateOpen(true)}>Allocate task</button>}
                   </div>

@@ -68,6 +68,8 @@ const EXEC_TONE: Record<ExecStatus, string> = { pending: 'warning', completed: '
 export default function RoleSopManagement() {
   useDocumentTitle('Role-Wise SOP & Checklists');
   const { user, has } = useAuth();
+  /** The Super Admin gets no work; they see what the others do. */
+  const watchesOnly = user?.roleSlug === 'super_admin';
   const { toast } = useToast();
 
   const canConfigure = has('sop.manage') || has('org.manage') || has('roles.manage') || user?.roleSlug === 'super_admin';
@@ -77,7 +79,7 @@ export default function RoleSopManagement() {
     ['store_manager', 'assistant_store_manager', 'floor_operations_manager', 'general_manager'].includes(user?.roleSlug ?? '') ||
     (user?.roleLevel ?? 0) >= 45;
 
-  const [tab, setTab] = useState<TabKey>('my-sops');
+  const [tab, setTab] = useState<TabKey>(watchesOnly ? 'monitor' : 'my-sops');
   const [date, setDate] = useState(() => todayDateString());
   const [shift, setShift] = useState('all');
   const [loading, setLoading] = useState(true);
@@ -162,7 +164,7 @@ export default function RoleSopManagement() {
   const s = dashboard?.summary;
 
   const tabs = [
-    { value: 'my-sops', label: 'My Assigned SOPs', count: s?.totalAssigned },
+    ...(watchesOnly ? [] : [{ value: 'my-sops', label: 'My Assigned SOPs', count: s?.totalAssigned }]),
     ...(canMonitor ? [{ value: 'monitor', label: 'Manager Monitoring' }] : []),
     ...(canConfigure ? [{ value: 'templates', label: 'SOP Setup' }] : []),
   ];
@@ -192,7 +194,7 @@ export default function RoleSopManagement() {
       )}
 
       {/* SOP Dashboard KPI Cards */}
-      {s && (
+      {s && !watchesOnly && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <StatCard label="Total Assigned" value={s.totalAssigned} />
           <StatCard label="Completed" value={s.completed} tone="success" />

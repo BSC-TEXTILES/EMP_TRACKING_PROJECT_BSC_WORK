@@ -83,6 +83,8 @@ interface EmployeeSnapshotRow {
   floor_name: string | null;
   section_id: number | null;
   section_name: string | null;
+  section_department_id: number | null;
+  section_floor_id: number | null;
   designation_id: number | null;
   designation_title: string | null;
   role_id: number | null;
@@ -99,7 +101,7 @@ const SNAPSHOT_SELECT = `
          e.location_id, l.name AS location_name, l.code AS location_code,
          e.department_id, d.name AS department_name, d.code AS department_code,
          e.floor_id, f.name AS floor_name,
-         e.section_id, s.name AS section_name,
+         e.section_id, s.name AS section_name, s.department_id AS section_department_id, s.floor_id AS section_floor_id,
          e.designation_id, g.title AS designation_title,
          e.role_id, r.name AS role_name, r.slug AS role_slug, r.level AS role_level,
          e.manager_id, m.full_name AS manager_name
@@ -343,7 +345,11 @@ export class OrgAssignmentService {
     const clauses: string[] = [];
     const params: unknown[] = [];
 
-    if (match.employeeIds && match.employeeIds.length > 0) {
+    // An empty list means nobody was chosen. It must never fall through to "everyone in the store".
+    if (match.employeeIds && match.employeeIds.length === 0) {
+      throw ApiError.badRequest('Select at least one employee.');
+    }
+    if (match.employeeIds) {
       clauses.push(`e.id IN (${match.employeeIds.map(() => '?').join(',')})`);
       params.push(...match.employeeIds);
     }
@@ -447,6 +453,29 @@ export class OrgAssignmentService {
     return { loc, dept, floor, sec, desig, role, mgr };
   }
 
+  /**
+   * The target as it applies to one person. A new department or floor also takes them out of a
+   * section that belongs to another department or floor, unless a section was chosen as well.
+   */
+  private static targetFor(emp: EmployeeSnapshotRow, target: AssignmentTargetFields): AssignmentTargetFields {
+    if (target.sectionId !== undefined || !emp.section_id) return target;
+    const differs = (chosen: number | null | undefined, own: number | null) => Boolean(chosen && own && Number(chosen) !== Number(own));
+    const leaves = differs(target.departmentId, emp.section_department_id) || differs(target.floorId, emp.section_floor_id);
+    return leaves ? { ...target, sectionId: null } : target;
+  }
+
+  /** The chosen manager and everyone above them: none of these people can report to that manager. */
+  private static async managerChain(managerId: number | null | undefined): Promise<Set<number>> {
+    const chain = new Set<number>();
+    let next = managerId ? Number(managerId) : null;
+    while (next && !chain.has(next)) {
+      chain.add(next);
+      const row: { manager_id: number | null } | null = await queryOne<{ manager_id: number | null }>('SELECT manager_id FROM employees WHERE id = ?', [next]);
+      next = row?.manager_id ? Number(row.manager_id) : null;
+    }
+    return chain;
+  }
+
   private static validateTargetForEmployee(
     emp: EmployeeSnapshotRow,
     target: AssignmentTargetFields,
@@ -507,18 +536,22 @@ export class OrgAssignmentService {
       await assertLocationAccess(user, input.target.locationId);
     }
 
-    const [matched, labels] = await Promise.all([
+    const [matched, labels, chain] = await Promise.all([
       this.resolveMatchedEmployees(user, input.match),
       this.resolveTargetLabels(input.target),
+      this.managerChain(input.target.managerId),
     ]);
 
     const items = matched.map((emp) => {
-      const validationError = this.validateTargetForEmployee(emp, input.target, labels, user);
+      const target = this.targetFor(emp, input.target);
+      const validationError =
+        this.validateTargetForEmployee(emp, target, labels, user) ??
+        (chain.has(Number(emp.id)) ? 'The chosen manager reports to this person.' : null);
       const changedFields: string[] = [];
       if (input.target.locationId !== undefined && Number(input.target.locationId ?? 0) !== Number(emp.location_id ?? 0)) changedFields.push('location');
       if (input.target.departmentId !== undefined && Number(input.target.departmentId ?? 0) !== Number(emp.department_id ?? 0)) changedFields.push('department');
       if (input.target.floorId !== undefined && Number(input.target.floorId ?? 0) !== Number(emp.floor_id ?? 0)) changedFields.push('floor');
-      if (input.target.sectionId !== undefined && Number(input.target.sectionId ?? 0) !== Number(emp.section_id ?? 0)) changedFields.push('section');
+      if (target.sectionId !== undefined && Number(target.sectionId ?? 0) !== Number(emp.section_id ?? 0)) changedFields.push('section');
       if (input.target.designationId !== undefined && Number(input.target.designationId ?? 0) !== Number(emp.designation_id ?? 0)) changedFields.push('designation');
       if (input.target.roleId !== undefined && Number(input.target.roleId ?? 0) !== Number(emp.role_id ?? 0)) changedFields.push('role');
       if (input.target.managerId !== undefined && Number(input.target.managerId ?? 0) !== Number(emp.manager_id ?? 0)) changedFields.push('manager');
@@ -549,7 +582,7 @@ export class OrgAssignmentService {
           departmentName: input.target.departmentId !== undefined ? (labels.dept?.name ?? null) : emp.department_name,
           departmentCode: input.target.departmentId !== undefined ? (labels.dept?.code ?? null) : emp.department_code,
           floorName: input.target.floorId !== undefined ? (labels.floor?.name ?? null) : emp.floor_name,
-          sectionName: input.target.sectionId !== undefined ? (labels.sec?.name ?? null) : emp.section_name,
+          sectionName: target.sectionId !== undefined ? (labels.sec?.name ?? null) : emp.section_name,
           designationTitle: input.target.designationId !== undefined ? (labels.desig?.title ?? null) : emp.designation_title,
           roleName: input.target.roleId !== undefined ? (labels.role?.name ?? null) : emp.role_name,
           managerName: input.target.managerId !== undefined ? (labels.mgr?.full_name ?? null) : emp.manager_name,
@@ -621,6 +654,7 @@ export class OrgAssignmentService {
       let skipped = 0;
 
       for (const emp of matched) {
+        const target = this.targetFor(emp, input.target);
         const sets: string[] = [];
         const params: unknown[] = [];
         const changedFields: string[] = [];
@@ -639,7 +673,7 @@ export class OrgAssignmentService {
         pushField('location_id', 'location', input.target.locationId, emp.location_id);
         pushField('department_id', 'department', input.target.departmentId, emp.department_id);
         pushField('floor_id', 'floor', input.target.floorId, emp.floor_id);
-        pushField('section_id', 'section', input.target.sectionId, emp.section_id);
+        pushField('section_id', 'section', target.sectionId, emp.section_id);
         pushField('designation_id', 'designation', input.target.designationId, emp.designation_id);
         pushField('role_id', 'role', input.target.roleId, emp.role_id);
         pushField('manager_id', 'manager', input.target.managerId, emp.manager_id);
@@ -709,9 +743,9 @@ export class OrgAssignmentService {
             emp.floor_name,
             input.target.floorId !== undefined ? (labels.floor?.name ?? null) : emp.floor_name,
             emp.section_id,
-            input.target.sectionId !== undefined ? input.target.sectionId : emp.section_id,
+            target.sectionId !== undefined ? target.sectionId : emp.section_id,
             emp.section_name,
-            input.target.sectionId !== undefined ? (labels.sec?.name ?? null) : emp.section_name,
+            target.sectionId !== undefined ? (labels.sec?.name ?? null) : emp.section_name,
             emp.designation_id,
             input.target.designationId !== undefined ? input.target.designationId : emp.designation_id,
             emp.designation_title,
@@ -935,6 +969,10 @@ export class OrgAssignmentService {
         const params: unknown[] = [];
 
         if (changedFields.includes('location')) { sets.push('location_id = ?'); params.push(log.previous_location_id ?? null); }
+        if (changedFields.includes('location')) {
+          await conn.query('DELETE FROM employee_locations WHERE employee_id = ?', [empId]);
+          if (log.previous_location_id) await conn.query('INSERT IGNORE INTO employee_locations (employee_id, location_id) VALUES (?, ?)', [empId, log.previous_location_id]);
+        }
         if (changedFields.includes('department')) { sets.push('department_id = ?'); params.push(log.previous_department_id ?? null); }
         if (changedFields.includes('floor')) { sets.push('floor_id = ?'); params.push(log.previous_floor_id ?? null); }
         if (changedFields.includes('section')) { sets.push('section_id = ?'); params.push(log.previous_section_id ?? null); }

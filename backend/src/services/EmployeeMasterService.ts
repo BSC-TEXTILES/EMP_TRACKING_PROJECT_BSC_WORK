@@ -907,8 +907,8 @@ export class EmployeeMasterService {
         conn,
         `INSERT INTO employees (employee_code, full_name, email, mobile, password_hash, role_id, blood_group, division, shift_code,
            location_id, floor_id, section_id, department_id, designation_id, joining_date, gender, date_of_birth, pan_number, uan_number,
-           status, must_change_password)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 1)`,
+           status, must_change_password, app_access)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, 0)`,
         [code, name, email, v.phone, pwd, role.id, v.bloodGroup, v.division, v.shift, v.locationId, v.floorId, v.sectionId, v.departmentId, v.designationId,
           v.joiningDate, v.gender, v.dateOfBirth, v.panNumber, v.uanNumber],
       );
@@ -1390,6 +1390,7 @@ export class EmployeeMasterService {
                 );
                 if (res.affectedRows === 0) { row.status = 'error'; row.reason = 'This employee was changed by someone else. Import the file again.'; continue; }
                 await txExecute(conn, "UPDATE user_access_profiles SET permission_mode = 'role_default', full_project_access = 0, all_locations = 0 WHERE employee_id = ?", [row.employeeId]);
+                await txExecute(conn, 'UPDATE employees SET app_access = 0 WHERE id = ?', [row.employeeId]);
                 await EmployeeMasterService.writeHistory(conn, row.employeeId!, values.map((c) => (c.field === 'employmentStatus' ? { ...c, oldValue: 'Removed' } : c)), 'import', user.id);
                 row.status = 'restored';
                 continue;
@@ -1398,8 +1399,8 @@ export class EmployeeMasterService {
                 conn,
                 `INSERT INTO employees (employee_code, full_name, email, mobile, password_hash, role_id, blood_group, division, shift_code,
                    location_id, floor_id, section_id, department_id, designation_id, import_hints_json,
-                   joining_date, gender, date_of_birth, pan_number, uan_number, status, deactivated_at, must_change_password)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? = 'inactive', NOW(3), NULL), 1)`,
+                   joining_date, gender, date_of_birth, pan_number, uan_number, status, deactivated_at, must_change_password, app_access)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? = 'inactive', NOW(3), NULL), 1, 0)`,
                 [row.employeeCode, row.fullName, email, r.phone, pwd, role.id, r.bloodGroup, r.division, r.shift,
                   r.locationId, r.floorId, r.sectionId, r.departmentId, r.designationId, hints,
                   r.joiningDate, r.gender, r.dateOfBirth, r.panNumber, r.uanNumber, row.accountStatus, row.accountStatus],

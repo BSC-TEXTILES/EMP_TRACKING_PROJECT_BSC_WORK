@@ -9,7 +9,7 @@ import { queryOne } from '../db/index.js';
 import { AuthService, type AuthUser } from '../services/AuthService.js';
 
 /** Routes that accept a mobile media token (`?mt=`): file downloads and report exports. */
-const MEDIA_PATHS = /^\/api\/(?:files\/\d+|exports)\/?$/;
+const MEDIA_PATHS = /^\/api\/(?:files\/\d+|employee-documents\/files\/\d+|exports)\/?$/;
 
 export interface AuthedRequest extends Request {
   user?: AuthUser;

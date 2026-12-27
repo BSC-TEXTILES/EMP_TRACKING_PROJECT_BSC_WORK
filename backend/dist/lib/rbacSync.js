@@ -54,7 +54,32 @@ export async function syncRbac() {
         }
     }
     await linkDefaultSops(roleIds);
+    await raiseDataAnalyst(roleIds.get('data_analyst'), permissionIds);
     return { newPermissions, newRoles };
+}
+/**
+ * The Data Analyst became an administrator role. An existing database gets the new permissions and
+ * level once; what an administrator changes on the role afterwards is never overridden.
+ */
+async function raiseDataAnalyst(roleId, permissionIds) {
+    const KEY = 'data_analyst_is_admin';
+    const role = ROLE_DEFINITIONS.find((r) => r.slug === 'data_analyst');
+    if (!roleId || !role)
+        return;
+    try {
+        if ((await query('SELECT 1 FROM system_settings WHERE setting_key = ?', [KEY])).length > 0)
+            return;
+        for (const code of new Set(role.permissions)) {
+            const permissionId = permissionIds.get(code);
+            if (permissionId)
+                await execute('INSERT IGNORE INTO role_permissions (role_id, permission_id) VALUES (?, ?)', [roleId, permissionId]);
+        }
+        await execute('UPDATE roles SET level = ?, description = ? WHERE id = ? AND level < ?', [role.level, role.description, roleId, role.level]);
+        await execute("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, 'true')", [KEY]);
+    }
+    catch (err) {
+        console.warn('[rbac] Data Analyst role not updated:', err);
+    }
 }
 /** Code prefix of each default SOP (migration 077) and the role it was written for. */
 const DEFAULT_SOP_ROLES = {

@@ -122,6 +122,26 @@ export const EMAIL_TEMPLATES = {
             };
         },
     },
+    password_reset: {
+        label: 'Password reset link',
+        description: 'Sent when an administrator asks an employee to choose a new password.',
+        render: (data) => {
+            const appName = data.appName ?? 'Workforce';
+            const link = data.link ?? `${appBase(data)}/forgot-password`;
+            return {
+                subject: `${appName}: choose a new password`,
+                html: shell({
+                    appName,
+                    heading: 'Choose a new password',
+                    intro: greeting(data.name),
+                    content: `${paragraph('Your administrator asked us to send you this link. Open it to choose a new password. It works once, for 24 hours.')}`,
+                    cta: { label: 'Choose a new password', url: link },
+                    footerNote: 'If you did not expect this mail, ignore it. Your present password keeps working. Never forward this mail.',
+                }),
+                text: `Hello ${data.name ?? ''}, choose a new password here: ${link} (works once, for 24 hours). If you did not expect this mail, ignore it.`,
+            };
+        },
+    },
     welcome: {
         label: 'Account activated',
         description: 'Sent when an administrator approves a new employee account.',

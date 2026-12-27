@@ -3,6 +3,7 @@ import { query, queryOne } from '../src/db/index.js';
 import { ApiError } from '../src/lib/http.js';
 import { EmployeeService } from '../src/services/EmployeeService.js';
 import { HrService } from '../src/services/HrService.js';
+import { EmployeeDocumentService } from '../src/services/EmployeeDocumentService.js';
 import { DailyReportService } from '../src/services/DailyReportService.js';
 import { ActivityAnalyticsService } from '../src/services/ActivityAnalyticsService.js';
 import { TaskService } from '../src/services/TaskService.js';
@@ -110,9 +111,9 @@ describe('Employee Data Privacy and Role-Based Access Control (RBAC)', () => {
     };
 
     // 1. Employee cannot view another employee's documents
-    await expect(HrService.listDocuments({ employeeId: emp2.id }, emp1User)).rejects.toThrow(ApiError);
+    await expect(EmployeeDocumentService.forEmployee(emp1User, emp2.id)).rejects.toThrow(ApiError);
     try {
-      await HrService.listDocuments({ employeeId: emp2.id }, emp1User);
+      await EmployeeDocumentService.forEmployee(emp1User, emp2.id);
     } catch (e: any) {
       expect(e.status).toBe(403);
     }
@@ -230,9 +231,9 @@ describe('Employee Data Privacy and Role-Based Access Control (RBAC)', () => {
     }
 
     // HR of Store A cannot view documents of employee in Store B
-    await expect(HrService.listDocuments({ employeeId: empInLocB.id }, hrLocA)).rejects.toThrow(ApiError);
+    await expect(EmployeeDocumentService.forEmployee(hrLocA, empInLocB.id)).rejects.toThrow(ApiError);
     try {
-      await HrService.listDocuments({ employeeId: empInLocB.id }, hrLocA);
+      await EmployeeDocumentService.forEmployee(hrLocA, empInLocB.id);
     } catch (e: any) {
       expect(e.status).toBe(403);
     }

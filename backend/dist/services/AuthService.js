@@ -22,6 +22,8 @@ const EMPLOYEE_SELECT = `
   LEFT JOIN workforce_groups wg ON wg.id = e.group_id
   LEFT JOIN employees tl ON tl.id = e.team_leader_id
 `;
+/** The Super Admin can always sign in, so access can never be taken from everybody. */
+const hasAppAccess = (row) => row.role_slug === 'super_admin' || Number(row.app_access ?? 1) === 1;
 const OTP_WINDOW_MAX = 5;
 const MAX_FAILED_LOGINS = 5;
 const LOCK_MINUTES = 15;
@@ -151,6 +153,7 @@ export class AuthService {
             permissions,
             sessionId,
             mustChangePassword: Boolean(row.must_change_password),
+            appAccess: hasAppAccess(row),
             temporaryPassword: Number(row.must_change_password) === 2,
             mfaEnabled: Boolean(row.mfa_enabled),
             lastLoginAt: row.last_login_at,
@@ -268,6 +271,10 @@ export class AuthService {
                 throw new ApiError(403, 'Your registration is awaiting HR approval.', 'pending_approval');
             }
             throw new ApiError(403, 'This account is inactive. Contact your administrator.', 'account_inactive');
+        }
+        if (!hasAppAccess(employee)) {
+            await AuthService.logAttempt({ employeeId: Number(employee.id), identifier, success: false, ip: input.ip, userAgent: input.userAgent, failureReason: 'no_access' });
+            throw new ApiError(403, 'You do not have access to the app yet. Ask your administrator to give you access.', 'no_access');
         }
         const { MfaService } = await import('./MfaService.js');
         const mfa = await MfaService.methodsFor(Number(employee.id));
@@ -472,7 +479,7 @@ export class AuthService {
         if (!session || Number(session.employee_id) !== Number(payload.sub))
             return null;
         const user = await AuthService.buildUser(Number(payload.sub), Number(session.id));
-        return user && user.status === 'active' ? user : null;
+        return user && user.status === 'active' && user.appAccess ? user : null;
     }
     static async refreshSession(raw) {
         if (!raw || raw.length > 256)
@@ -522,7 +529,7 @@ export class AuthService {
         if (!session || Number(session.employee_id) !== Number(payload.sub))
             return null;
         const user = await AuthService.buildUser(Number(payload.sub), Number(session.id));
-        if (!user || user.status !== 'active') {
+        if (!user || user.status !== 'active' || !user.appAccess) {
             await execute('UPDATE employee_sessions SET revoked_at = NOW(3), revoked_reason = ? WHERE id = ?', [
                 'account_inactive',
                 session.id,
@@ -828,6 +835,26 @@ export class AuthService {
             ip,
         });
     }
+    /** Works once and for a day: it carries a mark of the present password, which changes when it is used. */
+    static passwordResetToken(employeeId, passwordHash) {
+        return jwt.sign({ sub: String(employeeId), typ: 'password_reset', mark: sha256(passwordHash).slice(0, 24) }, config.jwtSecret, { expiresIn: '24h' });
+    }
+    static async resetPasswordByLink(token, newPassword) {
+        const invalid = () => ApiError.badRequest('This link has expired or was already used. Ask your administrator for a new one.');
+        let payload;
+        try {
+            payload = jwt.verify(token, config.jwtSecret);
+        }
+        catch {
+            throw invalid();
+        }
+        if (payload.typ !== 'password_reset' || !payload.sub)
+            throw invalid();
+        const employee = await queryOne("SELECT * FROM employees WHERE id = ? AND status = 'active'", [Number(payload.sub)]);
+        if (!employee || sha256(employee.password_hash).slice(0, 24) !== payload.mark)
+            throw invalid();
+        await AuthService.saveNewPassword(employee, newPassword);
+    }
     static async resetPassword(identifierRaw, code, newPassword) {
         const identifier = normalizeIdentifier(identifierRaw);
         const employee = await queryOne('SELECT * FROM employees WHERE email = ? OR mobile = ? OR employee_code = ? LIMIT 1', [identifier.toLowerCase(), identifier, identifier]);
@@ -835,10 +862,13 @@ export class AuthService {
             throw ApiError.badRequest('Unable to reset this account with the provided details.');
         const isEmail = employee.email.toLowerCase() === identifier.toLowerCase() || employee.employee_code === identifier;
         await AuthService.consumeOtp(isEmail ? employee.email : employee.mobile, 'password_reset', code);
+        await AuthService.saveNewPassword(employee, newPassword);
+    }
+    static async saveNewPassword(employee, newPassword) {
         const issues = passwordIssues(newPassword);
         if (issues.length > 0)
             throw ApiError.badRequest(`Password must contain ${issues.join(', ')}.`);
-        await execute('UPDATE employees SET password_hash = ?, must_change_password = 0 WHERE id = ?', [
+        await execute('UPDATE employees SET password_hash = ?, must_change_password = 0, failed_login_attempts = 0, locked_until = NULL WHERE id = ?', [
             await hashPassword(newPassword),
             employee.id,
         ]);

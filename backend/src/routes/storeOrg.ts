@@ -559,6 +559,8 @@ storeOrgRouter.get(
         floorId: optInt(req.query.floorId),
         departmentId: optInt(req.query.departmentId),
         sectionId: optInt(req.query.sectionId),
+        designationId: optInt(req.query.designationId),
+        roleId: optInt(req.query.roleId),
         status: typeof req.query.status === 'string' && req.query.status ? req.query.status : undefined,
         search: typeof req.query.search === 'string' ? req.query.search : undefined,
       }),
@@ -640,7 +642,7 @@ storeOrgRouter.get(
 );
 
 const assignmentMatchSchema = z.object({
-  employeeIds: z.array(z.coerce.number().int().positive()).max(500).optional(),
+  employeeIds: z.array(z.coerce.number().int().positive()).max(5000).optional(),
   locationId: z.coerce.number().int().positive().optional(),
   departmentId: z.coerce.number().int().positive().optional(),
   floorId: z.coerce.number().int().positive().optional(),

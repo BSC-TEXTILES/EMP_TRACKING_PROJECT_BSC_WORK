@@ -31,11 +31,7 @@ const Leave = lazyWithRetry(() => import('./pages/Leave'), 'leave');
 const Projects = lazyWithRetry(() => import('./pages/Projects'), 'projects');
 const Collections = lazyWithRetry(() => import('./pages/Collections'), 'collections');
 const Employees = lazyWithRetry(() => import('./pages/Employees'), 'employees');
-const HrDashboard = lazyWithRetry(() => import('./pages/hr/HrDashboard'), 'hr-dashboard');
-const HrPayroll = lazyWithRetry(() => import('./pages/hr/HrPayroll'), 'hr-payroll');
-const HrDocuments = lazyWithRetry(() => import('./pages/hr/HrDocuments'), 'hr-documents');
-const HrAnnouncements = lazyWithRetry(() => import('./pages/hr/HrAnnouncements'), 'hr-announcements');
-const TravelBookingDashboard = lazyWithRetry(() => import('./pages/hr/TravelBookingDashboard'), 'travel-booking');
+const EmployeeDocuments = lazyWithRetry(() => import('./pages/EmployeeDocuments'), 'employee-documents');
 const Groups = lazyWithRetry(() => import('./pages/Groups'), 'groups');
 const OrganizationSettings = lazyWithRetry(() => import('./pages/OrganizationSettings'), 'org-settings');
 const Organization = lazyWithRetry(() => import('./pages/Organization'), 'organization');
@@ -183,6 +179,8 @@ export function App() {
             </GuestOnly>
           }
         />
+        {/* From a reset mail; also opens while somebody is signed in on this device. */}
+        <Route path="/reset-password" element={<ForgotPassword link />} />
 
         <Route
           element={
@@ -243,12 +241,11 @@ export function App() {
           <Route path="collections" element={<Collections />} />
           <Route path="groups" element={<RequireAdmin><Groups /></RequireAdmin>} />
           <Route path="admin/employees" element={<RequireAdmin><Employees /></RequireAdmin>} />
-          <Route path="hr/dashboard" element={<RequireAdmin><HrDashboard /></RequireAdmin>} />
-          <Route path="hr/payroll" element={<RequireAdmin><HrPayroll /></RequireAdmin>} />
-          <Route path="hr/documents" element={<RequireAdmin><HrDocuments /></RequireAdmin>} />
-          <Route path="hr/announcements" element={<RequireAdmin><HrAnnouncements /></RequireAdmin>} />
-          <Route path="hr/travel" element={<RequireAdmin><TravelBookingDashboard /></RequireAdmin>} />
-          <Route path="travel" element={<RequireAdmin><TravelBookingDashboard /></RequireAdmin>} />
+          <Route path="employee-documents" element={<RequireAdmin><EmployeeDocuments /></RequireAdmin>} />
+          {/* The Human Resources pages were removed; old links still lead somewhere. */}
+          <Route path="hr/documents" element={<Navigate to="/employee-documents" replace />} />
+          <Route path="hr/*" element={<Navigate to="/" replace />} />
+          <Route path="travel" element={<Navigate to="/" replace />} />
           <Route path="organization" element={<RequireAdmin><Organization /></RequireAdmin>} />
           <Route path="admin/organization" element={<RequireAdmin><OrganizationSettings /></RequireAdmin>} />
           <Route path="admin/store-structure" element={<RequireAdmin><StoreStructureAdmin /></RequireAdmin>} />

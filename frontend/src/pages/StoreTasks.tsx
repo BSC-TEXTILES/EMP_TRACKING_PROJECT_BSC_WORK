@@ -68,6 +68,7 @@ interface EmployeeOption {
   id: number;
   fullName: string;
   employeeCode: string;
+  roleSlug?: string;
 }
 
 const PAGE_SIZE = 25;
@@ -144,7 +145,8 @@ export default function StoreTasks() {
         setLocations(l.locations);
         setDepartments(d.departments);
         setSections(s.sections);
-        setEmployees(e.employees);
+        // The Super Admin sees all work but gets none.
+        setEmployees(e.employees.filter((p) => p.roleSlug !== 'super_admin'));
       })
       .catch(() => {});
     api.get<{ designations: string[] }>('/store-tasks/designations').then((res) => setDesignations(res.designations)).catch(() => {});

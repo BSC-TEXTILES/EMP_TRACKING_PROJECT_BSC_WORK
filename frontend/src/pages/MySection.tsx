@@ -14,6 +14,7 @@ import type { AnyStatus, HalfSession } from '../components/attendance/attendance
 import { TasksStep, type DayTask } from './my-section/TasksStep';
 import { MyDuty } from './my-section/MyDuty';
 import { TeamStep } from './my-section/TeamStep';
+import { EmployeeDocumentList } from '../components/EmployeeDocuments';
 import { CancelModal, ReceiveModal, SendForm, TransferCard, parcelText, type Transfer } from './stock/transfers';
 
 /** The daily round of a section / department head, laid out for a phone. */
@@ -92,8 +93,8 @@ export default function MySection() {
     return <div className="card mx-auto max-w-2xl"><EmptyState title="No section is assigned to you" description="Ask your store administrator to make you head of a section or department." /></div>;
   }
 
-  const active = step === 'attendance' || step === 'stock' || step === 'sop' || step === 'tasks' || step === 'team' ? step : 'home';
-  const titles = { home: unit.name, attendance: 'Attendance', stock: 'Stock and parcels', sop: 'Daily SOPs', tasks: 'Tasks', team: 'My team' };
+  const active = step === 'attendance' || step === 'stock' || step === 'sop' || step === 'tasks' || step === 'team' || step === 'documents' ? step : 'home';
+  const titles = { home: unit.name, attendance: 'Attendance', stock: 'Stock and parcels', sop: 'Daily SOPs', tasks: 'Tasks', team: 'My team', documents: 'Employee documents' };
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -102,7 +103,7 @@ export default function MySection() {
           <h1 className="text-xl font-semibold text-ink-900">{titles[active]}</h1>
           <p className="text-sm text-ink-600">{active === 'home' ? `${unit.locationName}${unit.departmentName && unit.departmentName !== unit.name ? ` · ${unit.departmentName}` : ''} · ${user?.fullName ?? ''}` : `${unit.name}, ${unit.locationName}`}</p>
         </div>
-        {active !== 'tasks' && active !== 'team' && <input type="date" className="input h-11 w-auto text-base" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />}
+        {active !== 'tasks' && active !== 'team' && active !== 'documents' && <input type="date" className="input h-11 w-auto text-base" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />}
       </div>
       {mine.units.length > 1 && active !== 'tasks' && (
         <select className="input h-11 text-base" aria-label="Section" value={unit.id} onChange={(e) => { setUnitId(Number(e.target.value)); sessionStorage.setItem('my_section_unit', e.target.value); }}>
@@ -116,6 +117,7 @@ export default function MySection() {
       )}
       {active === 'home' && <><MyDuty /><Today unit={unit} date={date} /></>}
       {active === 'team' && <TeamStep key={unit.id} unit={unit} registerUrl={registerPath(unit, todayDateString())} />}
+      {active === 'documents' && <EmployeeDocumentList key={unit.id} unit={{ locationId: unit.locationId, departmentId: unit.departmentId, sectionId: unit.scopeType === 'section' ? unit.sectionId : null }} />}
       {active === 'attendance' && <AttendanceStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.attendance} />}
       {active === 'stock' && <StockStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.stock} />}
       {active === 'sop' && <SopStep key={date} date={date} />}

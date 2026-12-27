@@ -241,10 +241,10 @@ export class RoleSopService {
         `SELECT s.id, s.name, COALESCE(s.location_id, f.location_id) AS location_id, s.department_id
          FROM mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id
          WHERE s.is_active = 1 AND ${inStores('COALESCE(s.location_id, f.location_id)', true)} ORDER BY s.name`),
-      query<{ id: number; name: string }>('SELECT id, name FROM roles ORDER BY level DESC, name'),
+      query<{ id: number; name: string }>("SELECT id, name FROM roles WHERE slug <> 'super_admin' ORDER BY level DESC, name"),
       query<{ id: number; full_name: string; employee_code: string; location_id: number | null; department_id: number | null; section_id: number | null }>(
         `SELECT e.id, e.full_name, e.employee_code, e.location_id, e.department_id, e.section_id
-         FROM employees e WHERE e.status = 'active' AND ${inStores('e.location_id', false)} ORDER BY e.full_name`),
+         FROM employees e WHERE e.status = 'active' AND e.role_id NOT IN (SELECT id FROM roles WHERE slug = 'super_admin') AND ${inStores('e.location_id', false)} ORDER BY e.full_name`),
       query<{ category: string }>('SELECT DISTINCT category FROM role_sop_templates ORDER BY category'),
     ]);
     const num = (v: number | null) => (v ? Number(v) : null);

@@ -400,6 +400,7 @@ export function AssignmentTab({ data, perms, initialUnassigned }: { data: Master
                 departmentId: departmentId ? Number(departmentId) : undefined,
                 designationId: designationId ? Number(designationId) : undefined,
                 status: status || undefined,
+                everyone: true,
               }
             : undefined
         }

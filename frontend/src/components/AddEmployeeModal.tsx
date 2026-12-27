@@ -48,6 +48,7 @@ export default function AddEmployeeModal({
     joiningDate: new Date().toISOString().slice(0, 10),
     employmentType: 'full_time',
     password: '',
+    giveAccess: false,
   });
 
   useEffect(() => {
@@ -129,6 +130,7 @@ export default function AddEmployeeModal({
         joiningDate: form.joiningDate || undefined,
         employmentType: form.employmentType || 'full_time',
         password: form.password,
+        giveAccess: form.giveAccess,
       });
       toast.success(`Employee created${res.employeeCode ? ` (${res.employeeCode})` : ''}.`);
       setForm({
@@ -151,6 +153,7 @@ export default function AddEmployeeModal({
         joiningDate: new Date().toISOString().slice(0, 10),
         employmentType: 'full_time',
         password: '',
+        giveAccess: false,
       });
       window.dispatchEvent(new CustomEvent('org:synced'));
       onCreated();
@@ -419,6 +422,11 @@ export default function AddEmployeeModal({
               </Field>
             </div>
           </div>
+
+          <label className="flex min-h-11 items-center gap-2 text-sm text-ink-700">
+            <input type="checkbox" checked={form.giveAccess} onChange={(e) => setForm((f) => ({ ...f, giveAccess: e.target.checked }))} />
+            Give access to the app now (or later under User Access)
+          </label>
 
           <div className="flex justify-end gap-2 pt-2 border-t border-ink-100">
             <button type="button" className="btn-secondary btn-sm" disabled={saving} onClick={onClose}>

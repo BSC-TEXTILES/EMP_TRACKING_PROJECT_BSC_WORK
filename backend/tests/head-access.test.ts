@@ -89,9 +89,10 @@ describe('the people a head sees', () => {
       expect((await who.sectionHead.agent.get(`/api/attendance/history?employeeId=${id}`)).status).toBe(403);
     }
   });
-  it('salary and HR documents still follow the reporting line', async () => {
+  it('salary still follows the reporting line; documents are those of the own team', async () => {
     expect((await who.sectionHead.agent.get(`/api/hr/salaries?employeeId=${staff.inSection}`)).status).toBe(403);
-    expect((await who.sectionHead.agent.get(`/api/hr/documents?employeeId=${staff.inSection}`)).status).toBe(403);
+    expect((await who.sectionHead.agent.get(`/api/employee-documents/${staff.inSection}`)).status).toBe(200);
+    expect((await who.sectionHead.agent.get(`/api/employee-documents/${staff.reportsButElsewhere}`)).status).toBe(403);
   });
   it('an ordinary employee sees only themselves; a Store Manager keeps the register of the store', async () => {
     expect(await employeeIds(who.employee.agent)).toEqual([who.employee.id]);

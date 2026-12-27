@@ -3,6 +3,7 @@ import { execute, nextSequence, query, queryOne, transaction, txQuery, txQueryOn
 import { recordAudit } from '../lib/audit.js';
 import { addDays, today, toIso } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
+import { assertNoSuperAdmin, withoutSuperAdmin } from '../lib/superAdmin.js';
 import { assertCanAllocateTo, assertEmployeeAccess, idsFilterSql, locationEmployeeClause, subtreeIds } from '../lib/scope.js';
 import { emitToEmployee, emitToEmployees } from '../realtime/io.js';
 import { NotificationService } from './NotificationService.js';
@@ -182,6 +183,7 @@ export class TaskService {
     if (input.dueDate && input.startDate && input.dueDate < input.startDate) {
       throw ApiError.badRequest('Due date cannot be before the start date.');
     }
+    await assertNoSuperAdmin(input.assigneeIds);
     for (const assignee of input.assigneeIds) {
       await assertCanAllocateTo(actor, assignee);
       const employee = await queryOne<{ id: number }>("SELECT id FROM employees WHERE id = ? AND status = 'active'", [assignee]);
@@ -905,6 +907,7 @@ export class TaskService {
       case 'reassign': {
         if (!isManager) throw ApiError.forbidden('Only the allocating manager can reassign tasks.');
         if (!payload.assigneeId) throw ApiError.badRequest('Select an employee to reassign to.');
+        await assertNoSuperAdmin([payload.assigneeId]);
         await assertCanAllocateTo(user, payload.assigneeId);
         await transaction(async (conn) => {
           await conn.query('DELETE FROM task_assignments WHERE task_id = ? AND status = ?', [taskId, 'assigned']);
@@ -1024,7 +1027,9 @@ export class TaskService {
     }
     if (task.recurrence_end_date && nextDue > String(task.recurrence_end_date)) return;
 
-    const assignees = await query<{ employee_id: number }>('SELECT employee_id FROM task_assignments WHERE task_id = ?', [task.id]);
+    const had = await query<{ employee_id: number }>('SELECT employee_id FROM task_assignments WHERE task_id = ?', [task.id]);
+    const assignees = (await withoutSuperAdmin(had.map((a) => Number(a.employee_id)))).map((employee_id) => ({ employee_id }));
+    if (had.length > 0 && assignees.length === 0) return;
     const seqRow = await queryOne<{ setting_value: string }>("SELECT setting_value FROM system_settings WHERE setting_key = 'task_no_seq'");
     const nextNo = Number(seqRow?.setting_value ?? 0) + 1;
     await execute(
@@ -1229,6 +1234,7 @@ export class TaskService {
   ) {
     const existing = await queryOne<TaskRow>('SELECT * FROM tasks WHERE id = ? AND archived_at IS NULL', [taskId]);
     if (!existing) throw ApiError.notFound('Task not found');
+    if (input.assigneeIds?.length) await assertNoSuperAdmin(input.assigneeIds);
 
     const updates: string[] = [];
     const params: unknown[] = [];

@@ -1,0 +1,292 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, errorMessage } from '../lib/api';
+import { formatDate } from '../lib/format';
+import { mediaUrl, openExternal } from '../lib/native';
+import { useToast } from '../contexts/ToastContext';
+import { Avatar, Badge, ConfirmDialog, EmptyState, Field, Modal, Pagination, Skeleton, StatCard } from './ui';
+import { Icon } from './icons';
+
+type State = 'missing' | 'waiting' | 'checked' | 'rejected';
+type Required = 'id_photo' | 'aadhaar' | 'bank_proof';
+interface PersonRow {
+  id: number; employeeCode: string; fullName: string; photoUrl: string | null; designation: string | null; department: string | null; store: string | null;
+  documents: Record<Required, State>; missing: Required[]; waiting: boolean;
+}
+interface Overview { summary: { total: number; complete: number; missing: number; waiting: number }; total: number; employees: PersonRow[]; canCheck: boolean }
+interface Doc {
+  id: number; documentType: string; title: string; url: string | null; fileType: string; status: 'pending' | 'verified' | 'rejected'; note: string | null;
+  createdAt: string; uploadedBy: string | null; checkedBy: string | null; canRemove: boolean;
+}
+interface Detail { employee: { id: number; employeeCode: string; fullName: string; photoUrl: string | null }; documents: Doc[]; canAdd: boolean; canCheck: boolean }
+
+const REQUIRED: { key: Required; label: string; hint: string }[] = [
+  { key: 'id_photo', label: 'Photo for the ID card', hint: 'Face to the camera, plain background.' },
+  { key: 'aadhaar', label: 'Aadhaar card', hint: 'Front and back, two photos.' },
+  { key: 'bank_proof', label: 'Bank passbook copy', hint: 'The first page with name, account number and IFSC.' },
+];
+const OTHERS = [
+  { key: 'pan', label: 'PAN card' }, { key: 'resume', label: 'Resume' }, { key: 'offer_letter', label: 'Offer letter' },
+  { key: 'experience', label: 'Experience certificate' }, { key: 'education', label: 'Education certificate' }, { key: 'other', label: 'Other document' },
+];
+const STATE: Record<State, { text: string; tone: string }> = {
+  missing: { text: 'Missing', tone: 'danger' }, rejected: { text: 'Add again', tone: 'danger' }, waiting: { text: 'To be checked', tone: 'warning' }, checked: { text: 'Checked', tone: 'success' },
+};
+const SHORT: Record<Required, string> = { id_photo: 'Photo', aadhaar: 'Aadhaar', bank_proof: 'Passbook' };
+
+/** Phone photos are made smaller before sending; the writing on a card stays readable. */
+async function smaller(file: File): Promise<File> {
+  if (!file.type.startsWith('image/')) return file;
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, 2200 / Math.max(bitmap.width, bitmap.height));
+    if (scale === 1 && file.size < 1_500_000 && /^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
+    return blob ? new File([blob], 'document.jpg', { type: 'image/jpeg' }) : file;
+  } catch {
+    return file;
+  }
+}
+
+/** Employees and what each has handed in. `unit` limits it to one section or department of a head. */
+export function EmployeeDocumentList({ unit }: { unit?: { locationId: number; departmentId: number | null; sectionId: number | null } }) {
+  const [data, setData] = useState<Overview | null>(null);
+  const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const [show, setShow] = useState('');
+  const [missing, setMissing] = useState('');
+  const [storeId, setStoreId] = useState('');
+  const [stores, setStores] = useState<{ id: number; name: string }[]>([]);
+  const [page, setPage] = useState(1);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const pageSize = 50;
+  const isTeam = Boolean(unit);
+  const place = unit ? `&locationId=${unit.locationId}${unit.sectionId ? `&sectionId=${unit.sectionId}` : unit.departmentId ? `&departmentId=${unit.departmentId}` : ''}` : storeId ? `&locationId=${storeId}` : '';
+
+  const latest = useRef(0);
+  const load = useCallback(async () => {
+    const turn = ++latest.current;
+    const q = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    if (search.trim()) q.set('search', search.trim());
+    if (show) q.set('show', show);
+    if (missing) q.set('missing', missing);
+    try {
+      const res = await api.get<Overview>(`/employee-documents?${q}${place}`);
+      if (turn === latest.current) { setData(res); setError(''); }
+    } catch (err) {
+      if (turn === latest.current) setError(errorMessage(err));
+    }
+  }, [page, search, show, missing, place]);
+  useEffect(() => {
+    const t = window.setTimeout(() => void load(), search ? 250 : 0);
+    return () => window.clearTimeout(t);
+  }, [load, search]);
+  useEffect(() => {
+    if (!isTeam) api.get<{ locations: { id: number; name: string }[] }>('/employees/allowed-locations').then((r) => setStores(r.locations ?? [])).catch(() => undefined);
+  }, [isTeam]);
+
+  const choose = (set: (v: string) => void, value: string) => { set(value); setPage(1); };
+  const s = data?.summary;
+  const card = (label: string, value: number, key: string, tone?: 'success' | 'warning' | 'danger') => (
+    <StatCard label={label} value={value} tone={tone} active={show === key} onClick={() => choose(setShow, show === key ? '' : key)} />
+  );
+
+  return (
+    <div className="touch space-y-4">
+      {s && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <StatCard label="Employees" value={s.total} active={show === ''} onClick={() => choose(setShow, '')} />
+          {card('Something missing', s.missing, 'missing', 'danger')}
+          {card('To be checked', s.waiting, 'waiting', 'warning')}
+          {card('All handed in', s.complete, 'complete', 'success')}
+        </div>
+      )}
+      <div className={`card grid grid-cols-1 gap-3 p-3 ${isTeam ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
+        <Field label="Find"><input type="search" className="input" placeholder="Name or employee ID" value={search} onChange={(e) => choose(setSearch, e.target.value)} /></Field>
+        <Field label="Missing document">
+          <select className="input" value={missing} onChange={(e) => choose(setMissing, e.target.value)}>
+            <option value="">Any</option>
+            {REQUIRED.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
+          </select>
+        </Field>
+        {!isTeam && (
+          <Field label="Store">
+            <select className="input" value={storeId} onChange={(e) => choose(setStoreId, e.target.value)}>
+              <option value="">All stores</option>
+              {stores.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          </Field>
+        )}
+      </div>
+
+      {error && <p role="alert" className="card p-4 text-sm text-red-700">{error}</p>}
+      {!data ? !error && <div className="card p-4"><Skeleton lines={6} /></div> : (
+        <div className="card">
+          {data.employees.length === 0 ? <EmptyState title="Nobody found" description="Change the filters or the search." /> : (
+            <ul className="divide-y divide-ink-100">
+              {data.employees.map((p) => (
+                <li key={p.id} className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <Avatar name={p.fullName} src={p.photoUrl} size={38} />
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-ink-900">{p.fullName}</p>
+                      <p className="truncate text-sm text-ink-600">{[p.employeeCode, p.designation, ...(isTeam ? [] : [p.department, p.store])].filter(Boolean).join(' · ')}</p>
+                    </div>
+                  </div>
+                  <dl className="grid grid-cols-3 gap-2 md:w-96">
+                    {REQUIRED.map((r) => (
+                      <div key={r.key} className="min-w-0">
+                        <dt className="text-xs text-ink-600">{SHORT[r.key]}</dt>
+                        <dd className="mt-0.5"><Badge tone={STATE[p.documents[r.key]].tone}>{STATE[p.documents[r.key]].text}</Badge></dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <button type="button" className={`${p.missing.length ? 'btn-primary' : 'btn-secondary'} shrink-0 md:w-36`} aria-label={`Documents of ${p.fullName}`} onClick={() => setOpenId(p.id)}>
+                    {p.missing.length ? 'Add documents' : 'Open'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {data.total > pageSize && <div className="border-t border-ink-100"><Pagination page={page} pageSize={pageSize} total={data.total} onPage={setPage} /></div>}
+        </div>
+      )}
+      {openId !== null && <PersonDocuments key={openId} employeeId={openId} onClose={() => setOpenId(null)} onChanged={() => void load()} />}
+    </div>
+  );
+}
+
+function PersonDocuments({ employeeId, onClose, onChanged }: { employeeId: number; onClose: () => void; onChanged: () => void }) {
+  const { toast } = useToast();
+  const [data, setData] = useState<Detail | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const [other, setOther] = useState('');
+  const [rejecting, setRejecting] = useState<Doc | null>(null);
+  const [reason, setReason] = useState('');
+  const [removing, setRemoving] = useState<Doc | null>(null);
+
+  const load = useCallback(async () => {
+    try { setData(await api.get<Detail>(`/employee-documents/${employeeId}`)); setError(''); } catch (err) { setError(errorMessage(err)); }
+  }, [employeeId]);
+  useEffect(() => { void load(); }, [load]);
+
+  const run = async (key: string, work: () => Promise<unknown>, done: string) => {
+    setBusy(key);
+    try {
+      await work();
+      toast(done, 'success');
+      setRejecting(null);
+      setRemoving(null);
+      await load();
+      onChanged();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setBusy('');
+    }
+  };
+  const add = (type: string, files: File[]) => run(type, async () => {
+    for (const file of files) {
+      const form = new FormData();
+      form.append('documentType', type);
+      form.append('file', await smaller(file));
+      await api.postForm(`/employee-documents/${employeeId}`, form);
+    }
+  }, files.length > 1 ? `${files.length} files added.` : 'Added.');
+  const check = (doc: Doc, status: 'verified' | 'rejected', note?: string) =>
+    run(`c${doc.id}`, () => api.patch(`/employee-documents/files/${doc.id}`, { status, note }), status === 'verified' ? 'Marked as checked.' : 'Sent back.');
+
+  const group = (key: string, label: string, hint?: string) => {
+    const docs = data!.documents.filter((d) => d.documentType === key);
+    return (
+      <section key={key} className="rounded-lg border border-ink-200 p-3">
+        <h3 className="font-semibold text-ink-900">{label}</h3>
+        {docs.length === 0 && hint && <p className="text-sm text-ink-600">{hint}</p>}
+        {docs.length > 0 && (
+          <ul className="mt-2 space-y-3">
+            {docs.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-start gap-3">
+                <Preview doc={d} />
+                <div className="min-w-0 flex-1 basis-40 text-sm">
+                  <Badge tone={d.status === 'verified' ? 'success' : d.status === 'rejected' ? 'danger' : 'warning'}>{d.status === 'verified' ? 'Checked' : d.status === 'rejected' ? 'Add again' : 'To be checked'}</Badge>
+                  <p className="mt-1 text-ink-600">Added {formatDate(d.createdAt)}{d.uploadedBy ? ` by ${d.uploadedBy}` : ''}</p>
+                  {d.note && <p className="text-ink-800">{d.note}</p>}
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {data!.canCheck && d.status !== 'verified' && <button type="button" className="btn-primary btn-sm" disabled={Boolean(busy)} onClick={() => void check(d, 'verified')}>Mark checked</button>}
+                    {data!.canCheck && d.status !== 'rejected' && <button type="button" className="btn-secondary btn-sm" disabled={Boolean(busy)} onClick={() => { setReason(''); setRejecting(d); }}>Not right</button>}
+                    {d.canRemove && <button type="button" className="btn-ghost btn-sm" disabled={Boolean(busy)} onClick={() => setRemoving(d)}>Remove</button>}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {data!.canAdd && <AddFile label={docs.length ? 'Add another' : 'Choose file'} name={label} photoOnly={key === 'id_photo'} busy={busy === key} disabled={Boolean(busy)} onFiles={(files) => void add(key, files)} />}
+      </section>
+    );
+  };
+
+  const kept = data ? OTHERS.filter((o) => data.documents.some((d) => d.documentType === o.key) || other === o.key) : [];
+  return (
+    <Modal open onClose={onClose} size="lg" className="touch" title={data ? `Documents of ${data.employee.fullName}` : 'Documents'}
+      footer={<button type="button" className="btn-secondary" onClick={onClose}>Close</button>}>
+      {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
+      {!data ? !error && <Skeleton lines={6} /> : (
+        <div className="space-y-3">
+          <p className="text-sm text-ink-700">{data.employee.employeeCode}. Only the head of the department, HR, the Data Analyst and the Super Admin can open these. Never ask for a bank password or PIN.</p>
+          {REQUIRED.map((r) => group(r.key, r.label, r.hint))}
+          {kept.map((o) => group(o.key, o.label))}
+          {data.canAdd && kept.length < OTHERS.length && (
+            <Field label="Add something else">
+              <select className="input" value="" onChange={(e) => setOther(e.target.value)}>
+                <option value="">Choose</option>
+                {OTHERS.filter((o) => !kept.includes(o)).map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+              </select>
+            </Field>
+          )}
+        </div>
+      )}
+      <Modal open={rejecting !== null} onClose={() => setRejecting(null)} size="sm" className="touch" title="What is wrong?"
+        footer={<><button type="button" className="btn-secondary" onClick={() => setRejecting(null)}>Cancel</button><button type="button" className="btn-primary" disabled={!reason.trim() || Boolean(busy)} onClick={() => void check(rejecting!, 'rejected', reason.trim())}>Send back</button></>}>
+        <Field label="Reason" hint="The department head sees this."><input className="input" maxLength={300} placeholder="Photo is not clear" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+      </Modal>
+      <ConfirmDialog open={removing !== null} title="Remove this file?" description="It is taken off the list. You can add another one." confirmLabel="Remove" busy={Boolean(busy)}
+        onClose={() => setRemoving(null)} onConfirm={() => void run(`r${removing!.id}`, () => api.del(`/employee-documents/files/${removing!.id}`), 'Removed.')} />
+    </Modal>
+  );
+}
+
+function Preview({ doc }: { doc: Doc }) {
+  const [failed, setFailed] = useState(false);
+  if (!doc.url) return <span className="flex h-24 w-32 items-center justify-center rounded-lg bg-ink-50 text-sm text-ink-600">No file</span>;
+  const image = doc.fileType.startsWith('image/') && !failed;
+  return (
+    <button type="button" className="flex h-24 w-32 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-ink-200 bg-ink-50 text-sm font-medium text-brand-700" aria-label={`Open ${doc.title}`} onClick={() => void openExternal(doc.url!, true)}>
+      {image ? <img src={mediaUrl(doc.url)} alt="" loading="lazy" className="h-full w-full object-contain" onError={() => setFailed(true)} /> : <span className="flex items-center gap-1.5"><Icon name="file" size={18} /> Open file</span>}
+    </button>
+  );
+}
+
+function AddFile({ label, name, photoOnly, busy, disabled, onFiles }: { label: string; name: string; photoOnly: boolean; busy: boolean; disabled: boolean; onFiles: (files: File[]) => void }) {
+  const camera = useRef<HTMLInputElement>(null);
+  const chooser = useRef<HTMLInputElement>(null);
+  const take = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = [...(e.target.files ?? [])];
+    e.target.value = '';
+    if (files.length) onFiles(files);
+  };
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      {/* The camera button is for phones; a computer has only the file chooser. */}
+      <button type="button" className="btn-primary flex-1 sm:hidden" disabled={disabled} aria-label={`Take a photo: ${name}`} onClick={() => camera.current?.click()}><Icon name="camera" size={18} /> {busy ? 'Sending…' : 'Take photo'}</button>
+      <button type="button" className="btn-secondary flex-1 sm:flex-none" disabled={disabled} aria-label={`Choose a file: ${name}`} onClick={() => chooser.current?.click()}><Icon name="upload" size={18} /> {busy ? 'Sending…' : label}</button>
+      <input ref={camera} type="file" accept="image/*" capture="environment" className="hidden" tabIndex={-1} onChange={take} />
+      <input ref={chooser} type="file" multiple={!photoOnly} accept={photoOnly ? 'image/jpeg,image/png,image/webp' : 'image/jpeg,image/png,image/webp,application/pdf'} className="hidden" tabIndex={-1} onChange={take} />
+    </div>
+  );
+}

@@ -2003,8 +2003,8 @@ export class MallOperationsService {
                 }
                 else {
                     await execute(`INSERT INTO employees
-               (employee_code, full_name, email, mobile, password_hash, role_id, department_id, designation_id, location_id, floor_id, section_id, gender, shift_code, employment_type, status, joining_date)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+               (employee_code, full_name, email, mobile, password_hash, role_id, department_id, designation_id, location_id, floor_id, section_id, gender, shift_code, employment_type, status, joining_date, app_access)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, [
                         employeeCode,
                         fullName,
                         email,

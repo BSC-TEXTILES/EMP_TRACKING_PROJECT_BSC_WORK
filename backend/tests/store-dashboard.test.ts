@@ -36,7 +36,11 @@ beforeAll(async () => {
   as.admin = await signIn(app, 'renukaradhya@bsctextiles.in');
   for (const key of ['a', 'head', 'sm', 'hr', 'other']) as[key] = await signIn(app, who[key].email);
 });
-afterAll(async () => { await closePool(); });
+afterAll(async () => {
+  // Other test files expect the usual Sunday off.
+  await execute('UPDATE employees SET weekly_off_day = 0');
+  await closePool();
+});
 
 describe('manager dashboard', () => {
   it('counts the same people as the attendance register', async () => {
