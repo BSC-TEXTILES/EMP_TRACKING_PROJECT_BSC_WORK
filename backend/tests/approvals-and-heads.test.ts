@@ -58,6 +58,8 @@ beforeAll(async () => {
   await add('belJam', 'junior_admin_manager', { location: bel });
   await add('hr', 'hr_manager', { location: dav });
   await add('hr2', 'hr_executive', { location: dav });
+  await add('hr3', 'hr_manager', { location: bel });
+  await execute('INSERT INTO location_hr_assignments (location_id, employee_id, assigned_by) VALUES (?, ?, ?)', [dav, who.hr3.id, who.hr.id]);
   await add('belHr', 'hr_manager', { location: bel });
   await add('asm', 'assistant_store_manager', { location: dav });
   await add('belAsm', 'assistant_store_manager', { location: bel });
@@ -71,15 +73,16 @@ afterAll(async () => {
   await execute("UPDATE employees SET status = 'inactive' WHERE id IN (?)", [Object.values(who).map((w) => w.id)]);
   await execute('UPDATE supervisor_assignments SET is_active = 0 WHERE employee_id IN (?)', [Object.values(who).map((w) => w.id)]);
   await execute("UPDATE stationery_items SET is_active = 0 WHERE name = 'Shared test pens'");
+  await execute('DELETE FROM location_hr_assignments WHERE employee_id = ?', [who.hr3.id]);
   await closePool();
 });
 
-describe('leave with several heads, the Junior Admin Manager and HR', () => {
-  it('is seen and answered by either head of the section, the department heads, the ASM and the Junior Admin Manager; not by others', async () => {
+describe('leave with several heads and several HR', () => {
+  it('is seen and answered by either head of the section, the department heads and the ASM, then by any HR of the store; not by others', async () => {
     const id = await leaveOf('staff', 'sec1');
-    for (const key of ['sec1', 'sec2', 'dept1', 'dept2', 'asm', 'jam', 'hr', 'hr2']) expect(await sees(key, 'leave', id), key).toBe(true);
-    for (const key of ['other', 'loose', 'belJam', 'belHr', 'belAsm', 'staff']) expect(await sees(key, 'leave', id), key).toBe(false);
-    for (const key of ['other', 'loose', 'belJam', 'belAsm']) expect((await who[key].agent.post(`/api/leave/${id}/decide`).send({ approve: true, stage: 'manager' })).status, key).toBe(403);
+    for (const key of ['sec1', 'sec2', 'dept1', 'dept2', 'asm', 'hr', 'hr2', 'hr3']) expect(await sees(key, 'leave', id), key).toBe(true);
+    for (const key of ['other', 'loose', 'jam', 'belJam', 'belHr', 'belAsm', 'staff']) expect(await sees(key, 'leave', id), key).toBe(false);
+    for (const key of ['other', 'loose', 'jam', 'belJam', 'belAsm']) expect((await who[key].agent.post(`/api/leave/${id}/decide`).send({ approve: true, stage: 'manager' })).status, key).toBe(403);
     expect((await who.jam.agent.post(`/api/leave/${id}/decide`).send({ approve: true, stage: 'hr' })).status, 'the HR step stays with HR').toBe(403);
     expect((await answer('sec2', 'leave', id)).body).toEqual({ done: false });
     expect(await leave(id)).toMatchObject({ status: 'pending_hr', manager_status: 'approved', manager_action_by: who.sec2.id });
@@ -87,31 +90,44 @@ describe('leave with several heads, the Junior Admin Manager and HR', () => {
     expect((await waiting('hr2', 'leave')).find((i) => Number(i.id) === id)!.steps.map((s) => s.state)).toEqual(['approved', 'pending']);
     expect((await answer('hr2', 'leave', id)).body, 'another HR than the chosen one').toEqual({ done: true });
     expect((await leave(id))!.status).toBe('approved');
+    for (const key of ['hr', 'hr3']) expect(await sees(key, 'leave', id), `${key}: the first answer counts`).toBe(false);
+    const row = (await who.staff.agent.get('/api/leave')).body.items.find((l: { id: number }) => l.id === id);
+    expect(row, 'shows who really answered').toMatchObject({ managerName: who.sec2.name, hrName: who.hr2.name });
+    const next = await leaveOf('staff', 'sec1');
+    const names = (await who.staff.agent.get('/api/leave')).body.items.find((l: { id: number }) => l.id === next).hrName;
+    for (const key of ['hr', 'hr2', 'hr3']) expect(names).toContain(who[key].name);
+    expect((await answer('hr3', 'leave', next)).status, 'HR of another store assigned to this one').toBe(200);
   });
 
-  it('the Junior Admin Manager gives the first answer for employees, but never for heads or themselves', async () => {
-    const id = await leaveOf('staff', 'sec1');
-    expect((await answer('jam', 'leave', id, false)).status, 'needs a reason').toBe(400);
-    expect((await answer('jam', 'leave', id)).status).toBe(200);
-    expect((await leave(id))!.status).toBe('pending_hr');
+  it('the Junior Admin Manager has no part in leave, also as head of a section or as the one people report to', async () => {
+    const id = await leaveOf('staff', 'jam');
+    const none = async () => {
+      expect(await sees('jam', 'leave', id)).toBe(false);
+      for (const stage of ['manager', 'hr']) expect((await who.jam.agent.post(`/api/leave/${id}/decide`).send({ approve: true, stage })).status, stage).toBe(403);
+      for (const scope of ['team', 'all']) expect((await who.jam.agent.get(`/api/leave?scope=${scope}`)).body.items.filter((l: { employeeId: number }) => l.employeeId !== who.jam.id)).toEqual([]);
+      expect((await who.jam.agent.get(`/api/leave?employeeId=${who.staff.id}`)).status).toBe(403);
+      expect((await who.jam.agent.get(`/api/leave/balances?employeeId=${who.staff.id}`)).status).toBe(403);
+      expect((await who.jam.agent.get(`/api/leave/for/${who.staff.id}`)).status).toBe(403);
+    };
+    await none();
+    await makeHead(who.jam.id, dav, { section: shirts });
+    await none();
+    await execute('UPDATE supervisor_assignments SET is_active = 0 WHERE employee_id = ?', [who.jam.id]);
+    // Their own leave is asked for as before, and goes past them for the people who report to them.
+    expect((await who.jam.agent.get('/api/leave/application-context')).body).toMatchObject({ canApply: true, manager: { id: who.asm.id } });
+    await execute('UPDATE employees SET manager_id = ? WHERE id = ?', [who.jam.id, who.staff.id]);
+    expect((await who.staff.agent.get('/api/leave/application-context')).body.manager.id).toBe(who.asm.id);
+    await execute('UPDATE employees SET manager_id = ? WHERE id = ?', [who.sec1.id, who.staff.id]);
+    expect((await answer('sec1', 'leave', id)).status, 'an old request addressed to them is answered by the head').toBe(200);
+  });
+
+  it('a head is not answered for by the other head of the same unit', async () => {
     const ofHead = await leaveOf('sec1', 'dept1');
-    expect(await sees('jam', 'leave', ofHead)).toBe(false);
-    expect((await who.jam.agent.post(`/api/leave/${ofHead}/decide`).send({ approve: true, stage: 'manager' })).status).toBe(403);
-    expect(await sees('sec2', 'leave', ofHead), 'not the other head of the same section').toBe(false);
+    expect(await sees('sec2', 'leave', ofHead)).toBe(false);
     for (const key of ['dept1', 'dept2']) expect(await sees(key, 'leave', ofHead), key).toBe(true);
-    const own = await leaveOf('jam', 'asm');
-    expect(await sees('jam', 'leave', own)).toBe(false);
     const deptHead = await leaveOf('dept1', 'asm');
     expect(await sees('dept2', 'leave', deptHead)).toBe(false);
     expect(await sees('asm', 'leave', deptHead)).toBe(true);
-  });
-
-  it('a Junior Admin Manager who also heads a section still answers for the whole store', async () => {
-    await makeHead(who.jam.id, dav, { section: trousers });
-    const id = await leaveOf('staff', 'sec1');
-    expect(await sees('jam', 'leave', id)).toBe(true);
-    expect((await answer('jam', 'leave', id)).status).toBe(200);
-    await execute('UPDATE supervisor_assignments SET is_active = 0 WHERE employee_id = ?', [who.jam.id]);
   });
 
   it('people given to the other head of a section stay with that head', async () => {
@@ -122,21 +138,23 @@ describe('leave with several heads, the Junior Admin Manager and HR', () => {
     await execute('UPDATE employees SET assigned_supervisor_id = NULL WHERE id = ?', [who.staff.id]);
   });
 
-  it('a new request tells the heads of the section, the Junior Admin Manager and HR, and either head may apply for staff', async () => {
+  it('a new request tells the heads of the section and every HR of the store, and either head may apply for staff', async () => {
     const day = addDays(today(), 80);
-    const sent = await who.sec2.agent.post(`/api/leave/for/${who.staff.id}`).send({ leaveTypeId: leaveType, startDate: day, endDate: day, reason: 'Family', hrApproverId: who.hr.id });
+    const sent = await who.sec2.agent.post(`/api/leave/for/${who.staff.id}`).send({ leaveTypeId: leaveType, startDate: day, endDate: day, reason: 'Family' });
     expect(sent.status, JSON.stringify(sent.body)).toBe(201);
     expect(await leave(sent.body.id), 'applying is the head\'s own yes').toMatchObject({ manager_status: 'approved', manager_action_by: who.sec2.id });
-    expect((await told('jam', `Leave to approve: ${who.staff.name}`)).length).toBe(1);
+    expect((await told('sec1', 'New Leave Request%')).length).toBeGreaterThan(0);
+    expect((await told('jam', '%eave%')).length, 'nothing about leave').toBe(0);
     expect((await told('dept2', `Leave to approve: ${who.staff.name}`)).length, 'the section has heads').toBe(0);
-    expect((await told('hr', 'New Leave Request%')).length).toBeGreaterThan(0);
+    for (const key of ['hr', 'hr2', 'hr3']) { expect((await told(key, 'New Leave Request%')).length, key).toBe(1); expect((await told(key, 'Leave approved by Reporting Manager')).length, key).toBeGreaterThan(0); }
+    expect((await told('belHr', 'New Leave Request%')).length).toBe(0);
   });
 
   it('the paper of a request opens for those who answer it, and for nobody else', async () => {
     const up = await who.staff.agent.post('/api/files/upload').attach('file', PNG, { filename: 'paper.png', contentType: 'image/png' });
     await leaveOf('staff', 'sec1', Number(up.body.id));
-    for (const key of ['sec1', 'sec2', 'jam', 'hr', 'hr2', 'asm']) expect((await who[key].agent.get(`/api/files/${up.body.id}`)).status, key).toBe(200);
-    for (const key of ['other', 'belJam', 'belHr']) expect([403, 404], key).toContain((await who[key].agent.get(`/api/files/${up.body.id}`)).status);
+    for (const key of ['sec1', 'sec2', 'hr', 'hr2', 'hr3', 'asm']) expect((await who[key].agent.get(`/api/files/${up.body.id}`)).status, key).toBe(200);
+    for (const key of ['other', 'jam', 'belJam', 'belHr']) expect([403, 404], key).toContain((await who[key].agent.get(`/api/files/${up.body.id}`)).status);
   });
 });
 

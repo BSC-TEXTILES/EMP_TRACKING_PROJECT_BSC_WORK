@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { api, downloadFile, errorMessage } from '../lib/api';
 import { formatDate, todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Block, EodWork, Facts, type EodFigures } from '../components/EodFigures';
 import { Badge, Card, Field, PageHeader, Skeleton, Tabs } from '../components/ui';
@@ -40,6 +41,7 @@ interface OrgOption { id: number; name: string; locationId?: number | null; depa
 export default function DepartmentEod() {
   useDocumentTitle('Department EOD Report');
   const { toast } = useToast();
+  const biller = Boolean(useAuth().user?.biller);
 
   // My Section links here with the head's own store, department and section already chosen.
   const [params] = useSearchParams();
@@ -180,7 +182,7 @@ export default function DepartmentEod() {
     <div className="touch space-y-5">
       <PageHeader
         title="Department EOD Report"
-        description="One report for the day from what is already saved: attendance, stock, SOPs, tasks, issues and queries. Generate it, add your remarks and submit."
+        description={`One report for the day from what is already saved: attendance, ${biller ? '' : 'stock, '}SOPs, tasks, issues and queries. Generate it, add your remarks and submit.`}
         actions={
           <button type="button" className="btn-secondary print:hidden" onClick={() => window.print()}>
             Print View

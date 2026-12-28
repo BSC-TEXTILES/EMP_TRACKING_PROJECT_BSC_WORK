@@ -2,6 +2,7 @@ import { assertNoSuperAdmin, withoutSuperAdmin } from '../lib/superAdmin.js';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { execute, nextSequence, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { notABillerTask } from '../lib/billing.js';
 import { today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import {
@@ -824,7 +825,7 @@ export class StoreTaskService {
     const todayStr = today();
 
     const overdueRows = await query<{ id: number; title: string }>(
-      "SELECT id, title FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','pending_approval','cancelled','overdue') AND due_date < ?",
+      `SELECT id, title FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','pending_approval','cancelled','overdue') AND due_date < ? AND ${notABillerTask('tasks')}`,
       [todayStr],
     );
     for (const row of overdueRows) {

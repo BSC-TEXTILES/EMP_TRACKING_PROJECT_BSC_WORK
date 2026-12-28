@@ -1,5 +1,6 @@
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { isBiller } from '../lib/billing.js';
 import { dayBounds, formatDateDDMMYYYY, formatDateTime24, formatTime24, localDate, parseUtc } from '../lib/dates.js';
 import { readAnswer } from '../lib/checklistAnswers.js';
 import { sopAppliesSql } from '../lib/sopAudience.js';
@@ -19,12 +20,14 @@ export type EodStatus = 'draft' | 'submitted' | 'under_review' | 'approved' | 'r
 
 /**
  * Tasks that belong to one business day: still open and already started, due that day, or finished that day.
- * Takes the table prefix; the values are the date twice and then the day's start and end.
+ * Daily tasks without a deadline (billers) belong to their own day only.
+ * Takes the table prefix; the values are the date three times and then the day's start and end.
  */
 export const tasksOfDaySql = (t = '') => `${t}archived_at IS NULL AND ${t}status <> 'cancelled'
-  AND (${t}due_date = ? OR (COALESCE(${t}start_date, ${t}due_date, DATE(${t}created_at)) <= ? AND ${t}status <> 'completed')
+  AND (${t}due_date = ? OR (COALESCE(${t}start_date, ${t}due_date, DATE(${t}created_at)) <= ? AND ${t}status <> 'completed'
+      AND (${t}due_date IS NOT NULL OR ${t}generated_key IS NULL OR ${t}start_date = ?))
     OR (${t}completed_at >= ? AND ${t}completed_at < ?))`;
-export const tasksOfDayParams = (date: string) => { const day = dayBounds(date); return [date, date, day.start, day.end]; };
+export const tasksOfDayParams = (date: string) => { const day = dayBounds(date); return [date, date, date, day.start, day.end]; };
 
 /** What a day counts as in the reports. Each person is counted once: a half day is not also a present day. */
 export type Mark = 'present' | 'half' | 'absent' | 'leave' | 'off' | 'notMarked';
@@ -160,6 +163,8 @@ export class DepartmentEodService {
     );
     const hasStockRecord = Number(stockRow?.row_count ?? 0) > 0;
     const stock = {
+      /** Billing counters have no stock; the report leaves that part out. */
+      applies: !(user.biller || isBiller('department_head', [String(deptRow.name)])),
       hasRecord: hasStockRecord,
       openingBalance: hasStockRecord ? Number(stockRow?.opening ?? 0) : null,
       inwardQty: hasStockRecord ? Number(stockRow?.inward ?? 0) : null,
@@ -744,12 +749,13 @@ export class DepartmentEodService {
         if (s.open.length < s.pending + s.notCompleted) pdf.text('Only the first ones are named here; all of them are in the app.');
       }
 
-      pdf.heading('Stock');
+      const goods = k.applies !== false || k.hasRecord;
+      if (goods) pdf.heading('Stock');
       if (k.hasRecord) {
         pdf.figures([['Opening', amount(k.openingBalance)], ['Received', amount(k.inwardQty)], ['Sent out', amount(k.outwardQty)], ['Damaged', amount(k.damagedQty)], ['Closing', amount(k.closingStock)]]);
         if (k.cartonsReceived || k.cartonsOpened) pdf.text(`Cartons: ${amount(k.cartonsReceived)} received, ${amount(k.cartonsOpened)} opened.`);
         if (k.piecesOpened) pdf.text(`Pieces opened: ${amount(k.piecesOpened)}.`);
-      } else pdf.text('No stock entry for this day.');
+      } else if (goods) pdf.text('No stock entry for this day.');
 
       pdf.heading('Issues and queries', `${snap.issues.openIssues} open issues, ${snap.queries.pendingQueries} open queries`);
       const raised = [...(snap.issues.items ?? []).map((x) => ['Issue', x] as const), ...(snap.queries.items ?? []).map((x) => ['Query', x] as const)];

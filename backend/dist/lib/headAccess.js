@@ -4,6 +4,10 @@
  * they are signed in, on every page and every request. Somebody who also runs the store, HR or the
  * system keeps their full access and only gets My Section on top.
  */
+/** Leave is decided by the heads, the store's managers and HR. A Junior Admin Manager only asks for their own. */
+const NO_LEAVE_DUTY = new Set(['junior_admin_manager']);
+export const decidesNoLeave = (roleSlug) => NO_LEAVE_DUTY.has(roleSlug);
+const OWN_LEAVE = new Set(['leave.apply', 'leave.view.own']);
 /** Any of these means the person administers more than a department. */
 const ADMIN_PERMISSIONS = [
     '*', 'admin.dashboard', 'employees.manage', 'employees.view.all', 'org.manage', 'locations.manage', 'locations.view.all',
@@ -23,7 +27,11 @@ export const HEAD_PERMISSIONS = new Set([
 /** The department_head role is a management role elsewhere; as head of a unit it works like every other head. */
 const HEAD_LEVEL = 39;
 export function headAccess(input) {
-    const { roleSlug, roleLevel, permissions } = input;
+    const { roleSlug, roleLevel } = input;
+    let permissions = decidesNoLeave(roleSlug) ? input.permissions.filter((p) => !p.startsWith('leave.') || OWN_LEAVE.has(p)) : input.permissions;
+    // Stock is not the work of a biller (lib/billing.ts).
+    if (input.biller)
+        permissions = permissions.filter((p) => !p.startsWith('stock.'));
     const departmentHead = roleSlug === 'department_head';
     // The Junior Admin Manager role sees the attendance of its store; as head of a unit it works like every other head.
     const administers = permissions.some((p) => ADMIN_PERMISSIONS.includes(p) && !(roleSlug === 'junior_admin_manager' && p === 'attendance.view.all'));
@@ -33,7 +41,7 @@ export function headAccess(input) {
     const allowed = permissions.filter((p) => HEAD_PERMISSIONS.has(p));
     // This role marks attendance and stock through its level, which is lowered here.
     if (departmentHead)
-        allowed.push('attendance.manage', 'stock.view', 'stock.manage');
+        allowed.push('attendance.manage', ...(input.biller ? [] : ['stock.view', 'stock.manage']));
     // Every head can write down work for their own people; who those are is checked with each task.
     allowed.push('tasks.create', 'tasks.assign');
     return { headView: true, roleLevel: Math.min(roleLevel, HEAD_LEVEL), permissions: [...new Set(allowed)].sort() };

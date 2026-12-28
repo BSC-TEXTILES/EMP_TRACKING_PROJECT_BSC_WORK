@@ -1,6 +1,7 @@
 import { assertNoSuperAdmin, withoutSuperAdmin } from '../lib/superAdmin.js';
 import { execute, nextSequence, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { notABillerTask } from '../lib/billing.js';
 import { today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, assertCanAllocateTo, assertDepartmentAccess, assertLocationAccess, assertSectionAccess, locationEmployeeIds, structuralScope, } from '../lib/scope.js';
@@ -614,7 +615,7 @@ export class StoreTaskService {
     static async checkDeadlinesAndNotify(user) {
         assertTaskAssigner(user);
         const todayStr = today();
-        const overdueRows = await query("SELECT id, title FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','pending_approval','cancelled','overdue') AND due_date < ?", [todayStr]);
+        const overdueRows = await query(`SELECT id, title FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','pending_approval','cancelled','overdue') AND due_date < ? AND ${notABillerTask('tasks')}`, [todayStr]);
         for (const row of overdueRows) {
             await execute("UPDATE tasks SET status = 'overdue' WHERE id = ?", [row.id]);
             const assignees = await query('SELECT employee_id FROM task_assignments WHERE task_id = ?', [row.id]);

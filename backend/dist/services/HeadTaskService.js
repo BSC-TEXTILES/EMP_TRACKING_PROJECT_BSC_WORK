@@ -25,12 +25,12 @@ export class HeadTaskService {
         const date = day ?? now;
         if (date > now)
             throw ApiError.badRequest('Choose today or an earlier day.');
-        const rows = await query(`SELECT t.id, t.title, t.description, t.status, t.priority, t.time_slot, t.due_date, t.due_time, t.requires_evidence, t.evidence_file_id,
+        const rows = await query(`SELECT t.id, t.title, t.description, t.status, t.priority, t.time_slot, t.start_date, t.due_date, t.due_time, t.requires_evidence, t.evidence_file_id,
               t.requires_metric, t.metric_label, t.metric_unit, t.metric_value, t.rejection_reason, ta.completion_note, d.name AS department_name
        FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id LEFT JOIN departments d ON d.id = t.department_id
        WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status <> 'cancelled'
-         AND (t.start_date = ? OR t.due_date = ? OR (t.start_date < ? AND t.due_date > ?) OR (? = ? AND t.due_date < ? AND t.status NOT IN ${FINISHED}))
-       ORDER BY t.due_date DESC, FIELD(t.time_slot, 'morning','operations','evening','closing'), t.due_time, t.id LIMIT 300`, [user.id, date, date, date, date, date, now, date]);
+         AND (t.start_date = ? OR t.due_date = ? OR (t.start_date < ? AND t.due_date > ?) OR (? = ? AND (t.due_date < ? OR (t.due_date IS NULL AND t.generated_key IS NULL AND t.start_date < ?)) AND t.status NOT IN ${FINISHED}))
+       ORDER BY t.due_date DESC, FIELD(t.time_slot, 'morning','operations','evening','closing'), t.due_time, t.id LIMIT 300`, [user.id, date, date, date, date, date, now, date, date]);
         return {
             date,
             tasks: rows.map((r) => {
@@ -42,11 +42,12 @@ export class HeadTaskService {
                     description: r.description ? String(r.description) : null,
                     status,
                     done,
-                    overdue: !done && r.due_date !== null && String(r.due_date).slice(0, 10) < now,
+                    // A biller may finish at any time, so nothing of theirs is late.
+                    overdue: !user.biller && !done && r.due_date !== null && String(r.due_date).slice(0, 10) < now,
                     priority: String(r.priority),
                     timeSlot: r.time_slot ? String(r.time_slot) : null,
                     dueDate: r.due_date ? String(r.due_date).slice(0, 10) : null,
-                    dueTime: r.due_time ? String(r.due_time).slice(0, 5) : null,
+                    dueTime: r.due_time && !user.biller ? String(r.due_time).slice(0, 5) : null,
                     needsPhoto: Number(r.requires_evidence) === 1 && !r.evidence_file_id,
                     needsNumber: Number(r.requires_metric) === 1,
                     numberLabel: r.metric_label ? String(r.metric_label) : null,
@@ -54,7 +55,7 @@ export class HeadTaskService {
                     numberValue: r.metric_value === null ? null : String(r.metric_value),
                     rejectionReason: r.rejection_reason ? String(r.rejection_reason) : null,
                     note: r.completion_note ? String(r.completion_note) : null,
-                    canCorrect: status === 'pending_approval' && correctable({ due_date: r.due_date, start_date: null }),
+                    canCorrect: status === 'pending_approval' && correctable({ due_date: r.due_date, start_date: r.start_date }),
                     departmentName: r.department_name ? String(r.department_name) : null,
                 };
             }),

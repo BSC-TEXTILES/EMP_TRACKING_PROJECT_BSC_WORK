@@ -32,6 +32,8 @@ const USUAL_CHECKS = [
     'Section is clean and swept', 'Lights and fans are working', 'Stock is arranged by size and price', 'Price tags are on every piece',
     'Display and mannequins are neat', 'Trial room is clean', 'Damaged pieces are kept aside', 'Lights and fans are switched off at closing',
 ];
+/** Billing counters have no goods to arrange. */
+const BILLER_CHECKS = USUAL_CHECKS.filter((c) => /clean and swept|Lights and fans/.test(c));
 export class HeadUnitService {
     // ---------------------------------------------------------------- sections
     static async sections(user, unitId) {
@@ -214,7 +216,7 @@ export class HeadUnitService {
        WHERE ${list.clause} AND (i.is_active = 1 OR m.done = 1 OR m.answer IS NOT NULL) ORDER BY i.id`, [date, ...list.params]);
         return {
             date, submission, canMark: date === today() && !submission, answerTypes: ANSWER_TYPES,
-            usual: USUAL_CHECKS.filter((title) => !rows.some((r) => String(r.title).toLowerCase() === title.toLowerCase())),
+            usual: (user.biller ? BILLER_CHECKS : USUAL_CHECKS).filter((title) => !rows.some((r) => String(r.title).toLowerCase() === title.toLowerCase())),
             items: rows.map((r) => {
                 const read = readAnswer(String(r.answer_type), Number(r.done ?? 0) === 1, r.answer ? String(r.answer) : null);
                 const open = read.result === 'open';

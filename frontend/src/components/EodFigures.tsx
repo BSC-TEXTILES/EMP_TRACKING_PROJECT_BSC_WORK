@@ -4,7 +4,7 @@ import { StatusBadge } from './ui';
 /** What the API collects for one department and day (DepartmentEodService.collectData). */
 interface Listed { no: string; title: string; status: string; raisedBy: string }
 export interface EodFigures {
-  stock: { hasRecord: boolean } & Record<'openingBalance' | 'inwardQty' | 'cartonsReceived' | 'cartonsOpened' | 'outwardQty' | 'damagedQty' | 'closingStock', number | null> & { piecesOpened?: number | null };
+  stock: { hasRecord: boolean; applies?: boolean } & Record<'openingBalance' | 'inwardQty' | 'cartonsReceived' | 'cartonsOpened' | 'outwardQty' | 'damagedQty' | 'closingStock', number | null> & { piecesOpened?: number | null };
   sop: { hasSubmissions: boolean; total: number; completed: number; completionPercent: number; open: { id: number; title: string; status: string; person: string }[] };
   tasks: { total: number; completed: number; pending: number; overdue: number; items: { id: number; title: string; status: string; due: string | null; people: string | null }[] };
   issues: { items: Listed[] };
@@ -82,14 +82,14 @@ export function EodWork({ data: { stock, sop, tasks, issues, queries, work } }: 
   return (
     <>
       {work && <WorkDone work={work} />}
-      <Block title="Stock">
+      {(stock.hasRecord || stock.applies !== false) && <Block title="Stock">
         {stock.hasRecord ? (
           <Facts items={[
             ['Opening', stock.openingBalance], ['In', stock.inwardQty], ['Out', stock.outwardQty], ['Closing', stock.closingStock],
             ['Damaged', stock.damagedQty], ['Cartons received', stock.cartonsReceived], stock.piecesOpened == null || (stock.cartonsOpened && !stock.piecesOpened) ? ['Cartons opened', stock.cartonsOpened] : ['Pieces opened', stock.piecesOpened],
           ]} />
         ) : <p className="text-sm text-ink-600">No stock entry for this day.</p>}
-      </Block>
+      </Block>}
       <Block title={sop.hasSubmissions ? `SOPs: ${sop.completed} of ${sop.total} done (${sop.completionPercent}%)` : 'SOPs'}>
         <Lines empty={sop.hasSubmissions ? 'Nothing left to do.' : 'No SOPs were filled in for this day.'} items={sop.open.map((x) => ({ key: x.id, title: x.title, note: x.person, status: x.status }))} />
       </Block>

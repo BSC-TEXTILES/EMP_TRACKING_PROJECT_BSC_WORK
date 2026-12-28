@@ -104,7 +104,7 @@ export default function MySection() {
 
   // The SOPs and the tasks used to be two pages; the old address opens the same one.
   const active = step === 'sop' ? 'tasks' : step === 'attendance' || step === 'stock' || step === 'tasks' || step === 'team' || step === 'documents' || step === 'sections' || step === 'checklist' ? step : 'home';
-  const titles = { home: unit.name, attendance: 'Attendance', stock: 'Stock and parcels', tasks: 'Daily SOPs and tasks', team: 'My team', documents: 'Employee documents', sections: 'Sections', checklist: 'Checklist' };
+  const titles = { home: unit.name, attendance: 'Attendance', stock: 'Stock and parcels', tasks: user?.biller ? 'Billing tasks' : 'Daily SOPs and tasks', team: 'My team', documents: 'Employee documents', sections: 'Sections', checklist: 'Checklist' };
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -122,9 +122,9 @@ export default function MySection() {
           {mine.units.map((u) => <option key={u.id} value={u.id}>{u.name}, {u.locationName}</option>)}
         </select>
       )}
-      {(!mine.ready.attendance || !mine.ready.stock) && (
+      {(!mine.ready.attendance || (!mine.ready.stock && !user?.biller)) && (
         <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          Your role cannot {[!mine.ready.attendance && 'mark attendance', !mine.ready.stock && 'enter stock'].filter(Boolean).join(' or ')} yet. Ask your administrator to give you a head role.
+          Your role cannot {[!mine.ready.attendance && 'mark attendance', !mine.ready.stock && !user?.biller && 'enter stock'].filter(Boolean).join(' or ')} yet. Ask your administrator to give you a head role.
         </p>
       )}
       {active === 'home' && (
@@ -158,6 +158,8 @@ function LoadError({ message, onRetry }: { message: string; onRetry: () => void 
 // ------------------------------------------------------------------ Today
 
 function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsent: number | null }) {
+  const biller = Boolean(useAuth().user?.biller);
+  const hasStock = Boolean(unit.departmentId) && !biller;
   const [att, setAtt] = useState<Register | null>(null);
   const [stock, setStock] = useState<StockDay[] | null>(null);
   const [sop, setSop] = useState<SopDay | null>(null);
@@ -171,16 +173,16 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
     try {
       const [a, s, p, c, k] = await Promise.all([
         api.get<Register>(registerPath(unit, date)),
-        unit.departmentId ? api.get<{ records: StockDay[] }>(`/department-stock/daily?date=${date}&locationId=${unit.locationId}`) : Promise.resolve({ records: [] }),
+        hasStock ? api.get<{ records: StockDay[] }>(`/department-stock/daily?date=${date}&locationId=${unit.locationId}`) : Promise.resolve({ records: [] }),
         api.get<SopDay>(`/role-sop/dashboard?date=${date}`),
-        unit.departmentId ? api.get<{ transfers: Transfer[] }>(comingPath) : Promise.resolve({ transfers: [] }),
+        hasStock ? api.get<{ transfers: Transfer[] }>(comingPath) : Promise.resolve({ transfers: [] }),
         api.get<{ tasks: DayTask[] }>('/store-tasks/my-day'),
       ]);
       setTasks(k.tasks); setAtt(a); setStock(s.records); setSop(p); setComing(c.transfers.filter((t) => isForUnit(t, unit))); setError('');
     } catch (err) {
       setError(errorMessage(err));
     }
-  }, [unit, date]);
+  }, [unit, date, hasStock]);
   useEffect(() => { void load(); }, [load]);
   // Extra, so a problem here never hides the daily round.
   useEffect(() => {
@@ -214,10 +216,10 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
           status={att.submission ? `Submitted at ${formatTime(att.submission.submittedAt)}${unit.sharedWith.length > 0 ? ` by ${att.submission.submittedByName}` : ''}` : att.summary.total === 0 ? 'No employees allocated yet' : att.summary.notMarked > 0 ? `${att.summary.notMarked} of ${att.summary.total} still to mark` : 'All marked. Submit to finish'}
           detail={att.summary.total > 0 ? `${att.summary.present + att.summary.holidayPresent} present, ${att.summary.absent} absent${att.summary.halfDay ? `, ${att.summary.halfDay} half day` : ''}` : undefined} />
         <StepLink to="team" icon="users" title="My team" done={false} status={`${att.summary.total} ${att.summary.total === 1 ? 'person' : 'people'}`} detail="Ask for someone from another department" />
-        <StepLink to="stock" icon="inbox" title="Stock and parcels" done={t.entries > 0 && coming.length === 0}
+        {!biller && <StepLink to="stock" icon="inbox" title="Stock and parcels" done={t.entries > 0 && coming.length === 0}
           detail={coming.length > 0 ? `${parcelText(Math.max(comingParcels, coming.length))} coming to you${coming.some((c) => c.isLate) ? ', some late' : ''}` : undefined} urgent={coming.length > 0}
-          status={!unit.departmentId ? 'This section has no department set' : t.entries === 0 ? 'Only if stock came or left' : `${t.received} parcel${t.received === 1 ? '' : 's'} received, ${t.opened} pieces opened`} />
-        <StepLink to="tasks" icon="tasks" title="Daily SOPs and tasks" done={sop.summary.totalAssigned + tasks.length > 0 && sopOpen === 0 && tasks.every((k) => k.done)}
+          status={!unit.departmentId ? 'This section has no department set' : t.entries === 0 ? 'Only if stock came or left' : `${t.received} parcel${t.received === 1 ? '' : 's'} received, ${t.opened} pieces opened`} />}
+        <StepLink to="tasks" icon="tasks" title={biller ? 'Billing tasks' : 'Daily SOPs and tasks'} done={sop.summary.totalAssigned + tasks.length > 0 && sopOpen === 0 && tasks.every((k) => k.done)}
           status={[sop.summary.totalAssigned > 0 && `${sop.summary.completed} of ${sopTotal} SOPs done`, tasks.length > 0 && `${tasks.filter((k) => k.done).length} of ${tasks.length} tasks done`].filter(Boolean).join(', ') || 'None for today'}
           detail={late > 0 ? `${late} overdue` : undefined} urgent={late > 0} />
         <StepLink to="checklist" icon="check" title="Checklist" done={Boolean(checks?.submitted)} status={!checks?.all ? 'Make your own list' : checks.submitted ? 'Submitted' : checks.done === checks.all ? 'All answered. Submit to finish' : `${checks.done} of ${checks.all} answered`} />
@@ -608,6 +610,7 @@ function StockModal({ kind, unit, places, placeId, onPlace, date, onClose, onSav
 // ------------------------------------------------------------------ SOPs
 
 function SopStep({ date }: { date: string }) {
+  const biller = Boolean(useAuth().user?.biller);
   const { toast } = useToast();
   const [day, setDay] = useState<SopDay | null>(null);
   const [error, setError] = useState('');
@@ -640,11 +643,13 @@ function SopStep({ date }: { date: string }) {
   const sorted = useMemo(() => [...(day?.sops ?? [])].sort((a, b) => (a.deadlineTime ?? '99').localeCompare(b.deadlineTime ?? '99')), [day]);
   if (error && !day) return <LoadError message={error} onRetry={() => void load()} />;
   if (!day) return <div className="card p-4"><Skeleton lines={8} /></div>;
-  if (sorted.length === 0) return <div className="card"><EmptyState title="No daily SOPs for your role" description="Your administrator adds them in Role SOPs." /></div>;
+  // A biller works from the billing tasks; SOPs only show when the office gave some.
+  if (sorted.length === 0) return biller ? null : <div className="card"><EmptyState title="No daily SOPs for your role" description="Your administrator adds them in Role SOPs." /></div>;
 
   const total = day.summary.totalAssigned - day.summary.notApplicable;
   return (
     <>
+      {biller && <h2 className="pt-2 text-base font-semibold text-ink-900">Daily SOPs</h2>}
       <div>
         <p className="text-sm text-ink-700" aria-live="polite">
           <strong className="font-semibold text-ink-900">{day.summary.completed} of {total} done.</strong>

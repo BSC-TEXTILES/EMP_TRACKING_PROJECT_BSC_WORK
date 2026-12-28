@@ -1,6 +1,7 @@
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { execute, nextSequence, query, queryOne, transaction, txQuery, txQueryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { notABillerTask } from '../lib/billing.js';
 import { addDays, today, toIso } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { assertNoSuperAdmin, withoutSuperAdmin } from '../lib/superAdmin.js';
@@ -1193,6 +1194,7 @@ export class TaskService {
     const rows = await query<{ id: number; title: string; created_by: number; manager_id: number | null; generated_key: string | null }>(
       `SELECT id, title, created_by, manager_id, generated_key FROM tasks
        WHERE archived_at IS NULL AND due_date < CURDATE() AND status NOT IN ('completed','pending_approval','cancelled','rejected','overdue')
+         AND ${notABillerTask('tasks')}
        LIMIT 500`,
     );
     const daily = new Map<number, number>();

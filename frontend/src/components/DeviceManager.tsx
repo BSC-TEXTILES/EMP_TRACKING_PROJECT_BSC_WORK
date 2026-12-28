@@ -140,7 +140,7 @@ export function DeviceManager() {
         ) : (
           devices.map(device => (
             <div key={device.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0 flex-1">
+              <div className="flex items-center gap-3 min-w-0 flex-1 basis-full sm:basis-0">
                 <div className={cx('w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0', 
                   device.current ? 'bg-brand-100' : 'bg-ink-100')}>
                   <Icon name={getDeviceIcon(device.deviceType, device.browser)} 

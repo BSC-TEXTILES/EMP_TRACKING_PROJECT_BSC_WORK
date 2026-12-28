@@ -23,6 +23,7 @@ interface StaffMember { id: number; name: string; photoUrl: string | null; desig
 const canStart = ['assigned', 'not_started', 'acknowledged', 'accepted', 'pending', 'overdue', 'delayed', 'rejected', 'on_hold'];
 
 export function TasksStep({ unit, registerUrl, sops, date, onDate }: { unit: { departmentId: number | null }; registerUrl: string; sops: ReactNode; date: string; onDate: (date: string) => void }) {
+  const biller = Boolean(useAuth().user?.biller);
   const today = todayDateString();
   const yesterday = dayBefore(today);
   const [view, setView] = useState<'mine' | 'staff'>('mine');
@@ -45,9 +46,20 @@ export function TasksStep({ unit, registerUrl, sops, date, onDate }: { unit: { d
             ))}
           </div>
           {date !== today && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">You are filling in {formatDate(date)}. Give the figures as they were at closing time that day.</p>}
-          <h2 className="text-base font-semibold text-ink-900">Daily SOPs</h2>
-          {sops}
-          <h2 className="pt-2 text-base font-semibold text-ink-900">Extra tasks</h2><MyTasks key={date} date={date} />
+          {biller ? (
+            <>
+              <h2 className="text-base font-semibold text-ink-900">Daily billing tasks</h2>
+              <p className="text-sm text-ink-600">Finish them at any time of the day.</p>
+              <MyTasks key={`tasks-${date}`} date={date} />
+              {sops}
+            </>
+          ) : (
+            <>
+              <h2 className="text-base font-semibold text-ink-900">Daily SOPs</h2>
+              {sops}
+              <h2 className="pt-2 text-base font-semibold text-ink-900">Extra tasks</h2><MyTasks key={`tasks-${date}`} date={date} />
+            </>
+          )}
         </>
       ) : <Staff />}
       <button type="button" className="btn-secondary min-h-12 w-full text-base" onClick={() => setAdding(true)}><Icon name="plus" size={20} /> Give an extra task</button>
@@ -65,6 +77,7 @@ function AddTask({ departmentId, registerUrl, onClose, onSaved }: { departmentId
   const [who, setWho] = useState('me');
   const [date, setDate] = useState(todayDateString());
   const [time, setTime] = useState('');
+  const noDeadline = Boolean(user?.biller) && who === 'me';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => { api.get<{ records: { employeeId: number; fullName: string }[] }>(registerUrl).then((r) => setTeam(r.records.filter((p) => p.employeeId !== user?.id))).catch(() => {}); }, [registerUrl, user?.id]);
@@ -72,7 +85,7 @@ function AddTask({ departmentId, registerUrl, onClose, onSaved }: { departmentId
     e.preventDefault();
     setBusy(true);
     try {
-      await api.post('/tasks', { title: title.trim(), description: details.trim() || undefined, departmentId, assigneeIds: who === 'me' ? [user!.id] : [Number(who)], startDate: todayDateString(), dueDate: date, dueTime: time || undefined });
+      await api.post('/tasks', { title: title.trim(), description: details.trim() || undefined, departmentId, assigneeIds: who === 'me' ? [user!.id] : [Number(who)], startDate: todayDateString(), ...(noDeadline ? {} : { dueDate: date, dueTime: time || undefined }) });
       toast('Task added.', 'success');
       onSaved(who === 'me');
     } catch (err) {
@@ -85,10 +98,10 @@ function AddTask({ departmentId, registerUrl, onClose, onSaved }: { departmentId
       <form className="touch space-y-4" onSubmit={(e) => void save(e)}>
         <Field label="What has to be done?" required><input className="input" required minLength={3} maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
         <Field label="Who does it?"><select className="input" value={who} onChange={(e) => setWho(e.target.value)}><option value="me">Me</option>{team.map((p) => <option key={p.employeeId} value={p.employeeId}>{p.fullName}</option>)}</select></Field>
-        <div className="grid grid-cols-2 gap-3">
+        {!noDeadline && <div className="grid grid-cols-2 gap-3">
           <Field label="Until" required><input type="date" className="input" required min={todayDateString()} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
           <Field label="Time (optional)"><input type="time" className="input" value={time} onChange={(e) => setTime(e.target.value)} /></Field>
-        </div>
+        </div>}
         <Field label="More information (optional)"><textarea className="input min-h-20" maxLength={2000} value={details} onChange={(e) => setDetails(e.target.value)} /></Field>
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         <div className="flex justify-end gap-2">
@@ -171,7 +184,7 @@ function MyTasks({ date }: { date: string }) {
       <p className="break-words text-base font-medium text-ink-900">{t.title}</p>
       {t.description && <p className="mt-0.5 break-words text-sm text-ink-600">{t.description}</p>}
       <p className="mt-1 text-sm text-ink-600">
-        {t.overdue && t.dueDate ? <span className="font-medium text-red-700">Was due {formatDate(t.dueDate)}</span> : t.dueTime ? `By ${t.dueTime}` : 'Today'}
+        {t.overdue && t.dueDate ? <span className="font-medium text-red-700">Was due {formatDate(t.dueDate)}</span> : t.dueTime ? `By ${t.dueTime}` : isToday ? 'Today' : formatDate(date)}
         {t.status === 'in_progress' && <span className="font-medium text-brand-700"> · Started</span>}
         {t.status === 'on_hold' && ' · On hold'}
         {t.needsNumber && ' · Number needed'}

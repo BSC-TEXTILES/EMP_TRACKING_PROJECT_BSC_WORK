@@ -55,6 +55,8 @@ beforeAll(async () => {
   await add('manager', 'store_manager', dav);
   await add('biller', 'billing_supervisor', dav, { department: unit.department_id });
   await add('other', 'billing_supervisor', bel, { department: away.department_id });
+  await add('keeper', 'section_supervisor', dav, { department: unit.department_id });
+  await add('receiver', 'section_supervisor', bel, { department: away.department_id });
   await add('employee', 'employee', dav);
   await add('admin', 'super_admin', dav);
 });
@@ -138,7 +140,7 @@ describe('a number the biller cannot see', () => {
 
 describe('invoice number and section of stock', () => {
   const place = (section: number | null = unit.id) => ({ stockDate: today(), locationId: dav, departmentId: unit.department_id, sectionId: section });
-  const post = (kind: string, body: Record<string, unknown>) => who.biller.agent.post(`/api/department-stock/${kind}`).send(body);
+  const post = (kind: string, body: Record<string, unknown>) => who.keeper.agent.post(`/api/department-stock/${kind}`).send(body);
   const send = (more: Record<string, unknown>) => post('transfers', { from: { locationId: dav, departmentId: unit.department_id, sectionId: unit.id }, to: { locationId: bel, departmentId: away.department_id, sectionId: null }, pieces: 10, ...more });
 
   it('keeps the opening stock of a section apart from the whole department', async () => {
@@ -154,7 +156,7 @@ describe('invoice number and section of stock', () => {
     const res = await post('opened', { ...place(), itemsTakenOut: 5, referenceNo: 'inv-77' });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body).toMatchObject({ itemsOpenedFromCartons: 5, cartonsOpened: 0, closingStock: 100 });
-    const list = (await who.biller.agent.get(`/api/department-stock/transactions?from=${today()}&to=${today()}&departmentId=${unit.department_id}&txType=opened`)).body.transactions;
+    const list = (await who.keeper.agent.get(`/api/department-stock/transactions?from=${today()}&to=${today()}&departmentId=${unit.department_id}&txType=opened`)).body.transactions;
     expect(list[0]).toMatchObject({ referenceNo: 'INV-77', quantity: 5 });
     // A page that was open before the change still sends cartons.
     expect((await post('opened', { ...place(), cartonsOpened: 2 })).status).toBe(201);
@@ -163,12 +165,12 @@ describe('invoice number and section of stock', () => {
     expect((await send({})).status).toBe(400);
     const res = await send({ invoiceNo: 'inv-88' });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    const seen = (await who.other.agent.get('/api/department-stock/transfers?direction=in&status=in_transit')).body.transfers.find((t: { id: number }) => t.id === res.body.id);
+    const seen = (await who.receiver.agent.get('/api/department-stock/transfers?direction=in&status=in_transit')).body.transfers.find((t: { id: number }) => t.id === res.body.id);
     expect(seen).toMatchObject({ invoiceNo: 'INV-88', parcelsSent: 0, piecesSent: 10, canReceive: true });
     const note = await queryOne<{ body: string }>("SELECT body FROM notifications WHERE notif_type = 'stock_transfer_sent' ORDER BY id DESC LIMIT 1");
     expect(note!.body).toContain('10 pieces, invoice INV-88,');
     expect(note!.body).not.toContain('0 parcels');
-    const got = await who.other.agent.post(`/api/department-stock/transfers/${res.body.id}/receive`).send({ parcels: 0, goodPieces: 10, damagedPieces: 0 });
+    const got = await who.receiver.agent.post(`/api/department-stock/transfers/${res.body.id}/receive`).send({ parcels: 0, goodPieces: 10, damagedPieces: 0 });
     expect(got.body.status, JSON.stringify(got.body)).toBe('received');
     expect((await send({ parcels: 2 })).status).toBe(201);
   });

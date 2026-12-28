@@ -1,5 +1,6 @@
 import { execute, nextSequence, query, queryOne, transaction, txQuery, txQueryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { notABillerTask } from '../lib/billing.js';
 import { addDays, today, toIso } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { assertNoSuperAdmin, withoutSuperAdmin } from '../lib/superAdmin.js';
@@ -971,6 +972,7 @@ export class TaskService {
          AND EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id AND a.status = 'pending_approval')`);
         const rows = await query(`SELECT id, title, created_by, manager_id, generated_key FROM tasks
        WHERE archived_at IS NULL AND due_date < CURDATE() AND status NOT IN ('completed','pending_approval','cancelled','rejected','overdue')
+         AND ${notABillerTask('tasks')}
        LIMIT 500`);
         const daily = new Map();
         for (const row of rows) {

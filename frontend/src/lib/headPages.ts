@@ -12,5 +12,9 @@ const HEAD_PAGES = [
   '/attendance', '/my', '/leave', '/notifications', '/profile', '/settings', '/chat', '/calls', '/meetings', '/meet', '/issues', '/tickets', '/mailbox',
 ];
 
-export const headMayOpen = (path: string): boolean => path === '/' || HEAD_PAGES.some((p) => path === p || path.startsWith(`${p}/`));
+const under = (path: string, pages: string[]) => pages.some((p) => path === p || path.startsWith(`${p}/`));
+/** Stock is not the work of a biller. */
+const STOCK_PAGES = ['/my-section/stock', '/department-stock', '/mall/stock'];
+export const closedToBiller = (user: CurrentUser | null | undefined, path: string): boolean => Boolean(user?.biller) && under(path, STOCK_PAGES);
+export const headMayOpen = (path: string): boolean => path === '/' || under(path, HEAD_PAGES);
 export const isHeadView = (user: CurrentUser | null | undefined): boolean => Boolean(user?.headView);

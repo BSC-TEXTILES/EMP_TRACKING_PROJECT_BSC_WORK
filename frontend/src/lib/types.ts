@@ -32,6 +32,8 @@ export interface CurrentUser {
   isSectionHead?: boolean;
   /** Sees only the head screens (lib/headPages.ts). */
   headView?: boolean;
+  /** Looks after the billing counters only: no stock and no deadlines. */
+  biller?: boolean;
   decidesEmployeeRequests?: boolean;
   seesHeadLocations?: boolean;
   seesHeadsWork?: boolean;

@@ -315,7 +315,7 @@ export function AppShell() {
   useEffect(() => { if (user?.id) void saveLanguage(user.id).catch(() => undefined); }, [user?.id]);
   useSendMyPlace(isHead);
   /** How many requests wait for this person, for the number next to Approvals. */
-  const decides = Boolean(user?.decidesEmployeeRequests) || canAny('leave.approve.manager', 'leave.approve.hr', 'attendance.corrections.approve');
+  const decides = Boolean(user?.decidesEmployeeRequests) || user?.roleSlug === 'junior_admin_manager' || canAny('leave.approve.manager', 'leave.approve.hr', 'attendance.corrections.approve');
   const [approvals, setApprovals] = useState(0);
   const countApprovals = useCallback(() => {
     if (decides) void api.get<{ items: unknown[] }>('/approvals').then((r) => setApprovals(r.items.length)).catch(() => undefined);
@@ -343,8 +343,8 @@ export function AppShell() {
               { to: '/my-section/documents', label: 'Employee Documents', icon: 'file', show: true },
               { to: '/my-section/sections', label: 'Sections', icon: 'building', show: true },
               { to: '/my-section/checklist', label: 'Checklist', icon: 'check', show: true },
-              { to: '/my-section/stock', label: 'Stock and Parcels', icon: 'inbox', show: true },
-              { to: '/my-section/tasks', label: 'Daily SOPs and Tasks', icon: 'tasks', show: true },
+              { to: '/my-section/stock', label: 'Stock and Parcels', icon: 'inbox', show: !user?.biller },
+              { to: '/my-section/tasks', label: user?.biller ? 'Billing Tasks' : 'Daily SOPs and Tasks', icon: 'tasks', show: true },
               { ...headsWork, show: headFirst && headsWork.show },
               { to: '/mall/grooming', label: 'Staff Grooming', icon: 'userCheck', show: headFirst && !canAudit },
               { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: headFirst && canAudit },
@@ -596,9 +596,10 @@ export function AppShell() {
   const headTabs: BottomNavItem[] = [
     { to: '/my-section', label: 'Today', icon: 'home' },
     { to: '/my-section/attendance', label: 'Attendance', icon: 'userCheck' },
-    { to: '/my-section/stock', label: 'Stock', icon: 'inbox' },
-    { to: '/my-section/tasks', label: 'SOPs', icon: 'tasks' },
+    ...(user.biller ? [] : [{ to: '/my-section/stock', label: 'Stock', icon: 'inbox' }]),
+    { to: '/my-section/tasks', label: user.biller ? 'Tasks' : 'SOPs', icon: 'tasks' },
     { to: '/my-section/checklist', label: 'Checklist', icon: 'check' },
+    ...(user.biller ? [{ to: '/department-eod', label: 'Report', icon: 'report' }] : []),
   ];
   const tabs = headFirst ? headTabs : tabCandidates.filter((t) => t.show).slice(0, 4);
   // Heads also get the tab bar in the phone browser, not only in the installed app.
@@ -848,7 +849,8 @@ export function AppShell() {
                 {connected ? 'Live' : status === 'offline' ? 'Offline · Retry' : 'Connecting'}
               </button>
 
-              <div className="relative" ref={panelRef}>
+              {/* On a phone the panel is as wide as the page: it opens from the header, not from the bell. */}
+              <div className="sm:relative" ref={panelRef}>
                 <button
                   type="button"
                   className="btn-ghost relative"
@@ -871,12 +873,12 @@ export function AppShell() {
                 </button>
 
                 {notificationsOpen && (
-                  <div id="app-notifications-panel" className="absolute right-0 mt-2 w-[340px] max-w-[92vw] overflow-hidden rounded-xl border border-ink-200 bg-surface shadow-xl">
+                  <div id="app-notifications-panel" className="absolute inset-x-2 top-full mt-2 overflow-hidden rounded-xl sm:left-auto sm:right-0 sm:w-[340px] border border-ink-200 bg-surface shadow-xl">
                     <div className="flex items-center justify-between border-b border-ink-200 px-4 py-2.5">
                       <p className="text-sm font-semibold">Notifications</p>
                       <button
                         type="button"
-                        className="text-xs font-medium text-brand-700 hover:underline disabled:opacity-50"
+                        className="-my-2.5 min-h-11 text-xs font-medium text-brand-700 hover:underline disabled:opacity-50"
                         disabled={markingAllRead || unreadNotifications === 0}
                         onClick={async () => {
                           setMarkingAllRead(true);
@@ -895,7 +897,7 @@ export function AppShell() {
                         {markingAllRead ? 'Marking…' : 'Mark all read'}
                       </button>
                     </div>
-                    <div className="max-h-80 scroll-area">
+                    <div className="max-h-[60vh] scroll-area sm:max-h-80">
                       {notificationError ? (
                         <div role="alert" className="p-4 text-sm text-red-600">
                           {notificationError}
@@ -935,7 +937,7 @@ export function AppShell() {
                                   </span>
                                 )}
                               </span>
-                              {item.body && <span className="block truncate text-xs text-ink-500">{item.body}</span>}
+                              {item.body && <span className="line-clamp-2 break-words text-xs text-ink-500">{item.body}</span>}
                               <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-ink-400">
                                 {item.senderName && <span>{item.senderName} ·</span>}
                                 <span>{relativeTime(item.createdAt)}</span>
@@ -945,7 +947,7 @@ export function AppShell() {
                         ))
                       )}
                     </div>
-                    <Link to="/notifications" className="block bg-ink-50 px-4 py-2 text-center text-xs font-medium text-brand-700" onClick={() => setNotificationsOpen(false)}>
+                    <Link to="/notifications" className="block bg-ink-50 px-4 py-3.5 text-center text-xs font-medium text-brand-700 sm:py-2" onClick={() => setNotificationsOpen(false)}>
                       View notification centre
                     </Link>
                   </div>

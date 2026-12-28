@@ -178,7 +178,7 @@ export default function Meetings() {
           <div className="divide-y divide-ink-100">
             {visible.map((meeting) => (
               <div key={meeting.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 hover:bg-ink-50/40 transition-colors">
-                <button type="button" className="min-w-0 flex-1 text-left" onClick={() => void openDetail(meeting.id)}>
+                <button type="button" className="min-w-0 flex-1 basis-full sm:basis-0 text-left" onClick={() => void openDetail(meeting.id)}>
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-sm font-semibold text-ink-900">{meeting.title}</p>
                     <StatusBadge status={meeting.status} />

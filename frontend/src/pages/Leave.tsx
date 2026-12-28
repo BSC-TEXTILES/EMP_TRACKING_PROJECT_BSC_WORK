@@ -133,7 +133,6 @@ export default function Leave() {
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [routing, setRouting] = useState<ApplicationContext | null>(null);
   const [routingError, setRoutingError] = useState('');
-  const [hrApproverId, setHrApproverId] = useState('');
   const [applyOpen, setApplyOpen] = useState(false);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [viewingLeave, setViewingLeave] = useState<LeaveItem | null>(null);
@@ -285,7 +284,6 @@ export default function Leave() {
     try {
       const result = await api.get<ApplicationContext>('/leave/application-context');
       setRouting(result);
-      setHrApproverId(result.hrApprovers.length === 1 ? String(result.hrApprovers[0].id) : '');
     } catch (error) {
       setRoutingError(errorMessage(error));
     }
@@ -314,7 +312,7 @@ export default function Leave() {
   }, [applyOpen]);
 
   const canSubmit =
-    Boolean(routing?.canApply && hrApproverId) &&
+    Boolean(routing?.canApply) &&
     !busy &&
     (requestType === 'weekly_off'
       ? woMode === 'single'
@@ -343,7 +341,6 @@ export default function Leave() {
           await api.post('/leave/weekly-off', {
             date: woDate,
             reason: trimmed || undefined,
-            hrApproverId: Number(hrApproverId),
           });
           toast.success(`Week-off request for ${formatDate(woDate)} submitted to Location HR for verification.`);
         } else {
@@ -352,7 +349,6 @@ export default function Leave() {
             endDate: woEndDate,
             consecutive: true,
             reason: trimmed || undefined,
-            hrApproverId: Number(hrApproverId),
           });
           toast.success(`Continuous week-off request (${needed} days) for ${formatDate(woStartDate)} to ${formatDate(woEndDate)} submitted to Location HR.`);
         }
@@ -361,14 +357,12 @@ export default function Leave() {
           date: hdDate,
           slot: hdSlot,
           reason: trimmed || undefined,
-          hrApproverId: Number(hrApproverId),
           documentFileId,
         });
         toast.success(`Half-day leave (${SLOT_LABEL[hdSlot]}) for ${formatDate(hdDate)} submitted for approval.`);
       } else {
         await api.post('/leave', {
           leaveTypeId: Number(selectedLeaveTypeId),
-          hrApproverId: Number(hrApproverId),
           startDate,
           endDate,
           reason: trimmed || undefined,
@@ -726,7 +720,7 @@ export default function Leave() {
                       isSelected ? 'bg-brand-50/40' : 'hover:bg-ink-50/40',
                     )}
                   >
-                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <div className="flex items-start gap-3 min-w-0 flex-1 basis-full sm:basis-0">
                       {canSelect && (
                         <div className="pt-1">
                           <input
@@ -1089,7 +1083,7 @@ export default function Leave() {
         open={applyOpen}
         onClose={() => setApplyOpen(false)}
         title="Apply for Leave / Week-Off"
-        description="Select whether to take a saved weekly off or apply for regular leave. Location HR verifies first, then your Reporting Manager approves."
+        description="Select whether to take a saved weekly off or apply for regular leave. Your head or manager and HR both answer."
         footer={
           <>
             <button type="button" className="btn-secondary" onClick={() => setApplyOpen(false)}>
@@ -1127,24 +1121,14 @@ export default function Leave() {
                 <Field label="Reporting manager">
                   <input className="input font-medium" value={routing.manager?.name ?? 'Not assigned'} readOnly />
                 </Field>
-                <Field label="Location HR approver" required>
-                  <select
-                    className="input font-medium"
-                    value={hrApproverId}
-                    onChange={(event) => setHrApproverId(event.target.value)}
-                    required
-                  >
-                    <option value="">Select location HR</option>
-                    {routing.hrApprovers.map((person) => (
-                      <option key={person.id} value={person.id}>
-                        {person.name}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
+                <div>
+                  <span className="label">HR</span>
+                  <p className="text-sm font-medium text-ink-900">{routing.hrApprovers.map((person) => person.name).join(', ') || 'Not assigned'}</p>
+                  {routing.hrApprovers.length > 1 && <p className="text-xs text-ink-600">All of them get your request. Any one of them can answer.</p>}
+                </div>
               </div>
               <p className="text-xs text-brand-900 font-medium">
-                Flow: 1. Submit request → 2. Location HR verifies → 3. Reporting Manager approves → 4. Attendance status synced.
+                Your head or manager and HR both answer. After both say yes, your attendance shows the leave.
               </p>
               {routing.issues.map((issue) => (
                 <p key={issue} role="alert" className="text-xs text-red-700">
