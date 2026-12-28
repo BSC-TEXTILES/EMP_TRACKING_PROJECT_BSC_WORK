@@ -250,7 +250,7 @@ function FinishModal({ task, day, busy, onClose, onDone }: { task: DayTask; day:
     return onDone({ note, photo, number: task.needsNumber && !noNumber ? Number(value) : null, noNumber });
   };
   return (
-    <Modal open onClose={onClose} title={task.title} description={day === todayDateString() ? undefined : `For ${formatDate(day)}, as it was at closing time`} size="sm">
+    <Modal open onClose={onClose} title={task.title} description={day === todayDateString() ? undefined : `For ${formatDate(day)}, as it was at closing time`} size="sm" className="touch">
       <form onSubmit={submit} className="space-y-4">
         {error && <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
         {task.needsNumber && (
