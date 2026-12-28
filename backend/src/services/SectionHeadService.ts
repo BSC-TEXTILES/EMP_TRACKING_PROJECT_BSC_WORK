@@ -17,7 +17,7 @@ export type HeadScope = 'department' | 'section';
  * All are store supervisor roles below store-management level, so this screen can
  * never be used to hand out manager, HR or administrator access.
  */
-const HEAD_ROLE_SLUGS = [
+export const HEAD_ROLE_SLUGS = [
   'section_supervisor',
   'saree_department_head',
   'saree_section_supervisor',
@@ -596,10 +596,17 @@ export class SectionHeadService {
        ORDER BY COALESCE(s.name, d.name)`,
       [user.id],
     );
+    const around = rows.length === 0 ? [] : await query<Record<string, unknown>>(
+      `SELECT sa.scope_type, sa.location_id, COALESCE(sa.section_id, sa.department_id) AS unit_id, h.full_name FROM supervisor_assignments sa JOIN employees h ON h.id = sa.employee_id AND h.status = 'active'
+       WHERE sa.is_active = 1 AND sa.employee_id <> ? AND ((sa.scope_type = 'section' AND sa.section_id IN (?)) OR (sa.scope_type = 'department' AND sa.department_id IN (?))) ORDER BY h.full_name`,
+      [user.id, [0, ...rows.map((r) => Number(r.section_id ?? 0))], [0, ...rows.map((r) => Number(r.department_id ?? 0))]]);
     return {
       ready: readiness(user.permissions, user.roleLevel),
       units: rows.map((r) => ({
         id: Number(r.id),
+        /** The other heads of the same unit, and for a section the heads of its department. */
+        sharedWith: around.filter((h) => h.scope_type === r.scope_type && Number(h.location_id) === Number(r.location_id) && Number(h.unit_id) === Number(r.scope_type === 'section' ? r.section_id : r.department_id)).map((h) => String(h.full_name)),
+        departmentHeads: r.scope_type !== 'section' ? [] : around.filter((h) => h.scope_type === 'department' && Number(h.location_id) === Number(r.location_id) && Number(h.unit_id) === Number(r.department_id)).map((h) => String(h.full_name)),
         scopeType: String(r.scope_type) as HeadScope,
         name: String((r.scope_type === 'section' ? r.section_name : r.department_name) ?? 'Section'),
         locationId: Number(r.location_id),

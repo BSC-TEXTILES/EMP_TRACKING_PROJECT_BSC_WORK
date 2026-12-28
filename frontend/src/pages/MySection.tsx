@@ -27,6 +27,7 @@ import { CancelModal, ReceiveModal, SendForm, TransferCard, parcelText, type Tra
 interface Unit {
   id: number; scopeType: 'department' | 'section'; name: string; locationId: number; locationName: string;
   sectionId: number | null; departmentId: number | null; departmentName: string | null; floorId: number | null;
+  sharedWith: string[]; departmentHeads: string[];
 }
 interface Mine { ready: { attendance: boolean; stock: boolean }; units: Unit[] }
 
@@ -111,6 +112,8 @@ export default function MySection() {
         <div className="min-w-0">
           <h1 className="text-xl font-semibold text-ink-900">{titles[active]}</h1>
           <p className="text-sm text-ink-600">{active === 'home' ? `${unit.locationName}${unit.departmentName && unit.departmentName !== unit.name ? ` · ${unit.departmentName}` : ''} · ${user?.fullName ?? ''}` : `${unit.name}, ${unit.locationName}`}</p>
+          {active === 'home' && unit.sharedWith.length > 0 && <p className="text-sm text-ink-600"><span>Together with</span> <strong className="font-semibold text-ink-800">{unit.sharedWith.join(', ')}</strong></p>}
+          {active === 'home' && unit.departmentHeads.length > 0 && <p className="text-sm text-ink-600"><span>{unit.departmentHeads.length === 1 ? 'Department head:' : 'Department heads:'}</span> <strong className="font-semibold text-ink-800">{unit.departmentHeads.join(', ')}</strong></p>}
         </div>
         {active !== 'team' && active !== 'documents' && active !== 'sections' && <input type="date" className="input h-11 w-auto text-base" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />}
       </div>
@@ -208,7 +211,7 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
       )}
       <div className="card divide-y divide-ink-100">
         <StepLink to="attendance" icon="userCheck" title="Attendance" done={Boolean(att.submission)}
-          status={att.submission ? `Submitted at ${formatTime(att.submission.submittedAt)}` : att.summary.total === 0 ? 'No employees allocated yet' : att.summary.notMarked > 0 ? `${att.summary.notMarked} of ${att.summary.total} still to mark` : 'All marked. Submit to finish'}
+          status={att.submission ? `Submitted at ${formatTime(att.submission.submittedAt)}${unit.sharedWith.length > 0 ? ` by ${att.submission.submittedByName}` : ''}` : att.summary.total === 0 ? 'No employees allocated yet' : att.summary.notMarked > 0 ? `${att.summary.notMarked} of ${att.summary.total} still to mark` : 'All marked. Submit to finish'}
           detail={att.summary.total > 0 ? `${att.summary.present + att.summary.holidayPresent} present, ${att.summary.absent} absent${att.summary.halfDay ? `, ${att.summary.halfDay} half day` : ''}` : undefined} />
         <StepLink to="team" icon="users" title="My team" done={false} status={`${att.summary.total} ${att.summary.total === 1 ? 'person' : 'people'}`} detail="Ask for someone from another department" />
         <StepLink to="stock" icon="inbox" title="Stock and parcels" done={t.entries > 0 && coming.length === 0}

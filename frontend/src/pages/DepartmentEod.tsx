@@ -3,7 +3,6 @@ import { useSearchParams } from 'react-router-dom';
 import { api, downloadFile, errorMessage } from '../lib/api';
 import { formatDate, todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
-import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Block, EodWork, Facts, type EodFigures } from '../components/EodFigures';
 import { Badge, Card, Field, PageHeader, Skeleton, Tabs } from '../components/ui';
@@ -27,6 +26,7 @@ interface EodHistoryItem {
   sectionName: string | null;
   supervisorId: number;
   supervisorName: string;
+  canReview: boolean;
   status: string;
   isLocked: boolean;
   revisionNo: number;
@@ -39,14 +39,7 @@ interface OrgOption { id: number; name: string; locationId?: number | null; depa
 
 export default function DepartmentEod() {
   useDocumentTitle('Department EOD Report');
-  const { user, has } = useAuth();
   const { toast } = useToast();
-
-  const canReview =
-    user?.roleSlug === 'super_admin' ||
-    has('reports.review') ||
-    ['store_manager', 'assistant_store_manager', 'floor_operations_manager', 'general_manager'].includes(user?.roleSlug ?? '') ||
-    (user?.roleLevel ?? 0) >= 45;
 
   // My Section links here with the head's own store, department and section already chosen.
   const [params] = useSearchParams();
@@ -162,7 +155,7 @@ export default function DepartmentEod() {
       <button type="button" className="btn-secondary" onClick={() => void handleDownloadPdf(h.id)}>
         PDF
       </button>
-      {canReview && (h.supervisorId !== user?.id || (user?.roleLevel ?? 0) >= 45) && (h.status === 'submitted' || h.status === 'under_review') && (
+      {h.canReview && (
         <>
           <button
             type="button"

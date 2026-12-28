@@ -65,18 +65,24 @@ export function dayInParts(work: Work[]): { part: string; entries: TimelineEntry
   }));
 }
 
-function assertEodReviewer(user: AuthUser): void {
+interface EodPlace { location_id: unknown; department_id: unknown; section_id: unknown; supervisor_id: unknown }
+interface EodHead { employee_id: number; location_id: number; scope_type: string; department_id: number | null; section_id: number | null }
+const EOD_HEADS = "SELECT employee_id, location_id, scope_type, department_id, section_id FROM supervisor_assignments WHERE is_active = 1 AND scope_type IN ('department','section')";
+/** Whether this head looks after exactly the unit of the report. */
+const headsUnit = (h: EodHead, r: EodPlace) => Number(h.location_id) === Number(r.location_id)
+  && (r.section_id ? h.scope_type === 'section' && Number(h.section_id) === Number(r.section_id) : h.scope_type === 'department' && Number(h.department_id) === Number(r.department_id));
+
+/**
+ * Who may check a report: the managers of the store, and for the report of a section also the heads of
+ * its department. Nobody below them checks the report of a unit they head themselves, alone or with others.
+ */
+function mayReviewEod(user: AuthUser, r: EodPlace, own: EodHead[]): boolean {
   const perms = user.permissions ?? [];
-  if (
-    user.roleSlug === 'super_admin' ||
-    perms.includes('*') ||
-    perms.includes('reports.review') ||
-    ['store_manager', 'assistant_store_manager', 'floor_operations_manager', 'general_manager'].includes(user.roleSlug) ||
-    (user.roleLevel ?? 0) >= 45
-  ) {
-    return;
-  }
-  throw ApiError.forbidden('You do not have permission to review or approve EOD reports.');
+  const level = user.roleLevel ?? 0;
+  if (level < 45 && (Number(r.supervisor_id) === user.id || own.some((h) => headsUnit(h, r)))) return false;
+  return user.roleSlug === 'super_admin' || perms.includes('*') || perms.includes('reports.review') || level >= 45
+    || ['store_manager', 'assistant_store_manager', 'floor_operations_manager', 'general_manager'].includes(user.roleSlug)
+    || (Boolean(r.section_id) && own.some((h) => h.scope_type === 'department' && Number(h.location_id) === Number(r.location_id) && Number(h.department_id) === Number(r.department_id)));
 }
 
 export class DepartmentEodService {
@@ -206,7 +212,7 @@ export class DepartmentEodService {
       `SELECT COUNT(*) AS total,
               SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,
               SUM(CASE WHEN status IN ('assigned','accepted','acknowledged','in_progress','on_hold','pending','pending_approval') THEN 1 ELSE 0 END) AS pending,
-              SUM(CASE WHEN status = 'overdue' OR (status NOT IN ('completed','cancelled') AND due_date < ?) THEN 1 ELSE 0 END) AS overdue,
+              SUM(CASE WHEN status = 'overdue' OR (status NOT IN ('completed','pending_approval','cancelled') AND due_date < ?) THEN 1 ELSE 0 END) AS overdue,
               SUM(CASE WHEN status NOT IN ('completed','cancelled') AND start_date < ? THEN 1 ELSE 0 END) AS carried_forward
        FROM tasks
        WHERE ${tasksOfDaySql()} AND location_id = ? AND department_id = ?`,
@@ -497,7 +503,9 @@ export class DepartmentEodService {
     });
     const info = fresh.departmentInfo;
     await NotificationService.notify({
-      employeeIds: (await storeManagerIds(Number(row.location_id))).filter((id) => id !== user.id),
+      // The report of a section also goes to the heads of its department.
+      employeeIds: [...new Set([...(await storeManagerIds(Number(row.location_id))), ...(!row.section_id ? [] : (await query<{ employee_id: number }>(
+        "SELECT employee_id FROM supervisor_assignments WHERE is_active = 1 AND scope_type = 'department' AND location_id = ? AND department_id = ?", [Number(row.location_id), Number(row.department_id)])).map((h) => Number(h.employee_id)))])].filter((id) => id !== user.id),
       type: 'department_eod',
       title: `EOD report: ${info.departmentName}`,
       body: `${info.supervisorName} submitted the report for ${info.businessDate}. Please review it.`,
@@ -513,14 +521,15 @@ export class DepartmentEodService {
     input: { status: 'under_review' | 'approved' | 'rejected' | 'revision_requested'; note?: string | null },
     ip?: string,
   ) {
-    assertEodReviewer(user);
     const row = await queryOne<Record<string, unknown>>('SELECT * FROM department_eod_reports WHERE id = ?', [eodId]);
     if (!row) throw ApiError.notFound('EOD report not found.');
     await assertReportAccess(user, { locationId: Number(row.location_id), departmentId: Number(row.department_id) });
-    // A head may review the reports of their sections, but their own goes to the store manager.
-    if (Number(row.supervisor_id) === user.id && (user.roleLevel ?? 0) < 45) {
-      throw ApiError.forbidden('Your own report is reviewed by your store manager.');
+    const heads = await query<EodHead>(`${EOD_HEADS} AND location_id = ?`, [Number(row.location_id)]);
+    const eod = row as unknown as EodPlace;
+    if (!mayReviewEod(user, eod, heads.filter((h) => Number(h.employee_id) === user.id))) {
+      throw ApiError.forbidden('The next role checks this report, not the heads who made it.');
     }
+    const unitHeads = heads.filter((h) => headsUnit(h, eod)).map((h) => Number(h.employee_id));
 
     const unlock = input.status === 'revision_requested';
     const nextRev = unlock ? Number(row.revision_no) + 1 : Number(row.revision_no);
@@ -549,7 +558,7 @@ export class DepartmentEodService {
     });
     if (Number(row.supervisor_id) !== user.id && input.status !== 'under_review') {
       await NotificationService.notify({
-        employeeIds: [Number(row.supervisor_id)],
+        employeeIds: [...new Set([Number(row.supervisor_id), ...unitHeads])].filter((id) => id !== user.id),
         type: 'department_eod',
         title: `EOD report ${input.status.replace(/_/g, ' ')}: ${row.eod_no}`,
         body: input.note ?? undefined,
@@ -625,8 +634,10 @@ export class DepartmentEodService {
       params,
     );
 
+    const own = await query<EodHead>(`${EOD_HEADS} AND employee_id = ?`, [user.id]);
     return rows.map((r) => ({
       id: Number(r.id),
+      canReview: ['submitted', 'under_review'].includes(String(r.status)) && mayReviewEod(user, r as unknown as EodPlace, own),
       eodNo: String(r.eod_no),
       businessDate: String(r.business_date),
       locationName: String(r.location_name),
