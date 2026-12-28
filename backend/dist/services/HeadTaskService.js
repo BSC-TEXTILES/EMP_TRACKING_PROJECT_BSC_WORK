@@ -6,6 +6,7 @@ import { assertLocationAccess, headUnitEmployeeIds } from '../lib/scope.js';
 import { generatedTaskKey } from './DailyTaskService.js';
 import { broadcastEvent } from '../realtime/io.js';
 import { NotificationService } from './NotificationService.js';
+import { correctable } from './TaskService.js';
 import { TaskRuleService } from './TaskRuleService.js';
 /** Nothing more to do for the person who has the task. */
 const FINISHED = "('completed','verified','approved','cancelled','pending_approval')";
@@ -18,14 +19,18 @@ function assertHeadAdmin(user) {
 }
 /** The Tasks step of My Section, and moving today's tasks when a head changes. */
 export class HeadTaskService {
-    static async myDay(user) {
-        const date = today();
+    /** The head's tasks of one day. Today also lists what is still open from before. */
+    static async myDay(user, day) {
+        const now = today();
+        const date = day ?? now;
+        if (date > now)
+            throw ApiError.badRequest('Choose today or an earlier day.');
         const rows = await query(`SELECT t.id, t.title, t.description, t.status, t.priority, t.time_slot, t.due_date, t.due_time, t.requires_evidence, t.evidence_file_id,
-              t.requires_metric, t.metric_label, t.metric_unit, t.metric_value, t.rejection_reason, d.name AS department_name
+              t.requires_metric, t.metric_label, t.metric_unit, t.metric_value, t.rejection_reason, ta.completion_note, d.name AS department_name
        FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id LEFT JOIN departments d ON d.id = t.department_id
        WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status <> 'cancelled'
-         AND (t.start_date = ? OR t.due_date = ? OR (t.start_date < ? AND t.due_date > ?) OR (t.due_date < ? AND t.status NOT IN ${FINISHED}))
-       ORDER BY t.due_date DESC, FIELD(t.time_slot, 'morning','operations','evening','closing'), t.due_time, t.id LIMIT 300`, [user.id, date, date, date, date, date]);
+         AND (t.start_date = ? OR t.due_date = ? OR (t.start_date < ? AND t.due_date > ?) OR (? = ? AND t.due_date < ? AND t.status NOT IN ${FINISHED}))
+       ORDER BY t.due_date DESC, FIELD(t.time_slot, 'morning','operations','evening','closing'), t.due_time, t.id LIMIT 300`, [user.id, date, date, date, date, date, now, date]);
         return {
             date,
             tasks: rows.map((r) => {
@@ -37,7 +42,7 @@ export class HeadTaskService {
                     description: r.description ? String(r.description) : null,
                     status,
                     done,
-                    overdue: !done && r.due_date !== null && String(r.due_date).slice(0, 10) < date,
+                    overdue: !done && r.due_date !== null && String(r.due_date).slice(0, 10) < now,
                     priority: String(r.priority),
                     timeSlot: r.time_slot ? String(r.time_slot) : null,
                     dueDate: r.due_date ? String(r.due_date).slice(0, 10) : null,
@@ -48,6 +53,8 @@ export class HeadTaskService {
                     numberUnit: r.metric_unit ? String(r.metric_unit) : null,
                     numberValue: r.metric_value === null ? null : String(r.metric_value),
                     rejectionReason: r.rejection_reason ? String(r.rejection_reason) : null,
+                    note: r.completion_note ? String(r.completion_note) : null,
+                    canCorrect: status === 'pending_approval' && correctable({ due_date: r.due_date, start_date: null }),
                     departmentName: r.department_name ? String(r.department_name) : null,
                 };
             }),

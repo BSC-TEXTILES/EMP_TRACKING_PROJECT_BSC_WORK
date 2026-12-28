@@ -73,7 +73,8 @@ storeTasksRouter.put('/set-tasks/:id', asyncHandler(async (req, res) => {
 }));
 // ---------------------------------------------------------------- Heads: my day, my team, a changed head
 storeTasksRouter.get('/my-day', asyncHandler(async (req, res) => {
-    res.json(await HeadTaskService.myDay(currentUser(req)));
+    const { date } = parseBody(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD').optional() }), req.query);
+    res.json(await HeadTaskService.myDay(currentUser(req), date));
 }));
 storeTasksRouter.get('/team-progress', asyncHandler(async (req, res) => {
     res.json(await HeadTaskService.teamProgress(currentUser(req)));
