@@ -2,6 +2,7 @@ import { execute, query, queryOne, transaction, txExecute } from '../db/index.js
 import { recordAudit } from '../lib/audit.js';
 import { parseUtc, toIso } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
+import { getSelectedLocationId } from '../lib/locationContext.js';
 import { allowedLocationIds, storeManagerIds, visibleEmployeeIds } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
 import type { AuthUser } from './AuthService.js';
@@ -9,8 +10,8 @@ import { ownUnit } from './HeadUnitService.js';
 import { NotificationService } from './NotificationService.js';
 
 /**
- * What a head needs from somebody else: HR, the maintenance head, or the Junior Admin Manager for
- * stationery. It goes to that person of the store by itself; after a day without an answer to the
+ * What a head needs from somebody else: HR, the maintenance head, or the Junior Admin Manager and HR
+ * for stationery. It goes to that person of the store by itself; after a day without an answer to the
  * store manager, then to the Super Admin. Stationery comes from the list of what the store has;
  * what is not there, or not enough of it, becomes a purchase request.
  */
@@ -29,17 +30,20 @@ export const PROBLEMS = {
 export type Problem = keyof typeof PROBLEMS;
 export const MAX_PHOTOS = 3;
 const labelOf = (r: { kind: SupportKind; is_purchase?: unknown }) => (Number(r.is_purchase) ? 'Purchase request' : LABEL[r.kind]);
-const HANDLER: Record<SupportKind, string> = { hr: 'HR', maintenance: 'Maintenance head', stationery: 'Junior Admin Manager' };
+const HANDLER: Record<SupportKind, string> = { hr: 'HR', maintenance: 'Maintenance head', stationery: 'Junior Admin Manager or HR' };
 
 const ids = (rows: { id: number }[]) => rows.map((r) => Number(r.id));
 const superAdmins = async () => ids(await query<{ id: number }>("SELECT e.id FROM employees e JOIN roles r ON r.id = e.role_id WHERE r.slug = 'super_admin' AND e.status = 'active'"));
 
+const HR_ROLES = ['hr_manager', 'hr', 'hr_executive'];
+const HR = "r.slug IN ('hr_manager','hr','hr_executive')";
 /** Who does this work: first the people of that store, else the same role elsewhere, else the store's managers. */
 async function handlers(kind: SupportKind, locationId: number): Promise<number[]> {
   const who = {
-    hr: "r.slug IN ('hr_manager','hr','hr_executive')",
+    hr: HR,
     maintenance: "(r.slug = 'floor_maintenance_supervisor' OR dg.title LIKE '%maintenance%' OR (d.name LIKE '%maintenance%' AND EXISTS (SELECT 1 FROM supervisor_assignments sa WHERE sa.employee_id = e.id AND sa.is_active = 1 AND sa.department_id = d.id)))",
-    stationery: "r.slug = 'junior_admin_manager'",
+    // Either of them accepts and hands over; the first answer counts.
+    stationery: `(r.slug = 'junior_admin_manager' OR ${HR})`,
   }[kind];
   const rows = await query<{ id: number; here: number }>(
     `SELECT e.id, (e.location_id = ? OR EXISTS (SELECT 1 FROM employee_locations el WHERE el.employee_id = e.id AND el.location_id = ?)
@@ -212,16 +216,23 @@ export class SupportRequestService {
   /** What this person asked for, and what they have to answer. */
   static async list(user: AuthUser) {
     const allowed = SEES_ALL.has(user.roleSlug) ? null : await allowedLocationIds(user);
-    const inStores = allowed === null ? '' : allowed.length ? 'AND (q.raised_by = ? OR q.location_id IN (?))' : 'AND q.raised_by = ?';
+    // A store without its own HR, maintenance head or Junior Admin Manager is served by the one of another store.
+    const elsewhere: number[] = [];
+    const cache = new Map<string, number[]>();
+    if (allowed !== null && getSelectedLocationId() === null) {
+      const others = await query<{ kind: SupportKind; location_id: number }>("SELECT DISTINCT kind, location_id FROM support_requests WHERE status IN ('open','in_progress') AND location_id NOT IN (?)", [[0, ...allowed]]);
+      for (const o of others) if (await SupportRequestService.mayAnswer(user, { kind: o.kind, location_id: Number(o.location_id), raised_by: 0 }, cache)) elsewhere.push(Number(o.location_id));
+    }
+    const places = allowed === null ? null : [...allowed, ...elsewhere];
+    const inStores = places === null ? '' : places.length ? 'AND (q.raised_by = ? OR q.location_id IN (?))' : 'AND q.raised_by = ?';
     const rows = await query<Record<string, unknown>>(
-      `SELECT q.*, e.full_name, l.name AS store, COALESCE(s.name, d.name) AS unit, f.name AS floor,
+      `SELECT q.*, e.full_name, e.employee_code, l.name AS store, COALESCE(s.name, d.name) AS unit, f.name AS floor,
               (SELECT x.sent_to FROM request_escalations x WHERE x.kind = 'support' AND x.request_id = q.id ORDER BY x.step DESC LIMIT 1) AS sent_to
        FROM support_requests q JOIN employees e ON e.id = q.raised_by JOIN locations l ON l.id = q.location_id
        LEFT JOIN departments d ON d.id = q.department_id LEFT JOIN mall_sections s ON s.id = q.section_id LEFT JOIN mall_floors f ON f.id = q.floor_id
        WHERE (q.status IN ('open','in_progress') OR q.updated_at > DATE_SUB(NOW(3), INTERVAL 60 DAY)) ${inStores}
        ORDER BY q.status IN ('open','in_progress') DESC, q.urgent DESC, q.created_at DESC LIMIT 300`,
-      allowed === null ? [] : allowed.length ? [user.id, allowed] : [user.id]);
-    const cache = new Map<string, number[]>();
+      places === null ? [] : places.length ? [user.id, places] : [user.id]);
     const seen: { row: Record<string, unknown>; canAnswer: boolean }[] = [];
     for (const row of rows) {
       const canAnswer = await SupportRequestService.mayAnswer(user, { kind: row.kind as SupportKind, location_id: Number(row.location_id), raised_by: Number(row.raised_by) }, cache);
@@ -229,6 +240,7 @@ export class SupportRequestService {
     }
     // Who has it first and where it goes when nobody answers, with the names of today.
     const lines = new Map<string, { role: string; names: string }[]>();
+    const turn = new Map<string, { role: string; to: number[] }[]>();
     for (const { row } of seen) {
       const key = `${row.kind}:${row.location_id}`;
       if (lines.has(key)) continue;
@@ -236,6 +248,7 @@ export class SupportRequestService {
       const steps = [{ role: HANDLER[kind], to: await handlers(kind, Number(row.location_id)) }, { role: 'Store Manager', to: await storeManagerIds(Number(row.location_id)) }, { role: 'Super Admin', to: await superAdmins() }].filter((s) => s.to.length > 0)
         // Without such a person in any store the managers have it from the start.
         .filter((s, i, all) => i > 0 || !all.slice(1).some((o) => o.to.join() === s.to.join()));
+      turn.set(key, steps);
       const names = new Map((await query<{ id: number; full_name: string }>('SELECT id, full_name FROM employees WHERE id IN (?)', [[0, ...steps.flatMap((s) => s.to)]])).map((e) => [Number(e.id), e.full_name]));
       lines.set(key, steps.map((s) => ({ role: s.role, names: `${s.to.slice(0, 2).map((id) => names.get(id)).join(', ')}${s.to.length > 2 ? ` and ${s.to.length - 2} more` : ''}` })));
     }
@@ -252,15 +265,18 @@ export class SupportRequestService {
         people: jsonList<number>(r.employee_ids).flatMap((id) => about.get(Number(id)) ?? []), photoIds: jsonList<number>(r.photo_ids),
         problem: r.problem ? PROBLEMS[r.problem as Problem] ?? null : null, floorName: r.floor ? String(r.floor) : null,
         urgent: Number(r.urgent) === 1, status: String(r.status), storeName: String(r.store), unitName: r.unit ? String(r.unit) : null,
-        raisedBy: String(r.full_name), mine: Number(r.raised_by) === user.id, createdAt: toIso(String(r.created_at)) ?? '', sentTo: r.sent_to ? String(r.sent_to) : null,
+        raisedBy: String(r.full_name), raisedById: Number(r.raised_by), raisedByCode: String(r.employee_code), mine: Number(r.raised_by) === user.id, createdAt: toIso(String(r.created_at)) ?? '', sentTo: r.sent_to ? String(r.sent_to) : null,
         line: lines.get(`${r.kind}:${r.location_id}`) ?? [],
         canAnswer: canAnswer && ['open', 'in_progress'].includes(String(r.status)),
+        // Waits for this very person: it came to them first, it was passed on to them, or it costs money of their store.
+        myTurn: canAnswer && r.status === 'open' && (turn.get(`${r.kind}:${r.location_id}`) ?? []).some((s, i) =>
+          s.to.includes(user.id) && (i === 0 || r.sent_to === s.role || (r.sent_to === 'Super Admin' && s.role === 'Store Manager') || (s.role === 'Store Manager' && Number(r.is_purchase) === 1))),
         updates: updates.filter((u) => Number(u.request_id) === Number(r.id)).map((u) => ({ status: u.status, note: u.note, by: u.full_name, at: toIso(u.created_at) ?? '' })),
       })),
     };
   }
 
-  static async answer(user: AuthUser, id: number, input: { status: (typeof SUPPORT_ANSWERS)[number] | 'cancelled'; note?: string | null }, ip?: string) {
+  static async answer(user: AuthUser, id: number, input: { status: (typeof SUPPORT_ANSWERS)[number] | 'cancelled'; note?: string | null }, ip?: string, onlyOpen = false) {
     const r = await queryOne<Row>('SELECT id, kind, location_id, raised_by, status, subject, is_purchase, items FROM support_requests WHERE id = ?', [id]);
     const row = r && { ...r, location_id: Number(r.location_id), raised_by: Number(r.raised_by) };
     if (!row || !(row.raised_by === user.id || await SupportRequestService.mayAnswer(user, row))) throw ApiError.notFound('Request not found.');
@@ -268,8 +284,8 @@ export class SupportRequestService {
     const note = input.note?.trim() || null;
     if (input.status === 'declined' && !note) throw ApiError.badRequest('Say why not, so they know.');
     await transaction(async (conn) => {
-      const done = await txExecute(conn, "UPDATE support_requests SET status = ?, handled_by = ?, handled_at = NOW(3) WHERE id = ? AND status IN ('open','in_progress')", [input.status, user.id, id]);
-      if (done.affectedRows === 0) throw ApiError.conflict('This request is already finished.');
+      const done = await txExecute(conn, "UPDATE support_requests SET status = ?, handled_by = ?, handled_at = NOW(3) WHERE id = ? AND status IN (?)", [input.status, user.id, id, onlyOpen ? ['open'] : ['open', 'in_progress']]);
+      if (done.affectedRows === 0) throw ApiError.conflict(onlyOpen ? 'Somebody else has already answered this request.' : 'This request is already finished.');
       await txExecute(conn, 'INSERT INTO support_request_updates (request_id, status, note, employee_id) VALUES (?, ?, ?, ?)', [id, input.status, note, user.id]);
       // Handed over: that many fewer are left.
       if (input.status === 'done' && row.kind === 'stationery') {
@@ -277,7 +293,7 @@ export class SupportRequestService {
       }
     });
     if (row.raised_by !== user.id) {
-      const word = { in_progress: 'is being worked on', done: 'is done', declined: 'was not accepted', cancelled: '' }[input.status];
+      const word = { in_progress: row.kind === 'stationery' ? 'is accepted' : 'is being worked on', done: row.kind === 'stationery' ? 'is ready for you' : 'is done', declined: 'was not accepted', cancelled: '' }[input.status];
       await NotificationService.notify({ employeeIds: [row.raised_by], type: 'approval', priority: 'normal', link: '/support-requests', actorId: user.id, title: `${labelOf(row)} ${word}`, body: `${row.subject}${note ? `. ${note}` : ''}` });
     }
     await recordAudit({ actorId: user.id, action: 'support_request.answered', entityType: 'support_request', entityId: id, before: { status: row.status }, after: { status: input.status, note }, ip });
@@ -288,6 +304,8 @@ export class SupportRequestService {
   // ---------------------------------------------------------------- stationery of a store
   /** The stores whose list this person keeps: the Junior Admin Manager, the store's managers, and whoever sees everything. */
   private static async stationeryStores(user: AuthUser): Promise<{ id: number; name: string }[]> {
+    // HR accepts and hands over, but does not change what the store has.
+    if (HR_ROLES.includes(user.roleSlug)) return [];
     const allowed = await allowedLocationIds(user);
     if (allowed !== null && allowed.length === 0) return [];
     const stores = (await query<{ id: number; name: string }>(`SELECT id, name FROM locations WHERE is_active = 1 AND code <> 'ALL'${allowed ? ' AND id IN (?)' : ''} ORDER BY name`, allowed ? [allowed] : []))
