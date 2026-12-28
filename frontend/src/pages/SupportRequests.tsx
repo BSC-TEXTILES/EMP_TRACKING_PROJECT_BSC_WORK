@@ -29,11 +29,13 @@ interface Form {
 const KINDS: { kind: Kind; title: string; to: string; icon: string; subject: string }[] = [
   { kind: 'hr', title: 'HR', to: 'Goes to the HR of your store', icon: 'users', subject: 'What is it about?' },
   { kind: 'maintenance', title: 'Maintenance', to: 'Goes to the maintenance head', icon: 'settings', subject: 'What is broken or needed?' },
-  { kind: 'stationery', title: 'Stationery', to: 'Goes to the Junior Admin Manager', icon: 'file', subject: '' },
+  { kind: 'stationery', title: 'Stationery', to: 'Goes to the Junior Admin Manager and HR', icon: 'file', subject: '' },
 ];
 const STATUS: Record<Status, [string, string]> = { open: ['Waiting', 'warning'], in_progress: ['Being worked on', 'info'], done: ['Done', 'success'], declined: ['Not accepted', 'danger'], cancelled: ['Taken back', 'neutral'] };
 const USUAL_ITEMS = ['Bill rolls', 'Carry bags', 'Price tags', 'Barcode stickers', 'Pens', 'Markers', 'Registers', 'A4 paper', 'Tape', 'Stapler pins', 'Scissors', 'Measuring tape'];
 const SPARE_PARTS = ['Tube light', 'LED bulb', 'Fan', 'Switch', 'Socket', 'AC remote', 'Lock', 'Door handle', 'Mirror', 'Hanger rod', 'Trolley wheel'];
+/** Stationery is accepted and handed over; other requests are worked on. */
+const statusText = (kind: Kind, s: Status) => (kind === 'stationery' && s === 'in_progress' ? 'Accepted' : kind === 'stationery' && s === 'done' ? 'Handed over' : STATUS[s][0]);
 const isOpen = (r: Request) => r.status === 'open' || r.status === 'in_progress';
 
 /** Requests to HR, the maintenance head and, for stationery, the Junior Admin Manager of the store. */
@@ -94,7 +96,7 @@ export default function SupportRequests() {
                 <div>
                   <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="text-sm text-ink-600">{r.purchase ? 'Purchase' : KINDS.find((k) => k.kind === r.kind)?.title}{r.problem ? `, ${r.problem}` : ''}</span>
-                    <Badge tone={STATUS[r.status][1]}>{STATUS[r.status][0]}</Badge>
+                    <Badge tone={STATUS[r.status][1]}>{statusText(r.kind, r.status)}</Badge>
                     {r.urgent && isOpen(r) && <Badge tone="danger">Urgent</Badge>}
                   </p>
                   {(r.kind !== 'stationery' || r.items.length === 0) && <p className="mt-1 break-words text-base font-medium text-ink-900">{r.subject}</p>}
@@ -117,13 +119,13 @@ export default function SupportRequests() {
                   </ol>
                 )}
                 {r.updates.map((u) => (
-                  <p key={u.at} className="border-l-2 border-ink-200 pl-3 text-sm text-ink-700"><strong className="font-semibold">{STATUS[u.status][0]}</strong>, {u.by}, {formatDateTime(u.at)}{u.note ? <span className="block break-words text-ink-900">{u.note}</span> : null}</p>
+                  <p key={u.at} className="border-l-2 border-ink-200 pl-3 text-sm text-ink-700"><strong className="font-semibold">{statusText(r.kind, u.status)}</strong>, {u.by}, {formatDateTime(u.at)}{u.note ? <span className="block break-words text-ink-900">{u.note}</span> : null}</p>
                 ))}
                 {r.canAnswer && (
                   <div className="grid grid-cols-2 gap-2 sm:flex">
-                    {r.status === 'open' && <button type="button" className="btn-secondary" onClick={() => setAnswering({ request: r, status: 'in_progress' })}>Start work</button>}
+                    {r.status === 'open' && <button type="button" className="btn-secondary" onClick={() => setAnswering({ request: r, status: 'in_progress' })}><span>{r.kind === 'stationery' ? 'Accept' : 'Start work'}</span></button>}
                     <button type="button" className="btn-secondary" onClick={() => setAnswering({ request: r, status: 'declined' })}>Not possible</button>
-                    <button type="button" className={cx('btn-primary', r.status === 'open' && 'col-span-2')} onClick={() => setAnswering({ request: r, status: 'done' })}>Done</button>
+                    <button type="button" className={cx('btn-primary', r.status === 'open' && 'col-span-2')} onClick={() => setAnswering({ request: r, status: 'done' })}>{r.kind === 'stationery' ? 'Handed over' : 'Done'}</button>
                   </div>
                 )}
                 {r.mine && isOpen(r) && <button type="button" className="btn-ghost -ml-3" onClick={() => setAnswering({ request: r, status: 'cancelled' })}>Take back</button>}
@@ -408,7 +410,10 @@ function StationeryModal({ onClose }: { onClose: () => void }) {
 
 const ASK: Record<Exclude<Status, 'open'>, [string, string]> = { in_progress: ['Start work on this?', 'Start work'], done: ['Is this done?', 'Yes, done'], declined: ['Not possible?', 'Send answer'], cancelled: ['Take this request back?', 'Take back'] };
 
+const ASK_STATIONERY: Partial<typeof ASK> = { in_progress: ['Accept this request?', 'Accept'], done: ['Did you hand this over?', 'Yes, handed over'] };
+
 function AnswerModal({ request, status, onClose, onDone }: { request: Request; status: Exclude<Status, 'open'>; onClose: () => void; onDone: () => void }) {
+  const [title, button] = (request.kind === 'stationery' && ASK_STATIONERY[status]) || ASK[status];
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -424,13 +429,13 @@ function AnswerModal({ request, status, onClose, onDone }: { request: Request; s
     }
   };
   return (
-    <Modal open size="sm" onClose={onClose} title={ASK[status][0]} description={request.subject}>
+    <Modal open size="sm" onClose={onClose} title={title} description={request.subject}>
       <form className="touch space-y-4" onSubmit={(e) => void save(e)}>
         {status !== 'cancelled' && <Field label={status === 'declined' ? 'Why not?' : 'Note (optional)'} required={status === 'declined'}><input className="input" maxLength={500} required={status === 'declined'} value={note} onChange={(e) => setNote(e.target.value)} /></Field>}
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={onClose}>Back</button>
-          <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : ASK[status][1]}</button>
+          <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : button}</button>
         </div>
       </form>
     </Modal>

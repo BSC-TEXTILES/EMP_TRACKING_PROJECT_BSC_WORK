@@ -327,6 +327,7 @@ export function AppShell() {
     return () => { window.clearInterval(timer); window.removeEventListener('approvals:changed', countApprovals); };
   }, [countApprovals, selectedLocationId]);
   useSocketEvent('leave:updated', countApprovals);
+  useSocketEvent('support:updated', countApprovals);
 
   const nav: { label: string; items: NavItem[] }[] = useMemo(
     () => {

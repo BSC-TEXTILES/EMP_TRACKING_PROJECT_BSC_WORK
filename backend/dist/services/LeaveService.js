@@ -5,7 +5,8 @@ import { MONTH_NAMES as MONTHS, WEEKDAY_NAMES, chargeableDays, dateRange, isVali
 import { emitToEmployee, getIO } from '../realtime/io.js';
 import { WeeklyOffService } from './WeeklyOffService.js';
 import { ApiError } from '../lib/http.js';
-import { headUnitEmployeeIds, isInSubtree, assertEmployeeAccess, locationEmployeeClause, subtreeIds } from '../lib/scope.js';
+import { leaveAnswererIds, leaveTeamIds } from '../lib/leaveTeam.js';
+import { headUnitEmployeeIds, isInSubtree, assertEmployeeAccess, locationEmployeeClause, rawAllowedLocationIds, subtreeIds } from '../lib/scope.js';
 import { NotificationService } from './NotificationService.js';
 const SLOT_LABEL = { first_half: 'First Half', second_half: 'Second Half' };
 /** Default order in which a half day is charged (HR policy setting `leave_policy.half_day_order`). */
@@ -263,7 +264,7 @@ export class LeaveService {
         const result = await LeaveService.apply(employeeId, input, { ...context, filedBy: user.id });
         // Applying is the head's own approval when the employee reports to them; HR still decides.
         const mine = await queryOne('SELECT id FROM leave_requests WHERE id = ? AND manager_id = ?', [result.id, user.id]);
-        if (mine && user.permissions.includes('leave.approve.manager')) {
+        if ((mine && user.permissions.includes('leave.approve.manager')) || (await leaveTeamIds(user, true)).has(employeeId)) {
             await LeaveService.decide(result.id, user, { approve: true, stage: 'manager', note: 'Applied by the head' }, context);
         }
         return result;
@@ -311,6 +312,15 @@ export class LeaveService {
             priority: 'high',
             actorId: employeeId,
         });
+        const others = (await leaveAnswererIds(employeeId)).filter((id) => ![managerId, hrId, filedBy, employeeId].includes(id));
+        if (others.length > 0) {
+            await NotificationService.notify({
+                employeeIds: others, type: 'leave', title: `Leave to approve: ${empName}`, body: `${empName} applied for ${summary}. One of you answers it, then HR.`,
+                link: '/approvals?kind=leave', priority: 'high', actorId: employeeId,
+            });
+            for (const id of others)
+                emitToEmployee(id, 'leave:updated', { reason: 'applied', id: requestId });
+        }
         emitToEmployee(employeeId, 'leave:updated', { reason: 'applied', id: requestId });
         emitToEmployee(managerId, 'leave:updated', { reason: 'applied', id: requestId });
         emitToEmployee(hrId, 'leave:updated', { reason: 'applied', id: requestId });
@@ -537,6 +547,7 @@ export class LeaveService {
         return { id, date: input.date, slot: input.slot, days: 0.5, leaveType: preview.deductFrom.code, lossOfPay: preview.lossOfPay };
     }
     static async list(user, filters) {
+        const answersFor = filters.scope === 'team' || filters.scope === 'all' || filters.employeeId ? await leaveTeamIds(user) : new Set();
         const clauses = ['1 = 1'];
         const params = [];
         const wantsAll = filters.scope === 'all' && user.permissions.includes('leave.view.all');
@@ -553,7 +564,7 @@ export class LeaveService {
         }
         else if (wantsTeam) {
             const team = user.permissions.includes('leave.view.team') ? (await headUnitEmployeeIds(user))?.filter((id) => id !== user.id) ?? [] : [];
-            const ids = [...new Set([...(await subtreeIds(user.id)), ...team])];
+            const ids = [...new Set([...(await subtreeIds(user.id)), ...team, ...answersFor])];
             if (ids.length === 0)
                 return { items: [], total: 0 };
             clauses.push(`(l.employee_id IN (${ids.map(() => '?').join(',')}) OR l.manager_id = ? OR l.hr_approver_id = ?)`);
@@ -565,15 +576,18 @@ export class LeaveService {
         }
         if (wantsAll || wantsTeam) {
             const location = await locationEmployeeClause(user, 'l.employee_id');
-            clauses.push(location.clause);
-            params.push(...location.params);
+            // A Junior Admin Manager who also heads a section still answers for the whole store.
+            clauses.push(`(${location.clause} OR l.employee_id IN (?))`);
+            params.push(...location.params, [0, ...answersFor]);
         }
+        if (filters.waiting)
+            clauses.push("l.status NOT IN ('approved','rejected','cancelled')");
         if (filters.status) {
             clauses.push('l.status = ?');
             params.push(filters.status);
         }
         const page = Math.max(1, filters.page ?? 1);
-        const pageSize = Math.min(100, Math.max(5, filters.pageSize ?? 30));
+        const pageSize = Math.min(filters.waiting ? 500 : 100, Math.max(5, filters.pageSize ?? 30));
         const where = clauses.join(' AND ');
         const rows = await query(`SELECT l.*, e.full_name, e.employee_code, d.name AS department_name, dg.title AS designation_title, lt.name AS type_name, lt.code AS type_code,
               (SELECT h.actor_id FROM leave_request_history h WHERE h.leave_request_id = l.id AND h.action = 'submitted' ORDER BY h.id LIMIT 1) AS filed_by,
@@ -609,7 +623,7 @@ export class LeaveService {
                 const isManagerPending = (r.manager_status ?? 'pending') === 'pending';
                 const isHrPending = (r.hr_status ?? 'pending') === 'pending';
                 const isPending = !['approved', 'rejected', 'cancelled'].includes(r.status);
-                const isManager = (Number(r.is_my_report) === 1 || isSuperOrOrgWide || (user.permissions.includes('leave.approve.manager') && below.has(Number(r.manager_id))));
+                const isManager = (Number(r.is_my_report) === 1 || isSuperOrOrgWide || answersFor.has(Number(r.employee_id)) || (user.permissions.includes('leave.approve.manager') && below.has(Number(r.manager_id))));
                 const isHr = (user.permissions.includes('leave.approve.hr') || isSuperOrOrgWide);
                 return {
                     id: Number(r.id),
@@ -653,6 +667,18 @@ export class LeaveService {
             total: rows.length,
         };
     }
+    /** The paper of a request is opened by whoever can answer it. */
+    static async mayReadPaper(user, fileId) {
+        const l = await queryOne('SELECT l.employee_id, COALESCE(l.request_location_id, e.location_id) AS location_id FROM leave_requests l JOIN employees e ON e.id = l.employee_id WHERE l.document_file_id = ? LIMIT 1', [fileId]);
+        if (!l)
+            return false;
+        if (user.permissions.includes('leave.approve.hr')) {
+            const stores = await rawAllowedLocationIds(user);
+            if (stores === null || stores.includes(Number(l.location_id)) || Number(user.locationId) === Number(l.location_id))
+                return true;
+        }
+        return (await leaveTeamIds(user, true)).has(Number(l.employee_id));
+    }
     static async decide(leaveId, actor, input, context = {}) {
         const leave = await queryOne(`SELECT l.*, e.full_name FROM leave_requests l JOIN employees e ON e.id = l.employee_id WHERE l.id = ?`, [leaveId]);
         if (!leave)
@@ -663,7 +689,10 @@ export class LeaveService {
         const isSuperOrOrgWide = actor.roleSlug === 'super_admin' || (actor.roleLevel ?? 0) >= 90 || actor.permissions.includes('locations.manage');
         const assignedLocations = await query('SELECT location_id FROM employee_locations WHERE employee_id = ? UNION SELECT location_id FROM location_hr_assignments WHERE employee_id = ?', [actor.id, actor.id]);
         const requestLocation = Number(leave.request_location_id ?? routing.locationId);
-        if (!isSuperOrOrgWide && requestLocation > 0 && Number(actor.locationId) !== requestLocation && !assignedLocations.some((l) => Number(l.location_id) === requestLocation)) {
+        // The same stores the list shows this person, so a request they see can also be answered.
+        const stores = await rawAllowedLocationIds(actor);
+        const inOwnStore = Number(actor.locationId) === requestLocation || stores === null || stores.includes(requestLocation) || assignedLocations.some((l) => Number(l.location_id) === requestLocation);
+        if (!isSuperOrOrgWide && requestLocation > 0 && !inOwnStore) {
             throw ApiError.forbidden('You can only approve leave for your assigned locations.');
         }
         if (['rejected', 'cancelled'].includes(leave.status)) {
@@ -678,8 +707,7 @@ export class LeaveService {
                 throw ApiError.conflict('This request has already been processed by HR.');
             }
             if (leave.hr_approver_id && Number(leave.hr_approver_id) !== actor.id && !isSuperOrOrgWide) {
-                const isLocHr = assignedLocations.some((l) => Number(l.location_id) === requestLocation);
-                if (!isLocHr)
+                if (!inOwnStore)
                     throw ApiError.forbidden('This request is assigned to another HR approver.');
             }
             if (input.approve) {
@@ -772,7 +800,9 @@ export class LeaveService {
         else {
             // stage === 'manager'
             // Somebody above the reporting manager may decide too, so a request never waits for one person.
+            // The other heads of the unit, the store's managers and the Junior Admin Manager as well (leaveTeam).
             const isManager = Number(leave.manager_id) === actor.id || isSuperOrOrgWide || leave.manager_id === null
+                || (await leaveTeamIds(actor, true)).has(Number(leave.employee_id))
                 || (actor.permissions.includes('leave.approve.manager') && Number(leave.employee_id) !== actor.id && await isInSubtree(actor.id, Number(leave.manager_id)));
             if (!isManager || (!actor.permissions.includes('leave.approve.manager') && !isSuperOrOrgWide)) {
                 throw ApiError.forbidden('You are not the reporting manager for this employee.');

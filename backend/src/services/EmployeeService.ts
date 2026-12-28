@@ -396,7 +396,7 @@ export class EmployeeService {
       queryOne<{ total: number; completed: number; active: number; overdue: number }>(
         `SELECT COUNT(*) AS total, SUM(t.status = 'completed') AS completed,
                 SUM(t.status IN ('assigned','accepted','in_progress','on_hold','pending_approval')) AS active,
-                SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled','rejected')) AS overdue
+                SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','pending_approval','cancelled','rejected')) AS overdue
          FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id WHERE ta.employee_id = ? AND t.archived_at IS NULL`,
         [employeeId],
       ),

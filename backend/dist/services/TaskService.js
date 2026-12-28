@@ -72,7 +72,7 @@ export const TASK_STAGES = {
 };
 /** Extra list filters on top of the stages (summary card "Verified & completed" excludes cancelled tasks). */
 const STAGE_FILTERS = { ...TASK_STAGES, completed: ['completed', 'verified'] };
-const OVERDUE_SQL = "(t.due_date < CURDATE() AND t.status NOT IN ('completed','verified','cancelled','rejected'))";
+const OVERDUE_SQL = "(t.due_date < CURDATE() AND t.status NOT IN ('completed','pending_approval','verified','cancelled','rejected'))";
 /** Each sort is a list of ORDER BY expressions; the direction applies to all but the NULLS-last guard. */
 const SORTS = {
     task: ['t.task_no'],
@@ -361,7 +361,7 @@ export class TaskService {
             verificationStatus: r.verification_status ?? 'unverified',
             isOverdue: Boolean(r.due_date) &&
                 String(r.due_date) < today() &&
-                !['completed', 'verified', 'cancelled', 'rejected'].includes(r.status),
+                !['completed', 'verified', 'pending_approval', 'cancelled', 'rejected'].includes(r.status),
         };
     }
     static async detail(taskId, user) {
@@ -951,7 +951,7 @@ export class TaskService {
               SUM(t.status IN ('assigned','accepted','in_progress','on_hold','not_started')) AS active,
               SUM(t.status = 'completed') AS completed,
               SUM(t.status IN ('assigned','accepted','in_progress','on_hold','not_started','pending_approval')) AS pending,
-              SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled','rejected')) AS overdue,
+              SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','pending_approval','cancelled','rejected')) AS overdue,
               SUM(t.status = 'pending_approval') AS pending_approval
        FROM tasks t WHERE t.archived_at IS NULL ${access.clause.replace(/^ AND /, ' AND ')}`, access.params);
         return {
@@ -965,8 +965,12 @@ export class TaskService {
     }
     /** Marks tasks past their due date as overdue and notifies once per task per day. */
     static async markOverdue() {
+        // Work that was handed in and waits for a check is not overdue. Earlier versions marked it so, and nobody could check it any more.
+        await execute(`UPDATE tasks t SET t.status = 'pending_approval'
+       WHERE t.archived_at IS NULL AND t.status = 'overdue'
+         AND EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id AND a.status = 'pending_approval')`);
         const rows = await query(`SELECT id, title, created_by, manager_id, generated_key FROM tasks
-       WHERE archived_at IS NULL AND due_date < CURDATE() AND status NOT IN ('completed','cancelled','rejected','overdue')
+       WHERE archived_at IS NULL AND due_date < CURDATE() AND status NOT IN ('completed','pending_approval','cancelled','rejected','overdue')
        LIMIT 500`);
         const daily = new Map();
         for (const row of rows) {

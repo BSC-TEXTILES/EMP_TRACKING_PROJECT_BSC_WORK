@@ -168,7 +168,7 @@ export class ConsolidatedEodService {
       `SELECT t.department_id,
               COUNT(*) AS total, SUM(t.status = 'completed') AS done_cnt,
               SUM(CASE WHEN t.status IN ('assigned','accepted','acknowledged','in_progress','on_hold','pending','pending_approval') THEN 1 ELSE 0 END) AS pending_cnt,
-              SUM(CASE WHEN t.status = 'overdue' OR (t.status NOT IN ('completed','cancelled') AND t.due_date < ?) THEN 1 ELSE 0 END) AS overdue_cnt
+              SUM(CASE WHEN t.status = 'overdue' OR (t.status NOT IN ('completed','pending_approval','cancelled') AND t.due_date < ?) THEN 1 ELSE 0 END) AS overdue_cnt
        FROM tasks t
        JOIN locations l ON l.id = t.location_id
        WHERE ${tasksOfDaySql('t.')} AND ${locFilter}

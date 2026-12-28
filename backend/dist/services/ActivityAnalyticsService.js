@@ -446,7 +446,7 @@ export class ActivityAnalyticsService {
          WHERE ta.employee_id = ? AND DATE(COALESCE(t.completed_at, ta.completed_at)) BETWEEN ? AND ?
            AND t.status IN ('completed','approved','submitted')`, [employeeId, start, end]),
             queryOne(`SELECT COUNT(*) AS total FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status NOT IN ('completed','approved','cancelled','rejected') AND t.due_date < LEAST(?, ?)`, [employeeId, end, today()]),
+         WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status NOT IN ('completed','pending_approval','approved','cancelled','rejected') AND t.due_date < LEAST(?, ?)`, [employeeId, end, today()]),
             query(`SELECT t.id, t.task_no, t.title, t.due_date, t.priority FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
          WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status NOT IN ('completed','approved','cancelled','rejected') ORDER BY t.due_date IS NULL, t.due_date LIMIT 10`, [employeeId]),
             queryOne(`SELECT COUNT(*) AS present_days, SUM(is_late = 1) AS late_days,
@@ -699,7 +699,7 @@ export class ActivityAnalyticsService {
         ]);
         const [overdueRows, issueRows, loginRows, leaveRows, meetingRows, attendanceRows] = await Promise.all([
             query(`SELECT ta.employee_id, COUNT(*) AS total FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-         WHERE t.archived_at IS NULL AND t.status NOT IN ('completed','approved','cancelled','rejected') AND t.due_date < ? AND ta.employee_id IN (${placeholders}) GROUP BY ta.employee_id`, [date, ...ids]),
+         WHERE t.archived_at IS NULL AND t.status NOT IN ('completed','pending_approval','approved','cancelled','rejected') AND t.due_date < ? AND ta.employee_id IN (${placeholders}) GROUP BY ta.employee_id`, [date, ...ids]),
             query(`SELECT e.employee_id, COUNT(DISTINCT e.incident_id) AS total FROM system_error_events e JOIN error_incidents i ON i.id = e.incident_id
          WHERE i.status IN ('open','suggested','ticket_created') AND e.employee_id IN (${placeholders}) GROUP BY e.employee_id`, ids),
             query(`SELECT employee_id, login_at, logout_at, duration_minutes, termination_status, browser, os, last_heartbeat_at

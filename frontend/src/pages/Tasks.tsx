@@ -756,6 +756,7 @@ export default function Tasks() {
         title={detail?.title ?? 'Loading task…'}
         description={detail ? `${detail.taskNo}${slotLabel(detail.timeSlot) ? ` · ${slotLabel(detail.timeSlot)}` : ''}${detail.locationCodes ? ` · ${detail.locationCodes}` : ''}` : undefined}
         size="xl"
+        className="touch"
         footer={
           detail ? (
             <div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -1202,6 +1203,7 @@ export default function Tasks() {
         title={reasonDialog?.title ?? ''}
         description={reasonDialog?.description}
         size="sm"
+        className="touch"
         footer={
           <>
             <button type="button" className="btn-secondary" onClick={() => setReasonDialog(null)}>Back</button>
@@ -1225,6 +1227,7 @@ export default function Tasks() {
         title="Submit for verification"
         description={submitTarget ? `${submitTarget.taskNo} · ${submitTarget.title}` : undefined}
         size="md"
+        className="touch"
         footer={
           <>
             <button type="button" className="btn-secondary" onClick={() => setSubmitTarget(null)}>Cancel</button>
