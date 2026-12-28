@@ -10,6 +10,7 @@ import { SETTING_DEFAULTS } from '../lib/audit.js';
 import { runMigrations } from '../db/migrate.js';
 import { KpiService } from './KpiService.js';
 import { reloadPool } from '../db/index.js';
+import { formatAddress } from '../lib/mailAddress.js';
 export const smtpInput = z.object({
     host: z.string().min(1).max(253).regex(/^[a-zA-Z0-9.:-]+$/),
     port: z.number().int().min(1).max(65535),
@@ -43,7 +44,7 @@ export function smtpTransport(input) {
 }
 export function storedSmtp(input) {
     return { host: input.host, port: input.port, secure: input.secure, user: input.user, password: input.password,
-        from: `${input.fromName} <${input.fromEmail}>`, replyTo: input.replyTo };
+        from: formatAddress(input.fromName, input.fromEmail), replyTo: input.replyTo };
 }
 let installing = false;
 let onCompleted;
