@@ -39,6 +39,8 @@ beforeAll(async () => {
   who.stranger = await addEmployee('employee', { location: await storeId('SHI') });
   await execute('UPDATE employees SET app_access = 1 WHERE id IN (?)', [['head', 'sect', 'jam', 'hr', 'fix', 'sm', 'far'].map((k) => who[k].id)]);
   await execute('UPDATE employees SET app_access = 0 WHERE id IN (?)', [['a', 'b', 'c', 'd'].map((k) => who[k].id)]);
+  // Heads that other test files made for this department would get its questions too.
+  await execute("UPDATE supervisor_assignments SET is_active = 0 WHERE scope_type = 'department' AND department_id = ?", [unit.department_id]);
   await makeHead(who.head.id, dav, { department: unit.department_id });
   await makeHead(who.sect.id, dav, { section: unit.id });
   const idOf = async (p: Person) => Number((await queryOne<{ id: number }>('SELECT id FROM supervisor_assignments WHERE employee_id = ?', [p.id]))!.id);
