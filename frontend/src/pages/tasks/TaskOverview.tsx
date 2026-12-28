@@ -119,7 +119,7 @@ export function SlotCards({
                     {percent}%
                   </span>
                 </div>
-                <span className="inline-block rounded bg-ink-100 px-1.5 py-0.5 text-[11px] font-semibold text-ink-600 dark:bg-ink-800 dark:text-ink-300">
+                <span className="inline-block rounded bg-ink-100 px-1.5 py-0.5 text-[11px] font-semibold text-ink-600">
                   {slot.hours}
                 </span>
               </div>
@@ -131,8 +131,8 @@ export function SlotCards({
             </p>
 
             {/* Progress bar and task stats */}
-            <div className="mt-3 w-full border-t border-ink-100 pt-2.5 dark:border-ink-800/80">
-              <div className="h-2 w-full overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
+            <div className="mt-3 w-full border-t border-ink-100 pt-2.5">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-ink-100">
                 <div
                   className={cx(
                     'h-full rounded-full transition-all duration-300',

@@ -116,9 +116,9 @@ export function TimelinePanel({ employees }: { employees: PickerEmployee[] }) {
   return (
     <div className="space-y-4">
       {/* Panel Card */}
-      <div className="rounded-2xl border border-ink-200/90 bg-surface p-5 shadow-sm dark:border-ink-800">
+      <div className="rounded-2xl border border-ink-200/90 bg-surface p-5 shadow-sm">
         {/* Panel Header */}
-        <div className="flex flex-col gap-4 border-b border-ink-100 pb-5 dark:border-ink-800 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-4 border-b border-ink-100 pb-5 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="flex items-center gap-2">
               <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-50 text-brand-700 dark:bg-brand-950/40 dark:text-brand-300">
@@ -156,7 +156,7 @@ export function TimelinePanel({ employees }: { employees: PickerEmployee[] }) {
         </div>
 
         {/* Progress Summary Header */}
-        <div className="my-5 rounded-xl border border-ink-200/80 bg-ink-50/60 p-4 dark:border-ink-800 dark:bg-ink-900/30">
+        <div className="my-5 rounded-xl border border-ink-200/80 bg-ink-50/60 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <span className="text-xs font-bold uppercase tracking-wider text-ink-700">
               Daily Operational Checkpoint Progress
@@ -173,7 +173,7 @@ export function TimelinePanel({ employees }: { employees: PickerEmployee[] }) {
               </span>
             </div>
           </div>
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-ink-200 dark:bg-ink-800">
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-ink-200">
             <div
               className="h-full rounded-full bg-gradient-to-r from-brand-600 to-emerald-500 transition-all duration-300"
               style={{ width: `${percentDone}%` }}
@@ -193,7 +193,7 @@ export function TimelinePanel({ employees }: { employees: PickerEmployee[] }) {
         ) : !checkpoints ? (
           <Skeleton lines={7} />
         ) : (
-          <ol className="relative ml-2 space-y-4 border-l-2 border-brand-200 dark:border-ink-800 pl-6 my-4">
+          <ol className="relative ml-2 space-y-4 border-l-2 border-brand-200 pl-6 my-4">
             {checkpoints.map((cp, index) => {
               const isVerified = cp.status === 'verified';
               const isSubmitted = cp.status === 'submitted';
@@ -209,7 +209,7 @@ export function TimelinePanel({ employees }: { employees: PickerEmployee[] }) {
                         ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
                         : isSubmitted
                           ? 'border-brand-600 bg-brand-600 text-white shadow-sm'
-                          : 'border-ink-300 bg-surface text-ink-500 dark:border-ink-700',
+                          : 'border-ink-300 bg-surface text-ink-500',
                     )}
                   >
                     {isPending ? index + 1 : <Icon name="check" size={13} strokeWidth={2.6} />}
@@ -223,14 +223,14 @@ export function TimelinePanel({ employees }: { employees: PickerEmployee[] }) {
                         ? 'border-emerald-200/80 bg-emerald-50/20 dark:border-emerald-900/40'
                         : isSubmitted
                           ? 'border-brand-200/80 bg-brand-50/20 dark:border-brand-900/40'
-                          : 'border-ink-200/80 bg-surface dark:border-ink-800',
+                          : 'border-ink-200/80 bg-surface',
                     )}
                   >
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <div className="flex items-center gap-2">
                           <h3 className="text-sm font-bold text-ink-900">{cp.label}</h3>
-                          <span className="rounded bg-ink-100 px-2 py-0.5 text-[11px] font-semibold text-ink-600 dark:bg-ink-800">
+                          <span className="rounded bg-ink-100 px-2 py-0.5 text-[11px] font-semibold text-ink-600">
                             {cp.hours}
                           </span>
                         </div>
@@ -244,7 +244,7 @@ export function TimelinePanel({ employees }: { employees: PickerEmployee[] }) {
                               ? 'bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300'
                               : isSubmitted
                                 ? 'bg-brand-100 text-brand-800 border border-brand-200 dark:bg-brand-950/40 dark:text-brand-300'
-                                : 'bg-ink-100 text-ink-600 border border-ink-200 dark:bg-ink-800',
+                                : 'bg-ink-100 text-ink-600 border border-ink-200',
                           )}
                         >
                           {isVerified ? 'Verified' : isSubmitted ? 'Submitted' : 'Pending'}
@@ -269,7 +269,7 @@ export function TimelinePanel({ employees }: { employees: PickerEmployee[] }) {
 
                     {/* Summary and issues */}
                     {cp.summary && (
-                      <div className="mt-3 rounded-lg bg-surface/80 p-3 text-xs leading-relaxed text-ink-800 border border-ink-100 dark:border-ink-800">
+                      <div className="mt-3 rounded-lg bg-surface/80 p-3 text-xs leading-relaxed text-ink-800 border border-ink-100">
                         <p className="font-semibold text-ink-500 uppercase text-[10px] tracking-wider mb-1">
                           Operational Summary:
                         </p>
@@ -289,7 +289,7 @@ export function TimelinePanel({ employees }: { employees: PickerEmployee[] }) {
 
                     {/* Timestamps */}
                     {(cp.submittedAt || cp.verifiedAt) && (
-                      <div className="mt-3 flex flex-wrap items-center gap-4 text-[11px] text-ink-400 border-t border-ink-100 pt-2.5 dark:border-ink-800">
+                      <div className="mt-3 flex flex-wrap items-center gap-4 text-[11px] text-ink-400 border-t border-ink-100 pt-2.5">
                         {cp.submittedAt && (
                           <span>Submitted: <strong className="text-ink-600 font-semibold">{formatDateTime(cp.submittedAt)}</strong></span>
                         )}

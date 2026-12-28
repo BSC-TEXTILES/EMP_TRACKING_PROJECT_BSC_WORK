@@ -337,7 +337,7 @@ export default function Tickets() {
                         <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
-                            className="p-1.5 rounded-lg text-ink-500 hover:text-brand-600 hover:bg-brand-50 transition-colors"
+                            className="inline-flex min-h-11 min-w-11 items-center justify-center sm:min-h-0 sm:min-w-0 p-1.5 rounded-lg text-ink-500 hover:text-brand-600 hover:bg-brand-50 transition-colors"
                             title="Edit Ticket"
                             onClick={() => setEditTicket(ticket)}
                           >
@@ -345,7 +345,7 @@ export default function Tickets() {
                           </button>
                           <button
                             type="button"
-                            className="p-1.5 rounded-lg text-ink-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                            className="inline-flex min-h-11 min-w-11 items-center justify-center sm:min-h-0 sm:min-w-0 p-1.5 rounded-lg text-ink-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                             title="Delete Ticket"
                             onClick={() => setDeleteConfirmTicket(ticket)}
                           >

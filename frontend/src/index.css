@@ -22,8 +22,8 @@
   --color-ink-100: #f5f7f6;
   --color-ink-200: #e5eae7;
   --color-ink-300: #cfd8d3;
-  --color-ink-400: #8d9a94;
-  --color-ink-500: #68756f;
+  --color-ink-400: #6d7a74;
+  --color-ink-500: #5c6963;
   --color-ink-600: #4b5751;
   --color-ink-700: #34403b;
   --color-ink-800: #202b27;
@@ -50,6 +50,9 @@
   *::-webkit-scrollbar-thumb {
     background: #cbd5e1;
     border-radius: 999px;
+  }
+  button, a, select, input, textarea {
+    transition: color 150ms, background-color 150ms, border-color 150ms, box-shadow 150ms;
   }
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-brand-500;
@@ -137,7 +140,7 @@
     @apply bg-brand-700 text-white rounded-tr-sm;
   }
   .skeleton {
-    @apply animate-pulse rounded-md bg-ink-200/70;
+    @apply rounded-md bg-ink-200/70;
   }
   .scroll-area {
     @apply overflow-y-auto overscroll-contain;
@@ -178,66 +181,96 @@ html[data-native] #root > div:not(.app-shell) {
   padding-top: env(safe-area-inset-top, 0px);
 }
 
-/* Enterprise motion tokens & reduced-motion support */
-@keyframes pageEnter {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+/* Motion. It only shows what changed: where a page came from, what opened or closed, what was ticked. */
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Lets a closed part open to its own height. */
+  interpolate-size: allow-keywords;
 }
-@keyframes modalEnter {
-  from { opacity: 0; transform: scale(0.98) translateY(8px); }
-  to { opacity: 1; transform: scale(1) translateY(0); }
+/* --move-x is set when the page lies beside the last one in a row of tabs. */
+@keyframes pageEnter { from { opacity: 0; transform: translate(var(--move-x, 0), var(--move-y, 6px)); } }
+@keyframes modalEnter { from { opacity: 0; transform: scale(0.97) translateY(10px); } }
+@keyframes modalLeave { to { opacity: 0; transform: scale(0.98) translateY(6px); } }
+@keyframes toastEnter { from { opacity: 0; transform: translateX(24px); } }
+@keyframes toastLeave { to { opacity: 0; transform: translateX(24px); } }
+@keyframes popEnter { from { opacity: 0; transform: scale(0.96) translateY(-6px); } }
+@keyframes fadeIn { from { opacity: 0; } }
+@keyframes fadeOut { to { opacity: 0; } }
+@keyframes drawerIn { from { transform: translateX(-100%); } }
+@keyframes drawerOut { to { transform: translateX(-100%); } }
+@keyframes sideIn { from { transform: translateX(100%); } }
+@keyframes sheetIn { from { transform: translateY(100%); } }
+@keyframes sheetOut { to { transform: translateY(100%); } }
+@keyframes shimmer { to { background-position: -150% 0; } }
+@keyframes pwa-in { from { opacity: 0; transform: translateY(12px); } }
+
+/* 'backwards', not 'both': a finished transform would keep fixed bars inside the page from sticking to the screen. */
+.page-enter { animation: pageEnter 220ms var(--ease-out) backwards; }
+.modal-enter { animation: modalEnter 220ms var(--ease-out) backwards; }
+.toast-enter { animation: toastEnter 260ms var(--ease-out) backwards; }
+.toast-leave { animation: toastLeave 180ms ease-in forwards; pointer-events: none; }
+.pop-enter { animation: popEnter 160ms var(--ease-out) backwards; transform-origin: top right; }
+.backdrop-enter { animation: fadeIn 180ms ease-out; }
+.drawer-enter { animation: drawerIn 260ms var(--ease-out); }
+.side-enter { animation: sideIn 260ms var(--ease-out); }
+/* Quick pages open before this shows, so nothing flickers. */
+.loading-enter { animation: fadeIn 200ms ease-out 120ms both; }
+
+.is-closing { pointer-events: none; }
+.is-closing.backdrop-enter,
+.is-closing .backdrop-enter { animation: fadeOut 180ms ease-in forwards; }
+.is-closing .drawer-enter { animation: drawerOut 180ms ease-in forwards; }
+.is-closing .modal-enter { animation: modalLeave 180ms ease-in forwards; }
+/* On a phone a window comes up from the bottom edge and goes back there. */
+@media (width < 40rem) {
+  .modal-enter { animation: sheetIn 280ms var(--ease-out); }
+  .is-closing .modal-enter { animation: sheetOut 180ms ease-in forwards; }
 }
-@keyframes toastEnter {
-  from { opacity: 0; transform: translateX(16px); }
-  to { opacity: 1; transform: translateX(0); }
-}
+
+/* The marker under the chosen tab and behind the chosen button of the bottom bar. */
+.glide { transition: transform 260ms var(--ease-out), width 260ms var(--ease-out), opacity 150ms; }
+
+/* Pressing answers at once. */
 .tap,
 .row-tap,
 [class*='btn-'] { transition: background-color 150ms, color 150ms, border-color 150ms, box-shadow 150ms, transform 120ms ease-out; }
+.tap > span { transition: transform 160ms var(--ease-out); }
 .tap:active > span:first-child { transform: scale(0.88); }
 [class*='btn-']:active:not(:disabled) { transform: scale(0.97); }
 .row-tap:hover:not(:disabled) { background: var(--color-ink-50); }
 .row-tap:active:not(:disabled) { background: var(--color-ink-100); }
 
-@keyframes fadeIn { from { opacity: 0; } }
-@keyframes fadeOut { to { opacity: 0; } }
-@keyframes drawerIn { from { transform: translateX(-100%); } }
-@keyframes drawerOut { to { transform: translateX(-100%); } }
-@keyframes sheetIn { from { transform: translateY(100%); } }
-.backdrop-enter { animation: fadeIn 180ms ease-out; }
-.drawer-enter { animation: drawerIn 240ms cubic-bezier(0.22, 1, 0.36, 1); }
-.is-closing { pointer-events: none; }
-.is-closing .backdrop-enter { animation: fadeOut 180ms ease-in forwards; }
-.is-closing .drawer-enter { animation: drawerOut 180ms ease-in forwards; }
-/* Quick pages open before this shows, so nothing flickers. */
-.loading-enter { animation: fadeIn 200ms ease-out 120ms both; }
+/* Ticking a task: the circle fills and the tick is drawn. */
+.tick { transition: background-color 180ms, border-color 180ms, transform 200ms var(--ease-out); }
+.tick:active { transform: scale(0.9); }
+.tick path { stroke-dasharray: 24; stroke-dashoffset: 24; transition: stroke-dashoffset 280ms var(--ease-out) 60ms; }
+.tick[aria-pressed='true'] path { stroke-dashoffset: 0; }
 
-.page-enter {
-  animation: pageEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+/* Bars grow to their new value. */
+[role='progressbar'] > * { transition: width 500ms var(--ease-out), background-color 200ms; }
+
+/* Parts that open and close. Older browsers simply show them. */
+details::details-content { block-size: 0; opacity: 0; overflow-y: clip; transition: block-size 240ms var(--ease-out), opacity 180ms, content-visibility 240ms allow-discrete; }
+details[open]::details-content { block-size: auto; opacity: 1; }
+
+.skeleton {
+  background-image: linear-gradient(100deg, transparent 35%, color-mix(in srgb, var(--color-surface) 65%, transparent) 50%, transparent 65%);
+  background-size: 250% 100%;
+  background-position: 150% 0;
+  animation: shimmer 1.4s linear infinite;
 }
-.modal-enter {
-  animation: modalEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-/* On a phone a window comes up from the bottom edge. */
-@media (width < 40rem) {
-  .modal-enter { animation: sheetIn 260ms cubic-bezier(0.22, 1, 0.36, 1); }
-}
-.toast-enter {
-  animation: toastEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-@keyframes pwa-in {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: translateY(0); }
-}
+
+::view-transition-old(root),
+::view-transition-new(root) { animation-duration: 220ms; }
+
+/* People who turned movement off on their device get none. A turning wheel stays: it says that something is loading. */
 @media (prefers-reduced-motion: reduce) {
-  .page-enter,
-  .modal-enter,
-  .toast-enter,
-  .backdrop-enter,
-  .drawer-enter,
-  .loading-enter,
-  [class*='animate-[pwa-in'] { animation: none !important; }
+  *:not(.animate-spin),
+  ::before,
+  ::after,
+  details::details-content { animation: none !important; transition: none !important; }
   .tap:active > span:first-child,
+  .tick:active,
   [class*='btn-']:active:not(:disabled) { transform: none; }
 }
 
@@ -288,3 +321,30 @@ html[data-native] #root > div:not(.app-shell) {
 
 /* Kannada letters hang below the line; a cut-off line would lose them. */
 html[lang="kn"] .truncate { line-height: 1.75; }
+
+/* Nothing smaller than this can be read on the shop floor. */
+[class*='text-[8px]'],
+[class*='text-[9px]'],
+[class*='text-[10px]'] { font-size: 0.6875rem; }
+
+/* Every page on a phone: controls fit a finger, filters stand in even rows, number cards two by two. */
+@media (width < 40rem) {
+  main [class*='btn-'],
+  main select.input,
+  main input.input:not([type='checkbox']):not([type='radio']) { min-height: 2.75rem; }
+  main :where(button:not([role='switch'], .absolute, p button, td button, [class*='rounded-full'][class*=' w-'])) { min-height: 2.5rem; }
+
+  main .flex-wrap:not(.justify-between) > select.input,
+  main .flex-wrap:not(.justify-between) > input[type='date'].input,
+  main .flex-wrap:not(.justify-between) > label:has(> .input),
+  main .flex-wrap:not(.justify-between) > div:has(> label > .input),
+  main .flex-wrap:not(.justify-between) > div:has(> div > .input):not(:has(.card)) { flex: 1 1 8.5rem; min-width: 0; }
+  main label > select.input,
+  main label > input[type='date'].input { width: 100%; }
+
+  .grid:has(> .stat-card):not(.grid-cols-3) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid:has(> .stat-card):not(.grid-cols-3) > .stat-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+
+/* The palest text grey is chosen for white; on a dark panel it has to be lighter. */
+.bg-ink-900 { --color-ink-400: #8d9a94; }

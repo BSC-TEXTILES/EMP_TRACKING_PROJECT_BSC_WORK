@@ -282,7 +282,7 @@ export default function MallOverview() {
                 value={locationId}
                 onChange={(e) => setLocationId(e.target.value)}
               >
-                <option value="">All Permitted Stores</option>
+                <option value="">All stores</option>
                 {data.availableLocations?.map((loc) => (
                   <option key={loc.id} value={loc.id}>{loc.code} · {loc.name}</option>
                 ))}

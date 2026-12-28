@@ -880,7 +880,7 @@ export default function Leave() {
                                 )}>
                                   <span className={cx(
                                     'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white shadow-2xs',
-                                    isDone ? 'bg-emerald-600' : isCurrent ? 'bg-amber-500 animate-pulse' : isRejected ? 'bg-red-500' : 'bg-ink-300',
+                                    isDone ? 'bg-emerald-600' : isCurrent ? 'bg-amber-500 animate-pulse' : isRejected ? 'bg-red-500' : 'bg-ink-400',
                                   )}>
                                     {isDone ? '✓' : isRejected ? '✕' : '2'}
                                   </span>
@@ -927,7 +927,7 @@ export default function Leave() {
                                 )}>
                                   <span className={cx(
                                     'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white shadow-2xs',
-                                    isDone ? 'bg-emerald-600' : isCurrent ? 'bg-amber-500 animate-pulse' : isRejected ? 'bg-red-500' : 'bg-ink-300',
+                                    isDone ? 'bg-emerald-600' : isCurrent ? 'bg-amber-500 animate-pulse' : isRejected ? 'bg-red-500' : 'bg-ink-400',
                                   )}>
                                     {isDone ? '✓' : isRejected ? '✕' : '3'}
                                   </span>
@@ -972,7 +972,7 @@ export default function Leave() {
                                 )}>
                                   <span className={cx(
                                     'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white shadow-2xs',
-                                    isApproved ? 'bg-emerald-600' : isRejected || isCancelled ? 'bg-red-500' : 'bg-ink-300',
+                                    isApproved ? 'bg-emerald-600' : isRejected || isCancelled ? 'bg-red-500' : 'bg-ink-400',
                                   )}>
                                     {isApproved ? '✓' : isRejected || isCancelled ? '✕' : '4'}
                                   </span>
@@ -1672,7 +1672,7 @@ export default function Leave() {
                       <div className="flex items-center gap-1.5 text-xs font-bold">
                         <span className={cx(
                           'flex h-4 w-4 items-center justify-center rounded-full text-[10px]',
-                          isDone ? 'bg-emerald-600 text-white' : isCurrent ? 'bg-amber-500 text-white animate-pulse' : 'bg-ink-300 text-white'
+                          isDone ? 'bg-emerald-600 text-white' : isCurrent ? 'bg-amber-500 text-white animate-pulse' : 'bg-ink-400 text-white'
                         )}>
                           {isDone ? '✓' : '2'}
                         </span>
@@ -1700,7 +1700,7 @@ export default function Leave() {
                       <div className="flex items-center gap-1.5 text-xs font-bold">
                         <span className={cx(
                           'flex h-4 w-4 items-center justify-center rounded-full text-[10px]',
-                          isDone ? 'bg-emerald-600 text-white' : isCurrent ? 'bg-amber-500 text-white animate-pulse' : 'bg-ink-300 text-white'
+                          isDone ? 'bg-emerald-600 text-white' : isCurrent ? 'bg-amber-500 text-white animate-pulse' : 'bg-ink-400 text-white'
                         )}>
                           {isDone ? '✓' : '3'}
                         </span>
@@ -1729,7 +1729,7 @@ export default function Leave() {
                       <div className="flex items-center gap-1.5 text-xs font-bold">
                         <span className={cx(
                           'flex h-4 w-4 items-center justify-center rounded-full text-[10px]',
-                          isApproved ? 'bg-emerald-600 text-white' : isCancelled || isRejected ? 'bg-red-500 text-white' : 'bg-ink-300 text-white'
+                          isApproved ? 'bg-emerald-600 text-white' : isCancelled || isRejected ? 'bg-red-500 text-white' : 'bg-ink-400 text-white'
                         )}>
                           {isApproved ? '✓' : isCancelled || isRejected ? '✕' : '4'}
                         </span>
@@ -2036,7 +2036,7 @@ export default function Leave() {
                         <div className="flex items-center gap-1.5 text-xs font-bold">
                           <span className={cx(
                             'flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold text-white shadow-2xs',
-                            isDone ? 'bg-emerald-600' : isCurrent ? 'bg-amber-500 animate-pulse' : isRejected ? 'bg-red-500' : 'bg-ink-300',
+                            isDone ? 'bg-emerald-600' : isCurrent ? 'bg-amber-500 animate-pulse' : isRejected ? 'bg-red-500' : 'bg-ink-400',
                           )}>
                             {isDone ? '✓' : isRejected ? '✕' : '2'}
                           </span>
@@ -2074,7 +2074,7 @@ export default function Leave() {
                         <div className="flex items-center gap-1.5 text-xs font-bold">
                           <span className={cx(
                             'flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold text-white shadow-2xs',
-                            isDone ? 'bg-emerald-600' : isCurrent ? 'bg-amber-500 animate-pulse' : isRejected ? 'bg-red-500' : 'bg-ink-300',
+                            isDone ? 'bg-emerald-600' : isCurrent ? 'bg-amber-500 animate-pulse' : isRejected ? 'bg-red-500' : 'bg-ink-400',
                           )}>
                             {isDone ? '✓' : isRejected ? '✕' : '3'}
                           </span>
@@ -2112,7 +2112,7 @@ export default function Leave() {
                         <div className="flex items-center gap-1.5 text-xs font-bold">
                           <span className={cx(
                             'flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold text-white shadow-2xs',
-                            isApproved ? 'bg-emerald-600' : isRejected || isCancelled ? 'bg-red-500' : 'bg-ink-300'
+                            isApproved ? 'bg-emerald-600' : isRejected || isCancelled ? 'bg-red-500' : 'bg-ink-400'
                           )}>
                             {isApproved ? '✓' : isRejected || isCancelled ? '✕' : '4'}
                           </span>

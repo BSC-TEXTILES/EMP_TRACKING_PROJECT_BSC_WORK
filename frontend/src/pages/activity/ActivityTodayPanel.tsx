@@ -138,7 +138,7 @@ export function ActivityTodayPanel({
                           )}
                         </div>
                       </div>
-                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
+                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ink-100">
                         <div
                           className="h-full rounded-full bg-brand-600 transition-all duration-300"
                           style={{ width: `${Math.max(4, Math.round((item.seconds / maxAppSeconds) * 100))}%` }}
@@ -184,7 +184,7 @@ export function ActivityTodayPanel({
                 description="Only domains explicitly permitted in the Monitoring Policy are monitored."
               />
             ) : (
-              <div className="mt-3.5 divide-y divide-ink-100 dark:divide-ink-800/80">
+              <div className="mt-3.5 divide-y divide-ink-100">
                 {browserList.map((item, index) => {
                   const itemId = item.id ?? index + 1;
                   const isSelected = selectedBrowsers.includes(itemId);
@@ -261,7 +261,7 @@ export function ActivityTodayPanel({
               description="Platform module visits and durations are tracked automatically while active."
             />
           ) : (
-            <div className="mt-3.5 divide-y divide-ink-100 dark:divide-ink-800/80">
+            <div className="mt-3.5 divide-y divide-ink-100">
               {self.daily.moduleBreakdown.map((item) => (
                 <div key={item.module} className="flex items-center justify-between py-2.5 text-xs sm:text-sm">
                   <div className="flex items-center gap-2">

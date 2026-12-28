@@ -666,7 +666,7 @@ function SopStep({ date }: { date: string }) {
             <li key={s.templateId} className="flex items-start gap-3 p-3.5">
               <button type="button" aria-pressed={done} aria-label={done ? `Mark ${s.title} not done yet` : `Mark ${s.title} done`} disabled={saving === s.templateId}
                 onClick={() => void save(s, done ? 'pending' : 'completed', s.remarks)}
-                className={cx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2', done ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-ink-400 text-transparent active:bg-ink-100')}>
+                className={cx('tick flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2', done ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-ink-400 text-transparent active:bg-ink-100')}>
                 <Icon name="check" size={22} />
               </button>
               <div className="min-w-0 flex-1 pt-0.5">

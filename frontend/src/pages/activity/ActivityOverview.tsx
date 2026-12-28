@@ -111,7 +111,7 @@ export function ActivityOverview({
               <span className="inline-flex items-center gap-1.5 font-semibold text-ink-900">
                 <Icon name="user" size={15} className="text-brand-600" />
                 <span>{activeEmployeeName}</span>
-                <span className="rounded bg-ink-100 px-1.5 py-0.5 text-[11px] font-mono text-ink-600 dark:bg-ink-800 dark:text-ink-300">
+                <span className="rounded bg-ink-100 px-1.5 py-0.5 text-[11px] font-mono text-ink-600">
                   {activeEmployeeCode}
                 </span>
               </span>

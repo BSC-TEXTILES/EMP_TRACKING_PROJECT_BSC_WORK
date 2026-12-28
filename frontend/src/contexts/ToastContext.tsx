@@ -16,6 +16,8 @@ interface Toast {
   title?: string;
   tone: ToastTone;
   createdAt: number;
+  /** On its way out; gone a moment later. */
+  leaving?: boolean;
 }
 
 export interface ToastContextValue {
@@ -38,7 +40,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const dismiss = useCallback((id: number) => {
-    setToasts((prev) => prev.filter((item) => item.id !== id));
+    setToasts((prev) => prev.map((item) => (item.id === id ? { ...item, leaving: true } : item)));
+    window.setTimeout(() => setToasts((prev) => prev.filter((item) => item.id !== id)), 180);
   }, []);
 
   const toast = useCallback(
@@ -48,7 +51,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       const id = counter + 1;
       counter = id;
       setToasts((prev) => {
-        if (prev.some((item) => item.message === message && now - item.createdAt < 3000)) {
+        if (prev.some((item) => !item.leaving && item.message === message && now - item.createdAt < 3000)) {
           return prev;
         }
         const newToast: Toast = { id, message, title, tone, createdAt: now };
@@ -100,14 +103,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               key={item.id}
               role="alert"
               className={cx(
-                'toast-enter pointer-events-auto flex items-start gap-3 rounded-lg border p-3.5 shadow-lg transition-all duration-150',
-                isSuccess && 'border-emerald-300 bg-emerald-50/95 text-emerald-950 dark:border-emerald-700/60 dark:bg-emerald-950/90 dark:text-emerald-100',
-                isError && 'border-rose-300 bg-rose-50/95 text-rose-950 dark:border-rose-700/60 dark:bg-rose-950/90 dark:text-rose-100',
-                isWarning && 'border-amber-300 bg-amber-50/95 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/90 dark:text-amber-100',
-                isApproval && 'border-indigo-300 bg-indigo-50/95 text-indigo-950 dark:border-indigo-700/60 dark:bg-indigo-950/90 dark:text-indigo-100',
-                isOffline && 'border-orange-300 bg-orange-50/95 text-orange-950 dark:border-orange-700/60 dark:bg-orange-950/90 dark:text-orange-100',
-                isSync && 'border-cyan-300 bg-cyan-50/95 text-cyan-950 dark:border-cyan-700/60 dark:bg-cyan-950/90 dark:text-cyan-100',
-                isInfo && 'border-blue-300 bg-white/95 text-ink-900 dark:border-blue-700/60 dark:bg-slate-900/90 dark:text-ink-100',
+                'pointer-events-auto flex items-start gap-3 rounded-lg border p-3.5 shadow-lg',
+                item.leaving ? 'toast-leave' : 'toast-enter',
+                isSuccess && 'border-emerald-300 bg-emerald-50/95 text-emerald-950',
+                isError && 'border-rose-300 bg-rose-50/95 text-rose-950',
+                isWarning && 'border-amber-300 bg-amber-50/95 text-amber-950',
+                isApproval && 'border-indigo-300 bg-indigo-50/95 text-indigo-950',
+                isOffline && 'border-orange-300 bg-orange-50/95 text-orange-950',
+                isSync && 'border-cyan-300 bg-cyan-50/95 text-cyan-950',
+                isInfo && 'border-blue-300 bg-white/95 text-ink-900',
               )}
             >
               {/* Tone Icon Badge */}

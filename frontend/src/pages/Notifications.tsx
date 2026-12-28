@@ -344,8 +344,7 @@ export default function Notifications() {
                 >
                   <div className="min-w-0 flex-1 basis-full sm:basis-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      {!item.read && <span className="h-2 w-2 rounded-full bg-blue-600 shrink-0" />}
-                      <p className="min-w-0 break-words text-sm font-semibold text-ink-900">{item.title}</p>
+                      <p className="min-w-0 break-words text-sm font-semibold text-ink-900">{!item.read && <span className="mr-2 inline-block h-2 w-2 rounded-full bg-blue-600 align-middle" />}{item.title}</p>
                       <Badge tone={item.priority === 'critical' ? 'danger' : item.priority === 'high' ? 'warning' : 'neutral'}>
                         {titleize(item.priority)}
                       </Badge>

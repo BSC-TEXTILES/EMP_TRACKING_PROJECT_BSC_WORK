@@ -687,7 +687,7 @@ export default function RolesAdmin() {
                                   <button
                                     type="button"
                                     className={cx(
-                                      'px-2 py-0.5 rounded text-[11px] font-medium transition',
+                                      'min-h-11 min-w-16 px-2 py-0.5 rounded text-[11px] font-medium transition sm:min-h-0 sm:min-w-0',
                                       isAllModChecked ? 'bg-brand-50 text-brand-700 border border-brand-200' : 'bg-ink-100 text-ink-600 hover:bg-ink-200',
                                     )}
                                     disabled={!canManage}

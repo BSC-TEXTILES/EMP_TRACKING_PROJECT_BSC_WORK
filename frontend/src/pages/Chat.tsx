@@ -1191,7 +1191,7 @@ export default function Chat() {
                           {conversation.name}
                         </p>
                         {conversation.lastMessageAt && (
-                          <span className="shrink-0 text-[11px] text-slate-400 font-normal">
+                          <span className="shrink-0 text-[11px] text-slate-500 font-normal">
                             {formatTime(conversation.lastMessageAt).toLowerCase()}
                           </span>
                         )}
@@ -1353,7 +1353,7 @@ export default function Chat() {
                         </a>
                       </>
                     ) : (
-                      <span className="text-[11px] text-slate-400 italic">No phone</span>
+                      <span className="text-[11px] text-slate-500 italic">No phone</span>
                     )}
                     <button
                       type="button"
@@ -1588,7 +1588,7 @@ export default function Chat() {
 
             <form onSubmit={send} className="relative border-t border-ink-200 px-2 py-2">
               {emojiOpen && (
-                <div className="absolute bottom-full left-2 mb-2 grid grid-cols-6 gap-1 rounded-xl border border-ink-200 bg-white p-2 shadow-lg">
+                <div className="pop-enter absolute bottom-full left-2 mb-2 grid grid-cols-6 gap-1 rounded-xl border border-ink-200 bg-white p-2 shadow-lg">
                   {QUICK_EMOJI.map((emoji) => (
                     <button
                       key={emoji}
@@ -1729,7 +1729,7 @@ export default function Chat() {
             >
               <Icon name="trash" size={14} className="text-slate-500" />
               <span>Delete for me</span>
-              <span className="ml-auto text-[10px] text-slate-400">Keeps for other</span>
+              <span className="ml-auto text-[10px] text-slate-500">Keeps for other</span>
             </button>
             <div className="border-t border-ink-100" />
             <button

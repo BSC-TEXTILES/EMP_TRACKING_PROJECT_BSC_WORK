@@ -1,6 +1,6 @@
 import { useSendMyPlace } from '../lib/headLocation';
 import { isHeadView } from '../lib/headPages';
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useLocationScope } from '../contexts/LocationContext';
@@ -53,6 +53,13 @@ function PageLoading() {
   return <div className="loading-enter card p-5" aria-label="Loading"><Skeleton lines={6} /></div>;
 }
 
+/** In the installed app a page keeps what is open on it, so it is not built again; only the movement starts over. */
+function NativePage({ path, style, children }: { path: string; style?: CSSProperties; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { box.current?.getAnimations().forEach((a) => { a.cancel(); a.play(); }); }, [path]);
+  return <div ref={box} className="page-enter" style={style}>{children}</div>;
+}
+
 /** Keeps something on screen just long enough to slide away after it is closed. */
 function useClosing(open: boolean): { shown: boolean; closing: boolean } {
   const [shown, setShown] = useState(open);
@@ -76,6 +83,8 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const lastPath = useRef(useLocation().pathname);
+  const side = useRef(0);
   const drawer = useClosing(mobileOpen);
   /** Mobile app: bumping this remounts the current screen (pull to refresh). */
   const [refreshKey, setRefreshKey] = useState(0);
@@ -511,7 +520,11 @@ export function AppShell() {
     if (location.pathname.startsWith('/meetings/')) return 'Meeting room';
     if (location.pathname.startsWith('/profile')) return 'My profile';
     if (location.pathname.startsWith('/notifications')) return 'Notifications';
-    return 'Workforce';
+    // Pages that are not in this person's menu.
+    const named: Record<string, string> = { '/chat': 'Messages', '/kpi': 'Performance', '/reports': 'Daily reports', '/mailbox': 'Email', '/role-sop': 'Daily SOPs' };
+    const last = location.pathname.split('/').filter((part) => part && !/^\d+$/.test(part)).pop();
+    if (named[location.pathname]) return named[location.pathname];
+    return last ? `${last[0].toUpperCase()}${last.slice(1).replace(/-/g, ' ')}` : 'Workforce';
   }, [location.pathname, current]);
 
   useEffect(() => {
@@ -604,6 +617,14 @@ export function AppShell() {
   const tabs = headFirst ? headTabs : tabCandidates.filter((t) => t.show).slice(0, 4);
   // Heads also get the tab bar in the phone browser, not only in the installed app.
   const showTabBar = isNative || headFirst;
+  // A page of the same row of tabs comes in from the side it lies on.
+  if (lastPath.current !== location.pathname) {
+    const spot = (row: { to: string }[], path: string) => row.findIndex((t) => t.to === path);
+    const row = [pageTabs ?? [], tabs].find((r) => spot(r, lastPath.current) >= 0 && spot(r, location.pathname) >= 0);
+    side.current = row ? Math.sign(spot(row, location.pathname) - spot(row, lastPath.current)) : 0;
+    lastPath.current = location.pathname;
+  }
+  const cameFrom = side.current ? { '--move-x': `${side.current * 28}px`, '--move-y': '0px' } as CSSProperties : undefined;
   const pullRefresh = () => {
     setRefreshKey((k) => k + 1);
     window.dispatchEvent(new CustomEvent('notifications:changed'));
@@ -780,7 +801,8 @@ export function AppShell() {
             <button type="button" className={cx('btn-ghost btn-sm lg:hidden', isNative && 'hidden')} onClick={() => setMobileOpen(true)} aria-label="Open navigation" aria-expanded={mobileOpen} aria-controls="app-mobile-nav">
               <Icon name="menu" size={20} />
             </button>
-            <div className="min-w-0">
+            {/* On a phone the store list needs the room; the page has its own heading. */}
+            <div className={cx('min-w-0', canSwitchLocation && !headFirst && 'max-sm:hidden')}>
               <p className="truncate text-sm font-semibold text-ink-900">{activeTitle}</p>
               <p className="hidden text-[11px] text-ink-400 sm:block">
                 {displayDept} · {displayCode}
@@ -802,16 +824,16 @@ export function AppShell() {
               </form>
             )}
 
-            <div className="ml-auto flex items-center gap-1.5 md:ml-0">
+            <div className="ml-auto flex min-w-0 items-center gap-1.5 md:ml-0">
               {canSwitchLocation && !headFirst ? (
                 <select
                   aria-label="Active store location filter"
                   title="Filter all modules by store location"
-                  className="input h-8 w-auto max-w-[110px] sm:max-w-[190px] py-0 pl-2.5 pr-7 text-xs font-medium"
+                  className="input h-10 w-auto min-w-0 max-w-[170px] py-0 sm:h-8 sm:max-w-[190px] pl-2.5 pr-7 text-xs font-medium"
                   value={selectedLocationId}
                   onChange={(e) => setSelectedLocationId(e.target.value)}
                 >
-                  <option value="">All Permitted Stores</option>
+                  <option value="">All stores</option>
                   {availableLocations.map((loc) => (
                     <option key={loc.id} value={String(loc.id)}>
                       {loc.code} · {loc.name}
@@ -873,7 +895,7 @@ export function AppShell() {
                 </button>
 
                 {notificationsOpen && (
-                  <div id="app-notifications-panel" className="absolute inset-x-2 top-full mt-2 overflow-hidden rounded-xl sm:left-auto sm:right-0 sm:w-[340px] border border-ink-200 bg-surface shadow-xl">
+                  <div id="app-notifications-panel" className="pop-enter absolute inset-x-2 top-full mt-2 overflow-hidden rounded-xl sm:left-auto sm:right-0 sm:w-[340px] border border-ink-200 bg-surface shadow-xl">
                     <div className="flex items-center justify-between border-b border-ink-200 px-4 py-2.5">
                       <p className="text-sm font-semibold">Notifications</p>
                       <button
@@ -978,7 +1000,7 @@ export function AppShell() {
                 {profileOpen && (
                   <div
                     id="app-profile-panel"
-                    className="absolute right-0 mt-2 w-72 overflow-hidden rounded-xl border border-ink-200 bg-surface shadow-xl z-50"
+                    className="pop-enter absolute right-0 mt-2 w-72 overflow-hidden rounded-xl border border-ink-200 bg-surface shadow-xl z-50"
                     onMouseDown={(e) => e.stopPropagation()}
                   >
                     <div className="border-b border-ink-100 p-3.5 bg-ink-50/50">
@@ -1099,12 +1121,12 @@ export function AppShell() {
         <OfflineBar />
         <NotificationPermissionBanner />
 
-        <main className={cx('mx-auto w-full flex-1 px-4 py-4 sm:px-5 sm:py-5', location.pathname === '/mall/employee-records' ? 'max-w-[2200px]' : 'max-w-[1680px]', isNative ? 'pb-[calc(5rem+env(safe-area-inset-bottom))]' : headFirst && 'max-lg:pb-[calc(5rem+env(safe-area-inset-bottom))]')}>
+        <main className={cx('mx-auto w-full flex-1 overflow-x-clip px-4 py-4 sm:px-5 sm:py-5', location.pathname === '/mall/employee-records' ? 'max-w-[2200px]' : 'max-w-[1680px]', isNative ? 'pb-[calc(5rem+env(safe-area-inset-bottom))]' : headFirst && 'max-lg:pb-[calc(5rem+env(safe-area-inset-bottom))]')}>
           {pageTabs && (
             <nav aria-label={`${current!.item.label} pages`} className="no-print mb-4 flex flex-wrap gap-2">
               {pageTabs.map((page) => (
                 <Link key={page.to} to={page.to} aria-current={page === current!.page ? 'page' : undefined}
-                  className={cx('inline-flex min-h-11 items-center rounded-lg border px-3 text-sm font-medium sm:min-h-9', page === current!.page ? 'border-brand-600 bg-brand-600 text-white' : 'border-ink-200 bg-surface text-ink-700 hover:border-brand-600')}>
+                  className={cx('inline-flex min-h-11 items-center rounded-lg border px-3 text-sm font-medium transition-colors sm:min-h-9', page === current!.page ? 'border-brand-600 bg-brand-600 text-white' : 'border-ink-200 bg-surface text-ink-700 hover:border-brand-600')}>
                   {page.label}
                 </Link>
               ))}
@@ -1113,12 +1135,12 @@ export function AppShell() {
           {isNative ? (
             <PullToRefresh onRefresh={pullRefresh}>
               <ErrorBoundary key={`${refreshKey}-${locationVersion}`}>
-                <Suspense fallback={<PageLoading />}><Outlet /></Suspense>
+                <NativePage path={location.pathname} style={cameFrom}><Suspense fallback={<PageLoading />}><Outlet /></Suspense></NativePage>
               </ErrorBoundary>
             </PullToRefresh>
           ) : (
             <ErrorBoundary key={`${location.pathname}-${locationVersion}`}>
-              <div key={`${location.pathname}-${locationVersion}`} className="page-enter">
+              <div key={`${location.pathname}-${locationVersion}`} className="page-enter" style={cameFrom}>
                 <Suspense fallback={<PageLoading />}><Outlet /></Suspense>
               </div>
             </ErrorBoundary>
@@ -1126,7 +1148,7 @@ export function AppShell() {
         </main>
         {showTabBar && <BottomNav hideOnDesktop={!isNative} items={tabs} onMore={() => setMobileOpen(true)} moreBadge={tabs.some((t) => t.to === '/notifications') ? 0 : unreadNotifications} />}
         <footer hidden={isNative} className={cx('no-print ', headFirst && 'max-lg:hidden', ' border-t border-ink-200 px-4 py-3 text-center text-[11px] text-ink-400 sm:px-6')}>
-          Workforce Enterprise Suite · {new Date().getFullYear()} · Data and actions are persisted to MySQL
+          BSC Textiles Workforce, {new Date().getFullYear()}
         </footer>
 
         {/* Sign Out Confirmation Modal */}

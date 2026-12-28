@@ -156,3 +156,31 @@
   --color-ink-800: #1e293b;
   --color-ink-900: #0f172a;
 }
+
+/* The darkest text shade (950) is made for pale backgrounds, which are dark here. */
+:root[data-theme='dark'] .text-brand-950 { color: color-mix(in oklab, var(--color-brand-400) 45%, white); }
+:root[data-theme='dark'] .text-slate-950 { color: color-mix(in oklab, var(--color-slate-400) 45%, white); }
+:root[data-theme='dark'] .text-gray-950 { color: color-mix(in oklab, var(--color-gray-400) 45%, white); }
+:root[data-theme='dark'] .text-red-950 { color: color-mix(in oklab, var(--color-red-400) 45%, white); }
+:root[data-theme='dark'] .text-rose-950 { color: color-mix(in oklab, var(--color-rose-400) 45%, white); }
+:root[data-theme='dark'] .text-pink-950 { color: color-mix(in oklab, var(--color-pink-400) 45%, white); }
+:root[data-theme='dark'] .text-orange-950 { color: color-mix(in oklab, var(--color-orange-400) 45%, white); }
+:root[data-theme='dark'] .text-amber-950 { color: color-mix(in oklab, var(--color-amber-400) 45%, white); }
+:root[data-theme='dark'] .text-yellow-950 { color: color-mix(in oklab, var(--color-yellow-400) 45%, white); }
+:root[data-theme='dark'] .text-lime-950 { color: color-mix(in oklab, var(--color-lime-400) 45%, white); }
+:root[data-theme='dark'] .text-green-950 { color: color-mix(in oklab, var(--color-green-400) 45%, white); }
+:root[data-theme='dark'] .text-emerald-950 { color: color-mix(in oklab, var(--color-emerald-400) 45%, white); }
+:root[data-theme='dark'] .text-teal-950 { color: color-mix(in oklab, var(--color-teal-400) 45%, white); }
+:root[data-theme='dark'] .text-cyan-950 { color: color-mix(in oklab, var(--color-cyan-400) 45%, white); }
+:root[data-theme='dark'] .text-sky-950 { color: color-mix(in oklab, var(--color-sky-400) 45%, white); }
+:root[data-theme='dark'] .text-blue-950 { color: color-mix(in oklab, var(--color-blue-400) 45%, white); }
+:root[data-theme='dark'] .text-indigo-950 { color: color-mix(in oklab, var(--color-indigo-400) 45%, white); }
+:root[data-theme='dark'] .text-violet-950 { color: color-mix(in oklab, var(--color-violet-400) 45%, white); }
+:root[data-theme='dark'] .text-purple-950 { color: color-mix(in oklab, var(--color-purple-400) 45%, white); }
+:root[data-theme='dark'] .text-fuchsia-950 { color: color-mix(in oklab, var(--color-fuchsia-400) 45%, white); }
+/* "!" classes cannot be overruled from here, so their colour itself is changed. */
+:root[data-theme='dark'] .\!text-rose-700 { --color-rose-700: var(--color-rose-400); }
+:root[data-theme='dark'] .\!text-brand-700 { --color-brand-700: var(--color-brand-400); }
+:root[data-theme='dark'] .\!text-brand-800 { --color-brand-800: var(--color-brand-400); }
+/* Dark letters on the bright yellow number badge. */
+:root[data-theme='dark'] .bg-amber-400 { --color-ink-900: #0f172a; }
