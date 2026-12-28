@@ -35,7 +35,7 @@ export class DashboardService {
         `SELECT SUM(t.status IN ('assigned','accepted','in_progress','on_hold')) AS active,
                 SUM(t.status = 'completed') AS completed,
                 SUM(t.status IN ('assigned','accepted','in_progress','on_hold','not_started','pending_approval')) AS pending,
-                SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled','rejected')) AS overdue,
+                SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','pending_approval','cancelled','rejected')) AS overdue,
                 SUM(t.status = 'pending_approval') AS awaiting,
                 SUM(t.status = 'completed' AND DATE(t.completed_at) >= DATE_FORMAT(CURDATE(), '%Y-%m-01')) AS completed_month
          FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id
@@ -83,7 +83,7 @@ export class DashboardService {
            COALESCE(SUM(t.status IN ('assigned','not_started')), 0) AS pending,
            COALESCE(SUM(t.status = 'pending_approval'), 0) AS under_review,
            COALESCE(SUM(t.status IN ('completed','verified')), 0) AS approved,
-           COALESCE(SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled','rejected')), 0) AS overdue
+           COALESCE(SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','pending_approval','cancelled','rejected')), 0) AS overdue
          FROM tasks t
          JOIN task_assignments ta ON ta.task_id = t.id
          WHERE ta.employee_id = ? AND t.archived_at IS NULL
@@ -216,7 +216,7 @@ export class DashboardService {
         ids,
       ),
       queryOne<{ overdue: number; pending: number }>(
-        `SELECT SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled','rejected')) AS overdue,
+        `SELECT SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','pending_approval','cancelled','rejected')) AS overdue,
                 SUM(t.status = 'pending_approval') AS pending
          FROM tasks t WHERE t.archived_at IS NULL AND t.id IN (SELECT task_id FROM task_assignments WHERE employee_id IN (${ph}))`,
         ids,

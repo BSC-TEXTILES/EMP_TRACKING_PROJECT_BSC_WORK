@@ -824,7 +824,7 @@ export class StoreTaskService {
     const todayStr = today();
 
     const overdueRows = await query<{ id: number; title: string }>(
-      "SELECT id, title FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','cancelled','overdue') AND due_date < ?",
+      "SELECT id, title FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','pending_approval','cancelled','overdue') AND due_date < ?",
       [todayStr],
     );
     for (const row of overdueRows) {
@@ -842,7 +842,7 @@ export class StoreTaskService {
     }
 
     const approachingRows = await query<{ id: number; title: string; due_date: string }>(
-      "SELECT id, title, DATE_FORMAT(due_date, '%Y-%m-%d') AS due_date FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','cancelled','overdue') AND due_date = ?",
+      "SELECT id, title, DATE_FORMAT(due_date, '%Y-%m-%d') AS due_date FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','pending_approval','cancelled','overdue') AND due_date = ?",
       [todayStr],
     );
     for (const row of approachingRows) {
