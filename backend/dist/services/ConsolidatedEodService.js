@@ -110,6 +110,7 @@ export class ConsolidatedEodService {
               SUM(s.inward_qty) AS inward,
               SUM(s.cartons_received) AS cartons_received,
               SUM(s.cartons_opened) AS cartons_opened,
+              SUM(s.items_opened_from_cartons) AS pieces_opened,
               SUM(s.outward_qty) AS outward,
               SUM(s.damaged_qty) AS damaged
        FROM department_stock_daily s
@@ -179,6 +180,7 @@ export class ConsolidatedEodService {
             totalStockInward: 0,
             totalCartonsReceived: 0,
             totalCartonsOpened: 0,
+            totalPiecesOpened: 0,
             totalOutwardStock: 0,
             totalDamagedStock: 0,
             averageSopCompletion: 0,
@@ -220,6 +222,7 @@ export class ConsolidatedEodService {
             storeSummary.totalStockInward += inward;
             storeSummary.totalCartonsReceived += cartonsReceived;
             storeSummary.totalCartonsOpened += cartonsOpened;
+            storeSummary.totalPiecesOpened += Number(stk?.pieces_opened ?? 0);
             storeSummary.totalOutwardStock += outward;
             storeSummary.totalDamagedStock += damaged;
             storeSummary.totalTasks += tasksTotal;
@@ -412,7 +415,7 @@ export class ConsolidatedEodService {
                 { label: 'Leave', value: s.totalLeave, tone: 'info' }, { label: 'Weekly off or holiday', value: s.totalOff, tone: 'quiet' }, { label: 'Not marked', value: s.totalNotMarked, tone: 'none' },
             ]);
             heading('Stock and work');
-            figures([['Stock in', s.totalStockInward], ['Stock out', s.totalOutwardStock], ['Damaged', s.totalDamagedStock], ['Cartons received', s.totalCartonsReceived], ['Cartons opened', s.totalCartonsOpened], ['Grooming checked', s.groomingChecked], ['Pending tasks', s.pendingTasks], ['Late tasks', s.overdueTasks], ['Open issues', s.totalOpenIssues], ['Open queries', s.totalUnresolvedQueries]]);
+            figures([['Stock in', s.totalStockInward], ['Stock out', s.totalOutwardStock], ['Damaged', s.totalDamagedStock], ['Cartons received', s.totalCartonsReceived], ['Pieces opened', s.totalPiecesOpened], ['Grooming checked', s.groomingChecked], ['Pending tasks', s.pendingTasks], ['Late tasks', s.overdueTasks], ['Open issues', s.totalOpenIssues], ['Open queries', s.totalUnresolvedQueries]]);
             const attendance = (t) => [t.totalStaff, t.present, t.half, t.absent, t.leave, t.off, t.notMarked].map(String);
             const oneStore = new Set([...dash.departments, ...dash.otherStaff].map((t) => t.locationId)).size === 1;
             const label = (t) => (oneStore ? t.departmentName : `${t.departmentName} (${t.locationCode})`);

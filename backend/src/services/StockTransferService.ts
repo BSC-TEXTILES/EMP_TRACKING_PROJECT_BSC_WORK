@@ -150,6 +150,7 @@ function toTransfer(r: Row) {
     parcelsSent: Number(r.parcels_sent),
     piecesSent: Number(r.pieces_sent),
     unit: String(r.unit),
+    invoiceNo: str(r.invoice_no),
     lrNumber: str(r.lr_number),
     remarks: str(r.remarks),
     status: String(r.status) as TransferStatus,
@@ -178,7 +179,7 @@ function mayCancel(user: AuthUser, access: StockAccess, r: Row): boolean {
 
 const round = (n: number) => Math.round(n * 100) / 100;
 const amounts = (parcels: number, pieces: number, unit: string) =>
-  `${parcels} parcel${parcels === 1 ? '' : 's'}, ${pieces} ${unit === 'pcs' ? 'pieces' : unit}`;
+  `${parcels > 0 ? `${parcels} parcel${parcels === 1 ? '' : 's'}, ` : ''}${pieces} ${unit === 'pcs' ? 'pieces' : unit}`;
 
 export class StockTransferService {
   private static assertView(user: AuthUser): void {
@@ -231,10 +232,14 @@ export class StockTransferService {
 
   static async send(
     user: AuthUser,
-    input: { from: PlaceInput; to: PlaceInput; parcels: number; pieces: number; unit?: string; lrNumber?: string | null; remarks?: string | null },
+    input: { from: PlaceInput; to: PlaceInput; invoiceNo?: string | null; parcels?: number; pieces: number; unit?: string; lrNumber?: string | null; remarks?: string | null },
     ip?: string,
   ) {
     this.assertManage(user);
+    // 0 means the parcels were not counted; the invoice then says which goods these are.
+    const parcels = input.parcels ?? 0;
+    const invoiceNo = input.invoiceNo?.trim().toUpperCase() || null;
+    if (parcels === 0 && !invoiceNo) throw ApiError.badRequest('Enter the invoice number.');
     const [from, access] = await Promise.all([this.loadPlace(input.from, 'sending'), rawAllowedLocationIds(user).then((l) => accessOf(user, l))]);
     if (!coversDepartment(access, from)) throw ApiError.forbidden('You can only send stock from your own section or department.');
     if (!covers(access, from)) throw ApiError.forbidden(from.sectionId ? 'You can only send stock from your own section.' : 'Choose which of your sections is sending.');
@@ -252,14 +257,14 @@ export class StockTransferService {
       const [res] = await conn.query<ResultSetHeader>(
         `INSERT INTO department_stock_transfers
          (transfer_no, from_location_id, from_department_id, from_section_id, to_location_id, to_department_id, to_section_id,
-          parcels_sent, pieces_sent, unit, lr_number, remarks, sent_by, sent_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(3))`,
+          parcels_sent, pieces_sent, unit, invoice_no, lr_number, remarks, sent_by, sent_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(3))`,
         [transferNo, from.locationId, from.departmentId, from.sectionId, to.locationId, to.departmentId, to.sectionId,
-          input.parcels, input.pieces, unit, input.lrNumber?.trim() || null, input.remarks?.trim() || null, user.id],
+          parcels, input.pieces, unit, invoiceNo, input.lrNumber?.trim() || null, input.remarks?.trim() || null, user.id],
       );
       const { closingStock } = await DepartmentStockService.postOutward(conn, user.id, {
         stockDate, locationId: from.locationId, floorId: from.floorId, departmentId: from.departmentId, sectionId: from.sectionId, unit,
-        quantity: input.pieces, cartonsCount: input.parcels, destinationDepartmentId: to.departmentId, destinationName: placeName(to).slice(0, 160),
+        quantity: input.pieces, cartonsCount: parcels, destinationDepartmentId: to.departmentId, destinationName: placeName(to).slice(0, 160),
         referenceNo: transferNo, remarks: input.remarks?.trim() || null, transferId: res.insertId,
       });
       return { id: Number(res.insertId), transferNo, closingStock, unit };
@@ -269,7 +274,7 @@ export class StockTransferService {
     await this.tellDestination(user, to, {
       type: 'stock_transfer_sent',
       title: `Parcels coming from ${from.locationName}`,
-      body: `${result.transferNo}: ${amounts(input.parcels, input.pieces, result.unit)} from ${placeName(from)}. Receive them when they arrive.`,
+      body: `${result.transferNo}: ${amounts(parcels, input.pieces, result.unit)}${invoiceNo ? `, invoice ${invoiceNo},` : ''} from ${placeName(from)}. Receive them when they arrive.`,
     });
     this.refresh();
     return result;

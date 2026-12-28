@@ -150,6 +150,7 @@ tasksRouter.post('/:id/action', asyncHandler(async (req, res) => {
             'resume',
             'progress',
             'submit',
+            'correct',
             'approve',
             'request_changes',
             'reassign',
@@ -167,6 +168,7 @@ tasksRouter.post('/:id/action', asyncHandler(async (req, res) => {
         completionNote: z.string().max(4000).optional(),
         evidenceFileId: z.number().int().positive().optional(),
         metricValue: z.number().optional(),
+        metricUnavailable: z.boolean().optional(),
         rejectionReason: z.string().max(2000).optional(),
     }), req.body);
     await TaskService.applyAction(id, body.action, user, body, {

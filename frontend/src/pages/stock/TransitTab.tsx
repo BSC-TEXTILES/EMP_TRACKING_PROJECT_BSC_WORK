@@ -156,7 +156,7 @@ export default function TransitTab({ sections }: { sections: { id: number; name:
                       <td><span className="whitespace-nowrap font-medium">{t.transferNo}</span><span className="block text-xs text-ink-500">{formatDateTime(t.sentAt)}<br />{t.sentByName}{t.lrNumber ? ` · LR ${t.lrNumber}` : ''}</span></td>
                       <td>{placeText(t.from)}</td>
                       <td>{placeText(t.to)}</td>
-                      <td className="whitespace-nowrap text-right">{pieceText(t.piecesSent, t.unit)}<span className="block text-xs text-ink-500">{parcelText(t.parcelsSent)}</span></td>
+                      <td className="whitespace-nowrap text-right">{pieceText(t.piecesSent, t.unit)}<span className="block text-xs text-ink-500">{[t.invoiceNo && `Invoice ${t.invoiceNo}`, t.parcelsSent > 0 && parcelText(t.parcelsSent)].filter(Boolean).join(', ')}</span></td>
                       <td><TransferBadge transfer={t} />{resultText(t) && <span className="mt-1 block max-w-64 text-xs text-ink-600 [overflow-wrap:anywhere]">{resultText(t)}</span>}</td>
                       <td><div className="flex justify-end gap-2">{actions(t)}</div></td>
                     </tr>

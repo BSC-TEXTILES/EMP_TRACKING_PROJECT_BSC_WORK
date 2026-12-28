@@ -272,8 +272,9 @@ export default function DepartmentStock() {
       } else if (modalType === 'opened') {
         await api.post('/department-stock/opened', {
           ...base,
-          cartonsOpened: Number(fd.get('cartonsOpened')),
-          itemsTakenOut: Number(fd.get('itemsTakenOut') || 0),
+          referenceNo: String(fd.get('referenceNo')),
+          itemsTakenOut: Number(fd.get('itemsTakenOut')),
+          cartonsOpened: Number(fd.get('cartonsOpened') || 0),
         });
       } else if (modalType === 'outward') {
         await api.post('/department-stock/outward', {
@@ -379,11 +380,14 @@ export default function DepartmentStock() {
 
       {modalType === 'opened' && (
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Cartons / Packages Opened" required>
-            <input name="cartonsOpened" type="number" min="0" className="input" required />
+          <Field label="Invoice number" required>
+            <input name="referenceNo" className="input" required minLength={2} maxLength={80} />
           </Field>
-          <Field label="Items Taken Out of Cartons">
-            <input name="itemsTakenOut" type="number" step="0.01" min="0" defaultValue="0" className="input" />
+          <Field label="Pieces" required>
+            <input name="itemsTakenOut" type="number" step="0.01" min="0.01" className="input" required />
+          </Field>
+          <Field label="Cartons opened" hint="Only if you counted them">
+            <input name="cartonsOpened" type="number" min="0" className="input" />
           </Field>
         </div>
       )}
@@ -393,7 +397,7 @@ export default function DepartmentStock() {
           <Field label="Quantity Transferred Out" required>
             <input name="quantity" type="number" step="0.01" min="0.01" className="input" required />
           </Field>
-          <Field label="Transfer Reference No." required>
+          <Field label="Invoice number" required>
             <input name="referenceNo" className="input" required minLength={2} />
           </Field>
           <Field label="Destination Department / Warehouse" required>
@@ -435,7 +439,7 @@ export default function DepartmentStock() {
     <div className="touch space-y-5">
       <PageHeader
         title="Department-Wise Daily Stock"
-        description="Track Opening Stock Balance, Stock Inward, Stock Opened (cartons opened tracked separately), Outward, Damaged, and Closing Stock."
+        description="Track Opening Stock Balance, Stock Inward, Stock Opened (tracked separately), Outward, Damaged, and Closing Stock."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Stock date" />
@@ -473,7 +477,7 @@ export default function DepartmentStock() {
           <StatCard label="Opening Stock" value={s.openingStock} />
           <StatCard label="Inward Qty" value={s.inwardQty} tone="success" />
           <StatCard label="Cartons Recv" value={s.cartonsReceived} />
-          <StatCard label="Cartons Opened" value={s.cartonsOpened} />
+          <StatCard label="Pieces Opened" value={s.itemsOpenedFromCartons} />
           <StatCard label="Outward Qty" value={s.outwardQty} tone="warning" />
           <StatCard label="Damaged Qty" value={s.damagedQty} tone="danger" />
           <StatCard label="Closing Stock" value={s.closingStock} />
@@ -553,7 +557,7 @@ export default function DepartmentStock() {
                       {r.inwardQty} ({r.cartonsReceived})
                     </td>
                     <td className="text-brand-700 font-medium">
-                      {r.cartonsOpened} ctns ({r.itemsOpenedFromCartons} pcs)
+                      {r.itemsOpenedFromCartons} {r.unit}{r.cartonsOpened > 0 ? ` (${r.cartonsOpened} ctns)` : ''}
                     </td>
                     <td className="text-amber-700">{r.outwardQty}</td>
                     <td className="text-red-700">{r.damagedQty}</td>
@@ -742,7 +746,7 @@ export default function DepartmentStock() {
             : modalType === 'inward'
               ? 'Record Stock Inward'
               : modalType === 'opened'
-                ? 'Record Stock Opened (Cartons)'
+                ? 'Record Stock Opened'
                 : modalType === 'outward'
                   ? 'Record Stock Outward'
                   : 'Record Damaged Stock'

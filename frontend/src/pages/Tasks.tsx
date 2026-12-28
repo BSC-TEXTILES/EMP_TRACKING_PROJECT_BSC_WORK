@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, downloadReport, errorMessage, fileUrl } from '../lib/api';
+import { photoUnderLimit } from '../lib/photo';
 import { useApi, useDebounced, useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useRealtime, useSocketEvent } from '../contexts/RealtimeContext';
@@ -343,7 +344,7 @@ export default function Tasks() {
     setSubmitting(true);
     try {
       let evidenceFileId: number | undefined;
-      if (submitFile) evidenceFileId = (await api.uploadFile(submitFile)).id;
+      if (submitFile) evidenceFileId = (await api.uploadFile(await photoUnderLimit(submitFile))).id;
       await api.post(`/tasks/${submitTarget.id}/action`, {
         action: 'submit',
         completionNote: submitNote.trim(),

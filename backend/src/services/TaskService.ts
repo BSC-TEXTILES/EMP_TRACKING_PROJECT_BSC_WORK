@@ -1,10 +1,11 @@
-import type { PoolConnection } from 'mysql2/promise';
+import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { execute, nextSequence, query, queryOne, transaction, txQuery, txQueryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { addDays, today, toIso } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { assertNoSuperAdmin, withoutSuperAdmin } from '../lib/superAdmin.js';
 import { assertCanAllocateTo, assertEmployeeAccess, idsFilterSql, locationEmployeeClause, subtreeIds } from '../lib/scope.js';
+import { USABLE_FILE_SQL } from '../lib/uploadSecurity.js';
 import { emitToEmployee, emitToEmployees } from '../realtime/io.js';
 import { NotificationService } from './NotificationService.js';
 import type { AuthUser } from './AuthService.js';
@@ -164,6 +165,12 @@ const SORTS: Record<string, string[]> = {
   slot: ["FIELD(t.time_slot, 'morning','operations','evening','closing')"],
 };
 
+/** Answers of today and yesterday may still be put right by the person who gave them. */
+export function correctable(task: { due_date: string | null; start_date?: string | null }): boolean {
+  const day = task.due_date ?? task.start_date;
+  return Boolean(day) && String(day).slice(0, 10) >= addDays(today(), -1);
+}
+
 export class TaskService {
   /** Throws 404 if not found, or 403 unless the task is inside the user's task scope (role + location). */
   static async assertAccess(taskId: number, user: AuthUser): Promise<void> {
@@ -195,8 +202,8 @@ export class TaskService {
     }
 
     for (const fileId of input.attachmentIds ?? []) {
-      const file = await queryOne<{ id: number }>("SELECT id FROM files WHERE id = ? AND owner_id = ? AND scan_status = 'clean'", [fileId, actor.id]);
-      if (!file) throw ApiError.forbidden('Task references must be clean files uploaded by you.');
+      const file = await queryOne<{ id: number }>(`SELECT id FROM files WHERE id = ? AND owner_id = ? AND ${USABLE_FILE_SQL}`, [fileId, actor.id]);
+      if (!file) throw ApiError.forbidden('You can only add files that you uploaded yourself.');
     }
     const created = await transaction(async (conn) => {
       const seq = await nextSequence(conn, 'task_no_seq');
@@ -629,6 +636,8 @@ export class TaskService {
       completionNote?: string;
       evidenceFileId?: number;
       metricValue?: number;
+      /** The person cannot see this number. A head may hand in without it and says why in the note. */
+      metricUnavailable?: boolean;
       rejectionReason?: string;
     },
     context: { ip?: string; userAgent?: string },
@@ -652,6 +661,7 @@ export class TaskService {
       approve: ['pending_approval'], verify: ['pending_approval'],
       reject: ['assigned', 'not_started', 'accepted', 'in_progress', 'overdue', 'delayed', 'pending_approval'],
       progress: ['assigned', 'not_started', 'accepted', 'in_progress', 'overdue', 'delayed'],
+      correct: ['pending_approval'],
     };
     if (transitions[action] && !transitions[action].includes(task.status)) {
       throw ApiError.conflict(`Cannot ${action} a task while it is ${task.status}.`);
@@ -660,13 +670,15 @@ export class TaskService {
       throw ApiError.badRequest('Provide a reason for putting this task on hold.');
     }
     if (payload.evidenceFileId) {
-      const file = await queryOne<{ id: number }>("SELECT id FROM files WHERE id = ? AND owner_id = ? AND scan_status = 'clean'", [payload.evidenceFileId, user.id]);
-      if (!file) throw ApiError.forbidden('Completion proof must be a clean file uploaded by you.');
+      const file = await queryOne<{ id: number }>(`SELECT id FROM files WHERE id = ? AND owner_id = ? AND ${USABLE_FILE_SQL}`, [payload.evidenceFileId, user.id]);
+      if (!file) throw ApiError.forbidden('The photo must be one that you uploaded yourself. Choose it again.');
     }
-    if (action === 'submit' && Number(task.requires_metric) === 1 && !Number.isFinite(payload.metricValue)) {
-      throw ApiError.badRequest('Enter the required completion metric.');
+    const noNumber = Boolean(payload.metricUnavailable) && Boolean(user.isSectionHead) && Number(task.requires_metric) === 1;
+    if ((action === 'submit' || action === 'correct') && Number(task.requires_metric) === 1) {
+      if (noNumber && (payload.completionNote ?? '').trim().length < 5) throw ApiError.badRequest('Write why you cannot give the number.');
+      if (!noNumber && !Number.isFinite(payload.metricValue)) throw ApiError.badRequest('Enter the required completion metric.');
     }
-
+    const completionNote = noNumber ? `Number not available: ${payload.completionNote!.trim()}` : payload.completionNote?.trim();
 
     const closeOpenLog = async (conn: PoolConnection, employeeId: number) => {
       await conn.query(
@@ -773,7 +785,7 @@ export class TaskService {
           await closeOpenLog(conn, user.id);
           await conn.query(
             `UPDATE task_assignments SET status = 'pending_approval', completed_at = NOW(3), completion_note = ? WHERE id = ?`,
-            [payload.completionNote!.trim(), assignment!.id],
+            [completionNote, assignment!.id],
           );
           await conn.query(
             `UPDATE tasks SET 
@@ -782,9 +794,9 @@ export class TaskService {
               progress = 100, 
               rejection_reason = NULL,
               evidence_file_id = COALESCE(?, evidence_file_id),
-              metric_value = COALESCE(?, metric_value)
+              metric_value = IF(?, NULL, COALESCE(?, metric_value))
              WHERE id = ?`,
-            [payload.evidenceFileId ?? null, payload.metricValue ?? null, taskId],
+            [payload.evidenceFileId ?? null, noNumber ? 1 : 0, payload.metricValue ?? null, taskId],
           );
           if (payload.evidenceFileId) {
             await conn.query(
@@ -801,6 +813,24 @@ export class TaskService {
           link: `/tasks?task=${taskId}`,
           priority: 'high',
           actorId: user.id,
+        });
+        break;
+      }
+      case 'correct': {
+        // Like the closing figures: today's and yesterday's answers can be put right until the manager has checked them.
+        if (!isAssignee) throw ApiError.forbidden('Only the person who did this task can change the answer.');
+        if (!correctable(task)) throw ApiError.badRequest('Only answers of today and yesterday can be changed. Ask your manager to send this one back.');
+        await transaction(async (conn) => {
+          const [locked] = await conn.query<RowDataPacket[]>('SELECT status, metric_value FROM tasks WHERE id = ? FOR UPDATE', [taskId]);
+          if (locked[0]?.status !== 'pending_approval') throw ApiError.conflict('Your manager has already checked this task.');
+          await conn.query('UPDATE tasks SET evidence_file_id = COALESCE(?, evidence_file_id), metric_value = IF(?, NULL, COALESCE(?, metric_value)) WHERE id = ?',
+            [payload.evidenceFileId ?? null, noNumber ? 1 : 0, payload.metricValue ?? null, taskId]);
+          if (completionNote) await conn.query('UPDATE task_assignments SET completion_note = ? WHERE id = ?', [completionNote, assignment!.id]);
+          if (payload.evidenceFileId) await conn.query('INSERT IGNORE INTO task_attachments (task_id, file_id, uploaded_by) VALUES (?, ?, ?)', [taskId, payload.evidenceFileId, user.id]);
+          const was = locked[0].metric_value === null ? 'no number' : Number(locked[0].metric_value);
+          const now = noNumber ? 'no number' : payload.metricValue;
+          await conn.query("INSERT INTO task_history (task_id, actor_id, event_type, from_status, to_status, notes) VALUES (?, ?, 'correct', 'pending_approval', 'pending_approval', ?)",
+            [taskId, user.id, Number(task.requires_metric) === 1 && was !== now ? `Answer changed from ${was} to ${now}` : 'Answer changed']);
         });
         break;
       }
@@ -1006,7 +1036,7 @@ export class TaskService {
     });
 
     if (isAssignee && !['accept', 'submit', 'reject'].includes(action)) {
-      await NotificationService.notify({ employeeIds: [...new Set([detail.createdBy, ...(detail.managerId ? [detail.managerId] : [])])].filter((id) => id !== user.id), type: 'task_update', title: 'Task status updated', body: `${user.fullName}: ${detail.title} — ${detail.status}`, link: `/tasks?task=${taskId}`, actorId: user.id });
+      await NotificationService.notify({ employeeIds: [...new Set([detail.createdBy, ...(detail.managerId ? [detail.managerId] : [])])].filter((id) => id !== user.id), type: 'task_update', title: action === 'correct' ? 'Task answer changed' : 'Task status updated', body: action === 'correct' ? `${user.fullName} changed the answer of "${detail.title}". It still waits for your check.` : `${user.fullName}: ${detail.title} — ${detail.status}`, link: `/tasks?task=${taskId}`, actorId: user.id });
     }
     emitToEmployees([...detail.assigneeIds, detail.createdBy, ...(detail.managerId ? [detail.managerId] : [])].filter(Boolean), 'task:updated', {
       id: taskId,

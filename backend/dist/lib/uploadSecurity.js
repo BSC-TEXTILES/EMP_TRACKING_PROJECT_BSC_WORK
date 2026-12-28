@@ -13,6 +13,8 @@ const TEXT_EXTS = new Set(['txt', 'csv']);
 function scannerUnavailable() {
     return new ApiError(503, 'File scanning is unavailable. Try again later.', 'scanner_unavailable');
 }
+/** SQL: a stored file that may be used. Without a virus scanner a checked file is "validated", never "clean". */
+export const USABLE_FILE_SQL = "scan_status IN ('clean','validated')";
 /** True when a ClamAV daemon is configured for this server. */
 export function scannerConfigured() {
     return Boolean(process.env.CLAMAV_HOST?.trim());

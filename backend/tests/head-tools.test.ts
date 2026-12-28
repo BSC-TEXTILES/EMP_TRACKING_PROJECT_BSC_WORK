@@ -26,6 +26,8 @@ beforeAll(async () => {
   dav = await storeId('DAV');
   bel = await storeId('BEL');
   unit = await sectionOf(dav, 'Saree');
+  // A section of its own: other test files leave their checklist questions in the first one.
+  unit = { ...unit, id: (await execute("INSERT INTO mall_sections (location_id, floor_id, department_id, name, code) VALUES (?, ?, ?, 'Head tools', 'T-HEADTOOLS')", [dav, unit.floor_id, unit.department_id])).insertId };
   kids = await sectionOf(dav, 'Kids');
   const place = { location: dav, department: unit.department_id, section: unit.id };
   for (const key of ['a', 'b', 'c', 'd', 'e']) who[key] = await addEmployee('employee', place);

@@ -18,6 +18,9 @@ function scannerUnavailable(): ApiError {
 
 export type UploadVerdict = 'clean' | 'validated';
 
+/** SQL: a stored file that may be used. Without a virus scanner a checked file is "validated", never "clean". */
+export const USABLE_FILE_SQL = "scan_status IN ('clean','validated')";
+
 /** True when a ClamAV daemon is configured for this server. */
 export function scannerConfigured(): boolean {
   return Boolean(process.env.CLAMAV_HOST?.trim());
