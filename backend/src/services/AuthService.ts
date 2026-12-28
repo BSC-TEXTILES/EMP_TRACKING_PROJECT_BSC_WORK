@@ -1,3 +1,4 @@
+import { isBiller } from '../lib/billing.js';
 import { decidesEmployeeRequests, followsHeads, headAccess, seesHeadLocations } from '../lib/headAccess.js';
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
@@ -48,6 +49,8 @@ export interface AuthUser {
   isSectionHead?: boolean;
   /** Works only with the head screens; everything else is closed (lib/headAccess.ts). */
   headView?: boolean;
+  /** Looks after the billing counters only: no stock, no deadlines (lib/billing.ts). */
+  biller?: boolean;
   /** Data Analyst or Super Admin: decides which employees move to another head. */
   decidesEmployeeRequests?: boolean;
   seesHeadLocations?: boolean;
@@ -225,11 +228,15 @@ export class AuthService {
     const row = await queryOne<EmployeeWithJoins>(`${EMPLOYEE_SELECT} WHERE e.id = ?`, [employeeId]);
     if (!row) return null;
     const rolePermissions = await AuthService.permissionsFor(Number(row.id), Number(row.role_id));
-    const headOf = await queryOne<{ id: number; scope_type: string }>(
-      "SELECT id, scope_type FROM supervisor_assignments WHERE employee_id = ? AND is_active = 1 AND scope_type IN ('department','section') ORDER BY scope_type = 'department' DESC LIMIT 1",
+    const units = await query<{ scope_type: string; name: string | null }>(
+      `SELECT sa.scope_type, COALESCE(d.name, s.name) AS name FROM supervisor_assignments sa
+       LEFT JOIN departments d ON d.id = sa.department_id AND sa.scope_type = 'department' LEFT JOIN mall_sections s ON s.id = sa.section_id AND sa.scope_type = 'section'
+       WHERE sa.employee_id = ? AND sa.is_active = 1 AND sa.scope_type IN ('department','section') ORDER BY sa.scope_type = 'department' DESC`,
       [row.id],
-    ).catch(() => null);
-    const { headView, roleLevel, permissions } = headAccess({ isHead: Boolean(headOf), roleSlug: row.role_slug, roleLevel: Number(row.role_level), permissions: rolePermissions });
+    ).catch(() => []);
+    const headOf = units[0];
+    const biller = isBiller(row.role_slug, units.map((u) => u.name ?? ''));
+    const { headView, roleLevel, permissions } = headAccess({ isHead: Boolean(headOf), roleSlug: row.role_slug, roleLevel: Number(row.role_level), permissions: rolePermissions, biller });
 
     // Determine allowed locations for the user
     let allowedLocations: Array<{ id: number; name: string; code: string; city: string | null }> = [];
@@ -254,6 +261,7 @@ export class AuthService {
     return {
       isSectionHead: Boolean(headOf),
       headView,
+      biller,
       decidesEmployeeRequests: decidesEmployeeRequests({ roleSlug: row.role_slug, designationTitle: row.designation_title }),
       seesHeadLocations: seesHeadLocations({ roleSlug: row.role_slug }),
       seesHeadsWork: headOf?.scope_type === 'department' || (!headView && followsHeads({ roleSlug: row.role_slug, permissions, designationTitle: row.designation_title })),

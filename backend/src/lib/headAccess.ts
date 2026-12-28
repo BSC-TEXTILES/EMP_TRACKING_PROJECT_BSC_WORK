@@ -31,9 +31,11 @@ export const HEAD_PERMISSIONS = new Set([
 /** The department_head role is a management role elsewhere; as head of a unit it works like every other head. */
 const HEAD_LEVEL = 39;
 
-export function headAccess(input: { isHead: boolean; roleSlug: string; roleLevel: number; permissions: string[] }): { headView: boolean; roleLevel: number; permissions: string[] } {
+export function headAccess(input: { isHead: boolean; roleSlug: string; roleLevel: number; permissions: string[]; biller?: boolean }): { headView: boolean; roleLevel: number; permissions: string[] } {
   const { roleSlug, roleLevel } = input;
-  const permissions = decidesNoLeave(roleSlug) ? input.permissions.filter((p) => !p.startsWith('leave.') || OWN_LEAVE.has(p)) : input.permissions;
+  let permissions = decidesNoLeave(roleSlug) ? input.permissions.filter((p) => !p.startsWith('leave.') || OWN_LEAVE.has(p)) : input.permissions;
+  // Stock is not the work of a biller (lib/billing.ts).
+  if (input.biller) permissions = permissions.filter((p) => !p.startsWith('stock.'));
   const departmentHead = roleSlug === 'department_head';
   // The Junior Admin Manager role sees the attendance of its store; as head of a unit it works like every other head.
   const administers = permissions.some((p) => ADMIN_PERMISSIONS.includes(p) && !(roleSlug === 'junior_admin_manager' && p === 'attendance.view.all'));
@@ -42,7 +44,7 @@ export function headAccess(input: { isHead: boolean; roleSlug: string; roleLevel
   }
   const allowed = permissions.filter((p) => HEAD_PERMISSIONS.has(p));
   // This role marks attendance and stock through its level, which is lowered here.
-  if (departmentHead) allowed.push('attendance.manage', 'stock.view', 'stock.manage');
+  if (departmentHead) allowed.push('attendance.manage', ...(input.biller ? [] : ['stock.view', 'stock.manage']));
   // Every head can write down work for their own people; who those are is checked with each task.
   allowed.push('tasks.create', 'tasks.assign');
   return { headView: true, roleLevel: Math.min(roleLevel, HEAD_LEVEL), permissions: [...new Set(allowed)].sort() };

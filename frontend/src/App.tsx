@@ -5,7 +5,7 @@ import { AppShell } from './components/AppShell';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
 import { CallProvider } from './components/CallInterface';
 import { Skeleton } from './components/ui';
-import { headMayOpen, isHeadView } from './lib/headPages';
+import { closedToBiller, headMayOpen, isHeadView } from './lib/headPages';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 
 const Setup = lazyWithRetry(() => import('./pages/Setup'), 'setup');
@@ -95,6 +95,7 @@ function Protected({ children }: { children: ReactNode }) {
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   // Section and department heads work with their own screens only.
   if (isHeadView(user) && !headMayOpen(location.pathname)) return <Navigate to="/my-section" replace />;
+  if (closedToBiller(user, location.pathname)) return <Navigate to="/" replace />;
   return <>{children}</>;
 }
 

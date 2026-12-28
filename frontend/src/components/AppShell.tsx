@@ -343,8 +343,8 @@ export function AppShell() {
               { to: '/my-section/documents', label: 'Employee Documents', icon: 'file', show: true },
               { to: '/my-section/sections', label: 'Sections', icon: 'building', show: true },
               { to: '/my-section/checklist', label: 'Checklist', icon: 'check', show: true },
-              { to: '/my-section/stock', label: 'Stock and Parcels', icon: 'inbox', show: true },
-              { to: '/my-section/tasks', label: 'Daily SOPs and Tasks', icon: 'tasks', show: true },
+              { to: '/my-section/stock', label: 'Stock and Parcels', icon: 'inbox', show: !user?.biller },
+              { to: '/my-section/tasks', label: user?.biller ? 'Billing Tasks' : 'Daily SOPs and Tasks', icon: 'tasks', show: true },
               { ...headsWork, show: headFirst && headsWork.show },
               { to: '/mall/grooming', label: 'Staff Grooming', icon: 'userCheck', show: headFirst && !canAudit },
               { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: headFirst && canAudit },
@@ -596,9 +596,10 @@ export function AppShell() {
   const headTabs: BottomNavItem[] = [
     { to: '/my-section', label: 'Today', icon: 'home' },
     { to: '/my-section/attendance', label: 'Attendance', icon: 'userCheck' },
-    { to: '/my-section/stock', label: 'Stock', icon: 'inbox' },
-    { to: '/my-section/tasks', label: 'SOPs', icon: 'tasks' },
+    ...(user.biller ? [] : [{ to: '/my-section/stock', label: 'Stock', icon: 'inbox' }]),
+    { to: '/my-section/tasks', label: user.biller ? 'Tasks' : 'SOPs', icon: 'tasks' },
     { to: '/my-section/checklist', label: 'Checklist', icon: 'check' },
+    ...(user.biller ? [{ to: '/department-eod', label: 'Report', icon: 'report' }] : []),
   ];
   const tabs = headFirst ? headTabs : tabCandidates.filter((t) => t.show).slice(0, 4);
   // Heads also get the tab bar in the phone browser, not only in the installed app.

@@ -1,7 +1,8 @@
 import { execute, query, queryOne } from '../db/index.js';
+import { BILLER_ROLE } from '../lib/billing.js';
 import { parseUtc, today } from '../lib/dates.js';
-import { storeManagerIds } from '../lib/scope.js';
 import { decidesNoLeave } from '../lib/headAccess.js';
+import { storeManagerIds } from '../lib/scope.js';
 import { NotificationService } from './NotificationService.js';
 
 /**
@@ -79,15 +80,15 @@ export class FollowUpService {
     const heads = await query<{ id: number; tasks: number; parcels: number; issues: number }>(
       `SELECT h.id,
               (SELECT COUNT(DISTINCT t.id) FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id WHERE ta.employee_id = h.id AND t.archived_at IS NULL
-                 AND t.status NOT IN ('completed','verified','approved','pending_approval','cancelled') AND t.start_date <= ? AND t.due_date IS NOT NULL) AS tasks,
+                 AND t.status NOT IN ('completed','verified','approved','pending_approval','cancelled') AND ((t.start_date <= ? AND t.due_date IS NOT NULL) OR (t.start_date = ? AND t.generated_key IS NOT NULL))) AS tasks,
               (SELECT COUNT(DISTINCT p.id) FROM department_stock_transfers p JOIN supervisor_assignments sa ON sa.employee_id = h.id AND sa.is_active = 1 AND sa.location_id = p.to_location_id
                  LEFT JOIN mall_sections s ON s.id = sa.section_id
-                 WHERE p.status = 'in_transit' AND ((sa.scope_type = 'department' AND sa.department_id = p.to_department_id)
+                 WHERE p.status = 'in_transit' AND h.role <> '${BILLER_ROLE}' AND ((sa.scope_type = 'department' AND sa.department_id = p.to_department_id)
                     OR (sa.scope_type = 'section' AND (p.to_section_id = sa.section_id OR (p.to_section_id IS NULL AND p.to_department_id = s.department_id))))) AS parcels,
               ((SELECT COUNT(*) FROM issues i WHERE i.assigned_to = h.id AND i.status NOT IN ('resolved','closed'))
                 + (SELECT COUNT(*) FROM department_queries q WHERE q.assigned_to = h.id AND q.status = 'open')) AS issues
-       FROM (SELECT DISTINCT e.id FROM supervisor_assignments sa JOIN employees e ON e.id = sa.employee_id AND e.status = 'active'
-             WHERE sa.is_active = 1 AND sa.scope_type IN ('department','section')) h`, [date]);
+       FROM (SELECT DISTINCT e.id, er.slug AS role FROM supervisor_assignments sa JOIN employees e ON e.id = sa.employee_id AND e.status = 'active' JOIN roles er ON er.id = e.role_id
+             WHERE sa.is_active = 1 AND sa.scope_type IN ('department','section')) h`, [date, date]);
     const kannada = await readsKannada(ids(heads));
     let sent = 0;
     for (const h of heads) {
