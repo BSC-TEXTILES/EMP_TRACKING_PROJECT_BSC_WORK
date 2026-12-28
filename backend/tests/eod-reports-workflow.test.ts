@@ -122,9 +122,11 @@ describe('EOD Work Report & Leave Workflow Integration', () => {
     const routing = await LeaveService.applicationContext(employee.id);
     const hrApproverId = routing.hrApprovers[0]?.id;
 
-    // Next week Wednesday to Thursday
-    const d1 = new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10);
-    const d2 = new Date(Date.now() + 86400000 * 4).toISOString().slice(0, 10);
+    // Two days in a row in one calendar year: a request may not cross into the next year.
+    const day = (offset: number) => new Date(Date.now() + 86400000 * offset).toISOString().slice(0, 10);
+    const first = day(3).slice(0, 4) === day(4).slice(0, 4) ? 3 : 4;
+    const d1 = day(first);
+    const d2 = day(first + 1);
 
     const leave = await LeaveService.apply(
       employee.id,
