@@ -52,6 +52,10 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await execute('UPDATE employees SET weekly_off_day = 0');
+  // The section and its people are used by other test files as well.
+  await execute("UPDATE employees SET status = 'inactive' WHERE id IN (?)", [Object.values(who).map((p) => p.id)]);
+  await execute('DELETE m FROM section_checklist_marks m JOIN section_checklist_items i ON i.id = m.item_id WHERE i.section_id = ?', [unit.id]);
+  await execute('DELETE FROM section_checklist_items WHERE section_id = ?', [unit.id]);
   await closePool();
 });
 
@@ -267,7 +271,7 @@ describe('requests to HR, maintenance and for stationery', () => {
     expect(paper.status, JSON.stringify(paper.body)).toBe(201);
     expect((await told(who.hr.id, 'HR request%')).some((n) => n.body.includes('Salary slip'))).toBe(true);
     const line = ((await as.head.get('/api/support-requests')).body.requests as { id: number; line: { role: string; names: string }[] }[]).find((r) => r.id === paper.body.id)!.line;
-    expect(line.map((l) => l.role)).toEqual(['Junior Admin Manager', 'Store Manager', 'Super Admin']);
+    expect(line.map((l) => l.role)).toEqual(['Junior Admin Manager or HR', 'Store Manager', 'Super Admin']);
     expect(await told(who.fix.id, 'Maintenance request, urgent')).toHaveLength(1);
     expect((await told(who.jam.id, 'Stationery request%'))[0].body).toContain('10 Bill rolls, 5 Pens');
     expect(await seen(as.hr, hr)).toMatchObject({ canAnswer: true });

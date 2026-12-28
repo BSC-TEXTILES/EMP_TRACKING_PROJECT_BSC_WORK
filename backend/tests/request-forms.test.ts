@@ -50,7 +50,13 @@ beforeAll(async () => {
   for (const key of ['a', 'head', 'sect', 'jam', 'hr', 'fix', 'sm', 'farJam']) as[key] = await signIn(app, who[key].email);
   as.admin = await signIn(app, 'renukaradhya@bsctextiles.in');
 });
-afterAll(closePool);
+afterAll(async () => {
+  // The section and its people are used by other test files as well.
+  await execute("UPDATE employees SET status = 'inactive' WHERE id IN (?)", [Object.values(who).map((p) => p.id)]);
+  await execute('DELETE m FROM section_checklist_marks m JOIN section_checklist_items i ON i.id = m.item_id WHERE i.section_id = ?', [unit.id]);
+  await execute('DELETE FROM section_checklist_items WHERE section_id = ?', [unit.id]);
+  await closePool();
+});
 
 describe('a request to HR', () => {
   it('names employees of the own team, and HR sees who they are', async () => {
