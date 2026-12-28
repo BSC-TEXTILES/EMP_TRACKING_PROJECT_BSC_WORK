@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import { cx } from '../../lib/format';
+import { useGlide } from '../../lib/motion';
 import { isNative } from '../../lib/native';
 import { Icon } from '../icons';
 
@@ -15,6 +16,7 @@ export interface BottomNavItem {
  * navigation drawer. Sits above the home indicator (safe area).
  */
 export function BottomNav({ items, onMore, moreBadge, hideOnDesktop }: { items: BottomNavItem[]; hideOnDesktop?: boolean; onMore: () => void; moreBadge?: number }) {
+  const { box, bar } = useGlide('[aria-current="page"]');
   const triggerHaptic = async () => {
     if (!isNative) return;
     try {
@@ -30,7 +32,8 @@ export function BottomNav({ items, onMore, moreBadge, hideOnDesktop }: { items: 
       aria-label="Main"
       className={cx('no-print fixed inset-x-0 bottom-0 z-30 border-t border-ink-200 bg-surface/95 backdrop-blur safe-bottom', hideOnDesktop && 'lg:hidden')}
     >
-      <div className="mx-auto flex max-w-lg">
+      <div ref={box} className="relative mx-auto flex max-w-lg">
+        <span ref={bar} aria-hidden className="glide pointer-events-none absolute left-0 top-2 flex justify-center opacity-0"><span className="h-7 w-12 rounded-full bg-brand-50" /></span>
         {items.map((item) => (
           <NavLink
             key={item.to}
@@ -42,15 +45,13 @@ export function BottomNav({ items, onMore, moreBadge, hideOnDesktop }: { items: 
               isActive ? 'text-brand-700' : 'text-ink-500',
             )}
           >
-            {({ isActive }) => (
-              <>
-                <span className={cx('flex h-7 w-12 items-center justify-center rounded-full transition duration-200', isActive && 'bg-brand-50')}>
+            <>
+                <span className="flex h-7 w-12 items-center justify-center rounded-full">
                   <Icon name={item.icon} size={20} />
                 </span>
                 <span className="max-w-full truncate px-1">{item.label}</span>
                 {Boolean(item.badge) && <Dot value={item.badge!} />}
-              </>
-            )}
+            </>
           </NavLink>
         ))}
         <button

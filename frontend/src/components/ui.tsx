@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom';
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { cx, initials, priorityTone, statusTone, titleize } from '../lib/format';
+import { leaveSmoothly, lessMotion, useGlide } from '../lib/motion';
 import { mediaUrl } from '../lib/native';
 import { Icon } from './icons';
 
@@ -159,6 +160,14 @@ export function useDialogBehavior<T extends HTMLElement = HTMLDivElement>({
   const initialFocusRefHolder = useRef(initialFocusRef);
   onCloseRef.current = onClose;
   initialFocusRefHolder.current = initialFocusRef;
+
+  // Windows that come in with a moving background also leave with it.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const root = dialogRef.current?.closest('.backdrop-enter') ?? null;
+    const since = Date.now();
+    return () => { if (Date.now() - since > 150) leaveSmoothly(root); };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -424,6 +433,14 @@ export function Tabs({
 }) {
   const baseId = useId();
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
+  const { box, bar } = useGlide('[aria-selected="true"]');
+  const shown = useRef(false);
+  // On a phone the chosen tab may be outside the row; bring it to the middle.
+  useEffect(() => {
+    const [row, tab] = [box.current, tabRefs.current.get(value)];
+    if (row && tab && row.scrollWidth > row.clientWidth) row.scrollTo({ left: tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2, behavior: shown.current && !lessMotion() ? 'smooth' : 'auto' });
+    shown.current = true;
+  }, [value, box]);
 
   const moveAndSelect = (currentIndex: number, delta: number) => {
     if (tabs.length === 0) return;
@@ -435,7 +452,8 @@ export function Tabs({
   };
 
   return (
-    <div className={cx('flex gap-1 overflow-x-auto border-b border-ink-200', className)} role="tablist" aria-label={ariaLabel} aria-orientation="horizontal">
+    <div ref={box} className={cx('relative flex gap-1 overflow-x-auto border-b border-ink-200 max-sm:[scrollbar-width:none]', className)} role="tablist" aria-label={ariaLabel} aria-orientation="horizontal">
+      <span ref={bar} aria-hidden className="glide pointer-events-none absolute bottom-0 left-0 z-10 h-0.5 rounded-full bg-brand-700 opacity-0" />
       {tabs.map((tab, index) => {
         const selected = value === tab.value;
         return (
@@ -471,9 +489,9 @@ export function Tabs({
               }
             }}
             className={cx(
-              'shrink-0 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium transition',
+              'shrink-0 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors',
               selected
-                ? 'border-brand-700 text-brand-700'
+                ? 'border-transparent text-brand-700'
                 : 'border-transparent text-ink-500 hover:border-ink-300 hover:text-ink-700',
             )}
           >
@@ -499,7 +517,7 @@ export function ProgressBar({ value, tone = 'brand', label }: { value: number; t
         </div>
       )}
       <div className="h-2 w-full overflow-hidden rounded-full bg-ink-200" role="progressbar" aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100}>
-        <div className={cx('h-full rounded-full transition-all', tones[tone])} style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
+        <div className={cx('h-full rounded-full', tones[tone])} style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
       </div>
     </div>
   );
@@ -535,10 +553,10 @@ export function StatCard({
         <span className={cx('mt-1 block text-xl font-semibold tabular-nums [overflow-wrap:anywhere] sm:text-2xl', icon || !tone ? 'text-ink-900' : number[tone])}>{value}</span>
         {hint && <span className="mt-0.5 block text-xs text-ink-600">{hint}</span>}
       </span>
-      {icon && <span className={cx('flex h-9 w-9 shrink-0 items-center justify-center rounded-lg', badge[tone ?? 'brand'])}>{icon}</span>}
+      {icon && <span className={cx('hidden h-9 w-9 shrink-0 sm:flex items-center justify-center rounded-lg', badge[tone ?? 'brand'])}>{icon}</span>}
     </>
   );
-  const box = cx('card flex w-full items-start justify-between gap-3 p-4 text-left transition', (onClick || to) && 'hover:border-brand-600 hover:shadow-sm', active && 'border-brand-600 bg-brand-50 ring-1 ring-brand-600');
+  const box = cx('stat-card card flex w-full items-start justify-between gap-3 p-4 text-left transition', (onClick || to) && 'hover:border-brand-600 hover:shadow-sm', active && 'border-brand-600 bg-brand-50 ring-1 ring-brand-600');
   if (to) return <Link to={to} className={box}>{body}</Link>;
   if (onClick) return <button type="button" onClick={onClick} aria-pressed={active} className={cx(box, 'cursor-pointer')}>{body}</button>;
   return <div className={box}>{body}</div>;
