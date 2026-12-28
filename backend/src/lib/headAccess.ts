@@ -5,6 +5,11 @@
  * system keeps their full access and only gets My Section on top.
  */
 
+/** Leave is decided by the heads, the store's managers and HR. A Junior Admin Manager only asks for their own. */
+const NO_LEAVE_DUTY = new Set(['junior_admin_manager']);
+export const decidesNoLeave = (roleSlug: string): boolean => NO_LEAVE_DUTY.has(roleSlug);
+const OWN_LEAVE = new Set(['leave.apply', 'leave.view.own']);
+
 /** Any of these means the person administers more than a department. */
 const ADMIN_PERMISSIONS = [
   '*', 'admin.dashboard', 'employees.manage', 'employees.view.all', 'org.manage', 'locations.manage', 'locations.view.all',
@@ -27,7 +32,8 @@ export const HEAD_PERMISSIONS = new Set([
 const HEAD_LEVEL = 39;
 
 export function headAccess(input: { isHead: boolean; roleSlug: string; roleLevel: number; permissions: string[] }): { headView: boolean; roleLevel: number; permissions: string[] } {
-  const { roleSlug, roleLevel, permissions } = input;
+  const { roleSlug, roleLevel } = input;
+  const permissions = decidesNoLeave(roleSlug) ? input.permissions.filter((p) => !p.startsWith('leave.') || OWN_LEAVE.has(p)) : input.permissions;
   const departmentHead = roleSlug === 'department_head';
   // The Junior Admin Manager role sees the attendance of its store; as head of a unit it works like every other head.
   const administers = permissions.some((p) => ADMIN_PERMISSIONS.includes(p) && !(roleSlug === 'junior_admin_manager' && p === 'attendance.view.all'));

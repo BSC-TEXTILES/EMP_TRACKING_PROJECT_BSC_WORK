@@ -135,7 +135,7 @@ function Team({ unit, url, onAsk, open, onSent }: { unit: { id: number; name: st
               onRemoved={() => { setChosen((c) => c && { ...c, person: { ...c.person, photoUrl: null } }); void load(); }} />
             <div className="grid gap-2">
               <button type="button" className="btn-secondary min-h-12 justify-start text-base" onClick={() => setChosen((c) => c && { ...c, what: 'edit' })}><Icon name="edit" size={20} /> Edit information</button>
-              <button type="button" className="btn-secondary min-h-12 justify-start text-base" onClick={() => setChosen((c) => c && { ...c, what: 'leave' })}><Icon name="leave" size={20} /> Apply for leave</button>
+              {user?.roleSlug !== 'junior_admin_manager' && <button type="button" className="btn-secondary min-h-12 justify-start text-base" onClick={() => setChosen((c) => c && { ...c, what: 'leave' })}><Icon name="leave" size={20} /> Apply for leave</button>}
               <Link to="/my-section/documents" className="btn-secondary min-h-12 justify-start text-base"><Icon name="file" size={20} /> Documents</Link>
               {!request(chosen.person) && <button type="button" className="btn-secondary min-h-12 justify-start text-base text-red-700" onClick={() => setChosen((c) => c && { ...c, what: 'resigned' })}><Icon name="logout" size={20} /> Resigned</button>}
             </div>

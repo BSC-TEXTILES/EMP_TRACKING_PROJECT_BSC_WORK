@@ -1,6 +1,7 @@
 import { execute, query, queryOne } from '../db/index.js';
 import { parseUtc, today } from '../lib/dates.js';
 import { storeManagerIds } from '../lib/scope.js';
+import { decidesNoLeave } from '../lib/headAccess.js';
 import { NotificationService } from './NotificationService.js';
 
 /**
@@ -178,7 +179,7 @@ export class FollowUpService {
         for (let id = r.holder ? Number(r.holder) : null; id && !seen.has(id);) {
           seen.add(id);
           const next: number | null = people.get(id)?.manager_id ? Number(people.get(id)!.manager_id) : null;
-          if (next && people.get(next)?.status === 'active' && people.get(next)?.role !== 'super_admin') rungs.push([next]);
+          if (next && people.get(next)?.status === 'active' && people.get(next)?.role !== 'super_admin' && !decidesNoLeave(people.get(next)!.role)) rungs.push([next]);
           id = next;
         }
       } else if (r.kind !== 'leave_hr') {

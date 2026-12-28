@@ -315,7 +315,7 @@ export function AppShell() {
   useEffect(() => { if (user?.id) void saveLanguage(user.id).catch(() => undefined); }, [user?.id]);
   useSendMyPlace(isHead);
   /** How many requests wait for this person, for the number next to Approvals. */
-  const decides = Boolean(user?.decidesEmployeeRequests) || canAny('leave.approve.manager', 'leave.approve.hr', 'attendance.corrections.approve');
+  const decides = Boolean(user?.decidesEmployeeRequests) || user?.roleSlug === 'junior_admin_manager' || canAny('leave.approve.manager', 'leave.approve.hr', 'attendance.corrections.approve');
   const [approvals, setApprovals] = useState(0);
   const countApprovals = useCallback(() => {
     if (decides) void api.get<{ items: unknown[] }>('/approvals').then((r) => setApprovals(r.items.length)).catch(() => undefined);

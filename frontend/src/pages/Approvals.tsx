@@ -92,7 +92,7 @@ export default function Approvals() {
   const present = KINDS.filter(([k]) => k === kind || items?.some((i) => i.kind === k));
   return (
     <div className="mx-auto max-w-5xl space-y-4">
-      <PageHeader title="Approvals" description="Leave, stationery and everything else that waits for your answer. A request nobody answers for a day goes to the next role."
+      <PageHeader title="Approvals" description={user?.roleSlug === 'junior_admin_manager' ? 'Stationery and everything else that waits for your answer.' : 'Leave, stationery and everything else that waits for your answer. A request nobody answers for a day goes to the next role.'}
         actions={<><Link to="/support-requests" className="btn-secondary min-h-11">Requests</Link>{user?.decidesEmployeeRequests && <Link to="/employee-requests" className="btn-secondary min-h-11">Decided employee requests</Link>}</>} />
       {error && !items && <div role="alert" className="card flex flex-wrap items-center justify-between gap-3 p-4 text-sm text-red-700">{error}<button type="button" className="btn-secondary min-h-11" onClick={() => void load()}>Try again</button></div>}
       {!items && !error && <div className="card p-4"><Skeleton lines={6} /></div>}
@@ -106,7 +106,7 @@ export default function Approvals() {
           ))}
         </div>
       )}
-      {shown?.length === 0 && <div className="card"><EmptyState title="Nothing is waiting for you" description="New leave, stationery, shift changes, resignations and other requests appear here." /></div>}
+      {shown?.length === 0 && <div className="card"><EmptyState title="Nothing is waiting for you" description={`New ${user?.roleSlug === 'junior_admin_manager' ? 'stationery' : 'leave, stationery'}, shift changes, resignations and other requests appear here.`} /></div>}
       {shown && shown.length > 0 && (
         <ul className="grid gap-3 md:grid-cols-2">
           {shown.map((a) => {

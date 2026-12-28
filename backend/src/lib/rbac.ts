@@ -539,7 +539,7 @@ export const ROLE_DEFINITIONS: {
     category: 'retail',
     level: 35,
     description: 'Central operations junior administrative management: sees the people and the attendance of the whole store.',
-    permissions: [...STORE_SUPERVISOR_PERMISSIONS, 'attendance.view.all', AUDIT_CONDUCT],
+    permissions: [...STORE_SUPERVISOR_PERMISSIONS.filter((code) => code !== 'leave.view.team' && code !== 'leave.approve.manager'), 'attendance.view.all', AUDIT_CONDUCT],
   },
   {
     slug: 'stock_inward_outward_manager',
