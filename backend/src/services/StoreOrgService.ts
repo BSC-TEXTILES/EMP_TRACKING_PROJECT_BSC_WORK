@@ -562,7 +562,7 @@ export class StoreOrgService {
               l.name AS location_name, l.code AS location_code,
               s.floor_id, f.name AS floor_name,
               s.department_id, d.name AS department_name,
-              s.name, s.code, s.is_active, s.supervisor_employee_id,
+              s.name, s.code, s.is_active, s.is_main, s.supervisor_employee_id,
               sup.full_name AS supervisor_name, sup.employee_code AS supervisor_code,
               (SELECT COUNT(*) FROM employees e WHERE e.section_id = s.id AND e.status = 'active') AS employee_count
        FROM mall_sections s
@@ -586,6 +586,7 @@ export class StoreOrgService {
       name: String(r.name),
       code: String(r.code),
       isActive: Boolean(r.is_active),
+      isMain: Number(r.is_main) === 1,
       supervisorEmployeeId: r.supervisor_employee_id ? Number(r.supervisor_employee_id) : null,
       supervisorName: r.supervisor_name ? String(r.supervisor_name) : null,
       supervisorCode: r.supervisor_code ? String(r.supervisor_code) : null,
@@ -602,6 +603,7 @@ export class StoreOrgService {
       name: string;
       code: string;
       supervisorEmployeeId?: number | null;
+      isMain?: boolean;
     },
     ip?: string,
   ) {
@@ -631,8 +633,8 @@ export class StoreOrgService {
     await this.assertUniqueSectionName(resolvedLocationId, input.floorId, input.name, null);
 
     const res = await execute(
-      'INSERT INTO mall_sections (location_id, floor_id, department_id, name, code, supervisor_employee_id, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)',
-      [resolvedLocationId, input.floorId, input.departmentId ?? null, normalizeSectionName(input.name), code, input.supervisorEmployeeId ?? null],
+      'INSERT INTO mall_sections (location_id, floor_id, department_id, name, code, supervisor_employee_id, is_active, is_main) VALUES (?, ?, ?, ?, ?, ?, 1, ?)',
+      [resolvedLocationId, input.floorId, input.departmentId ?? null, normalizeSectionName(input.name), code, input.supervisorEmployeeId ?? null, input.isMain ? 1 : 0],
     );
     await recordAudit({ actorId: user.id, action: 'store_org.section.created', entityType: 'mall_section', entityId: res.insertId, after: input, ip });
     structureChanged('section', res.insertId);
@@ -643,6 +645,7 @@ export class StoreOrgService {
     user: AuthUser,
     sectionId: number,
     input: {
+      isMain?: boolean;
       floorId?: number;
       departmentId?: number | null;
       name?: string;
@@ -687,6 +690,7 @@ export class StoreOrgService {
     if (input.code !== undefined) { sets.push('code = ?'); params.push(input.code.trim().toUpperCase()); }
     if (input.supervisorEmployeeId !== undefined) { sets.push('supervisor_employee_id = ?'); params.push(input.supervisorEmployeeId); }
     if (input.isActive !== undefined) { sets.push('is_active = ?'); params.push(Number(input.isActive)); }
+    if (input.isMain !== undefined) { sets.push('is_main = ?'); params.push(Number(input.isMain)); }
     if (sets.length === 0) return { ok: true };
 
     params.push(sectionId);

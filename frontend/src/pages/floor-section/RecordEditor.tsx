@@ -67,6 +67,7 @@ function initialValues(request: EditorRequest): Values {
         departmentId: String(r?.departmentId ?? ''),
         name: r?.name ?? '',
         code: r?.code ?? '',
+        isMain: r?.isMain ? 'yes' : '',
       };
     }
     case 'department': {
@@ -192,6 +193,7 @@ function buildFields(request: EditorRequest, values: Values, data: MasterData): 
           validate: lengthRule('Section code', 1, 24),
         },
         { name: 'departmentId', label: 'Department', type: 'select', options: departments, emptyOption: 'No department' },
+        { name: 'isMain', label: 'Main section', type: 'select', options: [{ value: 'yes', label: 'Yes' }], emptyOption: 'No', hint: 'Department heads find main sections in their list. While none is chosen on a floor, they see all of them.' },
       ];
     }
     case 'department':
@@ -288,6 +290,7 @@ async function save(request: EditorRequest, values: Values, initial: Values): Pr
         departmentId: idOrNull(values.departmentId),
         name: values.name.trim(),
         code: values.code.trim().toUpperCase(),
+        isMain: values.isMain === 'yes',
       };
       if (id) await api.patch(`/store-org/sections/${id}`, body);
       else await api.post('/store-org/sections', { ...body, locationId: Number(values.locationId) });

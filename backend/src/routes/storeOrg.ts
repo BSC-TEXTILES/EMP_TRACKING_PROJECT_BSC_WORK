@@ -316,6 +316,7 @@ storeOrgRouter.post(
         name: z.string().trim().min(2).max(120),
         code: z.string().trim().min(1).max(24),
         supervisorEmployeeId: z.coerce.number().int().positive().nullable().optional(),
+        isMain: z.boolean().optional(),
       }),
       req.body,
     );
@@ -335,6 +336,7 @@ storeOrgRouter.patch(
         code: z.string().trim().min(1).max(24).optional(),
         supervisorEmployeeId: z.coerce.number().int().positive().nullable().optional(),
         isActive: z.boolean().optional(),
+        isMain: z.boolean().optional(),
       }),
       req.body,
     );

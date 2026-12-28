@@ -111,13 +111,13 @@ export default function MySection() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold text-ink-900">{titles[active]}</h1>
-          <p className="text-sm text-ink-600">{active === 'home' ? `${unit.locationName}${unit.departmentName && unit.departmentName !== unit.name ? ` · ${unit.departmentName}` : ''} · ${user?.fullName ?? ''}` : `${unit.name}, ${unit.locationName}`}</p>
+          <p className="text-sm text-ink-600">{active === 'home' ? `${unit.locationName}${unit.departmentName && unit.departmentName !== unit.name ? ` · ${unit.departmentName}` : ''} · ${user?.fullName ?? ''}` : active === 'sections' ? [...new Set(mine.units.map((u) => u.locationName))].join(', ') : `${unit.name}, ${unit.locationName}`}</p>
           {active === 'home' && unit.sharedWith.length > 0 && <p className="text-sm text-ink-600"><span>Together with</span> <strong className="font-semibold text-ink-800">{unit.sharedWith.join(', ')}</strong></p>}
           {active === 'home' && unit.departmentHeads.length > 0 && <p className="text-sm text-ink-600"><span>{unit.departmentHeads.length === 1 ? 'Department head:' : 'Department heads:'}</span> <strong className="font-semibold text-ink-800">{unit.departmentHeads.join(', ')}</strong></p>}
         </div>
         {active !== 'team' && active !== 'documents' && active !== 'sections' && <input type="date" className="input h-11 w-auto text-base" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />}
       </div>
-      {mine.units.length > 1 && active !== 'tasks' && (
+      {mine.units.length > 1 && active !== 'tasks' && active !== 'sections' && (
         <select className="input h-11 text-base" aria-label="Section" value={unit.id} onChange={(e) => { setUnitId(Number(e.target.value)); sessionStorage.setItem('my_section_unit', e.target.value); }}>
           {mine.units.map((u) => <option key={u.id} value={u.id}>{u.name}, {u.locationName}</option>)}
         </select>
@@ -139,7 +139,7 @@ export default function MySection() {
       {active === 'attendance' && <Link to="/attendance-report" className="btn-secondary min-h-11 w-full justify-center">Month to date report</Link>}
       {active === 'attendance' && <AttendanceStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.attendance} />}
       {active === 'stock' && <StockStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.stock} />}
-      {active === 'sections' && <SectionsStep key={unit.id} unit={unit} registerUrl={registerPath(unit, todayDateString())} />}
+      {active === 'sections' && <SectionsStep registerUrl={(d) => registerPath({ ...d, scopeType: 'department', sectionId: null }, todayDateString())} />}
       {active === 'checklist' && <ChecklistStep key={`${unit.id}-${date}`} unit={unit} date={date} />}
       {active === 'tasks' && <TasksStep unit={unit} registerUrl={registerPath(unit, todayDateString())} date={date} onDate={setDate} sops={<SopStep key={date} date={date} />} />}
     </div>

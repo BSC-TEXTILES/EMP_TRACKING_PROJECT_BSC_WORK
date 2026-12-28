@@ -38,6 +38,7 @@ export interface SectionRow {
   name: string;
   code: string;
   isActive: boolean;
+  isMain: boolean;
   supervisorName: string | null;
   employeeCount: number;
 }
