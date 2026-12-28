@@ -45,7 +45,7 @@ interface Payload {
   authorizedLocations: { id: number; name: string; code: string }[];
   storeSummary: Record<
     | 'totalDepartments' | 'totalAssignedEmployees' | 'totalPresent' | 'totalHalf' | 'totalAbsent' | 'totalLeave' | 'totalOff' | 'totalNotMarked' | 'groomingChecked'
-    | 'totalStockInward' | 'totalCartonsReceived' | 'totalCartonsOpened' | 'totalOutwardStock' | 'totalDamagedStock' | 'averageSopCompletion'
+    | 'totalStockInward' | 'totalCartonsReceived' | 'totalCartonsOpened' | 'totalPiecesOpened' | 'totalOutwardStock' | 'totalDamagedStock' | 'averageSopCompletion'
     | 'totalTasks' | 'pendingTasks' | 'overdueTasks' | 'totalOpenIssues' | 'totalUnresolvedQueries', number>;
   departments: DepartmentRow[];
   otherStaff: Team[];
@@ -186,7 +186,7 @@ export default function ConsolidatedEodDashboard() {
             <StatCard label="Not marked" value={s.totalNotMarked} tone={s.totalNotMarked ? 'warning' : undefined} />
           </section>
           <section aria-label="Stock and work" className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <StatCard label="Stock in" value={s.totalStockInward} hint={`${s.totalCartonsReceived} cartons received, ${s.totalCartonsOpened} opened`} />
+            <StatCard label="Stock in" value={s.totalStockInward} hint={`${s.totalCartonsReceived} cartons received, ${s.totalPiecesOpened} pieces opened`} />
             <StatCard label="Stock out" value={s.totalOutwardStock} hint={`${s.totalDamagedStock} damaged`} />
             <StatCard label="SOPs done" value={`${s.averageSopCompletion}%`} />
             <StatCard label="Tasks" value={s.totalTasks} hint={`${s.pendingTasks} pending, ${s.overdueTasks} late`} />

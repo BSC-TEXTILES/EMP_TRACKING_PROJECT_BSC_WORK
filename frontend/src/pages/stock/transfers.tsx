@@ -8,7 +8,7 @@ import { Badge, Field, Modal } from '../../components/ui';
 export type TransferStatus = 'in_transit' | 'received' | 'received_with_difference' | 'cancelled';
 export interface Place { locationId: number; locationName: string; departmentId: number; departmentName: string; sectionId: number | null; sectionName: string | null }
 export interface Transfer {
-  id: number; transferNo: string; from: Place; to: Place; parcelsSent: number; piecesSent: number; unit: string; lrNumber: string | null; remarks: string | null;
+  id: number; transferNo: string; from: Place; to: Place; parcelsSent: number; piecesSent: number; unit: string; invoiceNo: string | null; lrNumber: string | null; remarks: string | null;
   status: TransferStatus; isLate: boolean; sentByName: string; sentAt: string;
   parcelsReceived: number | null; piecesReceived: number | null; piecesDamaged: number | null; piecesMissing: number | null;
   receivedByName: string | null; receivedAt: string | null; differenceNote: string | null;
@@ -57,10 +57,11 @@ export function TransferCard({ transfer: t, side, children }: { transfer: Transf
           {side !== 'in' && <p className="text-sm text-ink-800 [overflow-wrap:anywhere]">To <span className="font-medium text-ink-900">{placeText(t.to)}</span></p>}
         </div>
         <div className="shrink-0 text-right tabular-nums">
-          <p className="text-base font-semibold text-ink-900">{parcelText(t.parcelsSent)}</p>
-          <p className="text-sm text-ink-600">{pieceText(t.piecesSent, t.unit)}</p>
+          <p className="text-base font-semibold text-ink-900">{pieceText(t.piecesSent, t.unit)}</p>
+          {t.parcelsSent > 0 && <p className="text-sm text-ink-600">{parcelText(t.parcelsSent)}</p>}
         </div>
       </div>
+      {t.invoiceNo && <p className="text-sm text-ink-800 [overflow-wrap:anywhere]">Invoice <span className="font-medium text-ink-900">{t.invoiceNo}</span></p>}
       {side !== 'in' && <TransferBadge transfer={t} />}
       {side === 'in' && t.isLate && <Badge tone="danger">Late</Badge>}
       {result && <p className="text-sm text-ink-700 [overflow-wrap:anywhere]">{result}</p>}
@@ -102,7 +103,7 @@ export function SendForm({ origin, unit, notToday, onCancel, onSent, outside }: 
       const res = await api.post<{ transferNo: string }>('/department-stock/transfers', {
         from: origin,
         to: { locationId: store, departmentId: department, sectionId: Number(to.section) || null },
-        parcels: Number(f.get('parcels')), pieces: Number(f.get('pieces')), unit,
+        invoiceNo: String(f.get('invoiceNo') ?? '').trim(), parcels: Number(f.get('parcels') || 0), pieces: Number(f.get('pieces')), unit,
         lrNumber: String(f.get('lrNumber') ?? '').trim() || null, remarks: String(f.get('remarks') ?? '').trim() || null,
       });
       onSent(`Sent. Transfer number ${res.transferNo}.`);
@@ -152,14 +153,15 @@ export function SendForm({ origin, unit, notToday, onCancel, onSent, outside }: 
           )}
           {samePlace && sections.length === 0 && <p role="alert" className="text-sm text-red-700">This is the place it is being sent from.</p>}
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Parcels" required><input name="parcels" className={big} type="number" inputMode="numeric" min="1" step="1" required /></Field>
+            <Field label="Invoice number" required><input name="invoiceNo" className={big} minLength={2} maxLength={80} required autoCapitalize="characters" autoComplete="off" /></Field>
             <Field label="Pieces" required><input name="pieces" className={big} type="number" inputMode="decimal" min="0.01" step="0.01" required /></Field>
           </div>
+          <Field label="Number of parcels" hint="Only if you counted them"><input name="parcels" className={big} type="number" inputMode="numeric" min="0" step="1" /></Field>
           <Field label="LR or vehicle number"><input name="lrNumber" className={big} maxLength={80} autoCapitalize="characters" /></Field>
           <Field label="Remarks"><input name="remarks" className={big} maxLength={500} /></Field>
           <div className="grid grid-cols-2 gap-2">
             <button type="button" className="btn-secondary min-h-12 text-base" onClick={onCancel}>Cancel</button>
-            <button type="submit" className="btn-primary min-h-12 text-base" disabled={busy || !options || samePlace}>{busy ? 'Sending…' : 'Send parcels'}</button>
+            <button type="submit" className="btn-primary min-h-12 text-base" disabled={busy || !options || samePlace}>{busy ? 'Sending…' : 'Send'}</button>
           </div>
         </form>
       )}
@@ -200,11 +202,11 @@ export function ReceiveModal({ transfer: t, intoSectionId, sections = [], onClos
   };
 
   return (
-    <Modal className="touch" open onClose={onClose} title="Receive parcels" description={`${t.transferNo} from ${placeText(t.from)}`}>
+    <Modal className="touch" open onClose={onClose} title="Receive parcels" description={`${t.invoiceNo ? `Invoice ${t.invoiceNo}, ` : ''}${t.transferNo} from ${placeText(t.from)}`}>
       <form onSubmit={submit} className="space-y-4">
         {error && <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-        <p className="text-sm text-ink-700">Sent: <strong className="font-semibold text-ink-900">{parcelText(t.parcelsSent)}, {pieceText(t.piecesSent, t.unit)}</strong>. Count them and change the numbers if they differ.</p>
-        <Field label="Parcels received" required error={p > t.parcelsSent ? `Only ${t.parcelsSent} were sent.` : undefined}><input className={big} type="number" inputMode="numeric" min="0" step="1" required value={parcels} onChange={(e) => setParcels(e.target.value)} /></Field>
+        <p className="text-sm text-ink-700">Sent: <strong className="font-semibold text-ink-900">{t.parcelsSent > 0 && `${parcelText(t.parcelsSent)}, `}{pieceText(t.piecesSent, t.unit)}</strong>. Count them and change the numbers if they differ.</p>
+        {t.parcelsSent > 0 && <Field label="Parcels received" required error={p > t.parcelsSent ? `Only ${t.parcelsSent} were sent.` : undefined}><input className={big} type="number" inputMode="numeric" min="0" step="1" required value={parcels} onChange={(e) => setParcels(e.target.value)} /></Field>}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Good pieces" required><input className={big} type="number" inputMode="decimal" min="0" step="0.01" required value={good} onChange={(e) => setGood(e.target.value)} /></Field>
           <Field label="Damaged pieces"><input className={big} type="number" inputMode="decimal" min="0" step="0.01" value={damaged} onChange={(e) => setDamaged(e.target.value)} /></Field>

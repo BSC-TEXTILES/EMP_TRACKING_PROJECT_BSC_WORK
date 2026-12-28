@@ -39,8 +39,10 @@ interface Register {
   submission: { submittedAt: string; submittedByName: string } | null;
   records: Member[];
 }
-interface StockDay { id: number; stockDate: string; departmentId: number; sectionId: number | null; unit: string; openingStockBalance: number; inwardQty: number; cartonsReceived: number; cartonsOpened: number; outwardQty: number; damagedQty: number; closingStock: number }
-interface StockEntry { id: number; txType: string; quantity: number; cartonsCount: number; unit: string; supplierName: string | null; referenceNo: string | null; destinationName: string | null; damageReason: string | null; transferId: number | null; createdAt: string }
+interface StockDay { id: number; stockDate: string; departmentId: number; sectionId: number | null; unit: string; openingStockBalance: number; inwardQty: number; cartonsReceived: number; cartonsOpened: number; itemsOpenedFromCartons: number; outwardQty: number; damagedQty: number; closingStock: number }
+interface StockEntry { id: number; txType: string; quantity: number; cartonsCount: number; unit: string; supplierName: string | null; referenceNo: string | null; destinationName: string | null; damageReason: string | null; transferId: number | null; sectionName: string | null; createdAt: string }
+interface StockPlace { id: number; name: string; linked: boolean; floorId: number | null; floorName: string | null }
+const stockPlaceText = (s: StockPlace) => (s.floorName && s.floorName !== s.name ? `${s.name}, ${s.floorName}` : s.name);
 type SopStatus = 'pending' | 'completed' | 'not_completed' | 'not_applicable';
 interface Sop { templateId: number; title: string; description: string | null; timeSlot: string | null; deadlineTime: string | null; status: SopStatus; isOverdue: boolean; remarks: string | null; verificationStatus: string; verificationNote: string | null }
 interface SopDay { summary: { totalAssigned: number; completed: number; pending: number; notCompleted: number; notApplicable: number; overdue: number }; sops: Sop[] }
@@ -50,8 +52,8 @@ export const registerPath = (u: Parameters<typeof unitQuery>[0], date: string) =
 /** Totals over the rows of this unit only (a department head's list also holds section-level rows). */
 function stockTotals(rows: StockDay[], u: Unit) {
   const own = rows.filter((r) => (u.scopeType === 'section' ? r.sectionId === u.sectionId : r.departmentId === u.departmentId));
-  const sum = (k: 'cartonsReceived' | 'cartonsOpened' | 'inwardQty' | 'outwardQty' | 'damagedQty' | 'closingStock') => own.reduce((n, r) => n + r[k], 0);
-  return { entries: own.length, received: sum('cartonsReceived'), opened: sum('cartonsOpened'), inward: sum('inwardQty'), outward: sum('outwardQty'), damaged: sum('damagedQty'), closing: sum('closingStock') };
+  const sum = (k: 'cartonsReceived' | 'itemsOpenedFromCartons' | 'inwardQty' | 'outwardQty' | 'damagedQty' | 'closingStock') => own.reduce((n, r) => n + r[k], 0);
+  return { entries: own.length, received: sum('cartonsReceived'), opened: sum('itemsOpenedFromCartons'), inward: sum('inwardQty'), outward: sum('outwardQty'), damaged: sum('damagedQty'), closing: sum('closingStock') };
 }
 
 const daysBefore = (date: string, n: number) => { const d = new Date(`${date}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
@@ -136,7 +138,7 @@ export default function MySection() {
       {active === 'stock' && <StockStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.stock} />}
       {active === 'sections' && <SectionsStep key={unit.id} unit={unit} registerUrl={registerPath(unit, todayDateString())} />}
       {active === 'checklist' && <ChecklistStep key={`${unit.id}-${date}`} unit={unit} date={date} />}
-      {active === 'tasks' && <TasksStep unit={unit} registerUrl={registerPath(unit, todayDateString())} isToday={date === todayDateString()} sops={<SopStep key={date} date={date} />} />}
+      {active === 'tasks' && <TasksStep unit={unit} registerUrl={registerPath(unit, todayDateString())} date={date} onDate={setDate} sops={<SopStep key={date} date={date} />} />}
     </div>
   );
 }
@@ -210,8 +212,8 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
           detail={att.summary.total > 0 ? `${att.summary.present + att.summary.holidayPresent} present, ${att.summary.absent} absent${att.summary.halfDay ? `, ${att.summary.halfDay} half day` : ''}` : undefined} />
         <StepLink to="team" icon="users" title="My team" done={false} status={`${att.summary.total} ${att.summary.total === 1 ? 'person' : 'people'}`} detail="Ask for someone from another department" />
         <StepLink to="stock" icon="inbox" title="Stock and parcels" done={t.entries > 0 && coming.length === 0}
-          detail={coming.length > 0 ? `${parcelText(comingParcels)} coming to you${coming.some((c) => c.isLate) ? ', some late' : ''}` : undefined} urgent={coming.length > 0}
-          status={!unit.departmentId ? 'This section has no department set' : t.entries === 0 ? 'Only if stock came or left' : `${t.received} parcel${t.received === 1 ? '' : 's'} received, ${t.opened} opened`} />
+          detail={coming.length > 0 ? `${parcelText(Math.max(comingParcels, coming.length))} coming to you${coming.some((c) => c.isLate) ? ', some late' : ''}` : undefined} urgent={coming.length > 0}
+          status={!unit.departmentId ? 'This section has no department set' : t.entries === 0 ? 'Only if stock came or left' : `${t.received} parcel${t.received === 1 ? '' : 's'} received, ${t.opened} pieces opened`} />
         <StepLink to="tasks" icon="tasks" title="Daily SOPs and tasks" done={sop.summary.totalAssigned + tasks.length > 0 && sopOpen === 0 && tasks.every((k) => k.done)}
           status={[sop.summary.totalAssigned > 0 && `${sop.summary.completed} of ${sopTotal} SOPs done`, tasks.length > 0 && `${tasks.filter((k) => k.done).length} of ${tasks.length} tasks done`].filter(Boolean).join(', ') || 'None for today'}
           detail={late > 0 ? `${late} overdue` : undefined} urgent={late > 0} />
@@ -405,7 +407,7 @@ function StickyBar({ children }: { children: ReactNode }) {
 type Entry = 'inward' | 'opened' | 'outward' | 'damaged' | 'opening';
 const ENTRY: Record<Entry, { button: string; title: string; icon: string }> = {
   inward: { button: 'Parcels received', title: 'Parcels received', icon: 'inbox' },
-  opened: { button: 'Parcels opened', title: 'Parcels opened', icon: 'folder' },
+  opened: { button: 'Stock opened', title: 'Stock opened', icon: 'folder' },
   outward: { button: 'Sent out', title: 'Stock sent out', icon: 'arrowRight' },
   damaged: { button: 'Damaged', title: 'Damaged stock', icon: 'alertTriangle' },
   opening: { button: 'Opening stock', title: 'Opening stock', icon: 'edit' },
@@ -422,6 +424,9 @@ function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit:
   const [entries, setEntries] = useState<StockEntry[]>([]);
   const [error, setError] = useState('');
   const [open, setOpen] = useState<Entry | null>(null);
+  const [places, setPlaces] = useState<StockPlace[]>([]);
+  const [placeId, setPlaceId] = useState<number | null>(unit.sectionId);
+  useEffect(() => { api.get<{ sections: StockPlace[] }>(`/my-unit/${unit.id}/sections`).then((r) => setPlaces(r.sections.filter((s) => s.linked))).catch(() => {}); }, [unit.id]);
 
   const load = useCallback(async () => {
     if (!unit.departmentId) return;
@@ -464,7 +469,7 @@ function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit:
       )}
       <div className="card">
         <div className="grid grid-cols-2 divide-x divide-ink-100">
-          {([['Parcels received', t.received], ['Parcels opened', t.opened]] as const).map(([label, value]) => (
+          {([['Parcels received', t.received], ['Pieces opened', t.opened]] as const).map(([label, value]) => (
             <div key={label} className="p-4"><p className="text-3xl font-semibold tabular-nums text-ink-900">{value.toLocaleString('en-IN')}</p><p className="text-sm text-ink-600">{label}</p></div>
           ))}
         </div>
@@ -502,7 +507,7 @@ function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit:
               <li key={e.id} className="flex items-start justify-between gap-3 px-4 py-3">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-ink-900">{ENTRY[e.txType as Entry]?.title ?? 'Correction'}</p>
-                  <p className="break-words text-xs text-ink-600">{[e.supplierName, e.destinationName, e.damageReason, e.referenceNo && (e.txType === 'inward' && !e.transferId ? `Bill ${e.referenceNo}` : e.referenceNo)].filter(Boolean).join(' · ') || 'No details'}</p>
+                  <p className="break-words text-xs text-ink-600">{[unit.scopeType === 'department' && e.sectionName, e.supplierName, e.destinationName, e.damageReason, e.referenceNo && (e.transferId ? e.referenceNo : `Invoice ${e.referenceNo}`)].filter(Boolean).join(' · ') || 'No details'}</p>
                 </div>
                 <p className="shrink-0 text-right text-sm tabular-nums text-ink-900">
                   {e.cartonsCount > 0 && <span className="block font-semibold">{e.cartonsCount} parcel{e.cartonsCount === 1 ? '' : 's'}</span>}
@@ -515,24 +520,26 @@ function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit:
       </section>
       {receiving && <ReceiveModal transfer={receiving} intoSectionId={unit.sectionId} onClose={() => setReceiving(null)} onDone={done} />}
       {cancelling && <CancelModal transfer={cancelling} onClose={() => setCancelling(null)} onDone={done} />}
-      {open && <StockModal kind={open} unit={unit} date={date} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); void load(); }} />}
+      {open && <StockModal kind={open} unit={unit} places={places} placeId={placeId} onPlace={setPlaceId} date={date} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); void load(); }} />}
     </>
   );
 }
 
-function StockModal({ kind, unit, date, onClose, onSaved }: { kind: Entry; unit: Unit; date: string; onClose: () => void; onSaved: () => void }) {
+function StockModal({ kind, unit, places, placeId, onPlace, date, onClose, onSaved }: { kind: Entry; unit: Unit; places: StockPlace[]; placeId: number | null; onPlace: (id: number | null) => void; date: string; onClose: () => void; onSaved: () => void }) {
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const place = places.find((s) => s.id === placeId) ?? null;
+  const sectionId = unit.scopeType === 'section' ? unit.sectionId : place?.id ?? null;
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const num = (k: string) => Number(f.get(k) || 0);
     const text = (k: string) => String(f.get(k) || '').trim();
-    const base = { stockDate: date, locationId: unit.locationId, departmentId: unit.departmentId, sectionId: unit.sectionId, floorId: unit.floorId, unit: 'pcs', remarks: text('remarks') || null };
+    const base = { stockDate: date, locationId: unit.locationId, departmentId: unit.departmentId, sectionId, floorId: place?.floorId ?? unit.floorId, unit: 'pcs', remarks: text('remarks') || null };
     const body = {
       inward: { cartonsReceived: num('parcels'), itemsReceived: num('pieces'), supplierName: text('supplier'), referenceNo: text('reference') },
-      opened: { cartonsOpened: num('parcels'), itemsTakenOut: num('pieces') },
+      opened: { referenceNo: text('reference'), itemsTakenOut: num('pieces') },
       outward: { quantity: num('pieces'), destinationName: text('destination'), referenceNo: text('reference') },
       damaged: { quantity: num('pieces'), damageReason: text('reason') },
       opening: { openingQuantity: num('pieces') },
@@ -549,20 +556,33 @@ function StockModal({ kind, unit, date, onClose, onSaved }: { kind: Entry; unit:
       setBusy(false);
     }
   };
-  const parcels = kind === 'inward' || kind === 'opened';
+  const parcels = kind === 'inward';
   const cls = 'input h-11 text-base';
+  const invoice = <Field label="Invoice number" required><input name="reference" className={cls} minLength={2} maxLength={80} required autoCapitalize="characters" autoComplete="off" /></Field>;
+  const where = unit.scopeType === 'section' ? null : places.length === 0
+    ? <p className="text-sm text-ink-600">To enter stock floor by floor, <Link to="/my-section/sections" className="font-medium text-brand-700 underline">add your sections</Link> first, for example 3rd Floor.</p>
+    : (
+      <Field label="Floor or section" hint={kind === 'opening' ? 'Enter each section once, or the whole department once. All are added together.' : undefined}>
+        <select className={cls} value={place?.id ?? ''} onChange={(e) => onPlace(Number(e.target.value) || null)}>
+          <option value="">Whole department</option>
+          {places.map((s) => <option key={s.id} value={s.id}>{stockPlaceText(s)}</option>)}
+        </select>
+      </Field>
+    );
   const form = (
     <form onSubmit={submit} className="space-y-4">
       {error && <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-      <div className={cx('grid gap-3', parcels && 'grid-cols-2')}>
+      {kind !== 'outward' && where}
+      <div className={cx('grid gap-3', (parcels || kind === 'opened') && 'grid-cols-2')}>
+        {kind === 'opened' && invoice}
         {parcels && <Field label="Parcels" required><input name="parcels" className={cls} type="number" inputMode="numeric" min="1" step="1" required /></Field>}
-        <Field label={parcels ? 'Pieces' : 'Number of pieces'} required={!parcels} hint={parcels ? 'If counted' : undefined}>
-          <input name="pieces" className={cls} type="number" inputMode="decimal" min={kind === 'outward' || kind === 'damaged' ? '0.01' : '0'} step="0.01" required={!parcels} />
+        <Field label={parcels || kind === 'opened' ? 'Pieces' : 'Number of pieces'} required={!parcels} hint={parcels ? 'If counted' : undefined}>
+          <input name="pieces" className={cls} type="number" inputMode="decimal" min={kind === 'outward' || kind === 'damaged' || kind === 'opened' ? '0.01' : '0'} step="0.01" required={!parcels} />
         </Field>
       </div>
       {kind === 'inward' && <Field label="Supplier" required><input name="supplier" className={cls} minLength={2} maxLength={160} required /></Field>}
       {kind === 'outward' && <Field label="Sent to" required><input name="destination" className={cls} maxLength={160} required placeholder="Supplier or other place" /></Field>}
-      {(kind === 'inward' || kind === 'outward') && <Field label={kind === 'inward' ? 'Bill or LR number' : 'Transfer number'} required><input name="reference" className={cls} minLength={2} maxLength={80} required autoCapitalize="characters" /></Field>}
+      {(kind === 'inward' || kind === 'outward') && invoice}
       {kind === 'damaged' && <Field label="What is damaged?" required><input name="reason" className={cls} minLength={2} maxLength={200} required /></Field>}
       <Field label="Remarks"><input name="remarks" className={cls} maxLength={500} /></Field>
       <div className="grid grid-cols-2 gap-2">
@@ -572,9 +592,10 @@ function StockModal({ kind, unit, date, onClose, onSaved }: { kind: Entry; unit:
     </form>
   );
   return (
-    <Modal className="touch" open onClose={onClose} title={ENTRY[kind].title} description={`${unit.name}, ${formatDate(date)}`}>
+    <Modal className="touch" open onClose={onClose} title={ENTRY[kind].title} description={`${place ? (unit.scopeType === 'section' ? stockPlaceText(place) : `${unit.name}, ${stockPlaceText(place)}`) : unit.name}, ${formatDate(date)}`}>
+      {kind === 'outward' && where && <div className="mb-4">{where}</div>}
       {kind !== 'outward' ? form : (
-        <SendForm origin={unit.departmentId ? { locationId: unit.locationId, departmentId: unit.departmentId, sectionId: unit.sectionId } : null} unit="pcs" notToday={date !== todayDateString()}
+        <SendForm origin={unit.departmentId ? { locationId: unit.locationId, departmentId: unit.departmentId, sectionId } : null} unit="pcs" notToday={date !== todayDateString()}
           onCancel={onClose} onSent={(message) => { toast(message, 'success'); onSaved(); }} outside={form} />
       )}
     </Modal>

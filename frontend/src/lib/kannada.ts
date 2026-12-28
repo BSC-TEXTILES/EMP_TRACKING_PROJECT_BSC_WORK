@@ -216,6 +216,18 @@ Photo is not clear = ಫೋಟೋ ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ
 Remove this file? = ಈ ಫೈಲ್ ತೆಗೆಯಬೇಕೇ?
 Parcels received = ಬಂದ ಪಾರ್ಸೆಲ್
 Parcels opened = ತೆರೆದ ಪಾರ್ಸೆಲ್
+Stock opened = ತೆರೆದ ಸ್ಟಾಕ್
+Pieces opened = ತೆರೆದ ಪೀಸ್
+Invoice number = ಇನ್‌ವಾಯ್ಸ್ ಸಂಖ್ಯೆ
+Number of parcels = ಎಷ್ಟು ಪಾರ್ಸೆಲ್
+Only if you counted them = ಎಣಿಸಿದ್ದರೆ ಮಾತ್ರ
+Floor or section = ಮಹಡಿ ಅಥವಾ ಸೆಕ್ಷನ್
+Whole department = ಇಡೀ ವಿಭಾಗ
+Yesterday = ನಿನ್ನೆ
+Save change = ಬದಲಾವಣೆ ಉಳಿಸಿ
+Choose from gallery = ಗ್ಯಾಲರಿಯಿಂದ ಆಯ್ಕೆ ಮಾಡಿ
+I cannot see this number = ಈ ಸಂಖ್ಯೆ ನನಗೆ ಕಾಣುವುದಿಲ್ಲ
+Why can you not see it? = ಏಕೆ ಕಾಣುವುದಿಲ್ಲ?
 Pieces in = ಒಳಬಂದ ಪೀಸ್
 Pieces out = ಹೊರಹೋದ ಪೀಸ್
 Damaged = ಹಾಳಾದದ್ದು
@@ -649,7 +661,7 @@ export const patterns: [RegExp, string][] = [
   [/^Since (.+)$/, '$1 ಇಂದ'], [/^At (\d.+)$/, '$1 ಕ್ಕೆ'],
   [/^(\d+) of (\d+) done( today)?$/, '$2 ರಲ್ಲಿ $1 ಮುಗಿದಿದೆ'],
   [/^(\d+) overdue$/, '$1 ತಡವಾಗಿದೆ'],
-  [/^(\d+) parcels? received, (\d+) opened$/, '$1 ಪಾರ್ಸೆಲ್ ಬಂದಿದೆ, $2 ತೆರೆದಿದೆ'],
+  [/^(\d+) parcels? received, (\d+) pieces opened$/, '$1 ಪಾರ್ಸೆಲ್ ಬಂದಿದೆ, $2 ಪೀಸ್ ತೆರೆದಿದೆ'],
   [/^(\d+) parcels? coming to you$/, '$1 ಪಾರ್ಸೆಲ್ ನಿಮಗೆ ಬರುತ್ತಿದೆ'],
   [/^(\d+) parcels? coming to you, some late$/, '$1 ಪಾರ್ಸೆಲ್ ನಿಮಗೆ ಬರುತ್ತಿದೆ, ಕೆಲವು ತಡ'],
   [/^(\d+) parcels?$/, '$1 ಪಾರ್ಸೆಲ್'], [/^(\d+) pieces?$/, '$1 ಪೀಸ್'],

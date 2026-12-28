@@ -143,6 +143,7 @@ export class DepartmentEodService {
               SUM(inward_qty) AS inward,
               SUM(cartons_received) AS cartons_received,
               SUM(cartons_opened) AS cartons_opened,
+              SUM(items_opened_from_cartons) AS pieces_opened,
               SUM(outward_qty) AS outward,
               SUM(damaged_qty) AS damaged,
               SUM(closing_stock) AS closing
@@ -158,6 +159,7 @@ export class DepartmentEodService {
       inwardQty: hasStockRecord ? Number(stockRow?.inward ?? 0) : null,
       cartonsReceived: hasStockRecord ? Number(stockRow?.cartons_received ?? 0) : null,
       cartonsOpened: hasStockRecord ? Number(stockRow?.cartons_opened ?? 0) : null,
+      piecesOpened: hasStockRecord ? Number(stockRow?.pieces_opened ?? 0) : null,
       outwardQty: hasStockRecord ? Number(stockRow?.outward ?? 0) : null,
       damagedQty: hasStockRecord ? Number(stockRow?.damaged ?? 0) : null,
       closingStock: hasStockRecord ? Number(stockRow?.closing ?? 0) : null,
@@ -240,8 +242,8 @@ export class DepartmentEodService {
          WHERE m.work_date = ? AND m.done = 1 AND i.location_id = ? AND COALESCE(i.department_id, s.department_id) = ? AND (? IS NULL OR i.section_id = ?)`,
         [input.businessDate, input.locationId, input.departmentId, section, section]),
       // An entry that was corrected later is left to the totals.
-      query<{ tx_type: string; quantity: string; cartons_count: number | null; unit: string | null; tx_timestamp: string; person: string | null }>(
-        `SELECT x.tx_type, x.quantity, x.cartons_count, x.unit, x.tx_timestamp, e.full_name AS person
+      query<{ tx_type: string; quantity: string; cartons_count: number | null; unit: string | null; reference_no: string | null; tx_timestamp: string; person: string | null }>(
+        `SELECT x.tx_type, x.quantity, x.cartons_count, x.unit, x.reference_no, x.tx_timestamp, e.full_name AS person
          FROM department_stock_transactions x LEFT JOIN employees e ON e.id = x.created_by
          WHERE x.stock_date = ? AND x.location_id = ? AND x.department_id = ? AND (? IS NULL OR x.section_id = ?)
            AND x.tx_type IN ('inward','opened','outward','damaged') AND x.is_correction = 0
@@ -256,8 +258,8 @@ export class DepartmentEodService {
       const cartons = Number(m.cartons_count ?? 0);
       const parcels = cartons > 0 ? `${cartons} carton${cartons === 1 ? '' : 's'}` : '';
       const pieces = Number(m.quantity) > 0 ? `${Number(m.quantity)} ${m.unit ?? 'pieces'}` : '';
-      const label = ({ inward: 'Stock received', opened: 'Cartons opened', outward: 'Stock sent out', damaged: 'Damaged stock noted' } as Record<string, string>)[m.tx_type];
-      return `${label}: ${[pieces, parcels].filter(Boolean).join(', ') || 'no quantity'}`;
+      const label = ({ inward: 'Stock received', opened: 'Stock opened', outward: 'Stock sent out', damaged: 'Damaged stock noted' } as Record<string, string>)[m.tx_type];
+      return `${label}: ${[pieces, parcels, m.tx_type === 'opened' && m.reference_no && `invoice ${m.reference_no}`].filter(Boolean).join(', ') || 'no quantity'}`;
     };
     const work: Work[] = [
       ...daySops.filter((x) => x.status === 'completed').map((x) => ({ at: at(x.completed_at), kind: 'SOP' as const, title: String(x.title), person: String(x.person) })),
@@ -735,6 +737,7 @@ export class DepartmentEodService {
       if (k.hasRecord) {
         pdf.figures([['Opening', amount(k.openingBalance)], ['Received', amount(k.inwardQty)], ['Sent out', amount(k.outwardQty)], ['Damaged', amount(k.damagedQty)], ['Closing', amount(k.closingStock)]]);
         if (k.cartonsReceived || k.cartonsOpened) pdf.text(`Cartons: ${amount(k.cartonsReceived)} received, ${amount(k.cartonsOpened)} opened.`);
+        if (k.piecesOpened) pdf.text(`Pieces opened: ${amount(k.piecesOpened)}.`);
       } else pdf.text('No stock entry for this day.');
 
       pdf.heading('Issues and queries', `${snap.issues.openIssues} open issues, ${snap.queries.pendingQueries} open queries`);
