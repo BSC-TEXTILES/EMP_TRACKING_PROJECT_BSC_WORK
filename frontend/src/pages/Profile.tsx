@@ -232,7 +232,7 @@ export default function Profile() {
           />
           <div className="min-w-0 flex-1">
             <h2 className="text-lg font-semibold text-ink-900">{user.fullName}</h2>
-            <p className="text-sm text-ink-500">{user.designationTitle ?? '—'} · {user.departmentName ?? '—'} · {user.employeeCode}</p>
+            <p className="text-sm text-ink-500">{[user.designationTitle, user.departmentName, user.employeeCode].filter(Boolean).join(', ')}</p>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               <Badge tone="brand">{user.roleName}</Badge>
               <Badge tone="neutral">{titleize(user.employmentType)}</Badge>
@@ -240,10 +240,10 @@ export default function Profile() {
               {user.mfaEnabled && <Badge tone="success">MFA enabled</Badge>}
             </div>
           </div>
-          <div className="text-right text-xs text-ink-500">
-            <p>Reports to {user.managerName ?? '—'}</p>
+          <div className="text-xs text-ink-500 max-sm:w-full sm:text-right">
+            {user.managerName && <p>Reports to {user.managerName}</p>}
             <p>{user.locationName ?? 'No location'}</p>
-            <p>Joined {formatDate(user.joiningDate)}</p>
+            {user.joiningDate && <p>Joined {formatDate(user.joiningDate)}</p>}
           </div>
         </div>
       </Card>
@@ -307,11 +307,11 @@ export default function Profile() {
           {documents.length === 0 ? (
             <p className="mt-4 text-xs text-ink-400">Nothing has been added yet.</p>
           ) : (
-            <div className="mt-3 divide-y divide-ink-100 dark:divide-ink-800 text-sm">
+            <div className="mt-3 divide-y divide-ink-100 text-sm">
               {documents.map((doc) => (
                 <div key={doc.id} className="py-2.5 flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="font-medium text-ink-800 dark:text-ink-200 truncate">{doc.title}</p>
+                    <p className="font-medium text-ink-800 truncate">{doc.title}</p>
                     <p className="text-xs text-ink-400">{titleize(doc.documentType)} · {formatDate(doc.createdAt)}</p>
                     {doc.note && <p className="text-xs text-ink-500 italic mt-0.5">{doc.note}</p>}
                   </div>

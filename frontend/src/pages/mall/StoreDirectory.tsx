@@ -399,7 +399,7 @@ export default function StoreDirectory() {
             </select>
             <input
               type="search"
-              className="input h-8 w-48 py-0 text-xs"
+              className="input h-8 w-48 py-0 text-xs max-sm:w-full"
               placeholder="Search floors, depts, products…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}

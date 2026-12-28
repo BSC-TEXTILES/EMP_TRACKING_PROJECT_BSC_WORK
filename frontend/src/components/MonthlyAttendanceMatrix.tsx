@@ -175,7 +175,7 @@ export function MonthlyAttendanceMatrix({ options }: { options: FilterOptions | 
           <div>
             <label className="label" htmlFor="m-loc">Location</label>
             <select id="m-loc" className="input" value={locationId} onChange={(e) => { setLocationId(e.target.value); setFloorId(''); setSectionId(''); setDepartmentId(''); setPage(1); }}>
-              <option value="">All Permitted Stores</option>
+              <option value="">All stores</option>
               {options?.locations.map((l) => <option key={l.id} value={l.id}>{l.code} – {l.name}</option>)}
             </select>
           </div>
