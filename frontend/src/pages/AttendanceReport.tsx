@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, downloadFile, errorMessage } from '../lib/api';
 import { cx, formatDate, todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
+import { showList } from '../lib/motion';
 import { reportPictures, savePictures } from '../lib/reportPicture';
 import { useLocationScope } from '../contexts/LocationContext';
 import { useToast } from '../contexts/ToastContext';
@@ -40,6 +41,8 @@ export default function AttendanceReport() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [person, setPerson] = useState<Person | null>(null);
+  const [only, setOnly] = useState<keyof Totals | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const query = new URLSearchParams({ groupBy, ...(day ? { date: day } : { month }) }).toString();
 
   const load = useCallback(async () => {
@@ -53,6 +56,10 @@ export default function AttendanceReport() {
   }, [query]);
   useEffect(() => { void load(); }, [load, selectedLocationId]);
 
+  // A card shows the people who have at least one such day; the files always hold everybody.
+  const tap = (k: keyof Totals | null) => { setOnly((o) => (o === k ? null : k)); window.requestAnimationFrame(() => showList(listRef.current)); };
+  const groups = (report?.groups ?? []).map((g) => ({ ...g, people: only ? g.people.filter((p) => p.totals[only] > 0) : g.people })).filter((g) => g.people.length > 0);
+  const found = groups.reduce((n, g) => n + g.people.length, 0);
   const download = async (format: 'pdf' | 'xlsx') => {
     setBusy(format);
     try {
@@ -111,10 +118,17 @@ export default function AttendanceReport() {
       {report && report.employees > 0 && (
         <>
           <div className="grid grid-cols-3 gap-2 lg:grid-cols-6">
-            {COLUMNS.map(([k, label]) => <StatCard key={k} label={label} value={report.total[k]} hint={report.day ? undefined : 'days'} tone={k === 'present' ? 'success' : k === 'absent' && report.total[k] ? 'danger' : k === 'notMarked' && report.total[k] ? 'warning' : 'neutral'} />)}
+            {COLUMNS.map(([k, label]) => <StatCard key={k} label={label} value={report.total[k]} hint={report.day ? undefined : 'days'} tone={k === 'present' ? 'success' : k === 'absent' && report.total[k] ? 'danger' : k === 'notMarked' && report.total[k] ? 'warning' : 'neutral'} active={only === k} onClick={() => tap(k)} />)}
           </div>
-          {report.groups.map((g) => (
-            <details key={`${report.groupBy}-${g.name}`} className="group card overflow-hidden" open={report.groups.length <= 2}>
+          <div ref={listRef} className="scroll-mt-20 space-y-4">
+          {only && (
+            <div role="status" className="card flex flex-wrap items-center justify-between gap-x-3 px-4 py-2 text-sm text-ink-800">
+              <span>Showing only: <strong className="font-semibold text-ink-900">{COLUMNS.find(([k]) => k === only)![1]}</strong> ({found === 1 ? '1 person' : `${found} people`})</span>
+              <button type="button" className="btn-ghost btn-sm" onClick={() => tap(null)}>Show everyone</button>
+            </div>
+          )}
+          {groups.map((g) => (
+            <details key={`${report.groupBy}-${g.name}-${only ?? ''}`} className="group card overflow-hidden" open={groups.length <= 2 || Boolean(only)}>
               <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-4 py-3">
                 <span className="min-w-0 flex-1">
                   <span className="block break-words text-base font-semibold text-ink-900">{g.name} <span className="font-normal text-ink-600">({g.people.length})</span></span>
@@ -151,6 +165,7 @@ export default function AttendanceReport() {
               </table>
             </details>
           ))}
+          </div>
         </>
       )}
       {person && report && <PersonMonth person={person} month={report.month} onClose={() => setPerson(null)} />}

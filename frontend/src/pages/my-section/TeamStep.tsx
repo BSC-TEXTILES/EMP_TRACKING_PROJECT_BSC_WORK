@@ -36,7 +36,7 @@ export function TeamStep({ unit, registerUrl }: { unit: { id: number; name: stri
 
 function Team({ unit, url, onAsk, open, onSent }: { unit: { id: number; name: string }; url: string; onAsk: () => void; open: EmployeeRequest[]; onSent: () => void }) {
   const { user } = useAuth();
-  const [chosen, setChosen] = useState<{ person: TeamMemberRow; what: 'menu' | 'edit' | 'leave' | 'resigned' } | null>(null);
+  const [chosen, setChosen] = useState<{ person: TeamMemberRow; what: 'menu' | 'resigned' } | null>(null);
   const close = () => setChosen(null);
   const [team, setTeam] = useState<TeamMemberRow[] | null>(null);
   const [error, setError] = useState('');
@@ -127,28 +127,34 @@ function Team({ unit, url, onAsk, open, onSent }: { unit: { id: number; name: st
             ))}
           </ul>
         )}
-      {chosen?.what === 'menu' && (
-        <Modal open size="sm" onClose={close} title={chosen.person.fullName} description={[chosen.person.employeeCode, chosen.person.designationTitle].filter(Boolean).join(' · ')}>
-          <div className="touch space-y-4">
-            <ImageUpload employeeId={chosen.person.employeeId} name={chosen.person.fullName} photoUrl={chosen.person.photoUrl} size={80}
-              onUploaded={(photoUrl) => { setChosen((c) => c && { ...c, person: { ...c.person, photoUrl } }); void load(); }}
-              onRemoved={() => { setChosen((c) => c && { ...c, person: { ...c.person, photoUrl: null } }); void load(); }} />
-            <div className="grid gap-2">
-              <button type="button" className="btn-secondary min-h-12 justify-start text-base" onClick={() => setChosen((c) => c && { ...c, what: 'edit' })}><Icon name="edit" size={20} /> Edit information</button>
-              {user?.roleSlug !== 'junior_admin_manager' && <button type="button" className="btn-secondary min-h-12 justify-start text-base" onClick={() => setChosen((c) => c && { ...c, what: 'leave' })}><Icon name="leave" size={20} /> Apply for leave</button>}
-              <Link to="/my-section/documents" className="btn-secondary min-h-12 justify-start text-base"><Icon name="file" size={20} /> Documents</Link>
-              {!request(chosen.person) && <button type="button" className="btn-secondary min-h-12 justify-start text-base text-red-700" onClick={() => setChosen((c) => c && { ...c, what: 'resigned' })}><Icon name="logout" size={20} /> Resigned</button>}
-            </div>
-          </div>
-        </Modal>
-      )}
-      {chosen?.what === 'edit' && <EditEmployee employeeId={chosen.person.employeeId} name={chosen.person.fullName} onClose={close} onSaved={() => { close(); void load(); }} />}
-      {chosen?.what === 'leave' && <LeaveFor employeeId={chosen.person.employeeId} name={chosen.person.fullName} onClose={close} onDone={close} />}
-      {chosen?.what === 'resigned' && <Resignation unitId={unit.id} person={chosen.person} onClose={close} onSent={onSent} />}
+      {chosen && <PersonActions unitId={unit.id} person={chosen.person} start={chosen.what} asked={Boolean(request(chosen.person))} onClose={close} onChanged={() => void load()} onSent={onSent} />}
       <Link to="/my-section/sections" className="btn-secondary min-h-12 w-full text-base">Sections of my department</Link>
       <Link to="/leave?tab=team" className="btn-secondary min-h-12 w-full text-base">Leave of my team</Link>
       <button type="button" className="btn-secondary min-h-12 w-full text-base" onClick={onAsk}>Ask for someone from another department</button>
     </>
+  );
+}
+
+/** What a head can do for one of their own people: photo, information, leave, documents, resignation. */
+export function PersonActions({ unitId, person, start = 'menu', asked, onClose, onChanged, onSent }: { unitId: number; person: TeamMemberRow; start?: 'menu' | 'resigned'; asked: boolean; onClose: () => void; onChanged: () => void; onSent: () => void }) {
+  const { user } = useAuth();
+  const [what, setWhat] = useState<'menu' | 'edit' | 'leave' | 'resigned'>(start);
+  const [photoUrl, setPhotoUrl] = useState(person.photoUrl);
+  if (what === 'edit') return <EditEmployee employeeId={person.employeeId} name={person.fullName} onClose={onClose} onSaved={() => { onClose(); onChanged(); }} />;
+  if (what === 'leave') return <LeaveFor employeeId={person.employeeId} name={person.fullName} onClose={onClose} onDone={onClose} />;
+  if (what === 'resigned') return <Resignation unitId={unitId} person={person} onClose={onClose} onSent={onSent} />;
+  return (
+    <Modal open size="sm" onClose={onClose} title={person.fullName} description={[person.employeeCode, person.designationTitle].filter(Boolean).join(' · ')}>
+      <div className="touch space-y-4">
+        <ImageUpload employeeId={person.employeeId} name={person.fullName} photoUrl={photoUrl} size={80} onUploaded={(url) => { setPhotoUrl(url); onChanged(); }} onRemoved={() => { setPhotoUrl(null); onChanged(); }} />
+        <div className="grid gap-2">
+          <button type="button" className="btn-secondary min-h-12 justify-start text-base" onClick={() => setWhat('edit')}><Icon name="edit" size={20} /> Edit information</button>
+          {user?.roleSlug !== 'junior_admin_manager' && <button type="button" className="btn-secondary min-h-12 justify-start text-base" onClick={() => setWhat('leave')}><Icon name="leave" size={20} /> Apply for leave</button>}
+          <Link to="/my-section/documents" className="btn-secondary min-h-12 justify-start text-base"><Icon name="file" size={20} /> Documents</Link>
+          {!asked && <button type="button" className="btn-secondary min-h-12 justify-start text-base text-red-700" onClick={() => setWhat('resigned')}><Icon name="logout" size={20} /> Resigned</button>}
+        </div>
+      </div>
+    </Modal>
   );
 }
 

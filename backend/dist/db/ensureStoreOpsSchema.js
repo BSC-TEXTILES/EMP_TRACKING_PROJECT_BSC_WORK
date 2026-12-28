@@ -959,6 +959,8 @@ async function ensureTaskAssignment() {
     await safeAlter('ALTER TABLE section_checklist_marks ADD COLUMN answer VARCHAR(255) NULL');
     // 103 (also in 103_transfer_invoice_number.sql): the invoice the sent goods belong to.
     await safeAlter('ALTER TABLE department_stock_transfers ADD COLUMN invoice_no VARCHAR(80) NULL');
+    // 104 (also in 104_main_sections.sql): the sections a department head finds in the list of main sections.
+    await safeAlter('ALTER TABLE mall_sections ADD COLUMN is_main TINYINT(1) NOT NULL DEFAULT 0');
     // 097: bank details typed in by the head, HR or an administrator. Optional.
     await safeExec(`CREATE TABLE IF NOT EXISTS employee_bank_details (
     employee_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,

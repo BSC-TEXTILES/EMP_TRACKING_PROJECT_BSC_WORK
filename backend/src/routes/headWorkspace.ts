@@ -7,6 +7,7 @@ import { authenticate, currentUser, type AuthedRequest } from '../middleware/aut
 import { AttendanceReportService, GROUPS } from '../services/AttendanceReportService.js';
 import { HEALTH_GROUPS, HealthReportService } from '../services/HealthReportService.js';
 import { HeadUnitService } from '../services/HeadUnitService.js';
+import { MainSectionService } from '../services/MainSectionService.js';
 import { SectionHeadService } from '../services/SectionHeadService.js';
 import { MAX_PHOTOS, PROBLEMS, SUPPORT_ANSWERS, SUPPORT_KINDS, SupportRequestService, type Problem } from '../services/SupportRequestService.js';
 
@@ -33,6 +34,18 @@ myUnitRouter.patch('/employees/:id', asyncHandler(async (req: AuthedRequest, res
     designationId: z.number().int().positive().nullable().optional(), sectionId: z.number().int().positive().nullable().optional(),
   }).strict(), req.body);
   res.json(await HeadUnitService.updateEmployee(currentUser(req), intParam(req.params.id), body, clientIp(req)));
+}));
+
+/** One list of sections over all departments of the head. */
+myUnitRouter.get('/main-sections', asyncHandler(async (req: AuthedRequest, res) => {
+  res.json(await MainSectionService.overview(currentUser(req)));
+}));
+myUnitRouter.put('/main-sections', asyncHandler(async (req: AuthedRequest, res) => {
+  const { sectionIds } = parseBody(z.object({ sectionIds: z.array(z.number().int().positive()).max(500) }), req.body);
+  res.json(await MainSectionService.choose(currentUser(req), sectionIds, clientIp(req)));
+}));
+myUnitRouter.get('/main-sections/:id/people', asyncHandler(async (req: AuthedRequest, res) => {
+  res.json(await MainSectionService.people(currentUser(req), intParam(req.params.id)));
 }));
 
 myUnitRouter.get('/:unitId/sections', asyncHandler(async (req: AuthedRequest, res) => {

@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
 import { todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
+import { showList } from '../lib/motion';
 import { useToast } from '../contexts/ToastContext';
 import { useSocketEvent } from '../contexts/RealtimeContext';
 import { Avatar, Badge, Card, ConfirmDialog, EmptyState, Field, Modal, PageHeader, Skeleton, Tabs, StatCard } from '../components/ui';
@@ -161,6 +162,8 @@ export default function DepartmentAttendance() {
   const [departmentId, setDepartmentId] = useState('');
   const [sectionId, setSectionId] = useState('');
   const [search, setSearch] = useState('');
+  const [only, setOnly] = useState('');
+  const listRef = useRef<HTMLDivElement>(null);
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -327,6 +330,9 @@ export default function DepartmentAttendance() {
     ...(scope?.isStoreWide || scope?.isGlobalAdmin ? [{ value: 'management', label: 'Management Summary' }] : []),
   ];
 
+  // A card shows only those people. The list is further down, so it comes into view.
+  const shown = (register?.records ?? []).filter((r) => !only || r.status === only);
+  const tap = (status: string) => { setOnly((o) => (o === status ? '' : status)); window.requestAnimationFrame(() => showList(listRef.current)); };
   const unmarked = (register?.records ?? []).filter((r) => r.status === 'not_marked');
   const isFuture = date > todayDateString();
   const statusProps = (rec: RegisterRecord) => ({
@@ -403,15 +409,15 @@ export default function DepartmentAttendance() {
           <strong className={summary.notMarked ? 'font-semibold text-amber-800' : 'font-semibold text-emerald-700'}>{summary.notMarked ? `${summary.notMarked} of ${summary.total} left to mark.` : 'Everyone is marked.'}</strong>
         </p>
         <div className="hidden gap-3 sm:grid sm:grid-cols-3 lg:grid-cols-9">
-          <StatCard label="Total" value={summary.total} />
-          <StatCard label="Present" value={summary.present} tone="success" />
-          <StatCard label="Holiday Present" value={summary.holidayPresent} tone="success" />
-          <StatCard label="Absent" value={summary.absent} tone="danger" />
-          <StatCard label="Half Day" value={summary.halfDay} tone="warning" />
-          <StatCard label="On Leave" value={summary.onLeave} />
-          <StatCard label="Weekly Off" value={summary.weeklyOff} />
-          <StatCard label="Holiday" value={summary.holiday} />
-          <StatCard label="Not Marked" value={summary.notMarked} />
+          <StatCard label="Total" value={summary.total} active={!only} onClick={() => tap('')} />
+          <StatCard label="Present" value={summary.present} tone="success" active={only === 'present'} onClick={() => tap('present')} />
+          <StatCard label="Holiday Present" value={summary.holidayPresent} tone="success" active={only === 'holiday_present'} onClick={() => tap('holiday_present')} />
+          <StatCard label="Absent" value={summary.absent} tone="danger" active={only === 'absent'} onClick={() => tap('absent')} />
+          <StatCard label="Half Day" value={summary.halfDay} tone="warning" active={only === 'half_day'} onClick={() => tap('half_day')} />
+          <StatCard label="On Leave" value={summary.onLeave} active={only === 'leave'} onClick={() => tap('leave')} />
+          <StatCard label="Weekly Off" value={summary.weeklyOff} active={only === 'weekly_off'} onClick={() => tap('weekly_off')} />
+          <StatCard label="Holiday" value={summary.holiday} active={only === 'holiday'} onClick={() => tap('holiday')} />
+          <StatCard label="Not Marked" value={summary.notMarked} active={only === 'not_marked'} onClick={() => tap('not_marked')} />
         </div>
         </>
       )}
@@ -489,9 +495,16 @@ export default function DepartmentAttendance() {
               <Skeleton className="h-32 w-full" />
             </Card>
           ) : (
+            <div ref={listRef} className="scroll-mt-20">
             <Card className="overflow-hidden">
+              {only && (
+                <div role="status" className="flex flex-wrap items-center justify-between gap-x-3 border-b border-ink-100 px-4 py-2 text-sm text-ink-800">
+                  <span>Showing only: <strong className="font-semibold text-ink-900">{choiceLabel(only as AnyStatus)}</strong> ({shown.length})</span>
+                  <button type="button" className="btn-ghost btn-sm" onClick={() => tap('')}>Show everyone</button>
+                </div>
+              )}
               <ul className="divide-y divide-ink-100 lg:hidden">
-                {(register?.records ?? []).map((rec) => (
+                {shown.map((rec) => (
                   <li key={rec.employeeId} className="space-y-2 p-3.5">
                     <div className="flex items-center gap-3">
                       <Avatar name={rec.fullName} src={rec.photoUrl} size={38} />
@@ -523,7 +536,7 @@ export default function DepartmentAttendance() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(register?.records ?? []).map((rec) => (
+                  {shown.map((rec) => (
                     <tr key={rec.employeeId}>
                       <td className="font-medium">
                         {rec.fullName}
@@ -542,8 +555,9 @@ export default function DepartmentAttendance() {
                   ))}
                 </tbody>
               </table>
-              {(register?.records.length ?? 0) === 0 && <EmptyState title="No employees found" description="Nobody in the places you look after matches." />}
+              {shown.length === 0 && <EmptyState title="No employees found" description={only ? 'Nobody has this status on this day.' : 'Nobody in the places you look after matches.'} />}
             </Card>
+            </div>
           )}
         </div>
       )}
