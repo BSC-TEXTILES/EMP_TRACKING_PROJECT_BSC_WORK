@@ -1,5 +1,6 @@
 import { nextSequence, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { BILLER_ROLE } from '../lib/billing.js';
 import { dayBounds, toIso, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, rawAllowedLocationIds, structuralScope } from '../lib/scope.js';
@@ -468,7 +469,7 @@ export class StockTransferService {
     }
     /** Heads who can receive at this place, and the managers of its store. */
     static async tellDestination(actor, to, message) {
-        const people = await query(`SELECT DISTINCT e.id FROM employees e JOIN supervisor_assignments sa ON sa.employee_id = e.id AND sa.is_active = 1
+        const people = await query(`SELECT DISTINCT e.id FROM employees e JOIN roles hr ON hr.id = e.role_id AND hr.slug <> '${BILLER_ROLE}' JOIN supervisor_assignments sa ON sa.employee_id = e.id AND sa.is_active = 1
        LEFT JOIN mall_sections s ON s.id = sa.section_id
        WHERE e.status = 'active' AND sa.location_id = ?
          AND ((sa.scope_type = 'department' AND sa.department_id = ?) OR (sa.scope_type = 'section' AND s.department_id = ? AND (? IS NULL OR sa.section_id = ?)))

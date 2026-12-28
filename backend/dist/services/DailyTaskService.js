@@ -2,7 +2,9 @@ import { execute, nextSequence, query, queryOne, transaction } from '../db/index
 import { ApiError } from '../lib/http.js';
 import { NotificationService } from './NotificationService.js';
 import { recordAudit } from '../lib/audit.js';
+import { BILLER_DAILY_TASKS, BILLER_ROLE, BILLER_TASK_SET, notABillerTask } from '../lib/billing.js';
 import { localTime, today, zonedToUtc } from '../lib/dates.js';
+import { UNTOUCHED } from '../lib/taskState.js';
 import { assertCanGenerate, TaskRuleService } from './TaskRuleService.js';
 export const DAILY_TASK_CATEGORY = 'Retail Store Ops';
 export const DUE_TIMES = { morning: '11:00:00', operations: '17:00:00', evening: '20:00:00', closing: '21:30:00' };
@@ -28,7 +30,7 @@ export const TIMELINE_SLOTS = [
     { timeSlot: '6pm_8pm', label: 'Closing Preparations & Pending Task Review', hours: '18:00 - 20:00' },
     { timeSlot: 'night_closing', label: 'Night Closing Reconciliation & Handover', hours: '20:00 - 21:30' },
 ];
-export const MASTER_SOP_TEMPLATES = [
+const STANDARD_TEMPLATES = [
     // ==========================================
     // 1. STORE MANAGER (13 tasks)
     // ==========================================
@@ -665,155 +667,7 @@ export const MASTER_SOP_TEMPLATES = [
         metricLabel: null,
         metricUnit: null,
     },
-    // ==========================================
-    // 5. BILLING SUPERVISOR (11 tasks)
-    // ==========================================
-    // Morning (4)
-    {
-        designationTitle: 'Billing Supervisor',
-        timeSlot: 'morning',
-        taskOrder: 1,
-        title: 'Check previous day pending & unsettled bills',
-        description: 'Examine yesterday pending and unsettled billing entries; identify root causes with billers.',
-        priority: 'critical',
-        requiresEvidence: 1,
-        evidenceType: 'unsettled_bill_report',
-        requiresMetric: 1,
-        metricLabel: 'Pending Bills',
-        metricUnit: 'count',
-    },
-    {
-        designationTitle: 'Billing Supervisor',
-        timeSlot: 'morning',
-        taskOrder: 2,
-        title: 'Check pending parcels & physical store availability',
-        description: 'Verify whether parcels marked pending billing are physically available in store hold areas.',
-        priority: 'high',
-        requiresEvidence: 0,
-        evidenceType: null,
-        requiresMetric: 1,
-        metricLabel: 'Pending Parcels',
-        metricUnit: 'count',
-    },
-    {
-        designationTitle: 'Billing Supervisor',
-        timeSlot: 'morning',
-        taskOrder: 3,
-        title: 'Review cancelled bills & exchange transactions',
-        description: 'Verify all bill cancellation vouchers and ensure exchanged stock is tagged in the exchange room.',
-        priority: 'high',
-        requiresEvidence: 0,
-        evidenceType: null,
-        requiresMetric: 1,
-        metricLabel: 'Exchanged Items',
-        metricUnit: 'count',
-    },
-    {
-        designationTitle: 'Billing Supervisor',
-        timeSlot: 'morning',
-        taskOrder: 4,
-        title: 'Test billing system, printers & barcode scanners; assign billers',
-        description: 'Test all thermal receipt printers, laser barcode scanners, network connectivity, and assign staff.',
-        priority: 'critical',
-        requiresEvidence: 0,
-        evidenceType: null,
-        requiresMetric: 1,
-        metricLabel: 'Counters Operational',
-        metricUnit: 'count',
-    },
-    // Operations (4)
-    {
-        designationTitle: 'Billing Supervisor',
-        timeSlot: 'operations',
-        taskOrder: 1,
-        title: 'Hourly inspection of billing counters & monitor wait times',
-        description: 'Inspect billing speed across all counters every hour; ensure queue wait time does not exceed 3 minutes.',
-        priority: 'high',
-        requiresEvidence: 0,
-        evidenceType: null,
-        requiresMetric: 1,
-        metricLabel: 'Avg Billing Time',
-        metricUnit: 'mins',
-    },
-    {
-        designationTitle: 'Billing Supervisor',
-        timeSlot: 'operations',
-        taskOrder: 2,
-        title: 'Resolve billing system errors & barcode scanning issues',
-        description: 'Address ERP billing software glitches, price lookup mismatches, or unreadable garment barcodes.',
-        priority: 'high',
-        requiresEvidence: 0,
-        evidenceType: null,
-        requiresMetric: 1,
-        metricLabel: 'System Errors',
-        metricUnit: 'count',
-    },
-    {
-        designationTitle: 'Billing Supervisor',
-        timeSlot: 'operations',
-        taskOrder: 3,
-        title: 'Audit cancelled bills, bill modifications & exchanges',
-        description: 'Authorize bill cancellations with recorded supervisor approval; prevent unauthorized modifications.',
-        priority: 'high',
-        requiresEvidence: 0,
-        evidenceType: null,
-        requiresMetric: 1,
-        metricLabel: 'Cancelled Bills',
-        metricUnit: 'count',
-    },
-    {
-        designationTitle: 'Billing Supervisor',
-        timeSlot: 'operations',
-        taskOrder: 4,
-        title: 'Coordinate backup billers during rush hours',
-        description: 'Open standby billing terminals and deploy trained backup billers during peak shopping windows.',
-        priority: 'high',
-        requiresEvidence: 0,
-        evidenceType: null,
-        requiresMetric: 0,
-        metricLabel: null,
-        metricUnit: null,
-    },
-    // Evening / Closing (3)
-    {
-        designationTitle: 'Billing Supervisor',
-        timeSlot: 'evening',
-        taskOrder: 1,
-        title: 'Reconcile total bills generated & floor-wise billing volume',
-        description: 'Generate floor-wise bill count reports; tally gross bill values against department sales.',
-        priority: 'high',
-        requiresEvidence: 0,
-        evidenceType: null,
-        requiresMetric: 1,
-        metricLabel: 'Total Bills Generated',
-        metricUnit: 'count',
-    },
-    {
-        designationTitle: 'Billing Supervisor',
-        timeSlot: 'closing',
-        taskOrder: 1,
-        title: 'Verify unsettled bills, cancelled bills & customer deliveries',
-        description: 'Audit every pending delivery challan, cancelled invoice, and confirm zero unresolved draft transactions.',
-        priority: 'critical',
-        requiresEvidence: 0,
-        evidenceType: null,
-        requiresMetric: 1,
-        metricLabel: 'Unsettled Bills',
-        metricUnit: 'count',
-    },
-    {
-        designationTitle: 'Billing Supervisor',
-        timeSlot: 'closing',
-        taskOrder: 2,
-        title: 'Submit daily billing closing report',
-        description: 'File end-of-day billing report with total bill count, cancellations summary, and counter performance.',
-        priority: 'critical',
-        requiresEvidence: 1,
-        evidenceType: 'billing_closing_report',
-        requiresMetric: 0,
-        metricLabel: null,
-        metricUnit: null,
-    },
+    // 5. BILLING SUPERVISOR: lib/billing.ts
     // ==========================================
     // 6. CASHIER SUPERVISOR (10 tasks)
     // ==========================================
@@ -1606,8 +1460,39 @@ export const MASTER_SOP_TEMPLATES = [
         metricUnit: null,
     },
 ];
+export const MASTER_SOP_TEMPLATES = [...STANDARD_TEMPLATES, ...BILLER_DAILY_TASKS];
 /** Set, time of day and position are unique in the list above, and stay the same when a title is edited. */
-const templateKey = (tpl) => `${tpl.designationTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_')}:${tpl.timeSlot}:${tpl.taskOrder}`;
+const templateKey = (tpl) => tpl.key ??
+    `${tpl.designationTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_')}:${tpl.timeSlot}:${tpl.taskOrder}`;
+/**
+ * The billers used to have a list with stock, parcels and counter checks. It is switched off once and the
+ * billing list takes its place; nothing is deleted. Work already started or finished stays as it is. What
+ * an administrator changes afterwards is never overridden.
+ */
+const BILLER_SWITCH = 'biller_daily_tasks_replaced';
+export async function replaceBillerTasks() {
+    if (await queryOne('SELECT 1 AS done FROM system_settings WHERE setting_key = ?', [BILLER_SWITCH]))
+        return;
+    const old = `(SELECT o.id FROM task_templates o LEFT JOIN task_templates b ON b.id = o.base_template_id
+    WHERE o.designation_title = '${BILLER_TASK_SET}' AND COALESCE(b.default_key, o.default_key, '') NOT LIKE 'billing_supervisor:any_time:%'
+      AND (COALESCE(b.default_key, o.default_key) IS NOT NULL OR o.title REGEXP 'stock|parcel'))`;
+    await transaction(async (conn) => {
+        // Today's untouched copies of the old list would stand next to the new one; old stock work is no longer theirs.
+        await conn.query(`UPDATE tasks t SET t.archived_at = NOW(3) WHERE t.template_id IN ${old} AND ${UNTOUCHED} AND (t.start_date >= ? OR t.title REGEXP 'stock|parcel')`, [today()]);
+        await conn.query(`UPDATE tasks t SET t.due_date = NULL, t.due_time = NULL,
+        t.status = IF(t.status IN ('overdue','delayed'), IF(EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id AND a.started_at IS NOT NULL), 'in_progress', 'assigned'), t.status)
+      WHERE t.template_id IN ${old} AND t.archived_at IS NULL AND t.status NOT IN ('completed','verified','approved','cancelled','pending_approval')`);
+        await conn.query(`UPDATE task_templates SET is_active = 0 WHERE id IN (SELECT id FROM ${old} x)`);
+        // The five SOPs with fixed hours said the same again. One that was also given to other people stays.
+        await conn.query(`UPDATE role_sop_templates t JOIN roles r ON r.slug = ? SET t.is_active = 0
+      WHERE t.code REGEXP '^SOP-BILL-[0-9]$' AND NOT EXISTS (SELECT 1 FROM role_sop_targets x WHERE x.template_id = t.id AND NOT (x.target_type = 'role' AND x.target_id = r.id))`, [BILLER_ROLE]);
+        // Points about stock in the own checklists of billing counters.
+        await conn.query(`UPDATE section_checklist_items i LEFT JOIN mall_sections s ON s.id = i.section_id LEFT JOIN departments d ON d.id = COALESCE(i.department_id, s.department_id)
+      SET i.is_active = 0 WHERE i.title REGEXP 'stock|parcel' AND (d.name REGEXP '^bill(er|ing)' OR s.name REGEXP '^bill(er|ing)')`);
+        // 'waiting': today's billing tasks still have to be made, see createBillerTasksAfterSwitch.
+        await conn.query("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, 'waiting')", [BILLER_SWITCH]);
+    });
+}
 export class DailyTaskService {
     /**
      * Ensures Master SOP task templates exist in the database. Only missing defaults are added: a task
@@ -1635,6 +1520,7 @@ export class DailyTaskService {
         KEY idx_task_templates_role_slot (designation_title, time_slot, is_active)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
             await DailyTaskService.addMissingDefaults();
+            await replaceBillerTasks();
             // Ensure required daily SOP columns exist on tasks table
             const colsToAdd = [
                 ['time_slot', "VARCHAR(32) NULL DEFAULT 'operations'"],
@@ -1724,7 +1610,7 @@ export class DailyTaskService {
         for (const person of people) {
             try {
                 const have = titles.get(person.employeeId) ?? new Set();
-                const missing = person.tasks.filter((t) => !have.has(titleKey(t.task.title)));
+                const missing = person.tasks.filter((t) => !have.has(titleKey(t.task.title)) && (!options.onlySet || t.task.taskSet === options.onlySet));
                 result.existing += person.tasks.length - missing.length;
                 if (missing.length === 0)
                     continue;
@@ -1767,7 +1653,9 @@ export class DailyTaskService {
           ) VALUES (?, ?, ?, '${DAILY_TASK_CATEGORY}', ?, ?, ?, ?, 'assigned', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`, [
                     taskNo, task.title, task.description, locationId, departmentId, sectionId, task.priority, task.timeSlot,
                     task.requiresEvidence ? 1 : 0, task.evidenceType, task.requiresMetric ? 1 : 0, task.metricLabel, task.metricUnit,
-                    options.systemId, options.managerId, options.date, options.date, options.date, DUE_TIMES[task.timeSlot] ?? '21:00:00', task.id, generatedKey,
+                    options.systemId, options.managerId, options.date, options.date,
+                    // A biller's work has no deadline.
+                    ...(task.taskSet === BILLER_TASK_SET ? [null, null] : [options.date, DUE_TIMES[task.timeSlot] ?? '21:00:00']), task.id, generatedKey,
                 ]);
                 await conn.query("INSERT INTO task_assignments (task_id, employee_id, assigned_by, status) VALUES (?, ?, ?, 'assigned')", [
                     res.insertId, person.employeeId, options.systemId,
@@ -1809,6 +1697,21 @@ export class DailyTaskService {
         }
         return total;
     }
+    /** On the day of the switch the daily run is already over, so the billers would have no list until tomorrow. Gives it to them once. */
+    static async createBillerTasksAfterSwitch() {
+        if (!(await queryOne("SELECT 1 AS waiting FROM system_settings WHERE setting_key = ? AND setting_value = 'waiting'", [BILLER_SWITCH])))
+            return 0;
+        const systemId = await DailyTaskService.systemEmployeeId();
+        let [created, failed] = [0, 0];
+        for (const id of await TaskRuleService.storeIds()) {
+            const res = await DailyTaskService.createFromPlan(await TaskRuleService.plan(id), { onlySet: BILLER_TASK_SET, systemId });
+            created += res.created;
+            failed += res.failed;
+        }
+        if (failed === 0)
+            await execute("UPDATE system_settings SET setting_value = 'true' WHERE setting_key = ?", [BILLER_SWITCH]);
+        return created;
+    }
     /** What "Assign today's tasks" would do now: who gets how many, and what is left out and why. Creates nothing. */
     static async previewForStores(user, locationId) {
         await assertCanGenerate(user, locationId);
@@ -1849,6 +1752,7 @@ export class DailyTaskService {
        JOIN employees e ON e.id = ta.employee_id
        WHERE t.due_date < ? 
          AND t.status IN ('assigned', 'accepted', 'in_progress', 'on_hold')
+         AND ${notABillerTask('t')}
          AND t.archived_at IS NULL
          AND (? IS NULL OR e.location_id = ?)`, [todayStr, storeId ?? null, storeId ?? null]);
         let carried = 0;

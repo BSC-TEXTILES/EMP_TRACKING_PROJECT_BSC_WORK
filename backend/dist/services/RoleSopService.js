@@ -387,8 +387,9 @@ export class RoleSopService {
         };
         const sops = rows.map((r) => {
             const status = (r.exec_status ? String(r.exec_status) : 'pending');
-            const deadlineTime = r.deadline_time ? String(r.deadline_time) : null;
-            const isOverdue = (status === 'pending' || status === 'not_completed') &&
+            const deadlineTime = r.deadline_time && !user.biller ? String(r.deadline_time) : null;
+            const isOverdue = !user.biller &&
+                (status === 'pending' || status === 'not_completed') &&
                 (sopDate < todayStr || (sopDate === todayStr && deadlineTime !== null && nowTime > deadlineTime));
             if (status === 'completed')
                 summary.completed++;
@@ -408,7 +409,7 @@ export class RoleSopService {
                 description: r.description ? String(r.description) : null,
                 category: String(r.category),
                 shift: String(r.shift),
-                timeSlot: r.time_slot ? String(r.time_slot) : null,
+                timeSlot: r.time_slot && !user.biller ? String(r.time_slot) : null,
                 deadlineTime,
                 status,
                 isOverdue,

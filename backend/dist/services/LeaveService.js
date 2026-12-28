@@ -5,7 +5,8 @@ import { MONTH_NAMES as MONTHS, WEEKDAY_NAMES, chargeableDays, dateRange, isVali
 import { emitToEmployee, getIO } from '../realtime/io.js';
 import { WeeklyOffService } from './WeeklyOffService.js';
 import { ApiError } from '../lib/http.js';
-import { leaveAnswererIds, leaveTeamIds } from '../lib/leaveTeam.js';
+import { decidesNoLeave } from '../lib/headAccess.js';
+import { hrOfStore, leaveAnswererIds, leaveTeamIds } from '../lib/leaveTeam.js';
 import { headUnitEmployeeIds, isInSubtree, assertEmployeeAccess, locationEmployeeClause, rawAllowedLocationIds, subtreeIds } from '../lib/scope.js';
 import { NotificationService } from './NotificationService.js';
 const SLOT_LABEL = { first_half: 'First Half', second_half: 'Second Half' };
@@ -40,11 +41,14 @@ export class LeaveService {
             throw ApiError.notFound('Employee not found');
         // 1. Resolve manager (direct manager first, then location manager, then fallback to Super Admin)
         let manager = null;
-        if (employee.manager_id) {
-            const directMgr = await queryOne(`SELECT id, full_name FROM employees WHERE id = ? AND status = 'active'`, [employee.manager_id]);
-            if (directMgr) {
-                manager = { id: Number(directMgr.id), name: directMgr.full_name };
-            }
+        // Leave is not the work of a Junior Admin Manager: the one they report to answers instead.
+        const passed = new Set([employeeId]);
+        for (let next = employee.manager_id ? Number(employee.manager_id) : null; next && !passed.has(next) && !manager;) {
+            passed.add(next);
+            const above = await queryOne("SELECT e.id, e.full_name, e.manager_id, r.slug FROM employees e JOIN roles r ON r.id = e.role_id WHERE e.id = ? AND e.status = 'active'", [next]);
+            if (above && !decidesNoLeave(above.slug))
+                manager = { id: Number(above.id), name: above.full_name };
+            next = above?.manager_id ? Number(above.manager_id) : null;
         }
         if (!manager && employee.location_id) {
             const locMgr = await queryOne(`SELECT e.id, e.full_name FROM employees e
@@ -58,14 +62,7 @@ export class LeaveService {
             }
         }
         // Approval routes must stay within the employee's assigned location.
-        const hrApprovers = employee.location_id ? await query(`SELECT e.id, e.full_name AS name FROM employees e JOIN roles r ON r.id = e.role_id
-       JOIN role_permissions rp ON rp.role_id = e.role_id
-       JOIN permissions p ON p.id = rp.permission_id AND p.code = 'leave.approve.hr'
-       WHERE e.status = 'active' AND e.id <> ? AND (
-         e.location_id = ?
-         OR EXISTS (SELECT 1 FROM employee_locations el WHERE el.employee_id = e.id AND el.location_id = ?)
-         OR EXISTS (SELECT 1 FROM location_hr_assignments lh WHERE lh.employee_id = e.id AND lh.location_id = ?)
-       ) GROUP BY e.id, e.full_name, r.slug ORDER BY r.slug IN ('hr_manager', 'hr', 'hr_executive') DESC, e.full_name`, [employeeId, employee.location_id, employee.location_id, employee.location_id]) : [];
+        const hrApprovers = employee.location_id ? await hrOfStore(Number(employee.location_id), employeeId) : [];
         const effectiveLocationId = employee.location_id;
         const effectiveLocationName = employee.location_name;
         const issues = [];
@@ -150,7 +147,7 @@ export class LeaveService {
         if (!routing.canApply)
             throw ApiError.conflict(routing.issues.join(' '));
         const hr = routing.hrApprovers.find((entry) => entry.id === input.hrApproverId)
-            ?? (input.hrApproverId === undefined && routing.hrApprovers.length === 1 ? routing.hrApprovers[0] : undefined);
+            ?? (input.hrApproverId === undefined ? routing.hrApprovers[0] : undefined);
         if (!hr)
             throw ApiError.badRequest('Select an HR approver assigned to your location.');
         if (![input.startDate, input.endDate].every((value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value)) {
@@ -248,6 +245,8 @@ export class LeaveService {
     static async assertHeadOf(user, employeeId) {
         if (employeeId === user.id)
             throw ApiError.badRequest('Apply for your own leave on the Leave page.');
+        if (decidesNoLeave(user.roleSlug))
+            throw ApiError.forbidden('Leave is handled by the heads, the managers and HR.');
         if (!(await headUnitEmployeeIds(user))?.includes(employeeId))
             throw ApiError.forbidden('You can apply for leave only for employees of your own team.');
     }
@@ -289,15 +288,22 @@ export class LeaveService {
             throw ApiError.badRequest('Select an HR approver assigned to your location.');
         return { routing, hr };
     }
+    /** All HR people of the employee's store, and the one written on the request. */
+    static async hrIdsFor(employeeId, chosen, locationId) {
+        const store = locationId ?? (await queryOne('SELECT location_id FROM employees WHERE id = ?', [employeeId]))?.location_id;
+        const all = store ? (await hrOfStore(Number(store), employeeId)).map((h) => h.id) : [];
+        return all.length > 0 ? all : chosen ? [Number(chosen)] : [];
+    }
     static async notifySubmitted(employeeId, managerId, hrId, requestId, summary, filedBy) {
         const employee = await queryOne('SELECT full_name FROM employees WHERE id = ?', [employeeId]);
         const empName = employee?.full_name ?? 'An employee';
-        // Notify HR
+        // Every HR of the store; the first who answers decides.
+        const hrIds = await LeaveService.hrIdsFor(employeeId, hrId);
         await NotificationService.notify({
-            employeeIds: [hrId],
+            employeeIds: hrIds.filter((id) => id !== filedBy),
             type: 'leave',
             title: 'New Leave Request (HR Verification)',
-            body: `${empName} applied for ${summary}. Awaiting your Location HR verification.`,
+            body: `${empName} applied for ${summary}. ${hrIds.length > 1 ? 'Any one of you in HR can answer it.' : 'Awaiting your Location HR verification.'}`,
             link: '/leave?tab=all',
             priority: 'high',
             actorId: employeeId,
@@ -312,7 +318,7 @@ export class LeaveService {
             priority: 'high',
             actorId: employeeId,
         });
-        const others = (await leaveAnswererIds(employeeId)).filter((id) => ![managerId, hrId, filedBy, employeeId].includes(id));
+        const others = (await leaveAnswererIds(employeeId)).filter((id) => ![managerId, filedBy, employeeId, ...hrIds].includes(id));
         if (others.length > 0) {
             await NotificationService.notify({
                 employeeIds: others, type: 'leave', title: `Leave to approve: ${empName}`, body: `${empName} applied for ${summary}. One of you answers it, then HR.`,
@@ -323,7 +329,8 @@ export class LeaveService {
         }
         emitToEmployee(employeeId, 'leave:updated', { reason: 'applied', id: requestId });
         emitToEmployee(managerId, 'leave:updated', { reason: 'applied', id: requestId });
-        emitToEmployee(hrId, 'leave:updated', { reason: 'applied', id: requestId });
+        for (const id of hrIds)
+            emitToEmployee(id, 'leave:updated', { reason: 'applied', id: requestId });
         getIO()?.emit('leave:updated', { reason: 'applied', id: requestId });
     }
     /**
@@ -576,7 +583,7 @@ export class LeaveService {
         }
         if (wantsAll || wantsTeam) {
             const location = await locationEmployeeClause(user, 'l.employee_id');
-            // A Junior Admin Manager who also heads a section still answers for the whole store.
+            // Whoever answers for somebody also sees their request.
             clauses.push(`(${location.clause} OR l.employee_id IN (?))`);
             params.push(...location.params, [0, ...answersFor]);
         }
@@ -599,8 +606,8 @@ export class LeaveService {
        LEFT JOIN departments d ON d.id = e.department_id
        LEFT JOIN designations dg ON dg.id = e.designation_id
        LEFT JOIN locations loc ON loc.id = COALESCE(l.request_location_id, e.location_id)
-       LEFT JOIN employees mgr ON mgr.id = l.manager_id
-       LEFT JOIN employees hr ON hr.id = l.hr_approver_id
+       LEFT JOIN employees mgr ON mgr.id = COALESCE(l.manager_action_by, l.manager_id)
+       LEFT JOIN employees hr ON hr.id = COALESCE(l.hr_action_by, l.hr_approver_id)
        WHERE ${where}
        ORDER BY FIELD(l.status, 'pending_both','pending_manager','pending_hr','pending','approved','rejected','cancelled'), l.start_date DESC
        LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`, [user.id, user.id, ...params]);
@@ -616,6 +623,9 @@ export class LeaveService {
             list.push({ action: h.action, fromStatus: h.from_status, toStatus: h.to_status, note: h.note, at: toIso(h.created_at), actorName: h.actor_name });
             historyBy.set(Number(h.leave_request_id), list);
         }
+        // While HR has not answered, every HR person of the store is named.
+        const waitingStores = [...new Set(rows.filter((r) => (r.hr_status ?? 'pending') === 'pending' && r.request_location_id).map((r) => Number(r.request_location_id)))];
+        const hrNames = new Map(await Promise.all(waitingStores.map(async (id) => [id, await hrOfStore(id)])));
         const below = new Set(user.permissions.includes('leave.approve.manager') ? await subtreeIds(user.id) : []);
         const isSuperOrOrgWide = user.roleSlug === 'super_admin' || (user.roleLevel ?? 0) >= 90 || user.permissions.includes('locations.manage');
         return {
@@ -640,7 +650,7 @@ export class LeaveService {
                     documentFileId: r.document_file_id ? Number(r.document_file_id) : null,
                     locationName: r.location_name,
                     managerName: r.manager_name,
-                    hrName: r.hr_name,
+                    hrName: ((r.hr_status ?? 'pending') === 'pending' && hrNames.get(Number(r.request_location_id))?.filter((h) => h.id !== Number(r.employee_id)).map((h) => h.name).join(', ')) || r.hr_name,
                     startDate: r.start_date,
                     endDate: r.end_date,
                     days: Number(r.days),
@@ -685,6 +695,8 @@ export class LeaveService {
             throw ApiError.notFound('Leave request not found');
         if (Number(leave.employee_id) === actor.id)
             throw ApiError.forbidden('You cannot approve your own leave.');
+        if (decidesNoLeave(actor.roleSlug))
+            throw ApiError.forbidden('Leave is handled by the heads, the managers and HR.');
         const routing = await LeaveService.applicationContext(Number(leave.employee_id));
         const isSuperOrOrgWide = actor.roleSlug === 'super_admin' || (actor.roleLevel ?? 0) >= 90 || actor.permissions.includes('locations.manage');
         const assignedLocations = await query('SELECT location_id FROM employee_locations WHERE employee_id = ? UNION SELECT location_id FROM location_hr_assignments WHERE employee_id = ?', [actor.id, actor.id]);
@@ -800,7 +812,7 @@ export class LeaveService {
         else {
             // stage === 'manager'
             // Somebody above the reporting manager may decide too, so a request never waits for one person.
-            // The other heads of the unit, the store's managers and the Junior Admin Manager as well (leaveTeam).
+            // The other heads of the unit and the store's managers as well (leaveTeam).
             const isManager = Number(leave.manager_id) === actor.id || isSuperOrOrgWide || leave.manager_id === null
                 || (await leaveTeamIds(actor, true)).has(Number(leave.employee_id))
                 || (actor.permissions.includes('leave.approve.manager') && Number(leave.employee_id) !== actor.id && await isInSubtree(actor.id, Number(leave.manager_id)));
@@ -863,9 +875,9 @@ export class LeaveService {
                     });
                     await LeaveService.tellFiler(leaveId, actor.id, `Leave of ${leave.full_name} approved`, `From ${leave.start_date} to ${leave.end_date}.`);
                 }
-                else if (leave.hr_approver_id) {
+                else {
                     await NotificationService.notify({
-                        employeeIds: [Number(leave.hr_approver_id)],
+                        employeeIds: (await LeaveService.hrIdsFor(Number(leave.employee_id), leave.hr_approver_id, leave.request_location_id)).filter((id) => id !== actor.id),
                         type: 'leave',
                         title: 'Leave approved by Reporting Manager',
                         body: `${leave.full_name}'s leave starting ${leave.start_date} was approved by Reporting Manager. Awaiting your location HR verification.`,
