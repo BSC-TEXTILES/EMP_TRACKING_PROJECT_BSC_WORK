@@ -6,6 +6,7 @@ import { configStore, type WebsiteSettings } from '../lib/configStore.js';
 import { ApiError, asyncHandler, parseBody } from '../lib/http.js';
 import { authenticate, currentUser, requirePermission } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/security.js';
+import { parseAddress } from '../lib/mailAddress.js';
 import { smtpInput, smtpTransport, storedSmtp } from '../services/WebsiteSetupService.js';
 import { resetMailTransport } from '../lib/mailer.js';
 import { recordAudit } from '../lib/audit.js';
@@ -17,14 +18,14 @@ emailSettingsRouter.use(authenticate, requirePermission('settings.manage'));
 
 emailSettingsRouter.get('/', (_req, res) => {
   const from = config.smtp.from || 'BSC Textiles Workforce <admin@bsctextiles.in>';
-  const match = from.match(/^(.*?)\s*<([^>]+)>$/);
+  const sender = parseAddress(from);
   res.json({
     host: config.smtp.host || 'smtp.hostinger.com',
     port: config.smtp.port || 465,
     secure: config.smtp.secure ?? true,
     user: config.smtp.user || 'admin@bsctextiles.in',
-    fromName: match?.[1]?.trim() || config.appName || 'BSC Textiles Workforce',
-    fromEmail: match?.[2] || 'admin@bsctextiles.in',
+    fromName: sender.name || config.appName || 'BSC Textiles Workforce',
+    fromEmail: sender.email,
     replyTo: config.smtp.replyTo || 'admin@bsctextiles.in',
     hasPassword: Boolean(config.smtp.password),
     otp: config.otp,

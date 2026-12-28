@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 import { configStore } from './lib/configStore.js';
+import { formatAddress, normalizeAddress } from './lib/mailAddress.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -74,7 +75,7 @@ function senderHeader() {
     const name = process.env.SMTP_FROM_NAME?.trim() || 'BSC Textiles Workforce';
     const email = process.env.SMTP_FROM_EMAIL?.trim() || 'admin@bsctextiles.in';
     if (name && email)
-        return `${name} <${email}>`;
+        return formatAddress(name, email);
     if (email)
         return email;
     return process.env.SMTP_FROM ?? 'BSC Textiles Workforce <admin@bsctextiles.in>';
@@ -200,7 +201,7 @@ export const config = {
         secure: websiteSettings.smtp?.host ? websiteSettings.smtp.secure : (process.env.SMTP_SECURE === 'false' ? false : true),
         user: websiteSettings.smtp?.user || process.env.SMTP_USER?.trim() || 'admin@bsctextiles.in',
         password: websiteSettings.smtp?.password || process.env.SMTP_PASSWORD || '',
-        from: websiteSettings.smtp?.from || senderHeader(),
+        from: websiteSettings.smtp?.from ? normalizeAddress(websiteSettings.smtp.from) : senderHeader(),
         replyTo: websiteSettings.smtp?.replyTo || process.env.SMTP_REPLY_TO?.trim() || 'admin@bsctextiles.in',
         get configured() {
             return Boolean(this.host && this.user && this.password);

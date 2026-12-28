@@ -1,4 +1,5 @@
 import nodemailer, { type Transporter } from 'nodemailer';
+import { formatAddress } from './mailAddress.js';
 import { config } from '../config.js';
 import { execute, query, queryOne } from '../db/index.js';
 import { renderEmail, type EmailTemplateData } from './emailTemplates.js';
@@ -177,7 +178,7 @@ async function deliver(row: {
     const info = await transport.sendMail({
       from: config.smtp.from,
       replyTo: config.smtp.replyTo || undefined,
-      to: row.recipient_name ? `"${row.recipient_name.replace(/"/g, '')}" <${row.recipient_email}>` : row.recipient_email,
+      to: formatAddress(row.recipient_name, row.recipient_email),
       subject: row.subject || rendered.subject,
       text: rendered.text,
       html: rendered.html,
@@ -486,7 +487,7 @@ export async function sendDirectEmail(options: DirectEmailOptions): Promise<Dire
 
   try {
     const senderDisplayName = options.senderName ? `${options.senderName} via ${config.appName}` : config.appName;
-    const fromAddress = config.smtp.from.includes('<') ? config.smtp.from : `"${senderDisplayName.replace(/"/g, '')}" <${config.smtp.user || config.smtp.from}>`;
+    const fromAddress = config.smtp.from.includes('<') ? config.smtp.from : formatAddress(senderDisplayName, config.smtp.user || config.smtp.from);
 
     const info = await transport.sendMail({
       from: fromAddress,
