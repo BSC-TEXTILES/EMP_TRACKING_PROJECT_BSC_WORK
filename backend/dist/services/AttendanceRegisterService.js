@@ -232,6 +232,8 @@ function statusFilterSql(status, type, lateOnly, graceMinutes = 15) {
     return { clause: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
 const WORKED = ['present', 'holiday_present', 'half_day', 'on_duty'];
+/** Nobody checks the grooming of these. */
+const NOT_AT_WORK = new Set(['absent', 'on_leave', 'weekly_off', 'holiday']);
 /** The scan is stored in UTC; the register and shift times are India time. */
 const LATE_SQL = `t.eff_status IN ('present','holiday_present','half_day','on_duty')
   AND TIME_TO_SEC(COALESCE(t.arrival_time, DATE_FORMAT(t.check_in_at + INTERVAL 330 MINUTE, '%H:%i'), '10:00')) > TIME_TO_SEC(COALESCE(t.shift_start_time, '10:00')) + (? * 60)`;
@@ -347,14 +349,13 @@ export class AttendanceRegisterService {
         const derived = registerDerivedSql(scope, date);
         const sf = statusFilterSql(filters.status, filters.attendanceType, filters.lateOnly, graceMinutes);
         // Cards follow every filter except the status/type filter, so the breakdown stays meaningful.
-        const [summaryRows, lateRow, groomStatsRows, countRow] = await Promise.all([
+        const [summaryRows, lateRow, groomStatsRows] = await Promise.all([
             query(`SELECT t.eff_status, t.eff_session, COUNT(*) AS n FROM (${derived.sql}) t GROUP BY t.eff_status, t.eff_session`, derived.params),
             queryOne(`SELECT COUNT(*) AS n FROM (${derived.sql}) t
          WHERE ${LATE_SQL}`, [...derived.params, graceMinutes]),
             query(`SELECT t.employee_id, t.gender, t.location_id, t.department_id, t.section_id, t.designation_id
          FROM (${derived.sql}) t
          WHERE t.eff_status NOT IN ('absent','on_leave','weekly_off','holiday')`, derived.params).catch(() => []),
-            queryOne(`SELECT COUNT(*) AS n FROM (${derived.sql}) t ${sf.clause}`, [...derived.params, ...sf.params]),
         ]);
         const summary = emptySummary();
         for (const r of summaryRows) {
@@ -395,18 +396,27 @@ export class AttendanceRegisterService {
         }
         summary.lateArrivalsCount = Number(lateRow?.n ?? 0);
         // Grooming counts cover employees expected at work (not absent, on leave or off).
+        const groomingOpen = [0];
         const policies = await loadGroomingPolicies();
         const statsSaved = await loadSavedItems(groomStatsRows.map((g) => Number(g.employee_id)), date);
         for (const g of groomStatsRows) {
             const c = computeCompliance(buildItems(applicableItems(policies, g), statsSaved.get(Number(g.employee_id))));
             if (c.isCompliant)
                 summary.groomingCompletedCount += 1;
-            else
+            else {
                 summary.groomingPendingCount += 1;
+                groomingOpen.push(Number(g.employee_id));
+            }
             summary.groomingPendingItems += c.pending;
             if (!g.gender)
                 summary.genderMissingCount += 1;
         }
+        // The grooming state is worked out from the checklist, so its filter is the list of people found above.
+        if (filters.groomingStatus === 'pending') {
+            sf.clause = `${sf.clause ? `${sf.clause} AND` : 'WHERE'} t.employee_id IN (?)`;
+            sf.params.push(groomingOpen);
+        }
+        const countRow = await queryOne(`SELECT COUNT(*) AS n FROM (${derived.sql}) t ${sf.clause}`, [...derived.params, ...sf.params]);
         const total = Number(countRow?.n ?? 0);
         const totalPages = Math.max(1, Math.ceil(total / pageSize));
         const page = Math.min(Math.max(1, Number(filters.page) || 1), totalPages);
@@ -1305,12 +1315,15 @@ export class AttendanceRegisterService {
         const scope = await employeeScope(user, f, { from: date, to: date });
         const derived = registerDerivedSql(scope, date);
         const sf = statusFilterSql(f.status, f.attendanceType, f.lateOnly, graceMinutes);
-        const rows = await query(`SELECT t.* FROM (${derived.sql}) t ${sf.clause} ORDER BY t.full_name ASC, t.employee_id ASC LIMIT 2000`, [...derived.params, ...sf.params]);
+        let rows = await query(`SELECT t.* FROM (${derived.sql}) t ${sf.clause} ORDER BY t.full_name ASC, t.employee_id ASC LIMIT 2000`, [...derived.params, ...sf.params]);
         const empIds = rows.map((r) => Number(r.employee_id));
         const [policies, savedGroom] = await Promise.all([
             loadGroomingPolicies(),
             loadSavedItems(empIds, date),
         ]);
+        if (f.groomingStatus === 'pending') {
+            rows = rows.filter((r) => !NOT_AT_WORK.has(String(r.eff_status)) && !computeCompliance(buildItems(applicableItems(policies, r), savedGroom.get(Number(r.employee_id)))).isCompliant);
+        }
         await recordAudit({ actorId: user.id, action: 'attendance.daily_export', entityType: 'attendance', after: { date, format, rows: rows.length }, ip });
         const filename = `bsc-daily-attendance-${date}.${format}`;
         if (format === 'xlsx') {

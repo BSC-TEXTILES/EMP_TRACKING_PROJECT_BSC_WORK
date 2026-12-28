@@ -80,6 +80,10 @@ export class HeadUnitService {
                 continue;
             id = Number((await execute('INSERT INTO mall_sections (location_id, floor_id, department_id, name, code, is_active) VALUES (?, ?, ?, ?, ?, 1)', [u.locationId, input.floorId, u.departmentId, name, code])).insertId);
         }
+        // Where main sections are chosen, a section somebody adds themselves belongs to them.
+        if (await queryOne('SELECT id FROM mall_sections WHERE is_main = 1 AND is_active = 1 AND location_id = ? AND (floor_id = ? OR department_id = ?) LIMIT 1', [u.locationId, input.floorId, u.departmentId])) {
+            await execute('UPDATE mall_sections SET is_main = 1 WHERE id = ?', [id]);
+        }
         await recordAudit({ actorId: user.id, action: 'store_org.section.created', entityType: 'mall_section', entityId: id, after: { name, floorId: input.floorId, departmentId: u.departmentId, byHead: true }, ip });
         broadcastEvent('org:structure-updated', { kind: 'section', id });
         return { id };
