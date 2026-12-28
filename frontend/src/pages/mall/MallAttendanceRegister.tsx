@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api';
 import { cx, todayDateString } from '../../lib/format';
+import { showList } from '../../lib/motion';
 import { useToast } from '../../contexts/ToastContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Avatar, Badge, Card, ConfirmDialog, EmptyState, Modal, Skeleton, PageHeader, StatCard, Tabs } from '../../components/ui';
@@ -112,7 +113,7 @@ function useDebounced<T>(value: T, delay: number): T {
   return v;
 }
 
-const EMPTY_FILTERS = { locationId: '', floorId: '', sectionId: '', departmentId: '', designationId: '', shiftCode: '', gender: '', status: '', attendanceType: '', lateOnly: '' };
+const EMPTY_FILTERS = { locationId: '', floorId: '', sectionId: '', departmentId: '', designationId: '', shiftCode: '', gender: '', status: '', attendanceType: '', lateOnly: '', groomingStatus: '' };
 type Filters = typeof EMPTY_FILTERS;
 /** Those kept behind "More filters". */
 const MORE: (keyof Filters)[] = ['floorId', 'sectionId', 'departmentId', 'designationId', 'shiftCode', 'gender', 'attendanceType'];
@@ -232,6 +233,14 @@ export default function MallAttendanceRegister() {
     else scheduleReload();
   });
 
+  // A card filters the list further down, so the list comes into view as soon as it has changed.
+  const listRef = useRef<HTMLDivElement>(null);
+  const cardTapped = useRef(false);
+  useEffect(() => {
+    if (!data || !cardTapped.current) return;
+    cardTapped.current = false;
+    showList(listRef.current);
+  }, [data]);
   const setFilter = (patch: Partial<Filters>) => { setFilters((prev) => ({ ...prev, ...patch })); setPage(1); };
   const records = useMemo(() => data?.records ?? [], [data]);
 
@@ -336,7 +345,7 @@ export default function MallAttendanceRegister() {
     let done = 0;
     try {
       for (;;) {
-        const res = await api.get<RegisterResponse>(`/mall/attendance-register?${filterParams({ page: '1', pageSize: '100', status: 'not_marked' }, ['status', 'attendanceType', 'lateOnly'])}`);
+        const res = await api.get<RegisterResponse>(`/mall/attendance-register?${filterParams({ page: '1', pageSize: '100', status: 'not_marked' }, ['status', 'attendanceType', 'lateOnly', 'groomingStatus'])}`);
         if (res.records.length === 0) break;
         const out = await api.post<SaveResponse>('/mall/attendance-register', {
           date, source: 'bulk', entries: res.records.map((r) => ({ employeeId: r.employeeId, status: 'present', expectedMarkedAt: null })),
@@ -408,17 +417,19 @@ export default function MallAttendanceRegister() {
   const exportFile = (format: 'xlsx' | 'pdf') => window.open(`/api/mall/attendance-register/export-daily?${filterParams({ format })}`, '_blank');
 
   type Tile = { key: string; label: string; value?: number; hint: string; tone: 'neutral' | 'success' | 'danger' | 'brand' | 'warning'; icon: Parameters<typeof Icon>[0]['name']; active?: boolean; onClick?: () => void };
-  const statusTile = (status: string) => ({ key: status, active: filters.status === status, onClick: () => setFilter({ status: filters.status === status ? '' : status, lateOnly: '' }) });
+  const tap = (only: Partial<Filters>) => { cardTapped.current = true; setFilter({ status: '', lateOnly: '', groomingStatus: '', ...only }); };
+  const statusTile = (status: string) => ({ key: status, active: filters.status === status, onClick: () => tap(filters.status === status ? {} : { status }) });
   const tiles: Tile[] = [
-    { key: 'all', label: 'Employees', value: s?.total, hint: s ? `Holiday ${s.holidayCount}, weekly off ${s.weeklyOffCount}` : '', tone: 'neutral', icon: 'users', active: !filters.status && !filters.lateOnly, onClick: () => setFilter({ status: '', lateOnly: '' }) },
+    { key: 'all', label: 'Employees', value: s?.total, hint: s ? `Holiday ${s.holidayCount}, weekly off ${s.weeklyOffCount}` : '', tone: 'neutral', icon: 'users', active: !filters.status && !filters.lateOnly && !filters.groomingStatus, onClick: () => tap({}) },
     { ...statusTile('not_marked'), label: 'Not marked', value: s?.notMarkedCount, hint: 'Still to do', tone: 'warning', icon: 'activity' },
     { ...statusTile('present'), label: 'Present', value: s?.presentCount, hint: s ? `Holiday Present ${s.holidayPresentCount}` : '', tone: 'success', icon: 'check' },
     { ...statusTile('absent'), label: 'Absent', value: s?.absentCount, hint: 'Marked absent', tone: 'danger', icon: 'user' },
     { ...statusTile('half_day'), label: 'Half day', value: s?.halfDayCount, hint: s ? `Morning ${s.morningHalfCount}, afternoon ${s.afternoonHalfCount}` : '', tone: 'warning', icon: 'clock' },
     { ...statusTile('on_leave'), label: 'Leave', value: s?.onLeaveCount, hint: 'On leave', tone: 'brand', icon: 'calendar' },
-    { key: 'late', label: 'Late', value: s?.lateArrivalsCount, hint: 'After the shift started', tone: 'warning', icon: 'clock', active: Boolean(filters.lateOnly), onClick: () => setFilter({ lateOnly: filters.lateOnly ? '' : 'true', status: '' }) },
-    { key: 'grooming', label: 'Grooming to do', value: s?.groomingPendingCount, hint: s ? `${s.groomingCompletedCount ?? 0} completed` : '', tone: 'neutral', icon: 'check' },
+    { key: 'late', label: 'Late', value: s?.lateArrivalsCount, hint: 'After the shift started', tone: 'warning', icon: 'clock', active: Boolean(filters.lateOnly), onClick: () => tap(filters.lateOnly ? {} : { lateOnly: 'true' }) },
+    { key: 'grooming', label: 'Grooming to do', value: s?.groomingPendingCount, hint: s ? `${s.groomingCompletedCount ?? 0} completed` : '', tone: 'neutral', icon: 'check', active: Boolean(filters.groomingStatus), onClick: () => tap(filters.groomingStatus ? {} : { groomingStatus: 'pending' }) },
   ];
+  const shownTile = tiles.find((t) => t.key !== 'all' && t.active);
 
   const pick = (label: string, key: keyof Filters, list: { value: string | number; label: string }[], all: string, clears: Partial<Filters> = {}) => (
     <label className="block">
@@ -605,7 +616,14 @@ export default function MallAttendanceRegister() {
             </Card>
           )}
 
+          <div ref={listRef} className="scroll-mt-20">
           <Card className="overflow-hidden">
+            {shownTile && (
+              <div role="status" className="flex flex-wrap items-center justify-between gap-x-3 border-b border-ink-100 px-4 py-2 text-sm text-ink-800">
+                <span>Showing only: <strong className="font-semibold text-ink-900">{shownTile.label}</strong> ({total})</span>
+                <button type="button" className="btn-ghost btn-sm" onClick={() => tap({})}>Show everyone</button>
+              </div>
+            )}
             {error ? (
               <div role="alert" className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm text-red-700">{error}<button type="button" className="btn-secondary" onClick={() => void load()}>Try again</button></div>
             ) : !data ? (
@@ -682,6 +700,7 @@ export default function MallAttendanceRegister() {
               </div>
             )}
           </Card>
+          </div>
         </>
       )}
 

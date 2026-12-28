@@ -3,6 +3,13 @@ import { useLayoutEffect, useRef } from 'react';
 /** Movement shows what changed: where a page came from, which tab is chosen, that a window closed. The timings are in index.css. */
 export const lessMotion = (): boolean => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
+/** After a tap that changes a list further down: shows its beginning, if it is not on the screen yet. */
+export function showList(el: Element | null): void {
+  if (!el) return;
+  const top = el.getBoundingClientRect().top;
+  if (top < 0 || top > window.innerHeight * 0.6) el.scrollIntoView({ block: 'start', behavior: lessMotion() ? 'auto' : 'smooth' });
+}
+
 const LEAVE_MS = 180;
 
 /**
