@@ -614,7 +614,7 @@ export class StoreTaskService {
     static async checkDeadlinesAndNotify(user) {
         assertTaskAssigner(user);
         const todayStr = today();
-        const overdueRows = await query("SELECT id, title FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','cancelled','overdue') AND due_date < ?", [todayStr]);
+        const overdueRows = await query("SELECT id, title FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','pending_approval','cancelled','overdue') AND due_date < ?", [todayStr]);
         for (const row of overdueRows) {
             await execute("UPDATE tasks SET status = 'overdue' WHERE id = ?", [row.id]);
             const assignees = await query('SELECT employee_id FROM task_assignments WHERE task_id = ?', [row.id]);
@@ -628,7 +628,7 @@ export class StoreTaskService {
                 dedupeKey: `task-overdue-${row.id}-${todayStr}`,
             });
         }
-        const approachingRows = await query("SELECT id, title, DATE_FORMAT(due_date, '%Y-%m-%d') AS due_date FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','cancelled','overdue') AND due_date = ?", [todayStr]);
+        const approachingRows = await query("SELECT id, title, DATE_FORMAT(due_date, '%Y-%m-%d') AS due_date FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','pending_approval','cancelled','overdue') AND due_date = ?", [todayStr]);
         for (const row of approachingRows) {
             const assignees = await query('SELECT employee_id FROM task_assignments WHERE task_id = ?', [row.id]);
             await NotificationService.notify({

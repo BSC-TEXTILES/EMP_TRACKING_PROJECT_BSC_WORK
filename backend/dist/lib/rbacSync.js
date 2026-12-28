@@ -55,7 +55,9 @@ export async function syncRbac() {
     }
     await linkDefaultSops(roleIds);
     await raiseDataAnalyst(roleIds.get('data_analyst'), permissionIds);
-    await openStoreToJuniorAdmin(roleIds.get('junior_admin_manager'), permissionIds.get('attendance.view.all'));
+    await grantOnce('junior_admin_sees_store', roleIds.get('junior_admin_manager'), permissionIds.get('attendance.view.all'));
+    // HR of a store answers leave, also when they are not the HR Manager.
+    await grantOnce('hr_executive_answers_leave', roleIds.get('hr_executive'), permissionIds.get('leave.approve.hr'));
     return { newPermissions, newRoles };
 }
 /**
@@ -83,21 +85,21 @@ async function raiseDataAnalyst(roleId, permissionIds) {
     }
 }
 /**
- * A Junior Admin Manager works for the whole store but saw only people who report to them, which is
- * nobody. The role gets the right once; an administrator who takes it away again is not overridden.
+ * Gives an existing role a right it needs for its work, once; an administrator who takes it away again
+ * is not overridden. The Junior Admin Manager works for the whole store but saw only people who report
+ * to them, which is nobody; an HR Executive is told about leave but could not answer it.
  */
-async function openStoreToJuniorAdmin(roleId, permissionId) {
-    const KEY = 'junior_admin_sees_store';
+async function grantOnce(key, roleId, permissionId) {
     if (!roleId || !permissionId)
         return;
     try {
-        if ((await query('SELECT 1 FROM system_settings WHERE setting_key = ?', [KEY])).length > 0)
+        if ((await query('SELECT 1 FROM system_settings WHERE setting_key = ?', [key])).length > 0)
             return;
         await execute('INSERT IGNORE INTO role_permissions (role_id, permission_id) VALUES (?, ?)', [roleId, permissionId]);
-        await execute("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, 'true')", [KEY]);
+        await execute("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, 'true')", [key]);
     }
     catch (err) {
-        console.warn('[rbac] Junior Admin Manager role not updated:', err);
+        console.warn(`[rbac] ${key} not applied:`, err);
     }
 }
 /** Code prefix of each default SOP (migration 077) and the role it was written for. */

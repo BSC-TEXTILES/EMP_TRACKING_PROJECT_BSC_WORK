@@ -307,6 +307,7 @@ export const ROLE_DEFINITIONS = [
             'employees.view.all',
             'attendance.view.all',
             'leave.view.all',
+            'leave.approve.hr',
             'reports.view.team',
             'notifications.send',
             'reports.export',
