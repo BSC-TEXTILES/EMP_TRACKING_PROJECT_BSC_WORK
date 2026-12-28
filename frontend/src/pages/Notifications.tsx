@@ -342,10 +342,10 @@ export default function Notifications() {
                     !item.read ? 'bg-blue-50/30' : 'hover:bg-ink-50/60',
                   )}
                 >
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 basis-full sm:basis-0">
                     <div className="flex flex-wrap items-center gap-2">
                       {!item.read && <span className="h-2 w-2 rounded-full bg-blue-600 shrink-0" />}
-                      <p className="text-sm font-semibold text-ink-900">{item.title}</p>
+                      <p className="min-w-0 break-words text-sm font-semibold text-ink-900">{item.title}</p>
                       <Badge tone={item.priority === 'critical' ? 'danger' : item.priority === 'high' ? 'warning' : 'neutral'}>
                         {titleize(item.priority)}
                       </Badge>
@@ -356,7 +356,7 @@ export default function Notifications() {
                         </span>
                       )}
                     </div>
-                    {item.body && <p className="mt-1 text-sm text-ink-600">{item.body}</p>}
+                    {item.body && <p className="mt-1 break-words text-sm text-ink-600">{item.body}</p>}
                     <p className="mt-1 text-xs text-ink-400">
                       {item.senderName && <span className="font-medium text-ink-600">{item.senderName} · </span>}
                       {item.locationName && <span>{item.locationName} · </span>}
@@ -365,16 +365,16 @@ export default function Notifications() {
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     {item.link && (
-                      <Link to={item.link} className="btn-secondary btn-sm" onClick={() => void markRead(item.id)}>
+                      <Link to={item.link} className="btn-secondary btn-sm min-h-11 sm:min-h-0" onClick={() => void markRead(item.id)}>
                         Open
                       </Link>
                     )}
                     {!item.read && (
-                      <button type="button" className="btn-ghost btn-sm" onClick={() => void markRead(item.id)}>
+                      <button type="button" className="btn-ghost btn-sm min-h-11 sm:min-h-0" onClick={() => void markRead(item.id)}>
                         Mark read
                       </button>
                     )}
-                    <button type="button" className="btn-ghost btn-sm text-red-600 hover:bg-red-50" onClick={() => void remove(item.id)}>
+                    <button type="button" className="btn-ghost btn-sm min-h-11 text-red-600 hover:bg-red-50 sm:min-h-0" onClick={() => void remove(item.id)}>
                       Delete
                     </button>
                   </div>
