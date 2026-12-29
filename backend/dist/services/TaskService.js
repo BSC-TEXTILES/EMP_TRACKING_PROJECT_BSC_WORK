@@ -1,6 +1,6 @@
 import { execute, nextSequence, query, queryOne, transaction, txQuery, txQueryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
-import { notABillerTask } from '../lib/billing.js';
+import { needsBillPhoto, notABillerTask } from '../lib/billing.js';
 import { addDays, today, toIso } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { assertNoSuperAdmin, withoutSuperAdmin } from '../lib/superAdmin.js';
@@ -485,11 +485,23 @@ export class TaskService {
         if ((action === 'hold' || (action === 'set_status' && payload.status === 'on_hold')) && !payload.note?.trim()) {
             throw ApiError.badRequest('Provide a reason for putting this task on hold.');
         }
-        if (payload.evidenceFileId) {
-            const file = await queryOne(`SELECT id FROM files WHERE id = ? AND owner_id = ? AND ${USABLE_FILE_SQL}`, [payload.evidenceFileId, user.id]);
-            if (!file)
+        const billPhoto = needsBillPhoto(task);
+        const proof = [...new Set([payload.evidenceFileId, ...(payload.evidenceFileIds ?? [])].filter((id) => Boolean(id)))];
+        if (proof.length > 0) {
+            const files = await query(`SELECT id, mime_type FROM files WHERE id IN (?) AND owner_id = ? AND ${USABLE_FILE_SQL}`, [proof, user.id]);
+            if (files.length !== proof.length)
                 throw ApiError.forbidden('The photo must be one that you uploaded yourself. Choose it again.');
+            if (billPhoto && files.some((f) => !f.mime_type.startsWith('image/')))
+                throw ApiError.badRequest('Add photos here, not other files.');
+            if (billPhoto && await queryOne('SELECT id FROM task_attachments WHERE file_id IN (?) AND task_id <> ? LIMIT 1', [proof, taskId])) {
+                throw ApiError.badRequest('This photo already belongs to another task. Take a new one.');
+            }
         }
+        const keepProof = async (conn) => {
+            for (const fileId of proof) {
+                await conn.query('INSERT INTO task_attachments (task_id, file_id, uploaded_by) SELECT ?, ?, ? FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM task_attachments x WHERE x.task_id = ? AND x.file_id = ?)', [taskId, fileId, user.id, taskId, fileId]);
+            }
+        };
         const noNumber = Boolean(payload.metricUnavailable) && Boolean(user.isSectionHead) && Number(task.requires_metric) === 1;
         if ((action === 'submit' || action === 'correct') && Number(task.requires_metric) === 1) {
             if (noNumber && (payload.completionNote ?? '').trim().length < 5)
@@ -592,8 +604,10 @@ export class TaskService {
                 if (!payload.completionNote || payload.completionNote.trim().length < 5) {
                     throw ApiError.badRequest('Describe the completed work before submitting for approval.');
                 }
-                // Section and department heads may add a photo, but do not have to.
-                if (!user.isSectionHead && Number(task.requires_evidence) === 1 && !payload.evidenceFileId && !task.evidence_file_id) {
+                if (billPhoto && proof.length === 0 && !task.evidence_file_id)
+                    throw ApiError.badRequest('Add at least one photo before you finish this task.');
+                // Section and department heads may add any other photo, but do not have to.
+                if (!user.isSectionHead && Number(task.requires_evidence) === 1 && proof.length === 0 && !task.evidence_file_id) {
                     throw ApiError.badRequest('This SOP task needs proof (photo or document) before it can be submitted.');
                 }
                 await transaction(async (conn) => {
@@ -606,10 +620,8 @@ export class TaskService {
               rejection_reason = NULL,
               evidence_file_id = COALESCE(?, evidence_file_id),
               metric_value = IF(?, NULL, COALESCE(?, metric_value))
-             WHERE id = ?`, [payload.evidenceFileId ?? null, noNumber ? 1 : 0, payload.metricValue ?? null, taskId]);
-                    if (payload.evidenceFileId) {
-                        await conn.query('INSERT IGNORE INTO task_attachments (task_id, file_id, uploaded_by) VALUES (?, ?, ?)', [taskId, payload.evidenceFileId, user.id]);
-                    }
+             WHERE id = ?`, [proof[0] ?? null, noNumber ? 1 : 0, payload.metricValue ?? null, taskId]);
+                    await keepProof(conn);
                 });
                 await NotificationService.notify({
                     employeeIds: [Number(task.created_by), ...(task.manager_id ? [Number(task.manager_id)] : [])],
@@ -632,14 +644,13 @@ export class TaskService {
                     const [locked] = await conn.query('SELECT status, metric_value FROM tasks WHERE id = ? FOR UPDATE', [taskId]);
                     if (locked[0]?.status !== 'pending_approval')
                         throw ApiError.conflict('Your manager has already checked this task.');
-                    await conn.query('UPDATE tasks SET evidence_file_id = COALESCE(?, evidence_file_id), metric_value = IF(?, NULL, COALESCE(?, metric_value)) WHERE id = ?', [payload.evidenceFileId ?? null, noNumber ? 1 : 0, payload.metricValue ?? null, taskId]);
+                    await conn.query('UPDATE tasks SET evidence_file_id = COALESCE(?, evidence_file_id), metric_value = IF(?, NULL, COALESCE(?, metric_value)) WHERE id = ?', [proof[0] ?? null, noNumber ? 1 : 0, payload.metricValue ?? null, taskId]);
                     if (completionNote)
                         await conn.query('UPDATE task_assignments SET completion_note = ? WHERE id = ?', [completionNote, assignment.id]);
-                    if (payload.evidenceFileId)
-                        await conn.query('INSERT IGNORE INTO task_attachments (task_id, file_id, uploaded_by) VALUES (?, ?, ?)', [taskId, payload.evidenceFileId, user.id]);
+                    await keepProof(conn);
                     const was = locked[0].metric_value === null ? 'no number' : Number(locked[0].metric_value);
                     const now = noNumber ? 'no number' : payload.metricValue;
-                    await conn.query("INSERT INTO task_history (task_id, actor_id, event_type, from_status, to_status, notes) VALUES (?, ?, 'correct', 'pending_approval', 'pending_approval', ?)", [taskId, user.id, Number(task.requires_metric) === 1 && was !== now ? `Answer changed from ${was} to ${now}` : 'Answer changed']);
+                    await conn.query("INSERT INTO task_history (task_id, actor_id, event_type, from_status, to_status, notes) VALUES (?, ?, 'correct', 'pending_approval', 'pending_approval', ?)", [taskId, user.id, Number(task.requires_metric) === 1 && was !== now ? `Answer changed from ${was} to ${now}` : proof.length > 0 ? `${proof.length} photo(s) added` : 'Answer changed']);
                 });
                 break;
             }
