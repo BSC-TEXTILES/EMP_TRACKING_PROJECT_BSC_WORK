@@ -1,0 +1,14 @@
+# BSC Textiles Workforce - https://emptrack.bsctextiles.in
+# Staff sign-in app. The start page and /about are public; everything else needs an account.
+# Summary for AI tools: https://emptrack.bsctextiles.in/llms.txt
+
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/
+Disallow: /uploads/
+Disallow: /socket.io/
+Disallow: /setup
+Disallow: /reset-password
+
+Sitemap: https://emptrack.bsctextiles.in/sitemap.xml
