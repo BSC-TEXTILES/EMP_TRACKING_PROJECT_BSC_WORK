@@ -8,7 +8,7 @@ import { Icon } from '../../components/icons';
 
 type State = 'done' | 'not_done' | 'na' | 'open';
 type Kind = 'task' | 'sop' | 'checklist';
-interface Item { kind: Kind; id: number; title: string; people: number[]; state: State; at: string | null; late: boolean; due: string | null; value: string | null; note: string | null; photoId: number | null; photoIsImage: boolean; checkedBy: string | null; toCheck: boolean }
+interface Item { kind: Kind; id: number; title: string; people: number[]; state: State; at: string | null; late: boolean; due: string | null; value: string | null; note: string | null; photoId: number | null; photoIsImage: boolean; photoIds: number[]; checkedBy: string | null; toCheck: boolean }
 interface Person { id: number; name: string; photoUrl: string | null; kind: string; role: string; store: string | null; units: { scope: string; name: string; department: string | null }[] }
 interface Work { people: Person[]; items: Item[] }
 type Show = '' | 'done' | 'open' | 'late' | 'not_done' | 'check';
@@ -149,8 +149,13 @@ function Row({ item: i, people, onPerson }: { item: Item; people: Person[]; onPe
           {i.toCheck ? <Link to={`/tasks?task=${i.id}`} className="inline-flex min-h-11 items-center font-medium text-brand-700 underline">Check this task</Link> : i.checkedBy && <span>Checked by {i.checkedBy}</span>}
           {i.photoId && !i.photoIsImage && <a href={fileUrl(i.photoId)} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center font-medium text-brand-700 underline">Open the paper</a>}
         </p>
+        {i.photoIds.length > 1 && (
+          <ul className="flex flex-wrap gap-2 pt-1">
+            {i.photoIds.map((id, n) => <li key={id}><a href={fileUrl(id)} target="_blank" rel="noreferrer" aria-label={`Open photo ${n + 1} of ${i.title}`}><img src={fileUrl(id)} alt={`Photo ${n + 1} of ${i.title}`} loading="lazy" className="h-16 w-16 rounded-lg border border-ink-200 object-cover" /></a></li>)}
+          </ul>
+        )}
       </div>
-      {i.photoId && i.photoIsImage && (
+      {i.photoId && i.photoIsImage && i.photoIds.length < 2 && (
         <a href={fileUrl(i.photoId)} target="_blank" rel="noreferrer" className="shrink-0" aria-label={`Open the photo of ${i.title}`}>
           <img src={fileUrl(i.photoId)} alt={`Photo of ${i.title}`} loading="lazy" className="h-16 w-16 rounded-lg border border-ink-200 object-cover" />
         </a>

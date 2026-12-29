@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { MAX_TASK_PHOTOS } from '../lib/billing.js';
 import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser, requireAny } from '../middleware/auth.js';
 import { TaskService } from '../services/TaskService.js';
@@ -167,6 +168,7 @@ tasksRouter.post('/:id/action', asyncHandler(async (req, res) => {
         assigneeId: z.number().int().positive().optional(),
         completionNote: z.string().max(4000).optional(),
         evidenceFileId: z.number().int().positive().optional(),
+        evidenceFileIds: z.array(z.number().int().positive()).max(MAX_TASK_PHOTOS).optional(),
         metricValue: z.number().optional(),
         metricUnavailable: z.boolean().optional(),
         rejectionReason: z.string().max(2000).optional(),

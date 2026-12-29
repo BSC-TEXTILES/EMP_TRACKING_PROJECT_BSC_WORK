@@ -1554,6 +1554,7 @@ export class DailyTaskService {
         const firstRun = keys.size === 0;
         const usedRows = new Set();
         let added = 0;
+        let addedForBillers = 0;
         for (const tpl of MASTER_SOP_TEMPLATES) {
             const key = templateKey(tpl);
             if (keys.has(key))
@@ -1570,7 +1571,12 @@ export class DailyTaskService {
         ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`, [key, tpl.designationTitle, tpl.timeSlot, tpl.taskOrder, tpl.title, tpl.description, tpl.priority, tpl.requiresEvidence,
                 tpl.evidenceType, tpl.requiresMetric, tpl.metricLabel, tpl.metricUnit]);
             added += res.affectedRows;
+            if (tpl.designationTitle === BILLER_TASK_SET)
+                addedForBillers += res.affectedRows;
         }
+        // New billing tasks start today, not tomorrow: the next start gives them to the billers (createBillerTasksAfterSwitch).
+        if (addedForBillers > 0)
+            await execute("UPDATE system_settings SET setting_value = 'waiting' WHERE setting_key = ?", [BILLER_SWITCH]);
         // A new database starts with 28 early sample rows (migration 023). The old code deleted them; they are now
         // only switched off, once, and never on a database that was already using the full list.
         if (firstRun && added > 0 && existing.filter((row) => Number(row.is_active) === 1).length < 100) {
@@ -1697,7 +1703,7 @@ export class DailyTaskService {
         }
         return total;
     }
-    /** On the day of the switch the daily run is already over, so the billers would have no list until tomorrow. Gives it to them once. */
+    /** On the day billing tasks are added the daily run is already over, so the billers would not have them until tomorrow. Gives them out once. */
     static async createBillerTasksAfterSwitch() {
         if (!(await queryOne("SELECT 1 AS waiting FROM system_settings WHERE setting_key = ? AND setting_value = 'waiting'", [BILLER_SWITCH])))
             return 0;

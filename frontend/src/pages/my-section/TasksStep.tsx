@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { api, errorMessage } from '../../lib/api';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { api, errorMessage, fileUrl } from '../../lib/api';
 import { cx, formatDate, todayDateString } from '../../lib/format';
 import { photoUnderLimit } from '../../lib/photo';
 import { useAuth } from '../../contexts/AuthContext';
@@ -15,8 +15,11 @@ export interface DayTask {
   id: number; title: string; description: string | null; status: string; done: boolean; overdue: boolean; dueDate: string | null; dueTime: string | null;
   needsPhoto: boolean; needsNumber: boolean; numberLabel: string | null; numberUnit: string | null; numberValue: string | null; rejectionReason: string | null;
   note: string | null; canCorrect: boolean;
+  /** Photos of the bills: cannot be finished without one. */
+  photoRequired: boolean; photoIds: number[];
 }
-interface Answer { note: string; photo: File | null; number: number | null; noNumber: boolean }
+const MAX_PHOTOS = 10;
+interface Answer { note: string; photos: File[]; number: number | null; noNumber: boolean }
 const dayBefore = (date: string) => { const d = new Date(`${date}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
 interface StaffMember { id: number; name: string; photoUrl: string | null; designation: string | null; total: number; done: number; overdue: number; open: string[]; openTasks: { id: number; title: string; canFinish: boolean }[] }
 
@@ -129,6 +132,8 @@ function MyTasks({ date }: { date: string }) {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState<number | null>(null);
   const [finishing, setFinishing] = useState<DayTask | null>(null);
+  // Photos that arrived are not sent again when a later step fails and the person presses Done once more.
+  const sent = useRef(new Map<File, number>());
 
   const load = useCallback(async () => {
     try {
@@ -162,12 +167,14 @@ function MyTasks({ date }: { date: string }) {
   };
   const finish = (task: DayTask, input: Answer) =>
     run(task, async () => {
-      const evidenceFileId = input.photo ? (await api.uploadFile(await photoUnderLimit(input.photo))).id : undefined;
+      for (const photo of input.photos) if (!sent.current.has(photo)) sent.current.set(photo, (await api.uploadFile(await photoUnderLimit(photo))).id);
+      const evidenceFileIds = input.photos.length > 0 ? input.photos.map((p) => sent.current.get(p)!) : undefined;
+      const status = tasks?.find((t) => t.id === task.id)?.status ?? task.status;
       const note = input.note.trim();
       const written = input.noNumber || note.length >= 5 ? note : note ? `Done: ${note}` : '';
-      const answer = { evidenceFileId, ...(input.noNumber ? { metricUnavailable: true } : input.number === null ? {} : { metricValue: input.number }) };
+      const answer = { evidenceFileIds, ...(input.noNumber ? { metricUnavailable: true } : input.number === null ? {} : { metricValue: input.number }) };
       if (task.canCorrect) return act(task, { action: 'correct', completionNote: written || undefined, ...answer });
-      if (task.status !== 'in_progress') await begin(task);
+      if (status !== 'in_progress') await begin({ ...task, status });
       return act(task, { action: 'submit', completionNote: written || 'Completed', ...answer });
     }, task.canCorrect ? 'Changed. Your manager can see the new answer.' : 'Done. Sent to your manager to check.');
 
@@ -188,6 +195,7 @@ function MyTasks({ date }: { date: string }) {
         {t.status === 'in_progress' && <span className="font-medium text-brand-700"> · Started</span>}
         {t.status === 'on_hold' && ' · On hold'}
         {t.needsNumber && ' · Number needed'}
+        {t.photoRequired && t.needsPhoto && ' · Photo needed'}
       </p>
       {t.rejectionReason && <p className="mt-1 break-words text-sm font-medium text-red-700">Sent back: {t.rejectionReason}</p>}
       {t.status === 'escalated' ? <p className="mt-2 text-sm text-ink-600">Your manager is looking into this one.</p> : (
@@ -196,7 +204,7 @@ function MyTasks({ date }: { date: string }) {
             {t.status === 'in_progress' ? 'Started' : 'Start'}
           </button>
           <button type="button" className="btn-primary min-h-12 text-base" aria-label={`Done ${t.title}`} disabled={saving !== null}
-            onClick={() => (t.needsPhoto || t.needsNumber ? setFinishing(t) : void finish(t, { note: '', photo: null, number: null, noNumber: false }))}>
+            onClick={() => (t.needsPhoto || t.needsNumber || t.photoRequired ? setFinishing(t) : void finish(t, { note: '', photos: [], number: null, noNumber: false }))}>
             {saving === t.id ? 'Saving…' : 'Done'}
           </button>
         </div>
@@ -228,8 +236,9 @@ function MyTasks({ date }: { date: string }) {
                   <p className="break-words text-sm text-ink-700">{t.title}</p>
                   {t.needsNumber && <p className="break-words text-sm font-medium text-ink-900">{t.numberValue === null ? 'No number given' : `${t.numberLabel ?? 'Number'}: ${Number(t.numberValue).toLocaleString('en-IN')}`}</p>}
                   <p className="text-xs text-ink-600">{t.status === 'pending_approval' ? 'Waiting for your manager to check' : 'Checked'}</p>
+                  <Photos ids={t.photoIds} title={t.title} />
                 </div>
-                {t.canCorrect && (t.needsNumber || t.needsPhoto) && <button type="button" className="btn-secondary min-h-11 shrink-0" aria-label={`Change ${t.title}`} disabled={saving !== null} onClick={() => setFinishing(t)}>Change</button>}
+                {t.canCorrect && (t.needsNumber || t.needsPhoto || t.photoRequired) && <button type="button" className="btn-secondary min-h-11 shrink-0" aria-label={`${t.photoRequired ? 'Add photo' : 'Change'}: ${t.title}`} disabled={saving !== null} onClick={() => setFinishing(t)}>{t.photoRequired ? 'Add photo' : 'Change'}</button>}
               </li>
             ))}
           </ul>
@@ -240,27 +249,55 @@ function MyTasks({ date }: { date: string }) {
   );
 }
 
+/** Photos already saved with a task. A tap opens one in full size. */
+function Photos({ ids, title }: { ids: number[]; title: string }) {
+  if (ids.length === 0) return null;
+  return (
+    <ul className="my-1.5 flex flex-wrap gap-2">
+      {ids.map((id, i) => <li key={id}><a href={fileUrl(id)} target="_blank" rel="noreferrer" aria-label={`Open photo ${i + 1} of ${title}`}><img src={fileUrl(id)} alt={`Photo ${i + 1} of ${title}`} loading="lazy" className="h-14 w-14 rounded-lg border border-ink-200 object-cover" /></a></li>)}
+    </ul>
+  );
+}
+
+/** A photo or paper that was chosen but not sent yet. */
+function Chosen({ file, busy, onRemove }: { file: File; busy: boolean; onRemove: () => void }) {
+  const [picture, setPicture] = useState('');
+  useEffect(() => {
+    if (!file.type.startsWith('image/')) return setPicture('');
+    const url = URL.createObjectURL(file);
+    setPicture(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return (
+    <li className="flex items-center gap-3 rounded-lg border border-ink-200 p-2">
+      {picture ? <img src={picture} alt="The photo you chose" className="h-16 w-16 shrink-0 rounded-md object-cover" /> : <Icon name="file" size={24} className="shrink-0 text-ink-500" />}
+      <span className="min-w-0 flex-1 truncate text-sm text-ink-700">{file.name}</span>
+      <button type="button" className="btn-secondary min-h-11 shrink-0" disabled={busy} onClick={onRemove}>Remove</button>
+    </li>
+  );
+}
+
 function FinishModal({ task, day, busy, onClose, onDone }: { task: DayTask; day: string; busy: boolean; onClose: () => void; onDone: (input: Answer) => void }) {
-  const [photo, setPhoto] = useState<File | null>(null);
+  const [photos, setPhotos] = useState<File[]>([]);
   // A phone goes straight to its gallery; a computer may also send a PDF report.
   const onPhone = window.matchMedia('(pointer: coarse)').matches;
-  const [picture, setPicture] = useState('');
   const [value, setValue] = useState(task.canCorrect && task.numberValue !== null ? String(Number(task.numberValue)) : '');
   const [noNumber, setNoNumber] = useState(false);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
-  useEffect(() => {
-    if (!photo?.type.startsWith('image/')) return setPicture('');
-    const url = URL.createObjectURL(photo);
-    setPicture(url);
-    return () => URL.revokeObjectURL(url);
-  }, [photo]);
+  // Of bills there may be many photos; any other task takes one.
+  const add = (files: File[]) => {
+    if (task.photoRequired && files.some((f) => f.type === 'application/pdf')) return setError('Choose photos here, not a PDF.');
+    setPhotos(task.photoRequired ? [...photos, ...files].slice(0, MAX_PHOTOS) : files.slice(0, 1));
+    return setError(task.photoRequired && photos.length + files.length > MAX_PHOTOS ? `At most ${MAX_PHOTOS} photos at a time.` : '');
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (noNumber && note.trim().length < 5) return setError('Write why you cannot give the number.');
     if (task.needsNumber && !noNumber && (value.trim() === '' || !Number.isFinite(Number(value)))) return setError('Enter the number first.');
+    if (task.photoRequired && photos.length === 0 && (task.canCorrect || task.photoIds.length === 0)) return setError('Add at least one photo first.');
     setError('');
-    return onDone({ note, photo, number: task.needsNumber && !noNumber ? Number(value) : null, noNumber });
+    return onDone({ note, photos, number: task.needsNumber && !noNumber ? Number(value) : null, noNumber });
   };
   return (
     <Modal open onClose={onClose} title={task.title} description={day === todayDateString() ? undefined : `For ${formatDate(day)}, as it was at closing time`} size="sm" className="touch">
@@ -278,17 +315,13 @@ function FinishModal({ task, day, busy, onClose, onDone }: { task: DayTask; day:
             </label>
           </div>
         )}
-        {task.needsPhoto && (
+        {(task.needsPhoto || task.photoRequired) && (
           <div>
-            <span className="label">Photo (optional)</span>
-            {photo && (
-              <div className="flex items-center gap-3 rounded-lg border border-ink-200 p-2">
-                {picture ? <img src={picture} alt="The photo you chose" className="h-16 w-16 shrink-0 rounded-md object-cover" /> : <Icon name="file" size={24} className="shrink-0 text-ink-500" />}
-                <span className="min-w-0 flex-1 truncate text-sm text-ink-700">{photo.name}</span>
-                <button type="button" className="btn-secondary min-h-11 shrink-0" disabled={busy} onClick={() => setPhoto(null)}>Remove</button>
-              </div>
-            )}
-            <AddFile label={onPhone ? 'Choose from gallery' : 'Choose a file'} name={task.title} photoOnly={onPhone} busy={false} disabled={busy} onFiles={(files) => { setPhoto(files[0]); setError(''); }} />
+            <span className="label">{!task.photoRequired ? 'Photo (optional)' : task.photoIds.length > 0 ? 'Photos' : 'Photos (at least one)'}</span>
+            {task.photoRequired && task.description && !task.canCorrect && <p className="mb-2 text-sm text-ink-600">{task.description}</p>}
+            <Photos ids={task.photoIds} title={task.title} />
+            {photos.length > 0 && <ul className="space-y-2">{photos.map((file, i) => <Chosen key={`${i}-${file.name}-${file.lastModified}`} file={file} busy={busy} onRemove={() => setPhotos(photos.filter((p) => p !== file))} />)}</ul>}
+            {photos.length < MAX_PHOTOS && <AddFile label={onPhone ? 'Choose from gallery' : task.photoRequired ? 'Choose photos' : 'Choose a file'} name={task.title} photoOnly={onPhone || task.photoRequired} multiple={task.photoRequired} busy={false} disabled={busy} onFiles={add} />}
           </div>
         )}
         <Field label={noNumber ? 'Why can you not see it?' : 'Note (optional)'} required={noNumber}><textarea className="input min-h-16 text-base" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} /></Field>

@@ -1,5 +1,6 @@
 import { execute, query, queryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { BILL_PHOTO } from '../lib/billing.js';
 import { ApiError } from '../lib/http.js';
 import { assertLocationAccess, rawAllowedLocationIds, structuralScope } from '../lib/scope.js';
 import type { AuthUser } from './AuthService.js';
@@ -624,7 +625,7 @@ export class TaskRuleService {
     };
     if (!same(next.title, task.title)) await TaskRuleService.assertTitleFree(input.locationId, next.title, task.baseId);
     const values = [
-      next.title, next.description, next.priority, next.timeSlot, next.requiresEvidence ? 1 : 0, next.requiresEvidence ? task.evidenceType ?? 'photo' : null,
+      next.title, next.description, next.priority, next.timeSlot, next.requiresEvidence ? 1 : 0, next.requiresEvidence ? task.evidenceType ?? 'photo' : task.evidenceType === BILL_PHOTO ? BILL_PHOTO : null,
       next.requiresMetric ? 1 : 0, next.requiresMetric ? next.metricLabel ?? 'Number' : null, next.requiresMetric ? next.metricUnit : null, next.isActive ? 1 : 0, user.id,
     ];
     const columns = ['title', 'description', 'priority', 'time_slot', 'requires_evidence', 'evidence_type', 'requires_metric', 'metric_label', 'metric_unit', 'is_active', 'updated_by'];

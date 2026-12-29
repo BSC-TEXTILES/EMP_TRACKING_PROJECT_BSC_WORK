@@ -7,6 +7,7 @@ import { ApiError } from '../lib/http.js';
 import { allowedLocationIds } from '../lib/scope.js';
 import { sopAppliesSql } from '../lib/sopAudience.js';
 import type { AuthUser } from './AuthService.js';
+import { photoIds, TASK_PHOTOS } from './HeadTaskService.js';
 import { HEAD_ROLE_SLUGS } from './SectionHeadService.js';
 
 /**
@@ -168,7 +169,7 @@ export class HeadWorkService {
     const departments = [0, ...people.flatMap((p) => p.units.filter((u) => u.scope === 'department').map((u) => u.departmentId))];
     const [tasks, sops, checks] = await Promise.all([
       query<Row>(
-        `SELECT t.id, t.title, t.status, t.due_date, t.due_time, t.evidence_file_id, t.metric_value, t.metric_label, t.metric_unit, t.submitted_at, t.completed_at, t.rejection_reason, a.full_name AS approver,
+        `SELECT t.id, t.title, t.status, t.due_date, t.due_time, t.evidence_file_id, t.metric_value, t.metric_label, t.metric_unit, t.submitted_at, t.completed_at, t.rejection_reason, a.full_name AS approver, ${TASK_PHOTOS} AS photo_ids,
                 f.mime_type, ta.employee_id, ta.status AS own_status, ta.completed_at AS own_at, ta.completion_note
          FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id LEFT JOIN employees a ON a.id = t.approved_by LEFT JOIN files f ON f.id = t.evidence_file_id
          WHERE ta.employee_id IN (?) AND t.archived_at IS NULL AND t.status <> 'cancelled' AND ${TASK_OF_DAY} ORDER BY t.id LIMIT 5000`, [ids, ...taskOfDay(date)]),
@@ -183,8 +184,8 @@ export class HeadWorkService {
     const text = (v: unknown) => (v ? String(v) : null);
     const now = localTime().slice(0, 5);
     type State = 'done' | 'not_done' | 'na' | 'open';
-    interface Item { kind: 'task' | 'sop' | 'checklist'; id: number; title: string; people: number[]; state: State; at: string | null; late: boolean; due: string | null; value: string | null; note: string | null; photoId: number | null; photoIsImage: boolean; checkedBy: string | null; toCheck: boolean }
-    const none = { late: false, due: null, value: null, note: null, photoId: null, photoIsImage: false, checkedBy: null, toCheck: false };
+    interface Item { kind: 'task' | 'sop' | 'checklist'; id: number; title: string; people: number[]; state: State; at: string | null; late: boolean; due: string | null; value: string | null; note: string | null; photoId: number | null; photoIsImage: boolean; photoIds: number[]; checkedBy: string | null; toCheck: boolean }
+    const none = { late: false, due: null, value: null, note: null, photoId: null, photoIsImage: false, photoIds: [], checkedBy: null, toCheck: false };
     const items: Item[] = [];
     const byTask = new Map<number, Row[]>();
     for (const t of tasks) byTask.set(Number(t.id), [...(byTask.get(Number(t.id)) ?? []), t]);
@@ -200,7 +201,7 @@ export class HeadWorkService {
         at: done ? toIso((finisher[0]?.own_at ?? t.submitted_at ?? t.completed_at) as string | null) : null,
         late: !done && dueDay !== null && (dueDay < today() || (dueDay === today() && due !== null && due < now)), due: dueDay === date ? due : null,
         value: t.metric_value === null ? null : [t.metric_label, Number(t.metric_value).toLocaleString('en-IN'), t.metric_unit].filter(Boolean).join(' '),
-        note: text(finisher[0]?.completion_note ?? (t.status === 'rejected' ? t.rejection_reason : null)), photoId: num(t.evidence_file_id), photoIsImage: String(t.mime_type ?? '').startsWith('image/'),
+        note: text(finisher[0]?.completion_note ?? (t.status === 'rejected' ? t.rejection_reason : null)), photoId: num(t.evidence_file_id), photoIsImage: String(t.mime_type ?? '').startsWith('image/'), photoIds: photoIds(t.photo_ids),
         checkedBy: text(t.approver), toCheck: t.status === 'pending_approval',
       });
     }

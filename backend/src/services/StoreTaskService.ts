@@ -2,7 +2,7 @@ import { assertNoSuperAdmin, withoutSuperAdmin } from '../lib/superAdmin.js';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { execute, nextSequence, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
-import { notABillerTask } from '../lib/billing.js';
+import { needsBillPhoto, notABillerTask } from '../lib/billing.js';
 import { today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import {
@@ -478,8 +478,8 @@ export class StoreTaskService {
     },
     ip?: string,
   ) {
-    const task = await queryOne<{ id: number; title: string; status: string; created_by: number; progress: number; requires_evidence: number; evidence_file_id: number | null; requires_metric: number; metric_value: string | null }>(
-      'SELECT id, title, status, created_by, progress, requires_evidence, evidence_file_id, requires_metric, metric_value FROM tasks WHERE id = ? AND archived_at IS NULL',
+    const task = await queryOne<{ id: number; title: string; status: string; created_by: number; progress: number; requires_evidence: number; evidence_type: string | null; evidence_file_id: number | null; requires_metric: number; metric_value: string | null }>(
+      'SELECT id, title, status, created_by, progress, requires_evidence, evidence_type, evidence_file_id, requires_metric, metric_value FROM tasks WHERE id = ? AND archived_at IS NULL',
       [taskId],
     );
     if (!task) throw ApiError.notFound('Task not found.');
@@ -498,8 +498,8 @@ export class StoreTaskService {
       throw ApiError.badRequest('Completed tasks cannot be modified by an employee. A manager must reopen the task first.');
     }
 
-    // This form cannot take the photo or the number, so it must not be a way around them. Heads do not need the photo.
-    if (input.status === 'completed' && ((Number(task.requires_evidence) === 1 && !task.evidence_file_id && !user.isSectionHead) || (Number(task.requires_metric) === 1 && task.metric_value === null))) {
+    // This form cannot take the photo or the number, so it must not be a way around them. Heads need a photo only of bills.
+    if (input.status === 'completed' && ((Number(task.requires_evidence) === 1 && !task.evidence_file_id && (!user.isSectionHead || needsBillPhoto(task))) || (Number(task.requires_metric) === 1 && task.metric_value === null))) {
       throw ApiError.badRequest('This task needs a photo or a number. Open it under Tasks and press Done there.');
     }
 

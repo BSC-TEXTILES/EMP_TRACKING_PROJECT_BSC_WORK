@@ -318,7 +318,7 @@ function Preview({ doc }: { doc: Doc }) {
 }
 
 /** Takes a photo with the phone or the webcam, or chooses a file. */
-export function AddFile({ label, name, photoOnly, busy, disabled, onFiles }: { label: string; name: string; photoOnly: boolean; busy: boolean; disabled: boolean; onFiles: (files: File[]) => void }) {
+export function AddFile({ label, name, photoOnly, multiple = !photoOnly, busy, disabled, onFiles }: { label: string; name: string; photoOnly: boolean; multiple?: boolean; busy: boolean; disabled: boolean; onFiles: (files: File[]) => void }) {
   const camera = useRef<HTMLInputElement>(null);
   const chooser = useRef<HTMLInputElement>(null);
   const [webcam, setWebcam] = useState(false);
@@ -335,7 +335,7 @@ export function AddFile({ label, name, photoOnly, busy, disabled, onFiles }: { l
       <button type="button" className="btn-secondary flex-1 sm:flex-none" disabled={disabled} aria-label={`Choose a file: ${name}`} onClick={() => chooser.current?.click()}><Icon name="upload" size={18} /> {busy ? 'Sending…' : label}</button>
       {webcam && <TakePhoto title={name} onClose={() => setWebcam(false)} onPhoto={(file) => { setWebcam(false); onFiles([file]); }} />}
       <input ref={camera} type="file" accept="image/*" capture="environment" className="hidden" tabIndex={-1} onChange={take} />
-      <input ref={chooser} type="file" multiple={!photoOnly} accept={photoOnly ? 'image/jpeg,image/png,image/webp' : 'image/jpeg,image/png,image/webp,application/pdf'} className="hidden" tabIndex={-1} onChange={take} />
+      <input ref={chooser} type="file" multiple={multiple} accept={photoOnly ? 'image/jpeg,image/png,image/webp' : 'image/jpeg,image/png,image/webp,application/pdf'} className="hidden" tabIndex={-1} onChange={take} />
     </div>
   );
 }

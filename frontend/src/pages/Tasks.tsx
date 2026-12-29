@@ -127,7 +127,10 @@ export default function Tasks() {
   const [submitTarget, setSubmitTarget] = useState<TaskSummary | null>(null);
   const [submitNote, setSubmitNote] = useState('');
   const [submitMetricValue, setSubmitMetricValue] = useState<number | ''>('');
-  const [submitFile, setSubmitFile] = useState<File | null>(null);
+  const [submitFiles, setSubmitFiles] = useState<File[]>([]);
+  // Heads may leave out a photo, except one of bills.
+  const billPhoto = Boolean(submitTarget?.requiresEvidence) && submitTarget?.evidenceType === 'bill_photo';
+  const needsProof = Boolean((billPhoto || !user?.isSectionHead) && submitTarget?.requiresEvidence && !submitTarget?.evidenceFileId);
   const [submitting, setSubmitting] = useState(false);
 
   // Edit & Delete Task states
@@ -296,7 +299,7 @@ export default function Tasks() {
     setSubmitTarget(task);
     setSubmitNote('');
     setSubmitMetricValue(task.metricValue ?? '');
-    setSubmitFile(null);
+    setSubmitFiles([]);
   };
 
   const onQuick = (task: TaskSummary, quick: QuickAction) => {
@@ -336,20 +339,19 @@ export default function Tasks() {
       toast.error('Describe the work completed (at least 5 characters).');
       return;
     }
-    const needsProof = !user?.isSectionHead && submitTarget.requiresEvidence && !submitTarget.evidenceFileId;
-    if (needsProof && !submitFile) {
+    if (needsProof && submitFiles.length === 0) {
       toast.error('Attach the required proof before submitting.');
       return;
     }
     setSubmitting(true);
     try {
-      let evidenceFileId: number | undefined;
-      if (submitFile) evidenceFileId = (await api.uploadFile(await photoUnderLimit(submitFile))).id;
+      const evidenceFileIds: number[] = [];
+      for (const file of submitFiles) evidenceFileIds.push((await api.uploadFile(await photoUnderLimit(file))).id);
       await api.post(`/tasks/${submitTarget.id}/action`, {
         action: 'submit',
         completionNote: submitNote.trim(),
         metricValue: submitMetricValue !== '' ? Number(submitMetricValue) : undefined,
-        evidenceFileId,
+        evidenceFileIds: evidenceFileIds.length > 0 ? evidenceFileIds : undefined,
       });
       toast.success('Submitted for manager verification.');
       const id = submitTarget.id;
@@ -966,7 +968,9 @@ export default function Tasks() {
                             rel="noreferrer"
                             className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-ink-200 bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-700 hover:border-brand-300 hover:text-brand-700"
                           >
-                            <Icon name={att.mime_type?.startsWith('image/') ? 'image' : 'file'} size={14} className="shrink-0 text-brand-600" />
+                            {att.mime_type?.startsWith('image/')
+                              ? <img src={fileUrl(att.file_id)} alt="" loading="lazy" className="h-16 w-16 shrink-0 rounded object-cover" />
+                              : <Icon name="file" size={14} className="shrink-0 text-brand-600" />}
                             <span className="truncate">{att.original_name}</span>
                           </a>
                         ))}
@@ -1261,10 +1265,10 @@ export default function Tasks() {
             </Field>
           )}
           <Field
-            label="Proof (photo or document)"
-            required={Boolean(!user?.isSectionHead && submitTarget?.requiresEvidence && !submitTarget?.evidenceFileId)}
+            label={billPhoto ? 'Photos of the bills' : 'Proof (photo or document)'}
+            required={needsProof}
             hint={
-              submitTarget?.requiresEvidence && !user?.isSectionHead
+              submitTarget?.requiresEvidence && (billPhoto || !user?.isSectionHead)
                 ? submitTarget.evidenceFileId
                   ? 'Proof already uploaded. Add another file only if needed.'
                   : `Required: ${titleize(submitTarget.evidenceType || 'photo or document')}`
@@ -1273,9 +1277,10 @@ export default function Tasks() {
           >
             <input
               type="file"
-              accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx"
+              accept={billPhoto ? 'image/jpeg,image/png,image/webp' : 'image/*,application/pdf,.doc,.docx,.xls,.xlsx'}
+              multiple={billPhoto}
               className="input py-1.5 text-sm"
-              onChange={(event) => setSubmitFile(event.target.files?.[0] ?? null)}
+              onChange={(event) => setSubmitFiles([...(event.target.files ?? [])].slice(0, 10))}
             />
           </Field>
         </form>

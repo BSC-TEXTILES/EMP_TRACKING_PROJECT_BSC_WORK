@@ -21,19 +21,34 @@ export const closedToBillers = (url: string): boolean => STOCK_ROUTES.test(url);
 export const notABillerTask = (alias: string): string =>
   `NOT EXISTS (SELECT 1 FROM task_assignments ba JOIN employees be ON be.id = ba.employee_id JOIN roles br ON br.id = be.role_id AND br.slug = '${BILLER_ROLE}' WHERE ba.task_id = ${alias}.id)`;
 
-/** The daily work of a biller, in order. All of it can be done at any time of the day. */
-const DAILY: [title: string, description: string, number?: [label: string, unit: string]][] = [
-  ["Check previous day's pending and unsettled bills", 'Look at the bills of yesterday that are still pending or not settled, and settle them.', ['Pending bills', 'bills']],
-  ['Verify hourly billing numbers', 'Compare the hourly numbers written here with the billing software.'],
-  ['Update hourly billing numbers manually from the separate billing software', 'Write the number of bills so far from the billing software. Change the answer again after every hour.', ['Bills so far', 'bills']],
-  ['Verify bill entries and payment details', 'Check that bills and their payment details are entered correctly.'],
-  ['Check cancelled bills and billing corrections', 'Check every cancelled bill and every correction, and why it was made.', ['Cancelled bills', 'bills']],
-  ['Verify cash, card and UPI payment entries', 'Compare the cash, card and UPI entries with what was received.'],
-  ['Update daily billing totals', 'Write the total billing amount of the day from the billing software.', ['Total billing', 'rupees']],
-  ['Complete daily closing billing report', 'Finish the closing billing report of the day. Yesterday can still be filled in or changed under Yesterday.'],
+/** Proof a task cannot be handed in without: photos of the bills. Heads may leave out every other photo. */
+export const BILL_PHOTO = 'bill_photo';
+/** For one row of tasks: the photos of the bills are asked for, whoever does the task. */
+export const needsBillPhoto = (task: { requires_evidence?: number | null; evidence_type?: string | null }): boolean =>
+  Number(task.requires_evidence) === 1 && task.evidence_type === BILL_PHOTO;
+/** Photos one task can take at a time. */
+export const MAX_TASK_PHOTOS = 10;
+
+interface BillerTask { key: number; order: number; title: string; description: string; number?: [label: string, unit: string]; photo?: boolean }
+/**
+ * The daily work of a biller. All of it comes back every day and can be done at any time of the day.
+ * A key stays with its task for good; tasks with the same order stand in the order of this list.
+ */
+const DAILY: BillerTask[] = [
+  { key: 1, order: 1, title: "Check previous day's pending and unsettled bills", description: 'Look at the bills of yesterday that are still pending or not settled, and settle them.', number: ['Pending bills', 'bills'] },
+  { key: 9, order: 1, title: 'Check pending delivery bills', description: 'Check every bill that still waits for delivery. Take photos of the bills or products kept at the delivery counter. If nothing is waiting, take a photo of the empty counter.', photo: true },
+  { key: 10, order: 1, title: 'Check return bills', description: 'Check every return bill of the day and that it is entered correctly in the billing software.' },
+  { key: 11, order: 1, title: 'Check exchange bills', description: 'Check every exchange bill of the day and take photos of them. If there were none, take a photo of the billing screen that shows it.', photo: true },
+  { key: 2, order: 2, title: 'Verify hourly billing numbers', description: 'Compare the hourly numbers written here with the billing software.' },
+  { key: 3, order: 3, title: 'Update hourly billing numbers manually from the separate billing software', description: 'Write the number of bills so far from the billing software. Change the answer again after every hour.', number: ['Bills so far', 'bills'] },
+  { key: 4, order: 4, title: 'Verify bill entries and payment details', description: 'Check that bills and their payment details are entered correctly.' },
+  { key: 5, order: 5, title: 'Check cancelled bills and billing corrections', description: 'Check every cancelled bill and every correction, and why it was made.', number: ['Cancelled bills', 'bills'] },
+  { key: 6, order: 6, title: 'Verify cash, card and UPI payment entries', description: 'Compare the cash, card and UPI entries with what was received.' },
+  { key: 7, order: 7, title: 'Update daily billing totals', description: 'Write the total billing amount of the day from the billing software.', number: ['Total billing', 'rupees'] },
+  { key: 8, order: 8, title: 'Complete daily closing billing report', description: 'Finish the closing billing report of the day. Yesterday can still be filled in or changed under Yesterday.' },
 ];
-export const BILLER_DAILY_TASKS = DAILY.map(([title, description, number], i) => ({
-  key: `billing_supervisor:any_time:${i + 1}`,
-  designationTitle: BILLER_TASK_SET, timeSlot: 'operations', taskOrder: i + 1, title, description, priority: 'high',
-  requiresEvidence: 0, evidenceType: null, requiresMetric: number ? 1 : 0, metricLabel: number?.[0] ?? null, metricUnit: number?.[1] ?? null,
+export const BILLER_DAILY_TASKS = DAILY.map(({ key, order, title, description, number, photo }) => ({
+  key: `billing_supervisor:any_time:${key}`,
+  designationTitle: BILLER_TASK_SET, timeSlot: 'operations', taskOrder: order, title, description, priority: 'high',
+  requiresEvidence: photo ? 1 : 0, evidenceType: photo ? BILL_PHOTO : null, requiresMetric: number ? 1 : 0, metricLabel: number?.[0] ?? null, metricUnit: number?.[1] ?? null,
 }));
