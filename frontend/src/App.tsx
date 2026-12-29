@@ -1,12 +1,18 @@
 import { Suspense, useEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './contexts/AuthContext';
-import { AppShell } from './components/AppShell';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
-import { CallProvider } from './components/CallInterface';
 import { Skeleton } from './components/ui';
 import { closedToBiller, headMayOpen, isHeadView } from './lib/headPages';
 import { lazyWithRetry } from './lib/lazyWithRetry';
+
+// Only for people who are signed in, so the sign-in page does not download them. When this device
+// has a session they are asked for straight away, together with the rest of the app.
+const loadAppShell = () => import('./components/AppShell').then((m) => ({ default: m.AppShell }));
+const loadCalls = () => import('./components/CallInterface').then((m) => ({ default: m.CallProvider }));
+if (localStorage.getItem('wfm_session_known')) void Promise.all([loadAppShell(), loadCalls()]).catch(() => undefined);
+const AppShell = lazyWithRetry(loadAppShell, 'app-shell');
+const CallProvider = lazyWithRetry(loadCalls, 'calls-provider');
 
 const Setup = lazyWithRetry(() => import('./pages/Setup'), 'setup');
 const Login = lazyWithRetry(() => import('./pages/Login'), 'login');
