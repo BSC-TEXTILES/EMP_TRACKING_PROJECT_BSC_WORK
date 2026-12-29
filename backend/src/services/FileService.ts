@@ -265,6 +265,10 @@ export class FileService {
     if (Number(file.owner_id) !== user.id && !user.permissions.includes('employees.manage')) {
       throw ApiError.forbidden('You cannot delete this file.');
     }
+    // The proof of a task stays with it.
+    if (await queryOne('SELECT id FROM task_attachments WHERE file_id = ? LIMIT 1', [fileId])) {
+      throw ApiError.conflict('This photo belongs to a task and cannot be deleted.');
+    }
     await fs.unlink(FileService.absolutePath(file.storage_key)).catch(() => undefined);
     await execute('DELETE FROM files WHERE id = ?', [fileId]);
   }

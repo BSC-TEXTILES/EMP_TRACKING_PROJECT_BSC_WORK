@@ -13,8 +13,11 @@ import { addEmployee, makeHead, signIn, type Agent } from './helpers.js';
 const app = createApp();
 const tag = Date.now().toString().slice(-6);
 const yesterday = addDays(today(), -1);
-const EIGHT = [
+const ALL = [
   "Check previous day's pending and unsettled bills",
+  'Check pending delivery bills',
+  'Check return bills',
+  'Check exchange bills',
   'Verify hourly billing numbers',
   'Update hourly billing numbers manually from the separate billing software',
   'Verify bill entries and payment details',
@@ -28,9 +31,16 @@ let bills: number;
 let sarees: number;
 const who: Record<string, { id: number; agent: Agent }> = {};
 
-interface DayTask { id: number; title: string; status: string; overdue: boolean; dueDate: string | null; dueTime: string | null; canCorrect: boolean; numberValue: string | null }
+interface DayTask { id: number; title: string; status: string; overdue: boolean; dueDate: string | null; dueTime: string | null; canCorrect: boolean; numberValue: string | null; needsPhoto: boolean; photoRequired: boolean; photoIds: number[] }
 const day = async (key: string, date?: string) => (await who[key].agent.get(`/api/store-tasks/my-day${date ? `?date=${date}` : ''}`)).body.tasks as DayTask[];
 const act = (key: string, id: number, body: Record<string, unknown>) => who[key].agent.post(`/api/tasks/${id}/action`).send(body);
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const upload = async (key: string, name = 'bill.png', type = 'image/png', bytes = PNG) => {
+  const res = await who[key].agent.post('/api/files/upload').attach('file', bytes, { filename: name, contentType: type });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  return Number(res.body.id);
+};
+const named = async (key: string, title: string, date?: string) => (await day(key, date)).find((t) => t.title === title)!;
 const statusOf = async (id: number) => (await queryOne<{ status: string }>('SELECT status FROM tasks WHERE id = ?', [id]))!.status;
 const template = async (key: string | null, title: string, more: { store?: number; base?: number } = {}) => (await execute(
   `INSERT INTO task_templates (designation_title, time_slot, task_order, title, is_active, default_key, location_id, base_template_id) VALUES ('Billing Supervisor', 'morning', 9, ?, 1, ?, ?, ?)`,
@@ -65,37 +75,37 @@ beforeAll(async () => {
 afterAll(async () => { vi.useRealTimers(); await closePool(); });
 
 describe('daily list of a biller', () => {
-  it('has exactly the eight billing tasks, none with a deadline', async () => {
+  it('has exactly the billing tasks, none with a deadline', async () => {
     const list = await day('biller');
-    expect(list.map((t) => t.title)).toEqual(EIGHT);
+    expect(list.map((t) => t.title)).toEqual(ALL);
     expect(list.every((t) => t.dueDate === null && t.dueTime === null && !t.overdue)).toBe(true);
-    expect((await day('general')).map((t) => t.title)).toEqual(EIGHT);
+    expect((await day('general')).map((t) => t.title)).toEqual(ALL);
   });
   it('leaves the list and the deadlines of another head as they were', async () => {
     const list = await day('saree');
     expect(list.length).toBeGreaterThan(0);
     expect(list.every((t) => t.dueDate === today() && t.dueTime !== null)).toBe(true);
-    expect(list.some((t) => EIGHT.includes(t.title))).toBe(false);
+    expect(list.some((t) => ALL.includes(t.title))).toBe(false);
   });
   it('is made once, however often it runs', async () => {
     await DailyTaskService.generateDailyTasksForStore(store);
-    expect(await day('biller')).toHaveLength(8);
+    expect(await day('biller')).toHaveLength(ALL.length);
   });
-  it('can be finished without a photo, with the hourly number typed in and changed again', async () => {
-    const list = await day('biller');
-    const hourly = list[2].id;
+  it('can be finished, with the hourly number typed in and changed again', async () => {
+    const hourlyTask = () => named('biller', 'Update hourly billing numbers manually from the separate billing software');
+    const hourly = (await hourlyTask()).id;
     expect((await act('biller', hourly, { action: 'start' })).status).toBe(200);
     expect((await act('biller', hourly, { action: 'submit', completionNote: 'Completed', metricValue: 40 })).status).toBe(200);
-    expect((await day('biller'))[2]).toMatchObject({ status: 'pending_approval', canCorrect: true, numberValue: '40' });
+    expect(await hourlyTask()).toMatchObject({ status: 'pending_approval', canCorrect: true, numberValue: '40' });
     expect((await act('biller', hourly, { action: 'correct', metricValue: 65 })).status).toBe(200);
-    expect((await day('biller'))[2].numberValue).toBe('65');
+    expect((await hourlyTask()).numberValue).toBe('65');
     expect((await queryOne<{ notes: string }>("SELECT notes FROM task_history WHERE task_id = ? AND event_type = 'correct'", [hourly]))!.notes).toBe('Answer changed from 40 to 65');
-    const closing = list[7].id;
+    const closing = (await named('biller', 'Complete daily closing billing report')).id;
     await act('biller', closing, { action: 'start' });
     expect((await act('biller', closing, { action: 'submit', completionNote: 'Completed' })).status).toBe(200);
   });
   it('can be finished and changed for the day before', async () => {
-    const [one, two] = [(await day('biller'))[6].id, (await day('biller'))[0].id];
+    const [one, two] = [(await named('biller', 'Update daily billing totals')).id, (await named('biller', ALL[0])).id];
     await execute('UPDATE tasks SET start_date = ? WHERE id IN (?)', [yesterday, [one, two]]);
     expect((await day('biller', yesterday)).map((t) => [t.id, t.overdue])).toEqual(expect.arrayContaining([[one, false], [two, false]]));
     expect((await day('biller')).map((t) => t.id)).not.toContain(one);
@@ -121,6 +131,83 @@ describe('daily list of a biller', () => {
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     await execute('UPDATE tasks SET start_date = ? WHERE id = ?', [addDays(today(), -3), res.body.id]);
     expect((await day('biller')).find((t) => t.id === res.body.id)).toMatchObject({ overdue: false, dueDate: null });
+  });
+});
+
+describe('photos of the bills', () => {
+  const DELIVERY = 'Check pending delivery bills';
+  const EXCHANGE = 'Check exchange bills';
+  const done = { action: 'submit', completionNote: 'Completed' };
+  const attached = async (id: number) => (await query<{ file_id: number }>('SELECT file_id FROM task_attachments WHERE task_id = ? ORDER BY id', [id])).map((r) => Number(r.file_id));
+  it('are asked for in exactly two tasks', async () => {
+    expect((await day('general')).filter((t) => t.photoRequired).map((t) => t.title)).toEqual([DELIVERY, EXCHANGE]);
+    expect((await day('saree')).some((t) => t.photoRequired)).toBe(false);
+  });
+  it('cannot be left out, whichever way the task is finished', async () => {
+    for (const key of ['biller', 'general']) for (const title of [DELIVERY, EXCHANGE]) {
+      const { id } = await named(key, title);
+      expect((await act(key, id, { action: 'start' })).status).toBe(200);
+      const res = await act(key, id, done);
+      expect(res.status, title).toBe(400);
+      expect(JSON.stringify(res.body)).toContain('Add at least one photo');
+      expect((await act(key, id, { ...done, evidenceFileIds: [] })).status).toBe(400);
+      expect((await act(key, id, { action: 'set_status', status: 'completed' })).status).toBeGreaterThanOrEqual(400);
+      await expect(StoreTaskService.updateMyTask({ id: who[key].id, isSectionHead: true, permissions: [] } as never, id, { status: 'completed' })).rejects.toThrow(/photo/);
+      expect(await statusOf(id)).toBe('in_progress');
+    }
+  });
+  it('are saved with their own task, several at once, and more can follow', async () => {
+    const { id } = await named('biller', DELIVERY);
+    const [a, b] = [await upload('biller', 'a.png'), await upload('biller', 'b.png')];
+    const res = await act('biller', id, { ...done, evidenceFileIds: [a, b] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await attached(id)).toEqual([a, b]);
+    expect(await named('biller', DELIVERY)).toMatchObject({ status: 'pending_approval', needsPhoto: false, photoRequired: true, photoIds: [a, b], canCorrect: true });
+    const c = await upload('biller', 'c.png');
+    expect((await act('biller', id, { action: 'correct', evidenceFileIds: [c] })).status).toBe(200);
+    expect(await attached(id)).toEqual([a, b, c]);
+    for (const file of [a, b, c]) expect((await who.manager.agent.get(`/api/files/${file}`)).status).toBe(200);
+    expect((await who.saree.agent.get(`/api/files/${a}`)).status).toBeGreaterThanOrEqual(403);
+    const work = (await who.manager.agent.get(`/api/heads-work/all?date=${today()}`));
+    expect(work.status, JSON.stringify(work.body).slice(0, 300)).toBe(200);
+    expect(work.body.items.find((i: { id: number; kind: string }) => i.kind === 'task' && i.id === id).photoIds).toEqual([a, b, c]);
+    expect((await who.biller.agent.delete(`/api/files/${a}`)).status, 'the proof stays').toBe(409);
+    expect((await who.manager.agent.get(`/api/files/${a}`)).status).toBe(200);
+  });
+  it('must be own new pictures, not papers, not those of another task', async () => {
+    const { id } = await named('biller', EXCHANGE);
+    const used = (await named('biller', DELIVERY)).photoIds[0];
+    expect((await act('biller', id, { ...done, evidenceFileIds: [used] })).status).toBe(400);
+    expect((await act('biller', id, { ...done, evidenceFileIds: [await upload('general')] })).status).toBe(403);
+    const pdf = await upload('biller', 'bill.pdf', 'application/pdf', Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF'));
+    expect((await act('biller', id, { ...done, evidenceFileIds: [pdf] })).status).toBe(400);
+    expect((await act('biller', id, { ...done, evidenceFileIds: Array.from({ length: 11 }, (_, i) => i + 1) })).status).toBe(400);
+    expect(await attached(id)).toEqual([]);
+    expect((await act('biller', id, { ...done, evidenceFileIds: [await upload('biller')] })).status).toBe(200);
+  });
+  it('stay asked for when the photo is switched off and on again under Who does what', async () => {
+    const t = (await queryOne<{ id: number }>("SELECT id FROM task_templates WHERE default_key = 'billing_supervisor:any_time:9'"))!.id;
+    const { TaskRuleService } = await import('../src/services/TaskRuleService.js');
+    const admin = { id: who.manager.id, roleSlug: 'super_admin', roleLevel: 100, permissions: ['*'] } as never;
+    for (const requiresEvidence of [false, true]) await TaskRuleService.saveTask(admin, t, { locationId: null, requiresEvidence });
+    expect(await queryOne('SELECT requires_evidence, evidence_type FROM task_templates WHERE id = ?', [t])).toMatchObject({ requires_evidence: 1, evidence_type: 'bill_photo' });
+  });
+});
+
+describe('the next day', () => {
+  it('starts with a new, empty list of all billing tasks', async () => {
+    const before = await day('general');
+    const tomorrow = addDays(today(), 1);
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${tomorrow}T00:06:00+05:30`) });
+    try {
+      await DailyTaskService.generateDailyTasksForStore(store);
+      const rows = await query<{ id: number; title: string; status: string; due_date: string | null; due_time: string | null; evidence_file_id: number | null; metric_value: string | null }>(
+        'SELECT t.id, t.title, t.status, t.due_date, t.due_time, t.evidence_file_id, t.metric_value FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id WHERE ta.employee_id = ? AND t.start_date = ? AND t.archived_at IS NULL ORDER BY t.id', [who.general.id, tomorrow]);
+      expect(rows.map((r) => r.title)).toEqual(ALL);
+      expect(rows.every((r) => r.status === 'assigned' && !r.due_date && !r.due_time && !r.evidence_file_id && r.metric_value === null)).toBe(true);
+      expect(rows.some((r) => before.some((b) => b.id === Number(r.id)))).toBe(false);
+      await execute('UPDATE tasks t JOIN task_assignments ta ON ta.task_id = t.id SET t.archived_at = NOW(3) WHERE t.location_id = ? AND t.start_date = ?', [store, tomorrow]);
+    } finally { vi.useRealTimers(); }
   });
 });
 
@@ -177,7 +264,7 @@ describe('the switch from the old list', () => {
 
     const active = async (id: number, table = 'task_templates') => Number((await queryOne<{ is_active: number }>(`SELECT is_active FROM ${table} WHERE id = ?`, [id]))!.is_active);
     expect(await Promise.all([old, copy, own, ownStock].map((id) => active(id)))).toEqual([0, 0, 1, 0]);
-    expect(await query("SELECT title FROM task_templates WHERE default_key LIKE 'billing_supervisor:any_time:%' AND is_active = 1")).toHaveLength(8);
+    expect(await query("SELECT title FROM task_templates WHERE default_key LIKE 'billing_supervisor:any_time:%' AND is_active = 1")).toHaveLength(ALL.length);
     expect(await query("SELECT id FROM role_sop_templates WHERE code LIKE 'SOP-BILL-%' AND is_active = 1")).toHaveLength(0);
     expect(await Promise.all(points.map((id) => active(id, 'section_checklist_items')))).toEqual([0, 1, 1]);
     const row = (id: number) => queryOne<{ status: string; due_date: string | null; due_time: string | null; archived_at: string | null }>('SELECT status, due_date, due_time, archived_at FROM tasks WHERE id = ?', [id]);
@@ -197,6 +284,30 @@ describe('the switch from the old list', () => {
     expect(await query("SELECT id FROM role_sop_templates WHERE code LIKE 'SOP-BILL-%' AND is_active = 1")).toHaveLength(0);
     await execute('UPDATE task_templates SET is_active = 0 WHERE id = ?', [ownStock]);
   });
+  it('adds tasks that are new in a later version on the same day, once, and changes no other row', async () => {
+    const at = (key: string) => queryOne<{ id: number }>('SELECT id FROM task_templates WHERE default_key = ?', [key]);
+    const nine = (await at('billing_supervisor:any_time:9'))!.id;
+    // As a database of the version before: the task is not known yet.
+    await execute("UPDATE task_templates SET default_key = 'test:put-aside', is_active = 0 WHERE id = ?", [nine]);
+    await execute("UPDATE system_settings SET setting_value = 'true' WHERE setting_key = 'biller_daily_tasks_replaced'");
+    // The row this test itself renames is left out.
+    const rest = () => query('SELECT * FROM task_templates WHERE id <= ? AND id <> ? ORDER BY id', [last, nine]);
+    const last = Number((await queryOne<{ id: number }>('SELECT MAX(id) AS id FROM task_templates'))!.id);
+    const before = await rest();
+    await execute("UPDATE task_templates SET title = 'put aside' WHERE id = ?", [nine]);
+    await DailyTaskService.ensureTemplatesExist();
+    await execute('UPDATE task_templates SET title = ? WHERE id = ?', [ALL[1], nine]);
+    expect(await rest()).toEqual(before);
+    const fresh = await at('billing_supervisor:any_time:9');
+    expect(Number(fresh!.id)).toBeGreaterThan(last);
+    expect((await setting())!.setting_value).toBe('waiting');
+    await DailyTaskService.createBillerTasksAfterSwitch();
+    expect((await setting())!.setting_value).toBe('true');
+    await DailyTaskService.ensureTemplatesExist();
+    expect((await setting())!.setting_value, 'only once').toBe('true');
+    await execute('UPDATE task_templates SET is_active = 0, default_key = NULL WHERE id = ?', [fresh!.id]);
+    await execute("UPDATE task_templates SET default_key = 'billing_supervisor:any_time:9', is_active = 1 WHERE id = ?", [nine]);
+  });
   it('gives the new list on the same day, although the daily run is over', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${today()}T12:00:00+05:30`) });
     await runDailyTasksJob();
@@ -206,11 +317,11 @@ describe('the switch from the old list', () => {
     await execute("UPDATE tasks t JOIN task_assignments ta ON ta.task_id = t.id SET t.archived_at = NOW(3), t.generated_key = NULL WHERE ta.employee_id = ?", [who.biller.id]);
     await execute("UPDATE system_settings SET setting_value = 'waiting' WHERE setting_key = 'biller_daily_tasks_replaced'");
     expect(await catchUpDailyTasks()).toBe(false);
-    expect((await day('biller')).map((t) => t.title)).toEqual(EIGHT);
+    expect((await day('biller')).map((t) => t.title)).toEqual(ALL);
     expect((await setting())!.setting_value).toBe('true');
     expect(await query('SELECT task_id FROM task_assignments WHERE employee_id = ?', [fresh.id]), 'nobody else gets tasks from this').toHaveLength(0);
     await catchUpDailyTasks();
-    expect(await day('biller')).toHaveLength(8);
+    expect(await day('biller')).toHaveLength(ALL.length);
     vi.useRealTimers();
   });
 });
