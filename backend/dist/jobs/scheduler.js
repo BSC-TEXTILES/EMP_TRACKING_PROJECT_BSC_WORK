@@ -67,6 +67,7 @@ export async function catchUpDailyTasks() {
     if (done) {
         const { DailyTaskService } = await import('../services/DailyTaskService.js');
         await DailyTaskService.createBillerTasksAfterSwitch();
+        await DailyTaskService.createSupplyTasksOnce();
         return false;
     }
     await runDailyTasksJob();

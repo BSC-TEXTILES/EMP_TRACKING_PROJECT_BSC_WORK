@@ -1,4 +1,5 @@
 import { isBiller } from '../lib/billing.js';
+import { seesCarryBags, supplyDuty } from '../lib/supplies.js';
 import { decidesEmployeeRequests, followsHeads, headAccess, seesHeadLocations } from '../lib/headAccess.js';
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
@@ -106,6 +107,7 @@ export class AuthService {
        WHERE sa.employee_id = ? AND sa.is_active = 1 AND sa.scope_type IN ('department','section') ORDER BY sa.scope_type = 'department' DESC`, [row.id]).catch(() => []);
         const headOf = units[0];
         const biller = isBiller(row.role_slug, units.map((u) => u.name ?? ''));
+        const duty = supplyDuty({ roleSlug: row.role_slug, designationTitle: row.designation_title, units: units.map((u) => u.name ?? '') });
         const { headView, roleLevel, permissions } = headAccess({ isHead: Boolean(headOf), roleSlug: row.role_slug, roleLevel: Number(row.role_level), permissions: rolePermissions, biller });
         // Determine allowed locations for the user
         let allowedLocations = [];
@@ -126,6 +128,8 @@ export class AuthService {
             isSectionHead: Boolean(headOf),
             headView,
             biller,
+            ...duty,
+            seesCarryBags: seesCarryBags({ roleSlug: row.role_slug, packing: duty.packing }),
             decidesEmployeeRequests: decidesEmployeeRequests({ roleSlug: row.role_slug, designationTitle: row.designation_title }),
             seesHeadLocations: seesHeadLocations({ roleSlug: row.role_slug }),
             seesHeadsWork: headOf?.scope_type === 'department' || (!headView && followsHeads({ roleSlug: row.role_slug, permissions, designationTitle: row.designation_title })),

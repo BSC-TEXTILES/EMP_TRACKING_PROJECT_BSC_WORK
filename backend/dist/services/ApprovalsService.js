@@ -5,7 +5,7 @@ import { DepartmentAttendanceService } from './DepartmentAttendanceService.js';
 import { EmployeeRequestService } from './EmployeeRequestService.js';
 import { LeaveService } from './LeaveService.js';
 import { ShiftChangeService } from './ShiftChangeService.js';
-import { SupportRequestService } from './SupportRequestService.js';
+import { isSupply, SupportRequestService } from './SupportRequestService.js';
 /**
  * Everything that waits for this person's yes or no, in one list.
  * Each kind is listed and decided by its own service, so the rules are the same here and there.
@@ -35,8 +35,8 @@ export class ApprovalsService {
             })),
             ...support.requests.filter((r) => r.myTurn).map((r) => ({
                 ...none, kind: 'support', id: r.id, employeeId: r.raisedById, employeeName: r.raisedBy, employeeCode: r.raisedByCode, place: r.unitName ?? r.storeName,
-                title: r.purchase ? 'Buy stationery' : { stationery: 'Stationery', maintenance: 'Maintenance', hr: 'Question to HR' }[r.kind],
-                reason: [r.items.length > 0 && r.kind === 'stationery' ? null : r.subject, r.details].filter(Boolean).join('. ') || null, askedBy: null, createdAt: r.createdAt, sentTo: r.sentTo, support: r.kind, items: r.items, urgent: r.urgent,
+                title: r.purchase ? (r.kind === 'housekeeping' ? 'Buy housekeeping materials' : 'Buy stationery') : { stationery: 'Stationery', bags: 'Carry bags', housekeeping: 'Housekeeping materials', maintenance: 'Maintenance', hr: 'Question to HR' }[r.kind],
+                reason: [r.items.length > 0 && isSupply(r.kind) ? null : r.subject, r.details].filter(Boolean).join('. ') || null, askedBy: null, createdAt: r.createdAt, sentTo: r.sentTo, support: r.kind, items: r.items, urgent: r.urgent,
             })),
             ...shifts.requests.filter((r) => r.canReview).map((r) => ({
                 ...none, kind: 'shift', id: r.id, employeeId: r.employeeId, employeeName: r.employeeName, employeeCode: r.employeeCode, place: r.departmentName,

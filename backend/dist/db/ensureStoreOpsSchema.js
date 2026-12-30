@@ -783,7 +783,9 @@ async function ensureTaskAssignment() {
     ('crm_manager', 'CRM Manager', 'head', 'CRM TEAM', NULL, 150),
     ('crm_executive', 'CRM Executive', 'staff', 'CRM TEAM', '["CRM", "CRM Executive"]', 160),
     ('warehouse_manager', 'Warehouse Manager', 'head', 'WAREHOUSE & STOCK', NULL, 170),
-    ('warehouse_staff', 'Warehouse Staff', 'staff', 'WAREHOUSE & STOCK', '["Warehouse", "Warehouse Staff"]', 180)`);
+    ('warehouse_staff', 'Warehouse Staff', 'staff', 'WAREHOUSE & STOCK', '["Warehouse", "Warehouse Staff"]', 180),
+    ('packing_supervisor', 'Packing Supervisor', 'head', 'PACKING', NULL, 190),
+    ('housekeeping_supervisor', 'Housekeeping Supervisor', 'head', 'HOUSEKEEPING', NULL, 200)`);
     await safeAlter('ALTER TABLE task_templates ADD COLUMN default_key VARCHAR(64) NULL, ADD UNIQUE KEY uq_task_templates_default (default_key)');
     await safeAlter('ALTER TABLE task_templates ADD COLUMN location_id BIGINT UNSIGNED NULL');
     await safeAlter('ALTER TABLE task_templates ADD COLUMN base_template_id BIGINT UNSIGNED NULL, ADD UNIQUE KEY uq_task_templates_store_copy (base_template_id, location_id)');
@@ -961,6 +963,36 @@ async function ensureTaskAssignment() {
     await safeAlter('ALTER TABLE department_stock_transfers ADD COLUMN invoice_no VARCHAR(80) NULL');
     // 104 (also in 104_main_sections.sql): the sections a department head finds in the list of main sections.
     await safeAlter('ALTER TABLE mall_sections ADD COLUMN is_main TINYINT(1) NOT NULL DEFAULT 0');
+    // 105 (also in 105_carry_bags_and_housekeeping.sql): carry bags by size and day, and requests for bags and housekeeping materials.
+    await safeExec(`CREATE TABLE IF NOT EXISTS carry_bag_sizes (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    location_id BIGINT UNSIGNED NOT NULL,
+    name VARCHAR(40) NOT NULL,
+    in_hand INT UNSIGNED NOT NULL DEFAULT 0,
+    sort_order INT NOT NULL DEFAULT 0,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    counted_on DATE NULL,
+    updated_by BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_cbs_name (location_id, name)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    await safeExec(`CREATE TABLE IF NOT EXISTS carry_bag_days (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    size_id BIGINT UNSIGNED NOT NULL,
+    work_date DATE NOT NULL,
+    used INT UNSIGNED NULL,
+    received INT UNSIGNED NOT NULL DEFAULT 0,
+    left_over INT UNSIGNED NULL,
+    entered_by BIGINT UNSIGNED NULL,
+    entered_at DATETIME(3) NULL,
+    UNIQUE KEY uq_cbd_day (size_id, work_date),
+    KEY idx_cbd_date (work_date)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    const kind = await queryOne("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'support_requests' AND COLUMN_NAME = 'kind'");
+    if (kind && !kind.COLUMN_TYPE.includes('housekeeping'))
+        await safeAlter("ALTER TABLE support_requests MODIFY COLUMN kind ENUM('hr','maintenance','stationery','bags','housekeeping') NOT NULL");
+    await safeAlter("ALTER TABLE stationery_items ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT 'stationery', ADD UNIQUE KEY uq_sti_kind_name (location_id, kind, name), DROP INDEX uq_sti_name");
     // 097: bank details typed in by the head, HR or an administrator. Optional.
     await safeExec(`CREATE TABLE IF NOT EXISTS employee_bank_details (
     employee_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,

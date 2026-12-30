@@ -5,6 +5,7 @@ import { ApiError } from '../lib/http.js';
 import { getSelectedLocationId } from '../lib/locationContext.js';
 import { allowedLocationIds, storeManagerIds, visibleEmployeeIds } from '../lib/scope.js';
 import { broadcastEvent } from '../realtime/io.js';
+import { bagSizesOf, CarryBagService } from './CarryBagService.js';
 import { ownUnit } from './HeadUnitService.js';
 import { NotificationService } from './NotificationService.js';
 /**
@@ -12,10 +13,16 @@ import { NotificationService } from './NotificationService.js';
  * for stationery. It goes to that person of the store by itself; after a day without an answer to the
  * store manager, then to the Super Admin. Stationery comes from the list of what the store has;
  * what is not there, or not enough of it, becomes a purchase request.
+ * The packing supervisor asks for carry bags by size, the housekeeping supervisor for housekeeping
+ * materials; both only from the Junior Admin Manager. Bags handed over are added to the bags in hand.
  */
-export const SUPPORT_KINDS = ['hr', 'maintenance', 'stationery'];
+export const SUPPORT_KINDS = ['hr', 'maintenance', 'stationery', 'bags', 'housekeeping'];
+/** Things that are handed over, unlike a question or a repair. */
+export const isSupply = (kind) => kind === 'stationery' || kind === 'bags' || kind === 'housekeeping';
+/** Kinds with a list of what the store has, kept by the Junior Admin Manager. */
+export const LISTED_KINDS = ['stationery', 'housekeeping'];
 export const SUPPORT_ANSWERS = ['in_progress', 'done', 'declined'];
-const LABEL = { hr: 'HR request', maintenance: 'Maintenance request', stationery: 'Stationery request' };
+const LABEL = { hr: 'HR request', maintenance: 'Maintenance request', stationery: 'Stationery request', bags: 'Carry bags request', housekeeping: 'Housekeeping request' };
 const SEES_ALL = new Set(['super_admin', 'data_analyst', 'company_owner']);
 const HOUR = 3_600_000;
 /** What can be wrong; the text is what everybody reads. */
@@ -25,7 +32,7 @@ export const PROBLEMS = {
 };
 export const MAX_PHOTOS = 3;
 const labelOf = (r) => (Number(r.is_purchase) ? 'Purchase request' : LABEL[r.kind]);
-const HANDLER = { hr: 'HR', maintenance: 'Maintenance head', stationery: 'Junior Admin Manager or HR' };
+const HANDLER = { hr: 'HR', maintenance: 'Maintenance head', stationery: 'Junior Admin Manager or HR', bags: 'Junior Admin Manager', housekeeping: 'Junior Admin Manager' };
 const ids = (rows) => rows.map((r) => Number(r.id));
 const superAdmins = async () => ids(await query("SELECT e.id FROM employees e JOIN roles r ON r.id = e.role_id WHERE r.slug = 'super_admin' AND e.status = 'active'"));
 const HR_ROLES = ['hr_manager', 'hr', 'hr_executive'];
@@ -37,6 +44,8 @@ async function handlers(kind, locationId) {
         maintenance: "(r.slug = 'floor_maintenance_supervisor' OR dg.title LIKE '%maintenance%' OR (d.name LIKE '%maintenance%' AND EXISTS (SELECT 1 FROM supervisor_assignments sa WHERE sa.employee_id = e.id AND sa.is_active = 1 AND sa.department_id = d.id)))",
         // Either of them accepts and hands over; the first answer counts.
         stationery: `(r.slug = 'junior_admin_manager' OR ${HR})`,
+        bags: "r.slug = 'junior_admin_manager'",
+        housekeeping: "r.slug = 'junior_admin_manager'",
     }[kind];
     const rows = await query(`SELECT e.id, (e.location_id = ? OR EXISTS (SELECT 1 FROM employee_locations el WHERE el.employee_id = e.id AND el.location_id = ?)
         OR EXISTS (SELECT 1 FROM location_hr_assignments lh WHERE lh.employee_id = e.id AND lh.location_id = ?)) AS here
@@ -84,20 +93,21 @@ const floorsOf = async (locationId) => (await query('SELECT id, name FROM mall_f
 const sectionsOf = async (locationId) => (await query(`SELECT s.id, s.name, s.floor_id, s.department_id FROM mall_sections s LEFT JOIN mall_floors f ON f.id = s.floor_id
    WHERE s.is_active = 1 AND COALESCE(s.location_id, f.location_id, ?) = ? ORDER BY s.name`, [locationId, locationId]))
     .map((s) => ({ id: Number(s.id), name: s.name, floorId: num(s.floor_id), departmentId: num(s.department_id) }));
-const stationeryOf = async (locationId) => (await query('SELECT id, name, quantity FROM stationery_items WHERE location_id = ? AND is_active = 1 ORDER BY name', [locationId])).map((i) => ({ id: Number(i.id), name: i.name, quantity: Number(i.quantity) }));
+const itemsOf = async (kind, locationId) => (await query('SELECT id, name, quantity FROM stationery_items WHERE location_id = ? AND kind = ? AND is_active = 1 ORDER BY name', [locationId, kind])).map((i) => ({ id: Number(i.id), name: i.name, quantity: Number(i.quantity) }));
 export class SupportRequestService {
-    /** What the forms offer: the people, floors, sections and stationery of the place it is asked for. */
+    /** What the forms offer: the people, floors, sections, stationery, materials and bag sizes of the place it is asked for. */
     static async form(user, unitId) {
         const place = await placeOf(user, unitId);
-        const [people, floors, sections, stationery, department] = await Promise.all([
-            peopleOf(user, place), floorsOf(place.locationId), sectionsOf(place.locationId), stationeryOf(place.locationId),
+        const [people, floors, sections, stationery, housekeeping, bags, department] = await Promise.all([
+            peopleOf(user, place), floorsOf(place.locationId), sectionsOf(place.locationId), itemsOf('stationery', place.locationId),
+            user.housekeeping ? itemsOf('housekeeping', place.locationId) : [], user.packing ? bagSizesOf(place.locationId) : [],
             place.departmentId ? queryOne('SELECT floor_id FROM departments WHERE id = ?', [place.departmentId]) : null,
         ]);
         const section = sections.find((x) => x.id === place.sectionId);
         const inDepartment = [...new Set(sections.filter((x) => x.departmentId === place.departmentId && x.floorId).map((x) => x.floorId))];
         const floorId = section?.floorId ?? num(department?.floor_id) ?? (inDepartment.length === 1 ? inDepartment[0] : null);
         return {
-            people, floors, sections: sections.map(({ departmentId, ...x }) => ({ ...x, own: departmentId !== null && departmentId === place.departmentId })), stationery,
+            people, floors, sections: sections.map(({ departmentId, ...x }) => ({ ...x, own: departmentId !== null && departmentId === place.departmentId })), stationery, housekeeping, bags,
             place: { floorId: floors.some((f) => f.id === floorId) ? floorId : null, sectionId: section?.id ?? null },
             problems: Object.entries(PROBLEMS).map(([value, label]) => ({ value, label })), maxPhotos: MAX_PHOTOS,
         };
@@ -107,10 +117,35 @@ export class SupportRequestService {
         const { locationId } = place;
         const lines = (input.items ?? []).filter((i) => i.itemId || i.name?.trim());
         const base = { details: input.details?.trim() || null, urgent: input.urgent ? 1 : 0, departmentId: place.departmentId, sectionId: place.sectionId };
-        if (input.kind === 'stationery') {
+        if (input.kind === 'bags') {
+            if (!user.packing)
+                throw ApiError.forbidden('Only the packing supervisor asks for carry bags.');
+            if (lines.length === 0)
+                throw ApiError.badRequest('Write how many bags you need of at least one size.');
+            const sizes = await bagSizesOf(locationId);
+            const items = [];
+            for (const line of lines) {
+                const written = line.name?.replace(/\s+/g, ' ').trim() ?? '';
+                const size = line.itemId ? sizes.find((s) => s.id === line.itemId) : sizes.find((s) => s.name.toLowerCase() === written.toLowerCase());
+                if (line.itemId && !size)
+                    throw ApiError.badRequest('One of these sizes is no longer in the list. Open the form again.');
+                if (written.length > 40)
+                    throw ApiError.badRequest('Write the size in a few words.');
+                const item = size ? { name: size.name, quantity: line.quantity, itemId: size.id } : { name: written, quantity: line.quantity };
+                if (items.some((i) => i.name.toLowerCase() === item.name.toLowerCase()))
+                    throw ApiError.badRequest(`${item.name} is there twice.`);
+                items.push(item);
+            }
+            const id = await SupportRequestService.insert(user, locationId, { ...base, kind: 'bags', items, subject: items.map((i) => `${i.quantity} ${i.name}`).join(', ').slice(0, 200) }, ip);
+            return { id, ids: [id] };
+        }
+        if (input.kind === 'stationery' || input.kind === 'housekeeping') {
+            const { kind } = input;
+            if (kind === 'housekeeping' && !user.housekeeping)
+                throw ApiError.forbidden('Only the housekeeping supervisor asks for housekeeping materials.');
             if (lines.length === 0)
                 throw ApiError.badRequest('Write at least one thing you need.');
-            const list = await stationeryOf(locationId);
+            const list = await itemsOf(kind, locationId);
             const [given, toBuy] = [[], []];
             for (const line of lines) {
                 if (!line.itemId) {
@@ -132,7 +167,7 @@ export class SupportRequestService {
             for (const [items, purchase] of [[given, false], [toBuy, true]]) {
                 if (items.length === 0)
                     continue;
-                made.push(await SupportRequestService.insert(user, locationId, { ...base, kind: 'stationery', purchase, items, subject: items.map((i) => `${i.quantity} ${i.name}`).join(', ').slice(0, 200) }, ip));
+                made.push(await SupportRequestService.insert(user, locationId, { ...base, kind, purchase, items, subject: items.map((i) => `${i.quantity} ${i.name}`).join(', ').slice(0, 200) }, ip));
             }
             return { id: made[0], ids: made };
         }
@@ -180,8 +215,8 @@ export class SupportRequestService {
         const json = (list) => (list?.length ? JSON.stringify(list) : null);
         const id = Number((await execute(`INSERT INTO support_requests (kind, location_id, department_id, section_id, floor_id, problem, subject, details, items, employee_ids, photo_ids, is_purchase, urgent, raised_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [r.kind, locationId, r.departmentId, r.sectionId, r.floorId ?? null, r.problem ?? null, r.subject, r.details, json(r.items), json(r.employeeIds), json(r.photoIds), r.purchase ? 1 : 0, r.urgent, user.id])).insertId);
-        // Something that costs money is told to the managers of the store at once.
-        const to = [...new Set([...(await handlers(r.kind, locationId)), ...(r.purchase ? await storeManagerIds(locationId) : [])])].filter((x) => x !== user.id);
+        // Something that costs money is told to the managers of the store at once. Housekeeping materials go to the Junior Admin Manager only.
+        const to = [...new Set([...(await handlers(r.kind, locationId)), ...(r.purchase && r.kind === 'stationery' ? await storeManagerIds(locationId) : [])])].filter((x) => x !== user.id);
         if (to.length > 0) {
             await NotificationService.notify({
                 employeeIds: to, type: 'approval', priority: r.urgent ? 'high' : 'normal', link: '/support-requests', actorId: user.id,
@@ -248,7 +283,8 @@ export class SupportRequestService {
         const about = new Map(aboutIds.length === 0 ? [] : (await query('SELECT id, full_name, employee_code FROM employees WHERE id IN (?)', [aboutIds]))
             .map((e) => [Number(e.id), { id: Number(e.id), name: e.full_name, code: e.employee_code }]));
         return {
-            managesStationery: (await SupportRequestService.stationeryStores(user)).length > 0,
+            managesStationery: (await SupportRequestService.listStores(user, 'stationery')).length > 0,
+            managesHousekeeping: (await SupportRequestService.listStores(user, 'housekeeping')).length > 0,
             requests: seen.map(({ row: r, canAnswer }) => ({
                 id: Number(r.id), kind: r.kind, subject: String(r.subject), details: r.details ? String(r.details) : null,
                 items: jsonList(r.items), purchase: Number(r.is_purchase) === 1,
@@ -259,7 +295,7 @@ export class SupportRequestService {
                 line: lines.get(`${r.kind}:${r.location_id}`) ?? [],
                 canAnswer: canAnswer && ['open', 'in_progress'].includes(String(r.status)),
                 // Waits for this very person: it came to them first, it was passed on to them, or it costs money of their store.
-                myTurn: canAnswer && r.status === 'open' && (turn.get(`${r.kind}:${r.location_id}`) ?? []).some((s, i) => s.to.includes(user.id) && (i === 0 || r.sent_to === s.role || (r.sent_to === 'Super Admin' && s.role === 'Store Manager') || (s.role === 'Store Manager' && Number(r.is_purchase) === 1))),
+                myTurn: canAnswer && r.status === 'open' && (turn.get(`${r.kind}:${r.location_id}`) ?? []).some((s, i) => s.to.includes(user.id) && (i === 0 || r.sent_to === s.role || (r.sent_to === 'Super Admin' && s.role === 'Store Manager') || (s.role === 'Store Manager' && Number(r.is_purchase) === 1 && r.kind === 'stationery'))),
                 updates: updates.filter((u) => Number(u.request_id) === Number(r.id)).map((u) => ({ status: u.status, note: u.note, by: u.full_name, at: toIso(u.created_at) ?? '' })),
             })),
         };
@@ -279,24 +315,28 @@ export class SupportRequestService {
             if (done.affectedRows === 0)
                 throw ApiError.conflict(onlyOpen ? 'Somebody else has already answered this request.' : 'This request is already finished.');
             await txExecute(conn, 'INSERT INTO support_request_updates (request_id, status, note, employee_id) VALUES (?, ?, ?, ?)', [id, input.status, note, user.id]);
-            // Handed over: that many fewer are left.
-            if (input.status === 'done' && row.kind === 'stationery') {
+            // Handed over: that many fewer are left in the store, and that many more bags are at the packing counters.
+            if (input.status === 'done' && row.kind === 'bags')
+                await CarryBagService.receive(conn, row.location_id, jsonList(row.items), user.id);
+            if (input.status === 'done' && (row.kind === 'stationery' || row.kind === 'housekeeping')) {
                 for (const i of jsonList(row.items))
                     if (i.itemId)
                         await txExecute(conn, 'UPDATE stationery_items SET quantity = IF(quantity > ?, quantity - ?, 0), updated_by = ? WHERE id = ?', [i.quantity, i.quantity, user.id, i.itemId]);
             }
         });
         if (row.raised_by !== user.id) {
-            const word = { in_progress: row.kind === 'stationery' ? 'is accepted' : 'is being worked on', done: row.kind === 'stationery' ? 'is ready for you' : 'is done', declined: 'was not accepted', cancelled: '' }[input.status];
+            const word = { in_progress: isSupply(row.kind) ? 'is accepted' : 'is being worked on', done: row.kind === 'bags' ? 'is handed over' : isSupply(row.kind) ? 'is ready for you' : 'is done', declined: 'was not accepted', cancelled: '' }[input.status];
             await NotificationService.notify({ employeeIds: [row.raised_by], type: 'approval', priority: 'normal', link: '/support-requests', actorId: user.id, title: `${labelOf(row)} ${word}`, body: `${row.subject}${note ? `. ${note}` : ''}` });
         }
         await recordAudit({ actorId: user.id, action: 'support_request.answered', entityType: 'support_request', entityId: id, before: { status: row.status }, after: { status: input.status, note }, ip });
         broadcastEvent('support:updated', { id });
+        if (row.kind === 'bags' && input.status === 'done')
+            broadcastEvent('bags:updated', { locationId: row.location_id });
         return { ok: true };
     }
-    // ---------------------------------------------------------------- stationery of a store
+    // ---------------------------------------------------------------- stationery and housekeeping materials of a store
     /** The stores whose list this person keeps: the Junior Admin Manager, the store's managers, and whoever sees everything. */
-    static async stationeryStores(user) {
+    static async listStores(user, kind) {
         // HR accepts and hands over, but does not change what the store has.
         if (HR_ROLES.includes(user.roleSlug))
             return [];
@@ -307,21 +347,21 @@ export class SupportRequestService {
             .map((l) => ({ id: Number(l.id), name: l.name }));
         const mine = [];
         for (const l of stores)
-            if (await SupportRequestService.mayAnswer(user, { kind: 'stationery', location_id: l.id, raised_by: 0 }))
+            if (await SupportRequestService.mayAnswer(user, { kind, location_id: l.id, raised_by: 0 }))
                 mine.push(l);
         return mine;
     }
-    static async stationery(user, locationId) {
-        const stores = await SupportRequestService.stationeryStores(user);
+    static async stock(user, kind, locationId) {
+        const stores = await SupportRequestService.listStores(user, kind);
         if (stores.length === 0)
             throw ApiError.forbidden('The Junior Admin Manager keeps this list.');
         const store = locationId ? stores.find((l) => l.id === locationId) : stores.find((l) => l.id === Number(user.locationId)) ?? stores[0];
         if (!store)
             throw ApiError.forbidden('You do not keep the list of this store.');
-        return { stores, locationId: store.id, items: await stationeryOf(store.id) };
+        return { stores, locationId: store.id, items: await itemsOf(kind, store.id) };
     }
-    static async addStationery(user, locationId, items, ip) {
-        const have = await SupportRequestService.stationery(user, locationId);
+    static async addStock(user, kind, locationId, items, ip) {
+        const have = await SupportRequestService.stock(user, kind, locationId);
         const names = new Set(have.items.map((i) => i.name.toLowerCase()));
         const fresh = items.map((i) => ({ name: i.name.replace(/\s+/g, ' ').trim(), quantity: i.quantity }));
         for (const { name } of fresh) {
@@ -331,20 +371,20 @@ export class SupportRequestService {
         }
         // Something taken off the list earlier comes back under its name.
         for (const i of fresh) {
-            await execute('INSERT INTO stationery_items (location_id, name, quantity, updated_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name), quantity = VALUES(quantity), is_active = 1, updated_by = VALUES(updated_by)', [locationId, i.name, i.quantity, user.id]);
+            await execute('INSERT INTO stationery_items (location_id, kind, name, quantity, updated_by) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name), quantity = VALUES(quantity), is_active = 1, updated_by = VALUES(updated_by)', [locationId, kind, i.name, i.quantity, user.id]);
         }
-        await recordAudit({ actorId: user.id, action: 'stationery.added', entityType: 'location', entityId: locationId, after: { items: fresh }, ip });
-        return SupportRequestService.stationery(user, locationId);
+        await recordAudit({ actorId: user.id, action: `${kind}.added`, entityType: 'location', entityId: locationId, after: { items: fresh }, ip });
+        return SupportRequestService.stock(user, kind, locationId);
     }
-    static async changeStationery(user, id, input, ip) {
-        const item = await queryOne('SELECT location_id, name, quantity FROM stationery_items WHERE id = ? AND is_active = 1', [id]);
+    static async changeStock(user, id, input, ip) {
+        const item = await queryOne('SELECT location_id, kind, name, quantity FROM stationery_items WHERE id = ? AND is_active = 1', [id]);
         if (!item)
             throw ApiError.notFound('This is no longer in the list.');
         const locationId = Number(item.location_id);
-        await SupportRequestService.stationery(user, locationId);
+        await SupportRequestService.stock(user, item.kind, locationId);
         await execute('UPDATE stationery_items SET quantity = ?, is_active = ?, updated_by = ? WHERE id = ?', [input.quantity ?? item.quantity, input.active === false ? 0 : 1, user.id, id]);
-        await recordAudit({ actorId: user.id, action: 'stationery.changed', entityType: 'stationery_item', entityId: id, before: { name: item.name, quantity: Number(item.quantity) }, after: input, ip });
-        return SupportRequestService.stationery(user, locationId);
+        await recordAudit({ actorId: user.id, action: `${item.kind}.changed`, entityType: 'stationery_item', entityId: id, before: { name: item.name, quantity: Number(item.quantity) }, after: input, ip });
+        return SupportRequestService.stock(user, item.kind, locationId);
     }
     /** Used by FileService: a photo of a request is seen by whoever asked and whoever answers. */
     static async mayReadPhoto(user, fileId) {

@@ -2,6 +2,7 @@ import { query, queryOne, transaction, txQuery, txQueryOne } from '../db/index.j
 import { recordAudit } from '../lib/audit.js';
 import { BILLER_DAILY_TASKS, isBiller, isBillingUnit } from '../lib/billing.js';
 import { today } from '../lib/dates.js';
+import { HOUSEKEEPING_TASK_SET } from '../lib/supplies.js';
 import { UNTOUCHED } from '../lib/taskState.js';
 /**
  * Changes to the data of a running system that happen once. Each keeps its own key in system_settings,
@@ -101,6 +102,15 @@ export async function correctBillerDesignation() {
         await recordAudit({ actorId: null, action: 'employee.biller_designation_corrected', entityType: 'employee', entityId: c.id, before: c.before, after: c.after });
     }
     return changed.length;
+}
+export const HOUSEKEEPING_DESIGNATION = 'housekeeping_supervisor_designation';
+/** The new designation, to choose in Employees. An administrator who removes it afterwards is not overridden. */
+export async function addHousekeepingDesignation() {
+    return once(HOUSEKEEPING_DESIGNATION, async (conn) => {
+        if (await txQueryOne(conn, 'SELECT id FROM designations WHERE LOWER(TRIM(title)) = ? LIMIT 1', [HOUSEKEEPING_TASK_SET.toLowerCase()]))
+            return;
+        await conn.query("INSERT INTO designations (title, code, level, is_active) VALUES (?, 'HOUSEKEEPING_SUPERVISOR', 9, 1)", [HOUSEKEEPING_TASK_SET]);
+    });
 }
 /** What is already switched, for the tests and the start-up log. */
 export const doneUpdates = async () => (await query('SELECT setting_key FROM system_settings WHERE setting_key IN (?)', [[HEADS_ONLY, BILLER_LIST, BILLER_DESIGNATION]])).map((r) => r.setting_key);

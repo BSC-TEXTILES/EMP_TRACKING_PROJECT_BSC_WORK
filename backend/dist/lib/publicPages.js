@@ -6,7 +6,7 @@ import path from 'node:path';
  */
 const APP_ROUTES = [
     '/', '/setup', '/login', '/register', '/forgot-password', '/reset-password', '/qr/:code/:page?/:slug?',
-    '/dashboard', '/my-section/:step?', '/approvals', '/leaving', '/support-requests', '/attendance-report', '/health-report',
+    '/dashboard', '/my-section/:step?', '/approvals', '/leaving', '/support-requests', '/carry-bags', '/attendance-report', '/health-report',
     '/employee-requests', '/heads-work', '/head-locations', '/id-cards', '/store-comparison',
     '/mall/overview', '/mall/employees', '/mall/floor-sections', '/mall/attendance', '/mall/checklist', '/mall/grooming',
     '/mall/audit-issues', '/mall/stock', '/mall/sales', '/mall/reports', '/mall/employee-records', '/mall/employee-import', '/mall/store-directory',
