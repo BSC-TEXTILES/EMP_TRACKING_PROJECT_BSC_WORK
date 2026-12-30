@@ -86,7 +86,7 @@ export function MyEmployeeDetails() {
           <div><dt className="text-xs text-ink-500">Email</dt><dd className="font-medium">{detail.email || '—'}</dd></div>
           <div><dt className="text-xs text-ink-500">Assigned Location</dt><dd className="font-medium">{ctx.locationName} ({ctx.locationCode})</dd></div>
           <div><dt className="text-xs text-ink-500">Assigned Floor</dt><dd className="font-medium">{ctx.floorName ?? 'Unassigned'}</dd></div>
-          <div><dt className="text-xs text-ink-500">Assigned Section</dt><dd className="font-medium">{ctx.sectionName ?? detail.departmentName ?? 'General'}</dd></div>
+          <div><dt className="text-xs text-ink-500">Department / Section</dt><dd className="font-medium">{ctx.sectionName ?? detail.departmentName ?? 'General'}</dd></div>
           <div><dt className="text-xs text-ink-500">Joining Date</dt><dd className="font-medium">{detail.joiningDate ? formatDate(detail.joiningDate) : '—'}</dd></div>
         </dl>
       </Card>

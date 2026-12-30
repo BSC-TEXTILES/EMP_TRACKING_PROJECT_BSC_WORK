@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { api, errorMessage, fileUrl } from '../../lib/api';
+import { Link } from 'react-router-dom';
+import { api, errorMessage } from '../../lib/api';
 import { cx, formatDate, todayDateString } from '../../lib/format';
 import { photoUnderLimit } from '../../lib/photo';
 import { useAuth } from '../../contexts/AuthContext';
@@ -7,6 +8,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Avatar, EmptyState, Field, Modal, Skeleton } from '../../components/ui';
 import { Icon } from '../../components/icons';
+import { TaskPhotos } from '../../components/TaskPhotos';
 import { AddFile } from '../../components/EmployeeDocuments';
 
 /** The daily SOPs of a section / department head, the extra tasks given to them, and how far their staff are. Laid out for a phone. */
@@ -48,6 +50,7 @@ export function TasksStep({ unit, registerUrl, sops, date, onDate }: { unit: { d
                 className={cx('min-h-11 rounded-lg border px-3 text-base font-medium', date === day ? 'border-brand-600 bg-brand-50 text-brand-900' : 'border-ink-300 text-ink-700')}>{label}</button>
             ))}
           </div>
+          <Link to="/daily-figures" className="flex min-h-11 items-center gap-2 text-base font-medium text-brand-700"><Icon name="chart" size={18} /> What I entered on earlier days</Link>
           {date !== today && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">You are filling in {formatDate(date)}. Give the figures as they were at closing time that day.</p>}
           {biller ? (
             <>
@@ -236,9 +239,9 @@ function MyTasks({ date }: { date: string }) {
                   <p className="break-words text-sm text-ink-700">{t.title}</p>
                   {t.needsNumber && <p className="break-words text-sm font-medium text-ink-900">{t.numberValue === null ? 'No number given' : `${t.numberLabel ?? 'Number'}: ${Number(t.numberValue).toLocaleString('en-IN')}`}</p>}
                   <p className="text-xs text-ink-600">{t.status === 'pending_approval' ? 'Waiting for your manager to check' : 'Checked'}</p>
-                  <Photos ids={t.photoIds} title={t.title} />
+                  {t.photoIds.length > 0 && <div className="my-1.5"><TaskPhotos ids={t.photoIds} title={t.title} /></div>}
                 </div>
-                {t.canCorrect && (t.needsNumber || t.needsPhoto || t.photoRequired) && <button type="button" className="btn-secondary min-h-11 shrink-0" aria-label={`${t.photoRequired ? 'Add photo' : 'Change'}: ${t.title}`} disabled={saving !== null} onClick={() => setFinishing(t)}>{t.photoRequired ? 'Add photo' : 'Change'}</button>}
+                {t.canCorrect && (t.needsNumber || t.needsPhoto || t.photoRequired) && <button type="button" className="btn-secondary min-h-11 shrink-0" aria-label={`${t.photoRequired && !t.needsNumber ? 'Add photo' : 'Change'}: ${t.title}`} disabled={saving !== null} onClick={() => setFinishing(t)}>{t.photoRequired && !t.needsNumber ? 'Add photo' : 'Change'}</button>}
               </li>
             ))}
           </ul>
@@ -246,16 +249,6 @@ function MyTasks({ date }: { date: string }) {
       )}
       {finishing && <FinishModal task={finishing} day={isToday ? finishing.dueDate ?? date : date} busy={saving !== null} onClose={() => setFinishing(null)} onDone={(input) => void finish(finishing, input)} />}
     </>
-  );
-}
-
-/** Photos already saved with a task. A tap opens one in full size. */
-function Photos({ ids, title }: { ids: number[]; title: string }) {
-  if (ids.length === 0) return null;
-  return (
-    <ul className="my-1.5 flex flex-wrap gap-2">
-      {ids.map((id, i) => <li key={id}><a href={fileUrl(id)} target="_blank" rel="noreferrer" aria-label={`Open photo ${i + 1} of ${title}`}><img src={fileUrl(id)} alt={`Photo ${i + 1} of ${title}`} loading="lazy" className="h-14 w-14 rounded-lg border border-ink-200 object-cover" /></a></li>)}
-    </ul>
   );
 }
 
@@ -295,7 +288,8 @@ function FinishModal({ task, day, busy, onClose, onDone }: { task: DayTask; day:
     e.preventDefault();
     if (noNumber && note.trim().length < 5) return setError('Write why you cannot give the number.');
     if (task.needsNumber && !noNumber && (value.trim() === '' || !Number.isFinite(Number(value)))) return setError('Enter the number first.');
-    if (task.photoRequired && photos.length === 0 && (task.canCorrect || task.photoIds.length === 0)) return setError('Add at least one photo first.');
+    const newNumber = task.needsNumber && (noNumber || Number(value) !== (task.numberValue === null ? null : Number(task.numberValue)));
+    if (task.photoRequired && photos.length === 0 && (task.photoIds.length === 0 || (task.canCorrect && !newNumber))) return setError('Add at least one photo first.');
     setError('');
     return onDone({ note, photos, number: task.needsNumber && !noNumber ? Number(value) : null, noNumber });
   };
@@ -319,7 +313,7 @@ function FinishModal({ task, day, busy, onClose, onDone }: { task: DayTask; day:
           <div>
             <span className="label">{!task.photoRequired ? 'Photo (optional)' : task.photoIds.length > 0 ? 'Photos' : 'Photos (at least one)'}</span>
             {task.photoRequired && task.description && !task.canCorrect && <p className="mb-2 text-sm text-ink-600">{task.description}</p>}
-            <Photos ids={task.photoIds} title={task.title} />
+            {task.photoIds.length > 0 && <div className="my-1.5"><TaskPhotos ids={task.photoIds} title={task.title} /></div>}
             {photos.length > 0 && <ul className="space-y-2">{photos.map((file, i) => <Chosen key={`${i}-${file.name}-${file.lastModified}`} file={file} busy={busy} onRemove={() => setPhotos(photos.filter((p) => p !== file))} />)}</ul>}
             {photos.length < MAX_PHOTOS && <AddFile label={onPhone ? 'Choose from gallery' : task.photoRequired ? 'Choose photos' : 'Choose a file'} name={task.title} photoOnly={onPhone || task.photoRequired} multiple={task.photoRequired} busy={false} disabled={busy} onFiles={add} />}
           </div>

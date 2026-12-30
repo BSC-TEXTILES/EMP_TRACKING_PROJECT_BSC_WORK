@@ -182,7 +182,7 @@ export default function DepartmentEod() {
     <div className="touch space-y-5">
       <PageHeader
         title="Department EOD Report"
-        description={`One report for the day from what is already saved: attendance, ${biller ? '' : 'stock, '}SOPs, tasks, issues and queries. Generate it, add your remarks and submit.`}
+        description={`One report for the day from what is already saved: attendance, SOPs, tasks, issues and queries. Generate it, add your remarks and submit.`}
         actions={
           <button type="button" className="btn-secondary print:hidden" onClick={() => window.print()}>
             Print View

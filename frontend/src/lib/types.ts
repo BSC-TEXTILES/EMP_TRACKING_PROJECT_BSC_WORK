@@ -127,6 +127,9 @@ export interface TaskSummary {
   metricLabel?: string | null;
   metricValue?: number | null;
   metricUnit?: string | null;
+  /** Photos added to the task, and what was written when it was finished (lists only). */
+  photoIds?: number[];
+  note?: string | null;
   verificationStatus?: string | null;
   assignments?: {
     id: number;

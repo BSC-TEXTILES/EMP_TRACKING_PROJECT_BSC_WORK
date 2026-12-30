@@ -101,6 +101,7 @@ storeOrgRouter.patch(
         isActive: z.boolean().optional(),
         supervisorEmployeeId: z.coerce.number().int().positive().nullable().optional(),
         force: z.boolean().optional(),
+        locationId: z.coerce.number().int().positive().optional(),
       }),
       req.body,
     );

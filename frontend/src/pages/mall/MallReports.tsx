@@ -5,7 +5,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { Card, EmptyState, PageHeader, Skeleton } from '../../components/ui';
 
-type ReportType = 'employee' | 'attendance' | 'checklist' | 'stock';
+type ReportType = 'employee' | 'attendance' | 'checklist';
 
 interface ReportPreview {
   title: string;
@@ -20,8 +20,7 @@ interface StructureData {
 
 export default function MallReports() {
   const toast = useToast();
-  const { canAny, user } = useAuth();
-  const isUnitHead = Boolean(user?.headView);
+  const { canAny } = useAuth();
   const [structure, setStructure] = useState<StructureData | null>(null);
   const [reportType, setReportType] = useState<ReportType>('attendance');
   const [fromDate, setFromDate] = useState(() => todayDateString());
@@ -116,7 +115,6 @@ export default function MallReports() {
               <option value="employee">Employee</option>
               <option value="attendance">Attendance</option>
               {canAny('*', 'audit.conduct', 'audit.verify') && <option value="checklist">Daily Checklist</option>}
-              {!isUnitHead && <option value="stock">Stock</option>}
             </select>
           </div>
           <div>

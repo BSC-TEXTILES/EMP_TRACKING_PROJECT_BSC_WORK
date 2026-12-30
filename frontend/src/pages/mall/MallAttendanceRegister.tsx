@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api';
 import { cx, todayDateString } from '../../lib/format';
 import { showList } from '../../lib/motion';
 import { useToast } from '../../contexts/ToastContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
-import { Avatar, Badge, Card, ConfirmDialog, EmptyState, Modal, Skeleton, PageHeader, StatCard, Tabs } from '../../components/ui';
+import { Avatar, Badge, Card, ConfirmDialog, EmptyState, Modal, Skeleton, PageHeader, Tabs } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import { MonthlyAttendanceMatrix } from '../../components/MonthlyAttendanceMatrix';
 import { HolidayCalendar } from '../../components/attendance/HolidayCalendar';
 import { GroomingPolicyModal } from '../../components/attendance/GroomingPolicyModal';
+import { CountTiles, type CountTile } from '../../components/attendance/CountTiles';
 import { StatusButtons, StatusSelect } from '../../components/attendance/StatusControls';
 import { ShiftName, ShiftRequests, useShiftWaiting, type PendingShift, type ShiftMode } from '../../components/attendance/ShiftChange';
 import {
@@ -153,6 +154,10 @@ export default function MallAttendanceRegister() {
   const [policyModalOpen, setPolicyModalOpen] = useState(false);
   const [sessionForm, setSessionForm] = useState<SessionTimes | null>(null);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
+  // The checklist of a person opens with a tap; whoever ticks it all day can keep every list open.
+  const [openGrooming, setOpenGrooming] = useState<Set<number>>(new Set());
+  const [allGrooming, setAllGrooming] = useState(() => { try { return localStorage.getItem('attendance.showGrooming') === '1'; } catch { return false; } });
+  const keepGrooming = (on: boolean) => { setAllGrooming(on); setOpenGrooming(new Set()); try { localStorage.setItem('attendance.showGrooming', on ? '1' : '0'); } catch { /* not remembered */ } };
   const requestSeq = useRef(0);
   const inFlight = useRef(0);
   const reloadTimer = useRef<number | undefined>(undefined);
@@ -416,18 +421,17 @@ export default function MallAttendanceRegister() {
   const anyFilter = Boolean(searchInput) || Object.values(filters).some(Boolean);
   const exportFile = (format: 'xlsx' | 'pdf') => window.open(`/api/mall/attendance-register/export-daily?${filterParams({ format })}`, '_blank');
 
-  type Tile = { key: string; label: string; value?: number; hint: string; tone: 'neutral' | 'success' | 'danger' | 'brand' | 'warning'; icon: Parameters<typeof Icon>[0]['name']; active?: boolean; onClick?: () => void };
   const tap = (only: Partial<Filters>) => { cardTapped.current = true; setFilter({ status: '', lateOnly: '', groomingStatus: '', ...only }); };
   const statusTile = (status: string) => ({ key: status, active: filters.status === status, onClick: () => tap(filters.status === status ? {} : { status }) });
-  const tiles: Tile[] = [
-    { key: 'all', label: 'Employees', value: s?.total, hint: s ? `Holiday ${s.holidayCount}, weekly off ${s.weeklyOffCount}` : '', tone: 'neutral', icon: 'users', active: !filters.status && !filters.lateOnly && !filters.groomingStatus, onClick: () => tap({}) },
-    { ...statusTile('not_marked'), label: 'Not marked', value: s?.notMarkedCount, hint: 'Still to do', tone: 'warning', icon: 'activity' },
-    { ...statusTile('present'), label: 'Present', value: s?.presentCount, hint: s ? `Holiday Present ${s.holidayPresentCount}` : '', tone: 'success', icon: 'check' },
-    { ...statusTile('absent'), label: 'Absent', value: s?.absentCount, hint: 'Marked absent', tone: 'danger', icon: 'user' },
-    { ...statusTile('half_day'), label: 'Half day', value: s?.halfDayCount, hint: s ? `Morning ${s.morningHalfCount}, afternoon ${s.afternoonHalfCount}` : '', tone: 'warning', icon: 'clock' },
-    { ...statusTile('on_leave'), label: 'Leave', value: s?.onLeaveCount, hint: 'On leave', tone: 'brand', icon: 'calendar' },
-    { key: 'late', label: 'Late', value: s?.lateArrivalsCount, hint: 'After the shift started', tone: 'warning', icon: 'clock', active: Boolean(filters.lateOnly), onClick: () => tap(filters.lateOnly ? {} : { lateOnly: 'true' }) },
-    { key: 'grooming', label: 'Grooming to do', value: s?.groomingPendingCount, hint: s ? `${s.groomingCompletedCount ?? 0} completed` : '', tone: 'neutral', icon: 'check', active: Boolean(filters.groomingStatus), onClick: () => tap(filters.groomingStatus ? {} : { groomingStatus: 'pending' }) },
+  const tiles: CountTile[] = [
+    { key: 'all', label: 'Everyone', value: s?.total, hint: s ? `Holiday ${s.holidayCount}, weekly off ${s.weeklyOffCount}` : '', tone: 'neutral', active: !filters.status && !filters.lateOnly && !filters.groomingStatus, onClick: () => tap({}) },
+    { ...statusTile('not_marked'), label: 'Not marked', value: s?.notMarkedCount, hint: 'Still to do', tone: 'neutral' },
+    { ...statusTile('present'), label: 'Present', value: s?.presentCount, hint: s ? `Holiday Present ${s.holidayPresentCount}` : '', tone: 'success' },
+    { ...statusTile('absent'), label: 'Absent', value: s?.absentCount, hint: 'Marked absent', tone: 'danger' },
+    { ...statusTile('half_day'), label: 'Half day', value: s?.halfDayCount, hint: s ? `Morning ${s.morningHalfCount}, afternoon ${s.afternoonHalfCount}` : '', tone: 'warning' },
+    { ...statusTile('on_leave'), label: 'Leave', value: s?.onLeaveCount, hint: 'On leave', tone: 'brand' },
+    { key: 'late', label: 'Late', value: s?.lateArrivalsCount, hint: 'After the shift started', tone: 'violet', active: Boolean(filters.lateOnly), onClick: () => tap(filters.lateOnly ? {} : { lateOnly: 'true' }) },
+    { key: 'grooming', label: 'Grooming to do', value: s?.groomingPendingCount, hint: s ? `${s.groomingCompletedCount ?? 0} completed` : '', tone: 'sky', active: Boolean(filters.groomingStatus), onClick: () => tap(filters.groomingStatus ? {} : { groomingStatus: 'pending' }) },
   ];
   const shownTile = tiles.find((t) => t.key !== 'all' && t.active);
 
@@ -471,8 +475,9 @@ export default function MallAttendanceRegister() {
   const historyButton = (row: AttendanceRow, cls: string) => (
     <button type="button" className={cx('btn-ghost', cls)} title="Change history" aria-label={`Change history of ${row.fullName}`} onClick={() => void openHistory(row)}><Icon name="activity" size={16} /></button>
   );
+  /** On phones one below the other with big buttons; in the table side by side. */
   const grooming = (row: AttendanceRow, large = false) => (
-    <div className="space-y-1 text-sm">
+    <div className={large ? 'space-y-1 text-sm' : 'grid gap-x-8 gap-y-1.5 text-sm sm:grid-cols-2 xl:grid-cols-3'}>
       {(row.groomingItems ?? []).map((item) => {
         const busy = togglingKey === `${row.employeeId}:${item.key}`;
         const na = item.status === 'not_applicable';
@@ -496,9 +501,23 @@ export default function MallAttendanceRegister() {
           <option value="male">Male</option>
         </select>
       )}
-      {!large && <Badge tone={groomingCompliance(row.groomingItems ?? []).isCompliant ? 'success' : 'warning'}>{groomingCompliance(row.groomingItems ?? []).label}</Badge>}
     </div>
   );
+  const groomingShown = (row: AttendanceRow) => ((row.groomingItems?.length ?? 0) > 0 || Boolean(row.genderMissing && canEdit)) && (allGrooming || openGrooming.has(row.employeeId));
+  const groomingBadge = (row: AttendanceRow) => {
+    if (!row.groomingItems?.length && !(row.genderMissing && canEdit)) return <span className="text-sm text-ink-500">None</span>;
+    const c = groomingCompliance(row.groomingItems ?? []);
+    const open = groomingShown(row);
+    return (
+      <button type="button" disabled={allGrooming} aria-expanded={open} aria-label={`Grooming checklist of ${row.fullName}, ${c.checked} of ${c.applicable} done`}
+        onClick={() => setOpenGrooming((prev) => { const next = new Set(prev); if (!next.delete(row.employeeId)) next.add(row.employeeId); return next; })}
+        className={cx('inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm font-medium tabular-nums', c.isCompliant ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-ink-300 bg-surface text-ink-800', !allGrooming && 'hover:border-brand-500')}>
+        {c.isCompliant && <Icon name="check" size={14} />}{c.checked} of {c.applicable}
+        {!allGrooming && <Icon name="chevronDown" size={14} className={cx('transition-transform', open && 'rotate-180')} />}
+      </button>
+    );
+  };
+  const columns = canEdit ? 7 : 6;
   const toggleSelected = (id: number) => setSelected((prev) => { const next = new Set(prev); if (!next.delete(id)) next.add(id); return next; });
 
   return (
@@ -513,6 +532,8 @@ export default function MallAttendanceRegister() {
         }[viewMode]}
         actions={viewMode === 'daily' && data ? (
           <>
+            <button type="button" className="btn-secondary btn-sm" onClick={() => exportFile('xlsx')}><Icon name="download" size={14} /> Excel</button>
+            <button type="button" className="btn-secondary btn-sm" onClick={() => exportFile('pdf')}><Icon name="download" size={14} /> PDF</button>
             {canEdit && <button type="button" className="btn-secondary btn-sm" onClick={() => setPolicyModalOpen(true)}>Grooming checklist</button>}
             {data.canOverride && <button type="button" className="btn-secondary btn-sm" onClick={() => { setSessionForm(data.sessionTimes); setSettingsOpen(true); }}>Half-day timings</button>}
           </>
@@ -548,23 +569,13 @@ export default function MallAttendanceRegister() {
           )}
 
           {/* Counts follow every filter except the status; a tap shows only those people. */}
-          <div className="hidden gap-3 sm:grid sm:grid-cols-2 lg:grid-cols-4">
-            {tiles.map((t) => <StatCard key={t.key} label={t.label} value={t.value ?? '—'} hint={t.hint} tone={t.tone} icon={<Icon name={t.icon} size={18} />} active={t.active} onClick={t.onClick} />)}
-          </div>
-          <div className="grid grid-cols-3 gap-1.5 sm:hidden">
-            {tiles.filter((t) => t.key !== 'grooming' && t.key !== 'late').map((t) => (
-              <button key={t.key} type="button" aria-pressed={t.active} onClick={t.onClick} className={cx('min-h-14 rounded-lg border px-2 text-left', t.active ? 'border-brand-700 bg-brand-50' : 'border-ink-200 bg-surface')}>
-                <span className="block text-lg font-semibold leading-tight tabular-nums text-ink-900">{t.value ?? '—'}</span>
-                <span className="block text-xs text-ink-600">{t.label}</span>
-              </button>
-            ))}
-          </div>
+          <CountTiles tiles={tiles} marked={s ? s.total - s.notMarkedCount : undefined} total={s?.total} />
 
           <Card className="card-pad space-y-3">
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-[2fr_1fr_1fr_1fr_auto] lg:items-end">
               <label className="col-span-2 block lg:col-span-1">
                 <span className="label">Find a person</span>
-                <input type="search" className="input" placeholder="Name, employee ID or mobile number" value={searchInput} onChange={(e) => { setSearchInput(e.target.value); setPage(1); }} />
+                <input type="search" className="input" placeholder="Name, employee ID or mobile" value={searchInput} onChange={(e) => { setSearchInput(e.target.value); setPage(1); }} />
               </label>
               <label className="block">
                 <span className="label">Date</span>
@@ -590,18 +601,6 @@ export default function MallAttendanceRegister() {
                 {pick('Full or half day', 'attendanceType', [{ value: 'full_day', label: 'Full day' }, { value: 'half_day', label: 'Half day' }, { value: 'morning', label: 'Morning half' }, { value: 'afternoon', label: 'Afternoon half' }], 'Both')}
               </div>
             )}
-            <div className="flex flex-wrap items-center gap-2">
-              {canEdit && !data?.isFuture && (
-                <button type="button" className="btn-primary w-full sm:w-auto" disabled={!s?.notMarkedCount} onClick={() => setAllPresentOpen(true)}>
-                  {s?.notMarkedCount ? `Mark the ${s.notMarkedCount} not marked as Present` : 'Everyone is marked'}
-                </button>
-              )}
-              {anyFilter && <button type="button" className="btn-ghost" onClick={clearFilters}>Clear filters</button>}
-              <span className="flex gap-2 sm:ml-auto">
-                <button type="button" className="btn-secondary" onClick={() => exportFile('xlsx')}>Excel</button>
-                <button type="button" className="btn-secondary" onClick={() => exportFile('pdf')}>PDF</button>
-              </span>
-            </div>
             {data?.isFuture && <p className="text-sm text-amber-800">This date is in the future. Only Leave and Holiday can be marked.</p>}
           </Card>
 
@@ -618,10 +617,21 @@ export default function MallAttendanceRegister() {
 
           <div ref={listRef} className="scroll-mt-20">
           <Card className="overflow-hidden">
-            {shownTile && (
-              <div role="status" className="flex flex-wrap items-center justify-between gap-x-3 border-b border-ink-100 px-4 py-2 text-sm text-ink-800">
-                <span>Showing only: <strong className="font-semibold text-ink-900">{shownTile.label}</strong> ({total})</span>
-                <button type="button" className="btn-ghost btn-sm" onClick={() => tap({})}>Show everyone</button>
+            {data && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-ink-200 px-4 py-2.5">
+                <p role="status" className="mr-auto text-sm text-ink-700">
+                  <strong className="font-semibold text-ink-900">{shownTile ? shownTile.label : data.dateFormatted}</strong> · {total} {total === 1 ? 'person' : 'people'}
+                  {shownTile && <button type="button" className="btn-ghost btn-sm ml-2" onClick={() => tap({})}>Show everyone</button>}
+                  {anyFilter && !shownTile && <button type="button" className="btn-ghost btn-sm ml-2" onClick={clearFilters}>Clear filters</button>}
+                </p>
+                <label className="hidden items-center gap-2 text-sm text-ink-700 lg:flex">
+                  <input type="checkbox" checked={allGrooming} onChange={(e) => keepGrooming(e.target.checked)} /> Show grooming checklists
+                </label>
+                {canEdit && !data.isFuture && (
+                  <button type="button" className="btn-primary w-full sm:w-auto" disabled={!s?.notMarkedCount} onClick={() => setAllPresentOpen(true)}>
+                    <Icon name="check" size={16} /> {s?.notMarkedCount ? `Mark the ${s.notMarkedCount} not marked as Present` : 'Everyone is marked'}
+                  </button>
+                )}
               </div>
             )}
             {error ? (
@@ -671,15 +681,22 @@ export default function MallAttendanceRegister() {
                   </thead>
                   <tbody>
                     {records.map((row) => (
-                      <tr key={row.employeeId}>
+                      <Fragment key={row.employeeId}>
+                      <tr className={cx(groomingShown(row) && '[&>td]:border-b-0')}>
                         {canEdit && <td><input type="checkbox" aria-label={`Select ${row.fullName}`} checked={selected.has(row.employeeId)} onChange={() => toggleSelected(row.employeeId)} /></td>}
                         <td>{identity(row)}</td>
                         <td><StatusSelect {...statusProps(row)} /></td>
                         <td>{shift(row)}</td>
                         <td>{arrival(row, 'h-9 w-28')}</td>
-                        <td>{grooming(row)}</td>
+                        <td>{groomingBadge(row)}</td>
                         <td>{historyButton(row, 'btn-sm px-1.5')}</td>
                       </tr>
+                      {groomingShown(row) && (
+                        <tr>
+                          <td colSpan={columns} className="pt-0"><div className="ml-2 rounded-lg bg-ink-50 px-4 py-3 lg:ml-12">{grooming(row)}</div></td>
+                        </tr>
+                      )}
+                      </Fragment>
                     ))}
                   </tbody>
                 </table>

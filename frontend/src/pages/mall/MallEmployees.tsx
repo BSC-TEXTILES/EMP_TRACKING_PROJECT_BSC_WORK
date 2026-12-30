@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, downloadReport, errorMessage } from '../../lib/api';
-import { formatDate } from '../../lib/format';
+import { cx, formatDate, titleize } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Avatar, Badge, Card, EmptyState, Modal, PageHeader, Skeleton } from '../../components/ui';
 import { Icon } from '../../components/icons';
+import { RowMenu } from '../../components/RowMenu';
 import ManageAccessModal from '../../components/ManageAccessModal';
 import BulkOrgAssignmentModal, { type SingleEmployeePreset } from '../../components/BulkOrgAssignmentModal';
 import EditEmployeeModal from '../../components/EditEmployeeModal';
@@ -103,6 +104,7 @@ export default function MallEmployees() {
   const [locationId, setLocationId] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   const [selected, setSelected] = useState<EmployeeRow | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<FullEmployeeDetail | null>(null);
@@ -236,464 +238,309 @@ export default function MallEmployees() {
     setPage(1);
   };
 
+  const clearAll = () => { setDepartmentId(''); clearFilters(); };
+  const moreCount = [floorId, sectionId, designationId].filter(Boolean).length;
+  const anyFilter = Boolean(search || locationId || departmentId || status) || moreCount > 0;
+  const allOnPage = sortedItems.length > 0 && sortedItems.every((e) => selectedIds.includes(e.id));
+  const toggleOne = (id: number) => setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const togglePage = () => {
+    const pageIds = new Set(sortedItems.map((e) => e.id));
+    setSelectedIds((prev) => (allOnPage ? prev.filter((id) => !pageIds.has(id)) : [...new Set([...prev, ...pageIds])]));
+  };
+  const openBulk = (ids?: number[]) => { setBulkSingleEmp(null); setBulkEmpIds(ids); setBulkOpen(true); };
+  const openAssign = (emp: EmployeeRow) => {
+    setBulkEmpIds(undefined);
+    setBulkSingleEmp({
+      id: emp.id,
+      employeeCode: emp.employeeCode,
+      fullName: emp.fullName,
+      locationId: emp.locationId,
+      locationName: emp.locationName,
+      locationCode: emp.locationCode,
+      departmentId: emp.departmentId ?? null,
+      departmentName: emp.departmentName,
+      floorId: emp.floorId,
+      sectionId: emp.sectionId,
+      designationId: emp.designationId ?? null,
+      designationTitle: emp.designationTitle,
+      roleId: emp.roleId ?? null,
+      managerId: emp.managerId ?? null,
+      status: emp.status,
+    });
+    setBulkOpen(true);
+  };
+  const exportList = () => downloadReport({
+    type: 'employees',
+    format: 'xlsx',
+    ...(locationId ? { locationId } : {}),
+    ...(departmentId ? { departmentId } : {}),
+    ...(floorId ? { floorId } : {}),
+    ...(sectionId ? { sectionId } : {}),
+    ...(designationId ? { designationId } : {}),
+    ...(status ? { status } : {}),
+    ...(search.trim() ? { search: search.trim() } : {}),
+  });
+  /** Edit is the everyday action and stays in sight; the others are one tap away. */
+  const rowActions = (emp: EmployeeRow) => (
+    <div className="inline-flex items-center gap-1">
+      {canAssign && <button type="button" className="btn-secondary btn-sm" aria-label={`Edit ${emp.fullName}`} onClick={() => setEditEmployeeId(emp.id)}>Edit</button>}
+      <RowMenu label={`More actions for ${emp.fullName}`} actions={[
+        { label: 'View profile', icon: 'user', onSelect: () => setSelected(emp) },
+        ...(canAssign ? [{ label: 'Assign place', icon: 'mapPin', onSelect: () => openAssign(emp) }] : []),
+        ...(canManageAccess ? [{ label: 'Manage access', icon: 'shield', onSelect: () => setManageAccessId(emp.id) }] : []),
+        ...(canDelete ? [{ label: 'Delete', icon: 'trash', danger: true, onSelect: () => setDeleteTarget(emp) }] : []),
+      ]} />
+    </div>
+  );
+  const statusBadge = (emp: EmployeeRow) => <Badge tone={emp.status === 'active' ? 'success' : 'neutral'}>{emp.status === 'active' ? 'Active' : titleize(emp.status)}</Badge>;
+  const notSet = (text: string) => <span className="text-ink-500">{text}</span>;
+  const place = (emp: EmployeeRow) => [emp.floorName, emp.sectionName].filter(Boolean).join(' · ');
+
   return (
     <div className="w-full space-y-4">
       <PageHeader
-        title="Employee Master"
-        description="Search and filter employees across permitted locations, floors, sections, and designations."
+        title="Employees"
+        description="Find a person, see where they work and change their details."
+        actions={
+          <>
+            <button type="button" className="btn-secondary" onClick={exportList}><Icon name="download" size={16} /> Export</button>
+            {canAssign && <button type="button" className="btn-secondary" onClick={() => navigate('/mall/employee-records?tab=import')}><Icon name="upload" size={16} /> Bulk import</button>}
+            {canAssign && <button type="button" className="btn-secondary" onClick={() => openBulk(selectedIds.length > 0 ? selectedIds : undefined)}><Icon name="users" size={16} /> {selectedIds.length > 0 ? `Bulk assign (${selectedIds.length})` : 'Bulk assign'}</button>}
+            {canAssign && <button type="button" className="btn-primary" onClick={() => setAddOpen(true)}><Icon name="plus" size={16} /> Add employee</button>}
+          </>
+        }
       />
 
-      {/* Search & Combined Filters */}
+      {/* The filters used every day; the rest open with a tap. */}
       <Card className="card-pad space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          <div className="lg:col-span-2">
-            <label className="label">Search Employee</label>
-            <input
-              className="input"
-              placeholder="Name, Employee ID, code, or mobile…"
-              value={search}
-              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-            />
-          </div>
-          <div>
-            <label className="label">Floor</label>
-            <select className="input" value={floorId} onChange={(e) => { setFloorId(e.target.value); setSectionId(''); setPage(1); }}>
-              <option value="">All Floors</option>
-              {floorOptions.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {multiLocation && !locationId && f.locationCode ? `${f.locationCode} · ${f.name}` : f.name}
-                </option>
-              ))}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-[2fr_1fr_1fr_1fr_auto] lg:items-end">
+          <label className="col-span-2 block lg:col-span-1">
+            <span className="label">Find a person</span>
+            <span className="relative block">
+              <Icon name="search" size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-500" />
+              <input type="search" className="input pl-9" placeholder="Name, employee ID or mobile number" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+            </span>
+          </label>
+          {structure && structure.locations.length > 1 && (
+            <label className="block">
+              <span className="label">Store</span>
+              <select className="input" value={locationId} onChange={(e) => { setLocationId(e.target.value); setDepartmentId(''); setFloorId(''); setSectionId(''); setPage(1); }}>
+                <option value="">All stores</option>
+                {structure.locations.map((l) => <option key={l.id} value={l.id}>{l.code} · {l.name}</option>)}
+              </select>
+            </label>
+          )}
+          <label className="block">
+            <span className="label">Department</span>
+            <select className="input" value={departmentId} onChange={(e) => { setDepartmentId(e.target.value); setPage(1); }}>
+              <option value="">All departments</option>
+              {departments
+                .filter((d) => !locationId || d.locationId === null || String(d.locationId) === locationId)
+                .map((d) => <option key={d.id} value={d.id}>{d.name} ({d.code})</option>)}
             </select>
-          </div>
-          <div>
-            <label className="label">Section</label>
-            <select className="input" value={sectionId} onChange={(e) => { setSectionId(e.target.value); setPage(1); }}>
-              <option value="">All Sections</option>
-              {sectionOptions.map((s) => {
-                const floor = s.floorId ? floorById.get(s.floorId) : undefined;
-                const prefix = floorId ? '' : [multiLocation && !locationId ? floor?.locationCode : null, floor?.name].filter(Boolean).join(' · ');
-                return (
-                  <option key={s.id} value={s.id}>
-                    {prefix ? `${prefix} · ${s.name}` : s.name}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-          <div>
-            <label className="label">Designation</label>
-            <select className="input" value={designationId} onChange={(e) => { setDesignationId(e.target.value); setPage(1); }}>
-              <option value="">All Designations</option>
-              {structure?.designations.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="label">Status</label>
+          </label>
+          <label className="block">
+            <span className="label">Status</span>
             <select className="input" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
-              <option value="">All Statuses</option>
+              <option value="">Everyone</option>
               <option value="active">Active</option>
               <option value="inactive">Inactive</option>
             </select>
-          </div>
+          </label>
+          <button type="button" className="btn-secondary self-end" aria-expanded={moreOpen} onClick={() => setMoreOpen(!moreOpen)}>
+            <Icon name="filter" size={14} /> {moreOpen ? 'Fewer filters' : `More filters${moreCount ? ` (${moreCount})` : ''}`}
+          </button>
         </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-3">
-            {structure && structure.locations.length > 1 && (
-              <div className="flex min-w-0 max-w-full items-center gap-2">
-                <span className="text-xs font-semibold text-ink-600">Location:</span>
-                <select aria-label="Filter by location" className="input h-8 w-auto min-w-0 max-w-full py-0 text-xs" value={locationId} onChange={(e) => { setLocationId(e.target.value); setDepartmentId(''); setFloorId(''); setSectionId(''); setPage(1); }}>
-                  <option value="">All Permitted Locations</option>
-                  {structure.locations.map((l) => <option key={l.id} value={l.id}>{l.code} · {l.name}</option>)}
-                </select>
-              </div>
-            )}
-            <select
-              aria-label="Filter by department"
-              className="input h-8 w-auto min-w-0 max-w-full py-0 text-xs"
-              value={departmentId}
-              onChange={(e) => { setDepartmentId(e.target.value); setPage(1); }}
-            >
-              <option value="">All Departments</option>
-              {departments
-                .filter((d) => !locationId || d.locationId === null || String(d.locationId) === locationId)
-                .map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name} ({d.code})
+        {moreOpen && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="block">
+              <span className="label">Floor</span>
+              <select className="input" value={floorId} onChange={(e) => { setFloorId(e.target.value); setSectionId(''); setPage(1); }}>
+                <option value="">All floors</option>
+                {floorOptions.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {multiLocation && !locationId && f.locationCode ? `${f.locationCode} · ${f.name}` : f.name}
                   </option>
                 ))}
-            </select>
-            <span className="text-xs text-ink-500">{total} employee(s) found</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className="btn-secondary btn-sm inline-flex items-center gap-1.5"
-              onClick={() =>
-                downloadReport({
-                  type: 'employees',
-                  format: 'xlsx',
-                  ...(locationId ? { locationId } : {}),
-                  ...(departmentId ? { departmentId } : {}),
-                  ...(floorId ? { floorId } : {}),
-                  ...(sectionId ? { sectionId } : {}),
-                  ...(designationId ? { designationId } : {}),
-                  ...(status ? { status } : {}),
-                  ...(search.trim() ? { search: search.trim() } : {}),
-                })
-              }
-            >
-              <Icon name="download" size={14} />
-              <span>Export</span>
-            </button>
-            {canAssign && (
-              <button
-                type="button"
-                className="btn-primary btn-sm inline-flex items-center gap-1.5"
-                onClick={() => setAddOpen(true)}
-              >
-                <Icon name="plus" size={14} />
-                <span>Add Employee</span>
-              </button>
-            )}
-            {canAssign && (
-              <button
-                type="button"
-                className="btn-secondary btn-sm inline-flex items-center gap-1.5"
-                onClick={() => navigate('/mall/employee-records?tab=import')}
-              >
-                <Icon name="file" size={14} />
-                <span>Bulk Import</span>
-              </button>
-            )}
-            {canAssign && (
-              <button
-                type="button"
-                className="btn-primary btn-sm inline-flex items-center gap-1.5"
-                onClick={() => {
-                  setBulkSingleEmp(null);
-                  setBulkEmpIds(selectedIds.length > 0 ? selectedIds : undefined);
-                  setBulkOpen(true);
-                }}
-              >
-                <Icon name="users" size={14} />
-                <span>{selectedIds.length > 0 ? `Bulk Assign (${selectedIds.length})` : 'Bulk Assign'}</span>
-              </button>
-            )}
-            <div className="inline-flex rounded-md border border-ink-300 bg-ink-50 p-0.5">
-              <button
-                type="button"
-                onClick={() => setViewMode('table')}
-                className={`rounded px-2.5 py-1 text-xs font-medium transition ${
-                  viewMode === 'table' ? 'bg-brand-700 text-white' : 'text-ink-600 hover:text-ink-900'
-                }`}
-              >
-                Table View
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('floor_wise')}
-                className={`rounded px-2.5 py-1 text-xs font-medium transition ${
-                  viewMode === 'floor_wise' ? 'bg-brand-700 text-white' : 'text-ink-600 hover:text-ink-900'
-                }`}
-              >
-                Floor-wise View
-              </button>
-            </div>
-            <select
-              aria-label="Sort employees"
-              className="input h-8 w-auto min-w-0 max-w-full py-0 text-xs"
-              value={sortBy}
-              onChange={(e) => { setSortBy(e.target.value as 'name_asc' | 'name_desc' | 'code_asc' | 'code_desc' | 'floor_asc' | 'status'); setPage(1); }}
-            >
-              <option value="name_asc">Sort: Name (A–Z)</option>
-              <option value="name_desc">Sort: Name (Z–A)</option>
-              <option value="code_asc">Sort: Employee ID (Low–High)</option>
-              <option value="code_desc">Sort: Employee ID (High–Low)</option>
-              <option value="floor_asc">Sort: Floor</option>
-              <option value="status">Sort: Status</option>
-            </select>
-            <select
-              aria-label="Show employees per page"
-              className="input h-8 w-auto min-w-0 max-w-full py-0 text-xs"
-              value={pageSize}
-              onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
-            >
-              <option value={25}>Show: 25</option>
-              <option value={50}>Show: 50</option>
-              <option value={100}>Show: 100</option>
-              <option value={200}>Show: 200</option>
-              <option value={500}>Show: 500</option>
-              <option value={1000}>Show: 1000</option>
-              <option value={2000}>Show: All (up to 2000)</option>
-            </select>
-            <button type="button" className="btn-secondary btn-sm" onClick={() => { setDepartmentId(''); clearFilters(); }}>
-              Clear Filters
-            </button>
-          </div>
-        </div>
-
-        {canAssign && selectedIds.length > 0 && (
-          <div className="mt-2 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-brand-900">
-              {selectedIds.length} employee(s) selected
-            </span>
-            <div className="flex items-center gap-2">
-              <button type="button" className="btn-secondary btn-xs" onClick={() => setSelectedIds([])}>
-                Clear Selection
-              </button>
-              <button
-                type="button"
-                className="btn-primary btn-xs"
-                onClick={() => {
-                  setBulkSingleEmp(null);
-                  setBulkEmpIds(selectedIds);
-                  setBulkOpen(true);
-                }}
-              >
-                Bulk Assign ({selectedIds.length})
-              </button>
-              {canDelete && (
-                <button
-                  type="button"
-                  className="btn-danger btn-xs"
-                  onClick={() => setDeleteTarget('bulk')}
-                >
-                  Bulk Delete ({selectedIds.length})
-                </button>
-              )}
-            </div>
+              </select>
+            </label>
+            <label className="block">
+              <span className="label">Section</span>
+              <select className="input" value={sectionId} onChange={(e) => { setSectionId(e.target.value); setPage(1); }}>
+                <option value="">All sections</option>
+                {sectionOptions.map((s) => {
+                  const floor = s.floorId ? floorById.get(s.floorId) : undefined;
+                  const prefix = floorId ? '' : [multiLocation && !locationId ? floor?.locationCode : null, floor?.name].filter(Boolean).join(' · ');
+                  return <option key={s.id} value={s.id}>{prefix ? `${prefix} · ${s.name}` : s.name}</option>;
+                })}
+              </select>
+            </label>
+            <label className="block">
+              <span className="label">Designation</span>
+              <select className="input" value={designationId} onChange={(e) => { setDesignationId(e.target.value); setPage(1); }}>
+                <option value="">All designations</option>
+                {structure?.designations.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+              </select>
+            </label>
           </div>
         )}
       </Card>
 
-      {/* Master Table */}
-      <Card>
+      {canAssign && selectedIds.length > 0 && (
+        <div className="sticky top-16 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-brand-300 bg-brand-50 px-4 py-2.5 shadow-sm">
+          <span className="mr-auto text-sm font-semibold text-brand-900">{selectedIds.length} selected</span>
+          <button type="button" className="btn-primary btn-sm" onClick={() => openBulk(selectedIds)}>Bulk assign</button>
+          {canDelete && <button type="button" className="btn-danger btn-sm" onClick={() => setDeleteTarget('bulk')}>Delete</button>}
+          <button type="button" className="btn-ghost btn-sm" onClick={() => setSelectedIds([])}>Clear selection</button>
+        </div>
+      )}
+
+      <Card className="overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 border-b border-ink-200 px-4 py-2.5">
+          <p className="mr-auto text-sm text-ink-700"><strong className="font-semibold tabular-nums text-ink-900">{total.toLocaleString('en-IN')}</strong> {total === 1 ? 'person' : 'people'}{anyFilter && ' found'}
+            {anyFilter && <button type="button" className="btn-ghost btn-sm ml-2" onClick={clearAll}>Clear filters</button>}</p>
+          <div className="inline-flex rounded-md border border-ink-300 p-0.5" role="group" aria-label="How to show the list">
+            {([['table', 'list', 'List'], ['floor_wise', 'building', 'By floor']] as const).map(([mode, icon, label]) => (
+              <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}
+                className={cx('inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-sm font-medium', viewMode === mode ? 'bg-brand-700 text-white' : 'text-ink-700 hover:bg-ink-100')}><Icon name={icon} size={14} /> {label}</button>
+            ))}
+          </div>
+          <select aria-label="Sort employees" className="input w-auto" value={sortBy} onChange={(e) => { setSortBy(e.target.value as typeof sortBy); setPage(1); }}>
+            <option value="name_asc">Name, A to Z</option>
+            <option value="name_desc">Name, Z to A</option>
+            <option value="code_asc">Employee ID, low to high</option>
+            <option value="code_desc">Employee ID, high to low</option>
+            <option value="floor_asc">Floor</option>
+            <option value="status">Status</option>
+          </select>
+        </div>
         {error ? (
           <div role="alert" className="flex flex-wrap items-center justify-between gap-3 p-5">
             <p className="text-sm text-red-700">{error}</p>
             <button type="button" className="btn-secondary btn-sm" onClick={() => void load()}>Try again</button>
           </div>
-        ) : loading ? (
-          <div className="p-5"><Skeleton lines={6} /></div>
+        ) : loading && items.length === 0 ? (
+          <div className="p-5"><Skeleton lines={8} /></div>
         ) : items.length === 0 ? (
           <EmptyState
-            title="No matching employees"
-            description="Try adjusting your search or filter criteria."
-            action={<button type="button" className="btn-secondary btn-sm" onClick={() => { setDepartmentId(''); clearFilters(); }}>Clear filters</button>}
+            title="Nobody found"
+            description={anyFilter ? 'Change the search or the filters.' : 'Employees appear here once they are added.'}
+            action={anyFilter ? <button type="button" className="btn-secondary btn-sm" onClick={clearAll}>Clear filters</button> : undefined}
           />
         ) : viewMode === 'floor_wise' ? (
-          <div className="space-y-4 p-4">
+          <div className="space-y-5 p-4">
             {floorGroups.map(({ label: floorLabel, emps: groupEmps }) => (
-              <div key={floorLabel} className="rounded-lg border border-ink-200 bg-ink-50/40 p-3.5">
-                <div className="mb-2.5 flex items-center justify-between border-b border-ink-200 pb-2">
-                  <h3 className="text-sm font-semibold text-brand-900">{floorLabel}</h3>
-                  <Badge tone="neutral">{groupEmps.length} employee(s)</Badge>
-                </div>
-                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              <section key={floorLabel}>
+                <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold text-ink-900">{floorLabel} <span className="font-normal tabular-nums text-ink-600">{groupEmps.length} {groupEmps.length === 1 ? 'person' : 'people'}</span></h2>
+                <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                   {groupEmps.map((emp) => (
-                    <div
-                      key={emp.id}
-                      className="flex items-center justify-between gap-2 rounded-md border border-ink-200 bg-white p-3 transition hover:border-brand-400"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setSelected(emp)}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                      >
-                        <Avatar name={emp.fullName} src={emp.photoUrl} size={32} />
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-ink-900">{emp.fullName}</p>
-                          <p className="truncate text-xs text-ink-500">
-                            {emp.employeeCode} · {emp.sectionName ?? 'No section'}
-                          </p>
-                        </div>
+                    <li key={emp.id} className="flex items-center justify-between gap-2 rounded-lg border border-ink-200 bg-surface p-2.5 hover:border-brand-400">
+                      <button type="button" onClick={() => setSelected(emp)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
+                        <Avatar name={emp.fullName} src={emp.photoUrl} size={36} />
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold text-ink-900">{emp.fullName}</span>
+                          <span className="block truncate text-xs text-ink-600">{emp.employeeCode} · {emp.sectionName ?? 'No section'}</span>
+                        </span>
                       </button>
-                      <button
-                        type="button"
-                        className="btn-secondary btn-sm shrink-0"
-                        onClick={() => setManageAccessId(emp.id)}
-                      >
-                        Access
-                      </button>
-                    </div>
+                      {rowActions(emp)}
+                    </li>
                   ))}
-                </div>
-              </div>
+                </ul>
+              </section>
             ))}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="table-base">
-              <thead>
-                <tr>
-                  {canAssign && (
-                    <th className="w-8">
-                      <input
-                        type="checkbox"
-                        aria-label="Select all on page"
-                        checked={sortedItems.length > 0 && sortedItems.every((e) => selectedIds.includes(e.id))}
-                        onChange={() => {
-                          const allSelected = sortedItems.every((e) => selectedIds.includes(e.id));
-                          const pageIds = new Set(sortedItems.map((e) => e.id));
-                          setSelectedIds((prev) =>
-                            allSelected
-                              ? prev.filter((id) => !pageIds.has(id))
-                              : [...new Set([...prev, ...sortedItems.map((e) => e.id)])],
-                          );
-                        }}
-                      />
-                    </th>
-                  )}
-                  <th>Employee ID</th>
-                  <th>Name</th>
-                  <th>Location</th>
-                  <th>Phone</th>
-                  <th>Department</th>
-                  <th>Floor</th>
-                  <th>Section</th>
-                  <th>Designation</th>
-                  <th>Status</th>
-                  <th className="text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sortedItems.map((emp) => (
-                  <tr key={emp.id} className="cursor-pointer" onClick={() => setSelected(emp)}>
-                    {canAssign && (
-                      <td onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${emp.fullName}`}
-                          checked={selectedIds.includes(emp.id)}
-                          onChange={() =>
-                            setSelectedIds((prev) =>
-                              prev.includes(emp.id) ? prev.filter((x) => x !== emp.id) : [...prev, emp.id],
-                            )
-                          }
-                        />
-                      </td>
-                    )}
-                    <td className="font-mono font-semibold text-brand-800">{emp.employeeCode}</td>
-                    <td>
-                      <div className="flex items-center gap-2.5">
-                        <Avatar name={emp.fullName} src={emp.photoUrl} size={32} />
-                        <div>
-                          <p className="font-semibold text-ink-900">{emp.fullName}</p>
-                          <p className="text-xs text-ink-500">{emp.roleName}</p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap text-xs font-medium text-ink-700">
-                      {emp.locationCode ? `${emp.locationCode} – ${emp.locationName ?? ''}` : (emp.locationName ?? '—')}
-                    </td>
-                    <td>{emp.mobile || '—'}</td>
-                    <td>{emp.departmentName ?? 'Unassigned'}</td>
-                    <td>{emp.floorName ?? 'Unassigned'}</td>
-                    <td>{emp.sectionName ?? 'Unassigned'}</td>
-                    <td>{emp.designationTitle ?? '—'}</td>
-                    <td>
-                      <Badge tone={emp.status === 'active' ? 'success' : 'neutral'}>
-                        {emp.status === 'active' ? 'Active' : emp.status}
-                      </Badge>
-                    </td>
-                    <td className="text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="inline-flex items-center gap-1.5">
-                        {canAssign && (
-                          <button
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            onClick={() => setEditEmployeeId(emp.id)}
-                          >
-                            Edit
-                          </button>
-                        )}
-                        {canAssign && (
-                          <button
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            onClick={() => {
-                              setBulkEmpIds(undefined);
-                              setBulkSingleEmp({
-                                id: emp.id,
-                                employeeCode: emp.employeeCode,
-                                fullName: emp.fullName,
-                                locationId: emp.locationId,
-                                locationName: emp.locationName,
-                                locationCode: emp.locationCode,
-                                departmentId: emp.departmentId ?? null,
-                                departmentName: emp.departmentName,
-                                floorId: emp.floorId,
-                                sectionId: emp.sectionId,
-                                designationId: emp.designationId ?? null,
-                                designationTitle: emp.designationTitle,
-                                roleId: emp.roleId ?? null,
-                                managerId: emp.managerId ?? null,
-                                status: emp.status,
-                              });
-                              setBulkOpen(true);
-                            }}
-                          >
-                            Assign
-                          </button>
-                        )}
-                        {canManageAccess && (
-                          <button
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            onClick={() => setManageAccessId(emp.id)}
-                          >
-                            Manage Access
-                          </button>
-                        )}
-                        {canDelete && (
-                          <button
-                            type="button"
-                            className="btn-danger btn-sm"
-                            onClick={() => setDeleteTarget(emp)}
-                          >
-                            Delete
-                          </button>
-                        )}
-                      </div>
-                    </td>
+          <div className={cx(loading && 'opacity-60')} aria-busy={loading}>
+            <ul className="divide-y divide-ink-100 lg:hidden">
+              {sortedItems.map((emp) => (
+                <li key={emp.id} className="space-y-2 p-3.5">
+                  <div className="flex items-start gap-3">
+                    {canAssign && <input type="checkbox" className="mt-3 h-5 w-5 shrink-0" aria-label={`Select ${emp.fullName}`} checked={selectedIds.includes(emp.id)} onChange={() => toggleOne(emp.id)} />}
+                    <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => setSelected(emp)}>
+                      <Avatar name={emp.fullName} src={emp.photoUrl} size={42} />
+                      <span className="min-w-0">
+                        <span className="block truncate text-base font-semibold text-ink-900">{emp.fullName}</span>
+                        <span className="block truncate text-sm text-ink-600">{[emp.employeeCode, emp.designationTitle ?? emp.roleName].filter(Boolean).join(' · ')}</span>
+                      </span>
+                    </button>
+                    {statusBadge(emp)}
+                  </div>
+                  <div className="flex items-end justify-between gap-3">
+                    <p className="min-w-0 text-sm text-ink-700">
+                      <span className="block truncate">{[emp.locationCode, emp.departmentName ?? 'No department'].filter(Boolean).join(' · ')}</span>
+                      <span className="block truncate text-ink-600">{place(emp) || 'No floor or section'}</span>
+                      {emp.mobile && <a className="font-medium text-brand-700" href={`tel:${emp.mobile}`}>{emp.mobile}</a>}
+                    </p>
+                    {rowActions(emp)}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto lg:block">
+              <table className="table-base">
+                <thead>
+                  <tr>
+                    {canAssign && <th className="w-8"><input type="checkbox" aria-label="Select all on page" checked={allOnPage} onChange={togglePage} /></th>}
+                    <th>Employee</th>
+                    <th>Work</th>
+                    <th>Store and place</th>
+                    <th>Phone</th>
+                    <th>Status</th>
+                    <th><span className="sr-only">Actions</span></th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {sortedItems.map((emp) => (
+                    <tr key={emp.id} className="cursor-pointer" onClick={() => setSelected(emp)}>
+                      {canAssign && (
+                        <td onClick={(e) => e.stopPropagation()}>
+                          <input type="checkbox" aria-label={`Select ${emp.fullName}`} checked={selectedIds.includes(emp.id)} onChange={() => toggleOne(emp.id)} />
+                        </td>
+                      )}
+                      <td>
+                        <div className="flex items-center gap-3">
+                          <Avatar name={emp.fullName} src={emp.photoUrl} size={38} />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-ink-900">{emp.fullName}</p>
+                            <p className="text-xs text-ink-600">{emp.employeeCode} · {emp.roleName}</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <p className="font-medium">{emp.designationTitle ?? notSet('No designation')}</p>
+                        <p className="text-xs text-ink-600">{emp.departmentName ?? 'No department'}</p>
+                      </td>
+                      <td>
+                        <p className="font-medium">{emp.locationName ?? notSet('No store')}{emp.locationCode && <span className="ml-1.5 text-xs font-normal text-ink-600">{emp.locationCode}</span>}</p>
+                        <p className="text-xs text-ink-600">{place(emp) || 'No floor or section'}</p>
+                      </td>
+                      <td className="whitespace-nowrap">{emp.mobile || notSet('Not given')}</td>
+                      <td>{statusBadge(emp)}</td>
+                      <td className="text-right" onClick={(e) => e.stopPropagation()}>{rowActions(emp)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 
         {total > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 px-4 py-3 text-xs text-ink-600">
-            <span>
-              Showing {((page - 1) * pageSize) + 1}–{Math.min(page * pageSize, total)} of {total} employees (Page {page} of {Math.max(1, Math.ceil(total / pageSize))})
-            </span>
-            {total > pageSize && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button type="button" className="btn-secondary btn-sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</button>
-                {Array.from({ length: Math.min(7, Math.ceil(total / pageSize)) }, (_, idx) => {
-                  const totalPages = Math.ceil(total / pageSize);
-                  let pageNum = idx + 1;
-                  if (totalPages > 7) {
-                    const start = Math.max(1, Math.min(page - 3, totalPages - 6));
-                    pageNum = start + idx;
-                  }
-                  return (
-                    <button
-                      key={pageNum}
-                      type="button"
-                      className={pageNum === page ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'}
-                      onClick={() => setPage(pageNum)}
-                    >
-                      {pageNum}
-                    </button>
-                  );
-                })}
-                <button type="button" className="btn-secondary btn-sm" disabled={page * pageSize >= total} onClick={() => setPage((p) => p + 1)}>Next</button>
-              </div>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-200 px-4 py-2.5 text-sm text-ink-700">
+            <span className="tabular-nums">{((page - 1) * pageSize) + 1} to {Math.min(page * pageSize, total)} of {total}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <select aria-label="Show employees per page" className="input w-auto" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
+                {[25, 50, 100, 200, 500, 1000].map((n) => <option key={n} value={n}>{n} per page</option>)}
+                <option value={2000}>All (up to 2000)</option>
+              </select>
+              {total > pageSize && (
+                <>
+                  <button type="button" className="btn-secondary btn-sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</button>
+                  <span className="tabular-nums">Page {page} of {Math.ceil(total / pageSize)}</span>
+                  <button type="button" className="btn-secondary btn-sm" disabled={page * pageSize >= total} onClick={() => setPage((p) => p + 1)}>Next</button>
+                </>
+              )}
+            </div>
           </div>
         )}
       </Card>

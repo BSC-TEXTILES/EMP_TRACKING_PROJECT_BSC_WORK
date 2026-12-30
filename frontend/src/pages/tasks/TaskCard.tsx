@@ -2,6 +2,7 @@ import { Icon } from '../../components/icons';
 import { PriorityBadge, StatusBadge } from '../../components/ui';
 import { cx } from '../../lib/format';
 import type { TaskSummary } from '../../lib/types';
+import { TaskPhotos } from '../../components/TaskPhotos';
 import { displayName, dueLabel, nextAction, slotLabel, type QuickAction, type TaskRole } from './taskConfig';
 
 export function QuickActionButton({
@@ -176,7 +177,7 @@ export function TaskCard({
             {task.requiresMetric && (
               <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-amber-800 border border-amber-200">
                 <Icon name="chart" size={11} />
-                {task.metricLabel ?? 'Metric'}
+                {task.metricLabel ?? 'Number'}{task.metricValue !== null && task.metricValue !== undefined ? `: ${task.metricValue.toLocaleString('en-IN')}` : ''}
               </span>
             )}
             {task.isOverdue && (
@@ -188,6 +189,8 @@ export function TaskCard({
           </div>
         )}
       </div>
+
+      {(task.photoIds?.length ?? 0) > 0 && <div className="mt-3"><TaskPhotos ids={task.photoIds!} title={task.title} about={assignee} size="sm" limit={4} /></div>}
 
       {/* Card Actions Footer */}
       <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">

@@ -238,6 +238,8 @@ export class FileService {
     if (await SupportRequestService.mayReadPhoto(user, fileId)) return file;
     const { LeaveService } = await import('./LeaveService.js');
     if (await LeaveService.mayReadPaper(user, fileId)) return file;
+    const { TaskService } = await import('./TaskService.js');
+    if (await TaskService.mayReadFile(user, fileId)) return file;
     const { HeadWorkService } = await import('./HeadWorkService.js');
     if (await HeadWorkService.mayReadProof(user, fileId)) return file;
     throw ApiError.forbidden('You do not have access to this file.');

@@ -221,7 +221,6 @@ export function AppShell() {
       [/^\/issues/, 'Issue Management & Escalation'],
       [/^\/chat/, 'Chat'],
       [/^\/mailbox/, 'Email Mailbox'],
-      [/^\/projects/, 'Project Management'],
       [/^\/calendar/, 'Calendar'],
       [/^\/meetings/, 'Meetings'],
       [/^\/kpi/, 'KPI'],
@@ -352,8 +351,8 @@ export function AppShell() {
               { to: '/my-section/documents', label: 'Employee Documents', icon: 'file', show: true },
               { to: '/my-section/sections', label: 'Sections', icon: 'building', show: true },
               { to: '/my-section/checklist', label: 'Checklist', icon: 'check', show: true },
-              { to: '/my-section/stock', label: 'Stock and Parcels', icon: 'inbox', show: !user?.biller },
               { to: '/my-section/tasks', label: user?.biller ? 'Billing Tasks' : 'Daily SOPs and Tasks', icon: 'tasks', show: true },
+              { to: '/daily-figures', label: 'Daily Figures', icon: 'chart', show: true },
               { ...headsWork, show: headFirst && headsWork.show },
               { to: '/mall/grooming', label: 'Staff Grooming', icon: 'userCheck', show: headFirst && !canAudit },
               { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: headFirst && canAudit },
@@ -443,10 +442,6 @@ export function AppShell() {
               { to: '/mall/audit-issues', label: 'Audit issues', show: true },
             ]),
             { to: '/role-sop', label: 'Role SOPs', icon: 'tasks', show: true },
-            combined('Stock', 'project', [
-              { to: '/mall/stock', label: 'Store stock', show: canAny('stock.view', 'stock.manage', 'admin.dashboard') || isAdministrative },
-              { to: '/department-stock', label: 'By department', show: canAny('stock.view', 'stock.manage', 'stock.verify') || level >= 80 },
-            ]),
             combined('Reports', 'chart', [
               { to: '/health-report', label: 'Store health', show: viewAttendance },
               { to: '/mall/reports', label: 'Store reports', show: canAny('mall.reports.view', 'reports.view.all', 'admin.dashboard') || isAdministrative },
@@ -467,6 +462,7 @@ export function AppShell() {
           items: [
             combined('Tasks', 'list', [
               { to: '/tasks', label: 'Tasks', show: canAny('tasks.view.own', 'tasks.view.team', 'tasks.view.all') },
+              { to: '/daily-figures', label: 'Daily figures', show: canAny('tasks.view.own', 'tasks.view.team', 'tasks.view.all') },
               { to: '/store-tasks', label: 'Store tasks', show: true },
             ]),
             combined('Issues', 'alertTriangle', [
@@ -484,8 +480,6 @@ export function AppShell() {
               { to: '/activity-tracking', label: 'User activity tracking', show: isHrOrAdmin },
             ]),
             { to: '/leave', label: 'Leave', icon: 'leave', show: has('leave.apply') },
-            { to: '/projects', label: 'Projects', icon: 'project', show: has('projects.view') },
-            { to: '/collections', label: 'Collections', icon: 'wallet', show: canAny('collections.view.own', 'collections.view.team', 'collections.view.all') },
           ],
         },
         ...(isAdministrative
@@ -496,7 +490,6 @@ export function AppShell() {
                 { to: '/admin/roles', label: 'Roles & Access', icon: 'shield', show: has('roles.manage') },
                 { to: '/admin/user-access', label: 'User Access', icon: 'shield', show: canAny('roles.manage', 'employees.manage', 'admin.dashboard') },
                 { to: '/admin/backups', label: 'Backups', icon: 'folder', show: user?.roleSlug === 'super_admin' },
-                { to: '/admin/qr-codes', label: 'QR Code Management', icon: 'building', show: canAny('roles.manage', 'locations.manage', 'org.manage') },
                 { to: '/admin/email', label: 'Email delivery', icon: 'mail', show: canAny('settings.manage', 'admin.dashboard') },
               ],
             },
@@ -609,10 +602,9 @@ export function AppShell() {
   const headTabs: BottomNavItem[] = [
     { to: '/my-section', label: 'Today', icon: 'home' },
     { to: '/my-section/attendance', label: 'Attendance', icon: 'userCheck' },
-    ...(user.biller ? [] : [{ to: '/my-section/stock', label: 'Stock', icon: 'inbox' }]),
     { to: '/my-section/tasks', label: user.biller ? 'Tasks' : 'SOPs', icon: 'tasks' },
     { to: '/my-section/checklist', label: 'Checklist', icon: 'check' },
-    ...(user.biller ? [{ to: '/department-eod', label: 'Report', icon: 'report' }] : []),
+    { to: '/daily-figures', label: 'Figures', icon: 'chart' },
   ];
   const tabs = headFirst ? headTabs : tabCandidates.filter((t) => t.show).slice(0, 4);
   // Heads also get the tab bar in the phone browser, not only in the installed app.

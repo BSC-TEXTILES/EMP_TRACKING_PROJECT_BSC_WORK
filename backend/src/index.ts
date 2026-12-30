@@ -357,6 +357,13 @@ async function ensureDatabaseReady(): Promise<void> {
           console.warn('[startup] RBAC sync note:', rbacErr);
         }
         try {
+          const { correctBillerDesignation } = await import('./services/OneTimeUpdateService.js');
+          const corrected = await correctBillerDesignation();
+          if (corrected > 0) console.log(`[startup] Designation corrected to Billing Supervisor: ${corrected} employee(s)`);
+        } catch (billerErr) {
+          console.warn('[startup] Biller designation note:', billerErr);
+        }
+        try {
           const { HierarchyService } = await import('./services/HierarchyService.js');
           const structure = await HierarchyService.ensureStructure();
           console.log(`[startup] Reporting hierarchy: root employee ${structure.rootId ?? 'not found'}, ${structure.reassigned} attached to root, ${structure.locationsAssigned} given a default location`);

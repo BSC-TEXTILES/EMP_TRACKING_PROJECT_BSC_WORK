@@ -15,8 +15,8 @@ const tag = Date.now().toString().slice(-6);
 const yesterday = addDays(today(), -1);
 const ALL = [
   "Check previous day's pending and unsettled bills",
-  'Check pending delivery bills',
-  'Check return bills',
+  'Check paid bills pending customer collection',
+  'Check cancelled bills',
   'Check exchange bills',
   'Verify hourly billing numbers',
   'Update hourly billing numbers manually from the separate billing software',
@@ -135,9 +135,9 @@ describe('daily list of a biller', () => {
 });
 
 describe('photos of the bills', () => {
-  const DELIVERY = 'Check pending delivery bills';
+  const DELIVERY = 'Check paid bills pending customer collection';
   const EXCHANGE = 'Check exchange bills';
-  const done = { action: 'submit', completionNote: 'Completed' };
+  const done = { action: 'submit', completionNote: 'Completed', metricValue: 2 };
   const attached = async (id: number) => (await query<{ file_id: number }>('SELECT file_id FROM task_attachments WHERE task_id = ? ORDER BY id', [id])).map((r) => Number(r.file_id));
   it('are asked for in exactly two tasks', async () => {
     expect((await day('general')).filter((t) => t.photoRequired).map((t) => t.title)).toEqual([DELIVERY, EXCHANGE]);
@@ -147,6 +147,7 @@ describe('photos of the bills', () => {
     for (const key of ['biller', 'general']) for (const title of [DELIVERY, EXCHANGE]) {
       const { id } = await named(key, title);
       expect((await act(key, id, { action: 'start' })).status).toBe(200);
+      expect((await act(key, id, { ...done, metricValue: undefined, evidenceFileIds: [await upload(key)] })).status, 'the number is needed as well').toBe(400);
       const res = await act(key, id, done);
       expect(res.status, title).toBe(400);
       expect(JSON.stringify(res.body)).toContain('Add at least one photo');

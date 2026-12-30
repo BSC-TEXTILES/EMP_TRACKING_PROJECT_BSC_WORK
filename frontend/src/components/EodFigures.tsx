@@ -82,13 +82,12 @@ export function EodWork({ data: { stock, sop, tasks, issues, queries, work } }: 
   return (
     <>
       {work && <WorkDone work={work} />}
-      {(stock.hasRecord || stock.applies !== false) && <Block title="Stock">
-        {stock.hasRecord ? (
+      {/* Stock is no longer entered; reports of earlier days still show what was. */}
+      {stock.hasRecord && <Block title="Stock">
           <Facts items={[
             ['Opening', stock.openingBalance], ['In', stock.inwardQty], ['Out', stock.outwardQty], ['Closing', stock.closingStock],
             ['Damaged', stock.damagedQty], ['Cartons received', stock.cartonsReceived], stock.piecesOpened == null || (stock.cartonsOpened && !stock.piecesOpened) ? ['Cartons opened', stock.cartonsOpened] : ['Pieces opened', stock.piecesOpened],
           ]} />
-        ) : <p className="text-sm text-ink-600">No stock entry for this day.</p>}
       </Block>}
       <Block title={sop.hasSubmissions ? `SOPs: ${sop.completed} of ${sop.total} done (${sop.completionPercent}%)` : 'SOPs'}>
         <Lines empty={sop.hasSubmissions ? 'Nothing left to do.' : 'No SOPs were filled in for this day.'} items={sop.open.map((x) => ({ key: x.id, title: x.title, note: x.person, status: x.status }))} />

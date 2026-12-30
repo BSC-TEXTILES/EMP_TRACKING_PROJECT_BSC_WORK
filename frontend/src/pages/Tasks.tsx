@@ -9,16 +9,21 @@ import { useToast } from '../contexts/ToastContext';
 import { Avatar, Card, EmptyState, Field, Modal, Pagination, PriorityBadge, Skeleton, StatusBadge, PageHeader, Tabs } from '../components/ui';
 import { Icon } from '../components/icons';
 import { AssignTodayModal } from './store-tasks/AssignTodayModal';
-import { cx, formatDate, formatDateTime, minutesToHours, relativeTime, titleize } from '../lib/format';
-import type { PickerEmployee, ProjectSummary, TaskSummary } from '../lib/types';
+import { cx, formatDate, formatDateTime, formatDayLabel, minutesToHours, relativeTime, titleize, todayDateString } from '../lib/format';
+import type { PickerEmployee, TaskSummary } from '../lib/types';
 import { ALL_STATUSES, SLOTS, displayName, slotLabel, taskRole, type QuickAction, type TaskListResponse } from './tasks/taskConfig';
 import { SlotCards, SummaryCards, type SummaryFilter } from './tasks/TaskOverview';
 import { TaskBoard } from './tasks/TaskBoard';
 import { TaskTable, type SortKey } from './tasks/TaskTable';
 import { TimelinePanel } from './tasks/TimelinePanel';
 import { PerformancePanel } from './tasks/PerformancePanel';
+import { PeopleTab } from './tasks/PeopleTab';
+import { PhotosTab } from './tasks/PhotosTab';
+import { DayPicker } from '../components/DayPicker';
+import { TaskPhotos } from '../components/TaskPhotos';
 
-type MainTab = 'tasks' | 'timeline' | 'performance';
+type MainTab = 'tasks' | 'people' | 'photos' | 'timeline' | 'performance';
+const TABS: MainTab[] = ['tasks', 'people', 'photos', 'timeline', 'performance'];
 type ViewMode = 'flow' | 'list';
 
 const readViewMode = (): ViewMode => {
@@ -73,8 +78,8 @@ export default function Tasks() {
   const canApprove = has('tasks.approve');
 
   const [mainTab, setMainTab] = useState<MainTab>(() => {
-    const tab = params.get('tab');
-    return tab === 'timeline' || tab === 'performance' ? tab : 'tasks';
+    const tab = TABS.find((t) => t === params.get('tab')) ?? 'tasks';
+    return tab === 'people' && !canSeeTeam ? 'tasks' : tab;
   });
   const [viewMode, setViewModeState] = useState<ViewMode>(readViewMode);
   const setViewMode = (mode: ViewMode) => {
@@ -98,6 +103,10 @@ export default function Tasks() {
   const timeSlot = params.get('timeSlot') ?? '';
   const overdue = params.get('overdue') === 'true';
   const locationId = params.get('location') ?? '';
+  const personId = canSeeTeam ? (params.get('person') ?? '') : '';
+  // The page opens on today. Links to waiting or late work (from the dashboard) show every day.
+  const chosenDay = params.get('day') ?? '';
+  const day = chosenDay === 'all' || /^\d{4}-\d{2}-\d{2}$/.test(chosenDay) ? chosenDay : status || overdue ? 'all' : todayDateString();
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounced(search);
   const [priority, setPriority] = useState('');
@@ -107,7 +116,6 @@ export default function Tasks() {
 
   const [locations, setLocations] = useState<{ id: number; code: string; name: string }[]>([]);
   const [assignees, setAssignees] = useState<PickerEmployee[]>([]);
-  const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [createOpen, setCreateOpen] = useState(params.get('create') === '1');
   const [busy, setBusy] = useState(false);
   const [generatingDaily, setGeneratingDaily] = useState(false);
@@ -149,6 +157,8 @@ export default function Tasks() {
   if (timeSlot) query.set('timeSlot', timeSlot);
   if (overdue) query.set('overdue', 'true');
   if (locationId) query.set('locationId', locationId);
+  if (personId) query.set('assigneeId', personId);
+  if (day !== 'all') query.set('day', day);
   if (debouncedSearch) query.set('search', debouncedSearch);
   if (sort && viewMode === 'list') {
     query.set('sort', sort);
@@ -158,12 +168,6 @@ export default function Tasks() {
   query.set('pageSize', String(pageSize));
 
   const { data, loading, error, reload } = useApi<TaskListResponse>(`/tasks?${query.toString()}`, [query.toString()]);
-  const projectsData = useApi<{ projects: ProjectSummary[] }>(canAllocate && has('projects.view') ? '/projects' : null);
-
-  useEffect(() => {
-    if (projectsData.data) setProjects(projectsData.data.projects);
-  }, [projectsData.data]);
-
   useEffect(() => {
     api
       .get<{ employees: PickerEmployee[] }>(has('tasks.assign') ? '/tasks/meta/assignable' : '/employees/picker')
@@ -251,7 +255,9 @@ export default function Tasks() {
     const next = new URLSearchParams(params);
     next.delete('task');
     next.delete('create');
+    next.set('day', day);
     mutate(next);
+    if (next.get('day') === todayDateString() && !next.has('status') && !next.has('overdue')) next.delete('day');
     setParams(next);
     setPage(1);
   };
@@ -389,7 +395,13 @@ export default function Tasks() {
   const activeSummary: SummaryFilter = overdue
     ? 'overdue'
     : (['assigned', 'in_progress', 'review', 'completed'] as const).find((value) => value === stage) ?? '';
-  const filtersActive = Boolean(status || stage || priority || timeSlot || overdue || debouncedSearch || locationId);
+  const filtersActive = Boolean(status || stage || priority || timeSlot || overdue || debouncedSearch || locationId || personId);
+  const olderOpen = data?.summary?.olderOpen ?? 0;
+  const clearFilters = () => {
+    setSearch('');
+    setPriority('');
+    updateParams((next) => ['status', 'stage', 'timeSlot', 'overdue', 'location', 'person'].forEach((key) => next.delete(key)));
+  };
   const selectedLocation = locations.find((location) => String(location.id) === locationId);
   const storeLabel = selectedLocation
     ? `${selectedLocation.code} · ${selectedLocation.name}`
@@ -398,7 +410,6 @@ export default function Tasks() {
       : user?.locationCode
         ? `${user.locationCode} · ${user.locationName ?? ''}`
         : (user?.locationName ?? locations[0]?.name ?? 'No store assigned');
-  const todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
   /** The server allows this to the Super Admin and to whoever created the task. */
   const canDeleteTask = (t: { createdBy: number }) => user?.roleSlug === 'super_admin' || t.createdBy === user?.id;
@@ -419,7 +430,7 @@ export default function Tasks() {
           onDone={() => { setTodayOpen(false); void reload(); }} />
       )}
       {/* ------------------------------------------------------------ header */}
-      <PageHeader title="Store SOP & Daily Task Tracking" description="Daily tasks, the SOP timeline and the performance score of your stores." actions={
+      <PageHeader title="Tasks" description={canSeeTeam ? "Daily tasks of your heads and supervisors: what is done, by whom, with their numbers and photos." : "Your daily tasks, today and on earlier days."} actions={
           <>
             {user?.roleSlug === 'super_admin' && (
               <button
@@ -454,10 +465,6 @@ export default function Tasks() {
             )}
           </>
         }>
-              <span className="inline-flex items-center gap-1.5">
-                <Icon name="calendar" size={15} className="text-ink-400" />
-                {todayLabel}
-              </span>
               {locations.length > 1 ? (
                 <label className="inline-flex items-center gap-1.5">
                   <Icon name="building" size={15} className="text-ink-400" />
@@ -467,7 +474,7 @@ export default function Tasks() {
                     value={locationId}
                     onChange={(event) => updateParams((next) => (event.target.value ? next.set('location', event.target.value) : next.delete('location')))}
                   >
-                    <option value="">All Stores (BEL, DAV, SHI & HQ)</option>
+                    <option value="">All stores</option>
                     {locations.filter((loc) => loc.code !== 'ALL').map((location) => (
                       <option key={location.id} value={location.id}>
                         {location.code} · {location.name}
@@ -492,13 +499,42 @@ export default function Tasks() {
 
       {/* ------------------------------------------------------------ section tabs */}
       <Tabs ariaLabel="Tasks sections" value={mainTab} onChange={(id) => setMainTab(id as typeof mainTab)}
-        tabs={[{ value: 'tasks', label: 'Daily tasks & SOP' }, { value: 'timeline', label: 'Activity timeline · 7 checkpoints' }, { value: 'performance', label: '100-point performance' }]} />
+        tabs={[
+          { value: 'tasks', label: 'Tasks' },
+          ...(canSeeTeam ? [{ value: 'people', label: 'By person' }] : []),
+          { value: 'photos', label: 'Photos' },
+          { value: 'timeline', label: 'Activity timeline' },
+          { value: 'performance', label: 'Performance' },
+        ]} />
+
+      {['tasks', 'people', 'photos'].includes(mainTab) && (
+        <div className="card grid gap-3 p-3 sm:flex sm:items-center sm:p-4">
+          <DayPicker day={mainTab === 'people' && day === 'all' ? todayDateString() : day} allowAll={mainTab !== 'people'} onDay={(value) => updateParams((next) => next.set('day', value))} />
+          {canSeeTeam && mainTab !== 'people' && assignees.length > 0 && (
+            <select className="input h-11 w-full sm:ml-auto sm:h-10 sm:w-60" aria-label="Person" value={personId}
+              onChange={(event) => updateParams((next) => { if (event.target.value) { next.set('person', event.target.value); next.set('view', 'all'); } else next.delete('person'); })}>
+              <option value="">Tasks of everyone</option>
+              {personId && !assignees.some((e) => String(e.id) === personId) && <option value={personId}>Chosen person</option>}
+              {assignees.map((e) => <option key={e.id} value={e.id}>{e.full_name}{e.designation_title ? ` (${e.designation_title})` : ''}</option>)}
+            </select>
+          )}
+        </div>
+      )}
+
+      {mainTab === 'people' && <PeopleTab day={day === 'all' ? todayDateString() : day} locationId={locationId} onOpen={(task) => void openDetail(task.id)} />}
+      {mainTab === 'photos' && <PhotosTab day={day} locationId={locationId} view={canSeeTeam ? 'all' : 'mine'} assigneeId={personId} onOpen={(task) => void openDetail(task.id)} />}
 
       {mainTab === 'timeline' && <TimelinePanel employees={canSeeTeam ? assignees : []} />}
       {mainTab === 'performance' && <PerformancePanel employees={canSeeTeam ? assignees : []} />}
 
       {mainTab === 'tasks' && (
         <>
+          {day !== 'all' && olderOpen > 0 && (
+            <p className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+              <span>{olderOpen} task{olderOpen === 1 ? ' is' : 's are'} still open from before {day === todayDateString() ? 'today' : formatDate(day)}.</span>
+              <button type="button" className="btn-secondary btn-sm" onClick={() => updateParams((next) => { next.set('day', 'all'); next.delete('status'); next.delete('stage'); next.set('overdue', 'true'); })}>Show late tasks</button>
+            </p>
+          )}
           <SummaryCards
             summary={summary}
             active={activeSummary}
@@ -656,13 +692,7 @@ export default function Tasks() {
                 <button
                   type="button"
                   className="inline-flex h-9 items-center justify-center gap-1 rounded-md px-3 text-sm font-medium text-brand-700 hover:bg-brand-50"
-                  onClick={() => {
-                    setSearch('');
-                    setPriority('');
-                    updateParams((next) => {
-                      ['status', 'stage', 'timeSlot', 'overdue', 'location'].forEach((key) => next.delete(key));
-                    });
-                  }}
+                  onClick={clearFilters}
                 >
                   <Icon name="x" size={14} />
                   Clear filters
@@ -680,18 +710,14 @@ export default function Tasks() {
               <div className="p-4"><Skeleton lines={8} /></div>
             ) : !data || data.items.length === 0 ? (
               <EmptyState
-                title={filtersActive ? 'No tasks match these filters' : 'No tasks yet'}
-                description={filtersActive ? 'Try clearing a filter or choosing another shift.' : "Generate today's SOP tasks for your role, or allocate a task to your team."}
+                title={filtersActive ? 'No tasks match these filters' : day === 'all' ? 'No tasks yet' : `No tasks on ${formatDayLabel(day)}`}
+                description={filtersActive ? 'Try clearing a filter or choosing another day.' : day === 'all' || day === todayDateString() ? "Get today's tasks for your role, or give a task to your team." : 'Choose another day to see its tasks.'}
                 action={
                   <div className="flex flex-wrap justify-center gap-2">
                     {filtersActive ? (
                       <button
                         className="btn-secondary btn-sm"
-                        onClick={() => {
-                          setSearch('');
-                          setPriority('');
-                          updateParams((next) => ['status', 'stage', 'timeSlot', 'overdue', 'location'].forEach((key) => next.delete(key)));
-                        }}
+                        onClick={clearFilters}
                       >
                         Clear filters
                       </button>
@@ -959,21 +985,16 @@ export default function Tasks() {
                       </p>
                     )}
                     {(detail.attachments?.length ?? 0) > 0 && (
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {detail.attachments!.map((att) => (
-                          <a
-                            key={att.id}
-                            href={fileUrl(att.file_id, true)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-ink-200 bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-700 hover:border-brand-300 hover:text-brand-700"
-                          >
-                            {att.mime_type?.startsWith('image/')
-                              ? <img src={fileUrl(att.file_id)} alt="" loading="lazy" className="h-16 w-16 shrink-0 rounded object-cover" />
-                              : <Icon name="file" size={14} className="shrink-0 text-brand-600" />}
-                            <span className="truncate">{att.original_name}</span>
-                          </a>
-                        ))}
+                      <div className="space-y-2 pt-1">
+                        <TaskPhotos ids={detail.attachments!.filter((att) => att.mime_type?.startsWith('image/')).map((att) => att.file_id)} title={detail.title} about={displayName(detail.assigneeNames)} size="lg" />
+                        <div className="flex flex-wrap gap-2">
+                          {detail.attachments!.filter((att) => !att.mime_type?.startsWith('image/')).map((att) => (
+                            <a key={att.id} href={fileUrl(att.file_id, true)} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-ink-200 bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-700 hover:border-brand-300 hover:text-brand-700">
+                              <Icon name="file" size={14} className="shrink-0 text-brand-600" />
+                              <span className="truncate">{att.original_name}</span>
+                            </a>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1159,7 +1180,7 @@ export default function Tasks() {
                     ['Manager', detail.managerName ?? detail.creatorName ?? '—'],
                     ['Store', detail.locationCodes ?? '—'],
                     ['SOP slot', slotLabel(detail.timeSlot) ?? '—'],
-                    ['Category', detail.category ?? detail.projectName ?? '—'],
+                    ['Category', detail.category ?? '—'],
                     ['Created', formatDateTime(detail.createdAt)],
                     ['Due', detail.dueDate ? `${formatDate(detail.dueDate)}${detail.dueTime ? ` · ${detail.dueTime.slice(0, 5)}` : ''}` : '—'],
                     ['Estimated', detail.estimatedMinutes ? minutesToHours(detail.estimatedMinutes) : '—'],
@@ -1290,7 +1311,6 @@ export default function Tasks() {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         assignees={assignees}
-        projects={projects}
         onCreated={() => {
           setCreateOpen(false);
           void reload();
@@ -1601,13 +1621,11 @@ function CreateTaskModal({
   open,
   onClose,
   assignees,
-  projects,
   onCreated,
 }: {
   open: boolean;
   onClose: () => void;
   assignees: PickerEmployee[];
-  projects: ProjectSummary[];
   onCreated: () => void;
 }) {
   const { user } = useAuth();
@@ -1620,7 +1638,6 @@ function CreateTaskModal({
     dueDate: '',
     dueTime: '18:30',
     estimatedMinutes: 120,
-    projectId: '',
     category: 'Retail Store Ops',
     recurrence: 'none',
     instructions: '',
@@ -1679,7 +1696,6 @@ function CreateTaskModal({
         dueDate: form.dueDate || undefined,
         dueTime: form.dueTime || undefined,
         estimatedMinutes: Number(form.estimatedMinutes) || undefined,
-        projectId: form.projectId ? Number(form.projectId) : null,
         category: form.category,
         recurrence: form.recurrence,
         instructions: form.instructions || undefined,
@@ -1915,7 +1931,7 @@ function CreateTaskModal({
             <span className="text-xs text-ink-400">Classification</span>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Category">
               <input
                 className="input"
@@ -1923,17 +1939,6 @@ function CreateTaskModal({
                 onChange={(event) => setForm({ ...form, category: event.target.value })}
                 placeholder="Retail Store Ops"
               />
-            </Field>
-
-            <Field label="Linked Project">
-              <select className="input" value={form.projectId} onChange={(event) => setForm({ ...form, projectId: event.target.value })}>
-                <option value="">No linked project</option>
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-              </select>
             </Field>
 
             <Field label="Recurrence">

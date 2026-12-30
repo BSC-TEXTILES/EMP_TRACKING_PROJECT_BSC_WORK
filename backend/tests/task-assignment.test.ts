@@ -63,6 +63,8 @@ const needs = async (store: Store) => (await TaskRuleService.plan(store.id)).ent
 beforeAll(async () => {
   await syncRbac();
   await DailyTaskService.ensureTemplatesExist();
+  // Sets for all staff of a department are off by default; here they are on, to test how they work.
+  await execute('UPDATE task_assignment_rules SET is_active = 1 WHERE default_key IS NOT NULL AND location_id IS NULL');
   north = await makeStore('N');
   south = await makeStore('S');
   superAdminId = Number((await queryOne<{ id: number }>("SELECT id FROM employees WHERE email = 'renukaradhya@bsctextiles.in'"))!.id);

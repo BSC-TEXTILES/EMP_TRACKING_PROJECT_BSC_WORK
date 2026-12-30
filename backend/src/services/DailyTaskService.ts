@@ -7,6 +7,7 @@ import { recordAudit } from '../lib/audit.js';
 import { BILLER_DAILY_TASKS, BILLER_ROLE, BILLER_TASK_SET, notABillerTask } from '../lib/billing.js';
 import { localTime, today, zonedToUtc } from '../lib/dates.js';
 import { UNTOUCHED } from '../lib/taskState.js';
+import { giveDailyTasksToHeadsOnly, renewBillerTasks } from './OneTimeUpdateService.js';
 import { assertCanGenerate, TaskRuleService, type PlannedPerson, type PlannedTask, type StorePlan } from './TaskRuleService.js';
 
 export const DAILY_TASK_CATEGORY = 'Retail Store Ops';
@@ -1581,6 +1582,8 @@ export class DailyTaskService {
 
       await DailyTaskService.addMissingDefaults();
       await replaceBillerTasks();
+      await renewBillerTasks();
+      await giveDailyTasksToHeadsOnly();
       // Ensure required daily SOP columns exist on tasks table
       const colsToAdd: [string, string][] = [
         ['time_slot', "VARCHAR(32) NULL DEFAULT 'operations'"],

@@ -2,7 +2,7 @@ import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { execute, nextSequence, query, queryOne, transaction, txQuery, txQueryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { needsBillPhoto, notABillerTask } from '../lib/billing.js';
-import { addDays, today, toIso } from '../lib/dates.js';
+import { addDays, dayBounds, today, toIso } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { assertNoSuperAdmin, withoutSuperAdmin } from '../lib/superAdmin.js';
 import { assertCanAllocateTo, assertEmployeeAccess, idsFilterSql, locationEmployeeClause, subtreeIds } from '../lib/scope.js';
@@ -114,9 +114,25 @@ interface TaskRow {
   metric_value?: number | null;
   metric_unit?: string | null;
   verification_status?: string | null;
+  photo_ids?: string | null;
+  notes?: string | null;
 }
 
-async function taskAccessClause(user: AuthUser): Promise<{ clause: string; params: unknown[] }> {
+/** The day a task belongs to. Work of billers has no due date; very old tasks have neither. */
+export const TASK_DAY = 'COALESCE(t.start_date, t.due_date, DATE(t.created_at))';
+
+/** Tasks of one day: given for it, due on it or running over it, and other tasks that were finished on it. */
+export function onDay(day: string): { sql: string; params: unknown[] } {
+  const { start, end } = dayBounds(day);
+  return {
+    sql: `(${TASK_DAY} = ? OR t.due_date = ? OR (t.start_date < ? AND t.due_date > ?) OR (t.generated_key IS NULL AND COALESCE(t.submitted_at, t.completed_at) >= ? AND COALESCE(t.submitted_at, t.completed_at) < ?))`,
+    params: [day, day, day, day, start, end],
+  };
+}
+
+const PHOTOS_SQL = "(SELECT GROUP_CONCAT(x.file_id ORDER BY x.id) FROM task_attachments x JOIN files xf ON xf.id = x.file_id AND xf.mime_type LIKE 'image/%' WHERE x.task_id = t.id)";
+
+export async function taskAccessClause(user: AuthUser): Promise<{ clause: string; params: unknown[] }> {
   if (user.permissions.includes('tasks.view.all')) {
     const location = await locationEmployeeClause(user, 'ta_loc.employee_id');
     if (location.clause === '1 = 1') return { clause: '', params: [] };
@@ -140,6 +156,17 @@ async function taskAccessClause(user: AuthUser): Promise<{ clause: string; param
     clause: ' AND (t.created_by = ? OR EXISTS (SELECT 1 FROM task_assignments ta WHERE ta.task_id = t.id AND ta.employee_id = ?))',
     params: [user.id, user.id],
   };
+}
+
+/** Tasks of one person: for those who may see the person, and for whoever manages a task of theirs. */
+export async function assertTaskPerson(user: AuthUser, employeeId: number): Promise<void> {
+  try {
+    await assertEmployeeAccess(user, employeeId, 'tasks');
+  } catch (err) {
+    const access = await taskAccessClause(user);
+    const visible = await queryOne(`SELECT t.id FROM tasks t JOIN task_assignments ta0 ON ta0.task_id = t.id WHERE ta0.employee_id = ? AND t.archived_at IS NULL ${access.clause} LIMIT 1`, [employeeId, ...access.params]);
+    if (!visible) throw err;
+  }
 }
 
 /** Kanban stages. Must match the four board columns in the frontend. */
@@ -183,6 +210,15 @@ export class TaskService {
       ...access.params,
     ]);
     if (!row) throw ApiError.forbidden('You do not have access to this task.');
+  }
+
+  /** Whoever may open a task may also see the photos and papers added to it. */
+  static async mayReadFile(user: AuthUser, fileId: number): Promise<boolean> {
+    if (!user.permissions.some((p) => p === 'tasks.view.all' || p === 'tasks.view.team')) return false;
+    const access = await taskAccessClause(user);
+    return Boolean(await queryOne(
+      `SELECT t.id FROM tasks t WHERE t.archived_at IS NULL AND (t.evidence_file_id = ? OR EXISTS (SELECT 1 FROM task_attachments x WHERE x.task_id = t.id AND x.file_id = ?)) ${access.clause} LIMIT 1`,
+      [fileId, fileId, ...access.params]));
   }
 
   static async create(input: CreateTaskInput, actor: AuthUser, context: { ip?: string; userAgent?: string }): Promise<{ id: number; taskNo: string }> {
@@ -297,6 +333,9 @@ export class TaskService {
       dueFrom?: string;
       dueTo?: string;
       overdueOnly?: boolean;
+      /** Only the tasks of this day; see onDay. */
+      day?: string;
+      withPhotos?: boolean;
       timeSlot?: string;
       stage?: string;
       locationId?: number | null;
@@ -333,7 +372,7 @@ export class TaskService {
       params.push(filters.priority);
     }
     if (filters.assigneeId) {
-      await assertEmployeeAccess(user, filters.assigneeId, 'tasks');
+      await assertTaskPerson(user, filters.assigneeId);
       clauses.push('EXISTS (SELECT 1 FROM task_assignments ta3 WHERE ta3.task_id = t.id AND ta3.employee_id = ?)');
       params.push(filters.assigneeId);
     }
@@ -358,6 +397,16 @@ export class TaskService {
       clauses.push('t.due_date <= ?');
       params.push(filters.dueTo);
     }
+
+    // Work of earlier days that is still open is counted before the day narrows the list.
+    const olderSql = `${clauses.join(' AND ')} AND t.due_date < ? AND t.status NOT IN ('completed','verified','approved','pending_approval','cancelled')`;
+    const olderParams = [...params, filters.day];
+    if (filters.day) {
+      const day = onDay(filters.day);
+      clauses.push(day.sql);
+      params.push(...day.params);
+    }
+    if (filters.withPhotos) clauses.push("EXISTS (SELECT 1 FROM task_attachments xp JOIN files fp ON fp.id = xp.file_id AND fp.mime_type LIKE 'image/%' WHERE xp.task_id = t.id)");
 
     // Per-shift progress ignores the shift / status / overdue filters, so all four SOP cards always show real numbers.
     const slotWhere = clauses.join(' AND ');
@@ -393,7 +442,7 @@ export class TaskService {
         : `FIELD(t.status, 'pending_approval','in_progress','accepted','assigned','not_started','on_hold','overdue','rejected','completed','cancelled'),
                 FIELD(t.priority, 'critical','high','medium','low'), t.due_date IS NULL, t.due_date ASC, t.id DESC`;
 
-    const [totalRow, rows, statusRows, overdueRow, slotRows] = await Promise.all([
+    const [totalRow, rows, statusRows, overdueRow, slotRows, olderRow] = await Promise.all([
       queryOne<{ total: number }>(`SELECT COUNT(*) AS total FROM tasks t WHERE ${where}`, params),
       query<TaskRow>(
         `SELECT t.*, c.full_name AS creator_name, m.full_name AS manager_name, d.name AS department_name, p.name AS project_name,
@@ -401,7 +450,9 @@ export class TaskService {
               (SELECT GROUP_CONCAT(ta.employee_id) FROM task_assignments ta WHERE ta.task_id = t.id) AS assignee_ids,
               (SELECT GROUP_CONCAT(DISTINCT l.code ORDER BY l.code SEPARATOR ', ')
                  FROM task_assignments ta JOIN employees e ON e.id = ta.employee_id JOIN locations l ON l.id = e.location_id
-                WHERE ta.task_id = t.id) AS location_codes
+                WHERE ta.task_id = t.id) AS location_codes,
+              ${PHOTOS_SQL} AS photo_ids,
+              (SELECT GROUP_CONCAT(NULLIF(ta.completion_note, 'Completed') SEPARATOR '; ') FROM task_assignments ta WHERE ta.task_id = t.id) AS notes
        FROM tasks t
        LEFT JOIN employees c ON c.id = t.created_by
        LEFT JOIN employees m ON m.id = t.manager_id
@@ -419,6 +470,7 @@ export class TaskService {
          FROM tasks t WHERE ${slotWhere} AND t.status <> 'cancelled' GROUP BY t.time_slot`,
         slotParams,
       ),
+      filters.day ? queryOne<{ total: number }>(`SELECT COUNT(*) AS total FROM tasks t WHERE ${olderSql}`, olderParams) : null,
     ]);
 
     const byStatus: Record<string, number> = {};
@@ -444,6 +496,8 @@ export class TaskService {
         stages,
         completed: (byStatus.completed ?? 0) + (byStatus.verified ?? 0),
         cancelled: byStatus.cancelled ?? 0,
+        /** Still open from before the chosen day. */
+        olderOpen: Number(olderRow?.total ?? 0),
       },
       slots,
     };
@@ -488,6 +542,8 @@ export class TaskService {
       metricLabel: r.metric_label ?? null,
       metricValue: r.metric_value !== null && r.metric_value !== undefined ? Number(r.metric_value) : null,
       metricUnit: r.metric_unit ?? null,
+      photoIds: r.photo_ids ? String(r.photo_ids).split(',').map(Number) : [],
+      note: r.notes ?? null,
       verificationStatus: r.verification_status ?? 'unverified',
       isOverdue:
         Boolean(r.due_date) &&
@@ -691,7 +747,9 @@ export class TaskService {
     const noNumber = Boolean(payload.metricUnavailable) && Boolean(user.isSectionHead) && Number(task.requires_metric) === 1;
     if ((action === 'submit' || action === 'correct') && Number(task.requires_metric) === 1) {
       if (noNumber && (payload.completionNote ?? '').trim().length < 5) throw ApiError.badRequest('Write why you cannot give the number.');
-      if (!noNumber && !Number.isFinite(payload.metricValue)) throw ApiError.badRequest('Enter the required completion metric.');
+      // Adding a photo later on keeps the number that was given.
+      const keepsNumber = action === 'correct' && payload.metricValue === undefined && proof.length > 0;
+      if (!noNumber && !keepsNumber && !Number.isFinite(payload.metricValue)) throw ApiError.badRequest('Enter the required completion metric.');
     }
     const completionNote = noNumber ? `Number not available: ${payload.completionNote!.trim()}` : payload.completionNote?.trim();
 
@@ -839,7 +897,7 @@ export class TaskService {
           if (completionNote) await conn.query('UPDATE task_assignments SET completion_note = ? WHERE id = ?', [completionNote, assignment!.id]);
           await keepProof(conn);
           const was = locked[0].metric_value === null ? 'no number' : Number(locked[0].metric_value);
-          const now = noNumber ? 'no number' : payload.metricValue;
+          const now = noNumber ? 'no number' : payload.metricValue ?? was;
           await conn.query("INSERT INTO task_history (task_id, actor_id, event_type, from_status, to_status, notes) VALUES (?, ?, 'correct', 'pending_approval', 'pending_approval', ?)",
             [taskId, user.id, Number(task.requires_metric) === 1 && was !== now ? `Answer changed from ${was} to ${now}` : proof.length > 0 ? `${proof.length} photo(s) added` : 'Answer changed']);
         });
