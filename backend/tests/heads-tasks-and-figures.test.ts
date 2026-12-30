@@ -5,7 +5,7 @@ import { addDays, today } from '../src/lib/dates.js';
 import { syncRbac } from '../src/lib/rbacSync.js';
 import { createApp } from '../src/index.js';
 import { DailyTaskService } from '../src/services/DailyTaskService.js';
-import { BILLER_DESIGNATION, BILLER_LIST, correctBillerDesignation, giveDailyTasksToHeadsOnly, HEADS_ONLY, renewBillerTasks } from '../src/services/OneTimeUpdateService.js';
+import { BILLER_DESIGNATION, BILLER_LIST, CANCELLED_BILLS, correctBillerDesignation, giveDailyTasksToHeadsOnly, HEADS_ONLY, mergeCancelledBills, renewBillerTasks } from '../src/services/OneTimeUpdateService.js';
 import { addEmployee, makeHead, signIn, type Agent } from './helpers.js';
 
 const app = createApp();
@@ -90,24 +90,49 @@ describe('daily tasks for heads and supervisors only', () => {
 });
 
 describe('the billing list of December 2026', () => {
-  it('turns the delivery and return bills into the new tasks, today as well, and leaves finished work alone', async () => {
-    const rows = await query<{ id: number; default_key: string }>("SELECT id, default_key FROM task_templates WHERE default_key IN ('billing_supervisor:any_time:9', 'billing_supervisor:any_time:10') ORDER BY default_key DESC");
-    const [nine, ten] = [rows.find((r) => r.default_key.endsWith(':9'))!, rows.find((r) => r.default_key.endsWith(':10'))!];
-    for (const [t, title] of [[nine, 'Check pending delivery bills'], [ten, 'Check return bills']] as const) {
+  it('turns the delivery and exchange bills into the new tasks, today as well, and leaves finished work alone', async () => {
+    const rows = await query<{ id: number; default_key: string }>("SELECT id, default_key FROM task_templates WHERE default_key IN ('billing_supervisor:any_time:9', 'billing_supervisor:any_time:11') ORDER BY default_key DESC");
+    const [nine, eleven] = [rows.find((r) => r.default_key.endsWith(':9'))!, rows.find((r) => r.default_key.endsWith(':11'))!];
+    for (const [t, title] of [[nine, 'Check pending delivery bills'], [eleven, 'Old exchange bills']] as const) {
       await execute('UPDATE task_templates SET title = ?, requires_metric = 0, metric_label = NULL WHERE id = ?', [title, t.id]);
       await execute('UPDATE tasks SET title = ?, requires_metric = 0, metric_label = NULL WHERE template_id = ?', [title, t.id]);
     }
     const mine = (id: number, person: string) => queryOne<{ id: number; title: string; requires_metric: number }>('SELECT t.id, t.title, t.requires_metric FROM tasks t JOIN task_assignments a ON a.task_id = t.id WHERE t.template_id = ? AND a.employee_id = ?', [id, who[person].id]);
     await DailyTaskService.generateDailyTasksForStore(store.b);
-    const finished = (await mine(ten.id, 'otherBiller'))!.id;
+    const finished = (await mine(eleven.id, 'otherBiller'))!.id;
     await execute("UPDATE tasks SET status = 'completed', completed_at = NOW(3) WHERE id = ?", [finished]);
     await again(BILLER_LIST);
     expect(await renewBillerTasks()).toBe(true);
     expect(await mine(nine.id, 'biller')).toMatchObject({ title: PAID, requires_metric: 1 });
-    expect(await mine(ten.id, 'biller')).toMatchObject({ title: 'Check cancelled bills' });
-    expect((await mine(ten.id, 'otherBiller'))!.title, 'finished work keeps its title').toBe('Check return bills');
+    expect(await mine(eleven.id, 'biller')).toMatchObject({ title: EXCHANGE, requires_metric: 1 });
+    expect((await mine(eleven.id, 'otherBiller'))!.title, 'finished work keeps its title').toBe('Old exchange bills');
     expect(await query("SELECT id FROM task_templates WHERE designation_title = 'Billing Supervisor' AND is_active = 1 AND (title LIKE '%return%' OR title LIKE '%delivery%')")).toHaveLength(0);
     expect(await renewBillerTasks()).toBe(false);
+  });
+
+  it('has one task about cancelled bills; what was done in the second one stays', async () => {
+    const both = 'Check cancelled bills and billing corrections';
+    // As the live database was: a second task, and a store with its own version of it.
+    const insert = 'INSERT INTO task_templates (default_key, base_template_id, location_id, designation_title, time_slot, task_order, title, is_active) VALUES (?, ?, ?, ?, ?, 1, ?, 1)';
+    const second = (await execute(insert, ['billing_supervisor:any_time:10', null, null, 'Billing Supervisor', 'operations', 'Check cancelled bills'])).insertId;
+    const own = (await execute(insert, [null, second, store.b, 'Billing Supervisor', 'operations', 'Check cancelled bills here'])).insertId;
+    await execute("UPDATE task_templates SET description = 'Check every cancelled bill and every correction, and why it was made.' WHERE default_key = 'billing_supervisor:any_time:5'");
+    for (const at of [store.a, store.b]) await DailyTaskService.generateDailyTasksForStore(at);
+    const mine = async (key: string) => (await tasksOf(who[key].id)).filter((t) => t.title.startsWith('Check cancelled bills'));
+    expect((await mine('biller')).filter((t) => !t.archived_at)).toHaveLength(2);
+    const other = (await mine('otherBiller')).find((t) => t.title === 'Check cancelled bills here')!;
+    await execute("UPDATE tasks SET status = 'completed', completed_at = NOW(3) WHERE id = ?", [other.id]);
+    await again(CANCELLED_BILLS);
+    expect(await mergeCancelledBills()).toBe(true);
+    expect((await mine('biller')).filter((t) => !t.archived_at).map((t) => t.title)).toEqual([both]);
+    expect((await mine('otherBiller')).find((t) => t.id === other.id)!.archived_at, 'finished work stays').toBeNull();
+    expect(await query('SELECT id FROM task_templates WHERE id IN (?) AND is_active = 1', [[second, own]])).toHaveLength(0);
+    expect((await queryOne<{ description: string }>("SELECT description FROM task_templates WHERE default_key = 'billing_supervisor:any_time:5'"))!.description).toContain('Write how many bills were cancelled');
+    // It never comes back.
+    await DailyTaskService.ensureTemplatesExist();
+    await DailyTaskService.generateDailyTasksForStore(store.a);
+    expect((await mine('biller')).filter((t) => !t.archived_at)).toHaveLength(1);
+    expect(await mergeCancelledBills()).toBe(false);
   });
 });
 

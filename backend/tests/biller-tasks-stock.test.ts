@@ -146,16 +146,18 @@ describe('invoice number and section of stock', () => {
   it('keeps the opening stock of a section apart from the whole department', async () => {
     expect((await post('opening', { ...place(), openingQuantity: 100 })).status).toBe(201);
     expect((await post('opening', { ...place(null), openingQuantity: 40 })).status).toBe(201);
-    const rows = await query<{ section_id: number | null; n: string }>('SELECT section_id, opening_stock_balance AS n FROM department_stock_daily WHERE stock_date = ? AND department_id = ? ORDER BY section_id', [today(), unit.department_id]);
+    const rows = await query<{ section_id: number | null; n: string }>('SELECT section_id, opening_stock_balance AS n FROM department_stock_daily WHERE stock_date = ? AND location_id = ? AND department_id = ? AND unit = \'pcs\' AND (section_id IS NULL OR section_id = ?) ORDER BY section_id', [today(), dav, unit.department_id, unit.id]);
     expect(rows.map((r) => [r.section_id && Number(r.section_id), Number(r.n)])).toEqual([[null, 40], [unit.id, 100]]);
     expect((await post('opening', { ...place(away.id), openingQuantity: 1 })).status).toBeGreaterThanOrEqual(400);
   });
   it('takes an invoice number and pieces for opened stock', async () => {
     expect((await post('opened', { ...place(), itemsTakenOut: 5 })).status).toBe(400);
     expect((await post('opened', { ...place(), referenceNo: 'inv-77' })).status).toBe(400);
+    // Other test files may have received stock in this section today: opening what is there never changes how much there is.
+    const before = Number((await queryOne<{ n: string }>('SELECT closing_stock AS n FROM department_stock_daily WHERE stock_date = ? AND location_id = ? AND section_id = ? AND unit = \'pcs\'', [today(), dav, unit.id]))!.n);
     const res = await post('opened', { ...place(), itemsTakenOut: 5, referenceNo: 'inv-77' });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(res.body).toMatchObject({ itemsOpenedFromCartons: 5, cartonsOpened: 0, closingStock: 100 });
+    expect(res.body).toMatchObject({ itemsOpenedFromCartons: 5, cartonsOpened: 0, closingStock: before });
     const list = (await who.keeper.agent.get(`/api/department-stock/transactions?from=${today()}&to=${today()}&departmentId=${unit.department_id}&txType=opened`)).body.transactions;
     expect(list[0]).toMatchObject({ referenceNo: 'INV-77', quantity: 5 });
     // A page that was open before the change still sends cartons.

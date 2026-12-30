@@ -16,7 +16,6 @@ const yesterday = addDays(today(), -1);
 const ALL = [
   "Check previous day's pending and unsettled bills",
   'Check paid bills pending customer collection',
-  'Check cancelled bills',
   'Check exchange bills',
   'Verify hourly billing numbers',
   'Update hourly billing numbers manually from the separate billing software',
