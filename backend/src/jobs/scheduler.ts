@@ -70,6 +70,7 @@ export async function catchUpDailyTasks(): Promise<boolean> {
   if (done) {
     const { DailyTaskService } = await import('../services/DailyTaskService.js');
     await DailyTaskService.createBillerTasksAfterSwitch();
+    await DailyTaskService.createSupplyTasksOnce();
     return false;
   }
   await runDailyTasksJob();

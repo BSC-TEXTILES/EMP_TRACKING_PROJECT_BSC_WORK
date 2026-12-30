@@ -558,6 +558,14 @@ export const ROLE_DEFINITIONS: {
     permissions: STORE_SUPERVISOR_PERMISSIONS,
   },
   {
+    slug: 'housekeeping_supervisor',
+    name: 'Housekeeping Supervisor',
+    category: 'retail',
+    level: 30,
+    description: 'Supervises housekeeping and cleaning.',
+    permissions: STORE_SUPERVISOR_PERMISSIONS,
+  },
+  {
     slug: 'floor_maintenance_supervisor',
     name: 'Floor Maintenance Supervisor',
     category: 'retail',

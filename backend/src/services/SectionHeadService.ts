@@ -27,6 +27,7 @@ export const HEAD_ROLE_SLUGS = [
   'billing_supervisor',
   'cashier_supervisor',
   'packing_supervisor',
+  'housekeeping_supervisor',
   'stock_inward_outward_manager',
   'floor_maintenance_supervisor',
   'junior_admin_manager',

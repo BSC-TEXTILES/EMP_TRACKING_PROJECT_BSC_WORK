@@ -74,6 +74,7 @@ const SupportRequests = lazyWithRetry(() => import('./pages/SupportRequests'), '
 const HeadsWork = lazyWithRetry(() => import('./pages/HeadsWork'), 'heads-work');
 const HeadLocations = lazyWithRetry(() => import('./pages/HeadLocations'), 'head-locations');
 const DailyFigures = lazyWithRetry(() => import('./pages/DailyFigures'), 'daily-figures');
+const CarryBags = lazyWithRetry(() => import('./pages/CarryBags'), 'carry-bags');
 const StoreTasks = lazyWithRetry(() => import('./pages/StoreTasks'), 'store-tasks');
 const DepartmentIssues = lazyWithRetry(() => import('./pages/DepartmentIssues'), 'department-issues');
 const DepartmentEod = lazyWithRetry(() => import('./pages/DepartmentEod'), 'department-eod');
@@ -207,6 +208,7 @@ export function App() {
           <Route path="approvals" element={<Approvals />} />
           <Route path="leaving" element={<PeopleLeaving />} />
           <Route path="support-requests" element={<SupportRequests />} />
+          <Route path="carry-bags" element={<CarryBags />} />
           {/* Everybody gets only the people they see in the attendance register. */}
           <Route path="attendance-report" element={<AttendanceReport />} />
           <Route path="health-report" element={<HealthReport />} />

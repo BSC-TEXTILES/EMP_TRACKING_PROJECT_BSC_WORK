@@ -130,7 +130,9 @@ function LoadError({ message, onRetry }: { message: string; onRetry: () => void 
 // ------------------------------------------------------------------ Today
 
 function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsent: number | null }) {
-  const biller = Boolean(useAuth().user?.biller);
+  const { user } = useAuth();
+  const biller = Boolean(user?.biller);
+  const [bags, setBags] = useState<{ used: number | null; left: number; sizes: number } | null>(null);
   const [att, setAtt] = useState<Register | null>(null);
   const [sop, setSop] = useState<SopDay | null>(null);
   const [tasks, setTasks] = useState<DayTask[]>([]);
@@ -158,12 +160,26 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
   useEffect(() => {
     api.get<{ submission: object | null; items: { result: string }[] }>(`/my-unit/${unit.id}/checklist?date=${date}`).then((r) => setChecks({ done: r.items.filter((i) => i.result !== 'open').length, all: r.items.length, submitted: r.submission !== null })).catch(() => {});
   }, [unit.id, date]);
+  const loadBags = useCallback(() => {
+    if (!user?.packing) return;
+    api.get<{ sizes: { active: boolean; inHand: number }[]; recent: Record<string, Record<number, number>> }>(`/carry-bags?locationId=${unit.locationId}`).then((r) => {
+      const day = r.recent[date];
+      const active = r.sizes.filter((s) => s.active);
+      setBags({ used: day ? Object.values(day).reduce((n, x) => n + x, 0) : null, left: active.reduce((n, s) => n + s.inHand, 0), sizes: active.length });
+    }).catch(() => {});
+  }, [user?.packing, unit.locationId, date]);
+  useEffect(() => { loadBags(); }, [loadBags]);
+  useSocketEvent('bags:updated', loadBags);
   useSocketEvent('mall:updated', () => void load());
   useSocketEvent('task:updated', () => void load());
 
   if (error) return <LoadError message={error} onRetry={() => void load()} />;
   if (!att || !sop) return <div className="card p-4"><Skeleton lines={7} /></div>;
 
+  const help: [string, string, string][] = [
+    ...(user?.packing ? [['bags', 'bag', 'Carry bags'] as [string, string, string]] : []), ...(user?.housekeeping ? [['housekeeping', 'bucket', 'Housekeeping materials'] as [string, string, string]] : []),
+    ['hr', 'users', 'HR'], ['maintenance', 'settings', 'Maintenance'], ['stationery', 'file', 'Stationery'],
+  ];
   const sopTotal = sop.summary.totalAssigned - sop.summary.notApplicable;
   const sopOpen = sop.summary.pending + sop.summary.notCompleted;
   const late = sop.summary.overdue + tasks.filter((k) => k.overdue).length;
@@ -184,6 +200,7 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
         <StepLink to="tasks" icon="tasks" title={biller ? 'Billing tasks' : 'Daily SOPs and tasks'} done={sop.summary.totalAssigned + tasks.length > 0 && sopOpen === 0 && tasks.every((k) => k.done)}
           status={[sop.summary.totalAssigned > 0 && `${sop.summary.completed} of ${sopTotal} SOPs done`, tasks.length > 0 && `${tasks.filter((k) => k.done).length} of ${tasks.length} tasks done`].filter(Boolean).join(', ') || 'None for today'}
           detail={late > 0 ? `${late} overdue` : undefined} urgent={late > 0} />
+        {user?.packing && <StepLink to="/carry-bags" icon="bag" title="Carry bags" done={bags?.used != null} status={!bags ? '' : bags.sizes === 0 ? 'Add your bag sizes' : bags.used === null ? 'Bags used not entered yet' : `${bags.used.toLocaleString('en-IN')} used`} detail={bags && bags.sizes > 0 ? `${bags.left.toLocaleString('en-IN')} in hand` : undefined} />}
         <StepLink to="checklist" icon="check" title="Checklist" done={Boolean(checks?.submitted)} status={!checks?.all ? 'Make your own list' : checks.submitted ? 'Submitted' : checks.done === checks.all ? 'All answered. Submit to finish' : `${checks.done} of ${checks.all} answered`} />
       </div>
       {approvals > 0 && (
@@ -196,9 +213,9 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
       </Link>
       <section className="card overflow-hidden">
         <h2 className="px-4 pb-1 pt-3 text-base font-semibold text-ink-900">Ask for help</h2>
-        <div className="grid grid-cols-3 gap-2 p-3">
-          {([['hr', 'users', 'HR'], ['maintenance', 'settings', 'Maintenance'], ['stationery', 'file', 'Stationery']] as const).map(([kind, icon, label]) => (
-            <Link key={kind} to={`/support-requests?ask=${kind}`} className="flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-lg border border-ink-200 px-1 py-2 text-sm font-medium text-ink-800 active:bg-ink-50"><Icon name={icon} size={20} className="text-brand-700" /><span>{label}</span></Link>
+        <div className={cx('grid gap-2 p-3', help.length % 2 ? 'grid-cols-3' : 'grid-cols-2')}>
+          {help.map(([kind, icon, label]) => (
+            <Link key={kind} to={`/support-requests?ask=${kind}`} className="flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-lg border border-ink-200 px-1 py-2 text-sm font-medium text-ink-800 active:bg-ink-50"><Icon name={icon} size={20} className="text-brand-700" /><span className="text-center">{label}</span></Link>
           ))}
         </div>
       </section>
@@ -216,7 +233,7 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
 
 function StepLink({ to, icon, title, status, detail, done, urgent }: { to: string; icon: string; title: string; status: string; detail?: string; done: boolean; urgent?: boolean }) {
   return (
-    <Link to={`/my-section/${to}`} className="flex min-h-20 items-center gap-3.5 px-4 py-3.5 active:bg-ink-50">
+    <Link to={to.startsWith('/') ? to : `/my-section/${to}`} className="flex min-h-20 items-center gap-3.5 px-4 py-3.5 active:bg-ink-50">
       <span className={cx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full', done ? 'bg-emerald-100 text-emerald-700' : 'bg-brand-50 text-brand-700')}>
         <Icon name={done ? 'check' : icon} size={22} />
       </span>

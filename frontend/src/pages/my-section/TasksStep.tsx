@@ -28,7 +28,8 @@ interface StaffMember { id: number; name: string; photoUrl: string | null; desig
 const canStart = ['assigned', 'not_started', 'acknowledged', 'accepted', 'pending', 'overdue', 'delayed', 'rejected', 'on_hold'];
 
 export function TasksStep({ unit, registerUrl, sops, date, onDate }: { unit: { departmentId: number | null }; registerUrl: string; sops: ReactNode; date: string; onDate: (date: string) => void }) {
-  const biller = Boolean(useAuth().user?.biller);
+  const { user } = useAuth();
+  const biller = Boolean(user?.biller);
   const today = todayDateString();
   const yesterday = dayBefore(today);
   const [view, setView] = useState<'mine' | 'staff'>('mine');
@@ -63,7 +64,7 @@ export function TasksStep({ unit, registerUrl, sops, date, onDate }: { unit: { d
             <>
               <h2 className="text-base font-semibold text-ink-900">Daily SOPs</h2>
               {sops}
-              <h2 className="pt-2 text-base font-semibold text-ink-900">Extra tasks</h2><MyTasks key={`tasks-${date}`} date={date} />
+              <h2 className="pt-2 text-base font-semibold text-ink-900">{user?.packing || user?.housekeeping ? 'Daily tasks' : 'Extra tasks'}</h2><MyTasks key={`tasks-${date}`} date={date} />
             </>
           )}
         </>

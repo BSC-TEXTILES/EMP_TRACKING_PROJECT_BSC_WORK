@@ -340,6 +340,7 @@ export function AppShell() {
   const nav: { label: string; items: NavItem[] }[] = useMemo(
     () => {
       const support = { to: '/support-requests', label: 'Requests', icon: 'send', show: true };
+      const bags = { to: '/carry-bags', label: 'Carry Bags', icon: 'bag', show: Boolean(user?.seesCarryBags) };
       const headsWork = { to: '/heads-work', label: 'Heads at Work', icon: 'chart', show: Boolean(user?.seesHeadsWork) };
       const mySection = isHead
         ? [{
@@ -352,6 +353,7 @@ export function AppShell() {
               { to: '/my-section/sections', label: 'Sections', icon: 'building', show: true },
               { to: '/my-section/checklist', label: 'Checklist', icon: 'check', show: true },
               { to: '/my-section/tasks', label: user?.biller ? 'Billing Tasks' : 'Daily SOPs and Tasks', icon: 'tasks', show: true },
+              { ...bags, show: headFirst && bags.show },
               { to: '/daily-figures', label: 'Daily Figures', icon: 'chart', show: true },
               { ...headsWork, show: headFirst && headsWork.show },
               { to: '/mall/grooming', label: 'Staff Grooming', icon: 'userCheck', show: headFirst && !canAudit },
@@ -396,6 +398,7 @@ export function AppShell() {
               { to: '/mall/checklist', label: 'Store Audit (SOP)', icon: 'tasks', show: canAudit },
               { to: '/mall/audit-issues', label: 'My Audit Issues', icon: 'report', show: true },
               support,
+              bags,
               requests,
             ],
           },
@@ -433,6 +436,7 @@ export function AppShell() {
             ]),
             requests,
             support,
+            bags,
             leaving,
             headsWork,
             { to: '/head-locations', label: 'Head Locations', icon: 'mapPin', show: Boolean(user?.seesHeadLocations) },
@@ -604,7 +608,7 @@ export function AppShell() {
     { to: '/my-section/attendance', label: 'Attendance', icon: 'userCheck' },
     { to: '/my-section/tasks', label: user.biller ? 'Tasks' : 'SOPs', icon: 'tasks' },
     { to: '/my-section/checklist', label: 'Checklist', icon: 'check' },
-    { to: '/daily-figures', label: 'Figures', icon: 'chart' },
+    user.packing ? { to: '/carry-bags', label: 'Bags', icon: 'bag' } : { to: '/daily-figures', label: 'Figures', icon: 'chart' },
   ];
   const tabs = headFirst ? headTabs : tabCandidates.filter((t) => t.show).slice(0, 4);
   // Heads also get the tab bar in the phone browser, not only in the installed app.

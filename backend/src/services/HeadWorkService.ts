@@ -39,7 +39,7 @@ const WORDS: Record<string, string> = {
   'employee_master.updated': 'Changed employee information', 'employee.contact_updated': 'Changed the address or emergency contact', 'employee_exit.updated': 'Updated People Leaving',
   'store_org.supervisor.assigned': 'Assigned a head', 'store_org.supervisor.removed': 'Removed a head', 'task.finished_for_staff': 'Finished a task for staff', 'task.created': 'Created a task',
   'store_org.section.created': 'Added a section', 'store_org.section.updated': 'Renamed a section', 'employee_document.added': 'Added a document', 'employee_document.opened': 'Opened a document',
-  'support_request.created': 'Sent a support request', 'attendance.report_exported': 'Downloaded an attendance report', 'daily_report.submitted': 'Sent the daily report', 'attendance.correction_requested': 'Asked for an attendance correction',
+  'support_request.created': 'Sent a support request', 'carry_bags.saved': 'Updated the carry bags', 'carry_bags.size_added': 'Added a carry bag size', 'attendance.report_exported': 'Downloaded an attendance report', 'daily_report.submitted': 'Sent the daily report', 'attendance.correction_requested': 'Asked for an attendance correction',
 };
 const wordsFor = (action: string) => WORDS[action] ?? (action.replace(/[._]/g, ' ').replace(/^./, (c) => c.toUpperCase()));
 

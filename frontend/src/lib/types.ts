@@ -34,6 +34,10 @@ export interface CurrentUser {
   headView?: boolean;
   /** Looks after the billing counters only: no stock and no deadlines. */
   biller?: boolean;
+  /** Packing or housekeeping supervisor: what they ask the Junior Admin Manager for. */
+  packing?: boolean;
+  housekeeping?: boolean;
+  seesCarryBags?: boolean;
   decidesEmployeeRequests?: boolean;
   seesHeadLocations?: boolean;
   seesHeadsWork?: boolean;

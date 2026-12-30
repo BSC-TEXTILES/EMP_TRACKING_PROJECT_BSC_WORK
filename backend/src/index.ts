@@ -364,6 +364,12 @@ async function ensureDatabaseReady(): Promise<void> {
           console.warn('[startup] Biller designation note:', billerErr);
         }
         try {
+          const { addHousekeepingDesignation } = await import('./services/OneTimeUpdateService.js');
+          await addHousekeepingDesignation();
+        } catch (designationErr) {
+          console.warn('[startup] Housekeeping designation note:', designationErr);
+        }
+        try {
           const { HierarchyService } = await import('./services/HierarchyService.js');
           const structure = await HierarchyService.ensureStructure();
           console.log(`[startup] Reporting hierarchy: root employee ${structure.rootId ?? 'not found'}, ${structure.reassigned} attached to root, ${structure.locationsAssigned} given a default location`);

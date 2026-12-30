@@ -6,6 +6,7 @@ import { NotificationService } from './NotificationService.js';
 import { recordAudit } from '../lib/audit.js';
 import { BILLER_DAILY_TASKS, BILLER_ROLE, BILLER_TASK_SET, notABillerTask } from '../lib/billing.js';
 import { localTime, today, zonedToUtc } from '../lib/dates.js';
+import { HOUSEKEEPING_TASK_SET, PACKING_TASK_SET, SUPPLY_DAILY_TASKS } from '../lib/supplies.js';
 import { UNTOUCHED } from '../lib/taskState.js';
 import { giveDailyTasksToHeadsOnly, renewBillerTasks } from './OneTimeUpdateService.js';
 import { assertCanGenerate, TaskRuleService, type PlannedPerson, type PlannedTask, type StorePlan } from './TaskRuleService.js';
@@ -1518,7 +1519,7 @@ const STANDARD_TEMPLATES = [
   },
 ] as const;
 
-export const MASTER_SOP_TEMPLATES = [...STANDARD_TEMPLATES, ...BILLER_DAILY_TASKS];
+export const MASTER_SOP_TEMPLATES = [...STANDARD_TEMPLATES, ...BILLER_DAILY_TASKS, ...SUPPLY_DAILY_TASKS];
 
 /** Set, time of day and position are unique in the list above, and stay the same when a title is edited. */
 const templateKey = (tpl: { designationTitle: string; timeSlot: string; taskOrder: number; key?: string }) => tpl.key ??
@@ -1530,6 +1531,7 @@ const templateKey = (tpl: { designationTitle: string; timeSlot: string; taskOrde
  * an administrator changes afterwards is never overridden.
  */
 const BILLER_SWITCH = 'biller_daily_tasks_replaced';
+const SUPPLY_TASKS_GIVEN = 'packing_and_housekeeping_tasks_given';
 export async function replaceBillerTasks(): Promise<void> {
   if (await queryOne('SELECT 1 AS done FROM system_settings WHERE setting_key = ?', [BILLER_SWITCH])) return;
   const old = `(SELECT o.id FROM task_templates o LEFT JOIN task_templates b ON b.id = o.base_template_id
@@ -1681,7 +1683,7 @@ export class DailyTaskService {
    * Safe to run any number of times, also at the same moment: tasks.generated_key is unique.
    */
   private static async createFromPlan(
-    plan: StorePlan, options: { onlyEmployeeId?: number; onlySet?: string; systemId: number },
+    plan: StorePlan, options: { onlyEmployeeId?: number; onlySets?: string[]; dueAfter?: string; systemId: number },
   ): Promise<{ created: number; existing: number; people: number; failed: number }> {
     const date = today();
     const people = [...plan.people.values()].filter((p) => p.tasks.length > 0 && (!options.onlyEmployeeId || p.employeeId === options.onlyEmployeeId));
@@ -1690,7 +1692,8 @@ export class DailyTaskService {
     for (const person of people) {
       try {
         const have = titles.get(person.employeeId) ?? new Set<string>();
-        const missing = person.tasks.filter((t) => !have.has(titleKey(t.task.title)) && (!options.onlySet || t.task.taskSet === options.onlySet));
+        const missing = person.tasks.filter((t) => !have.has(titleKey(t.task.title)) && (!options.onlySets || options.onlySets.includes(t.task.taskSet))
+          && (!options.dueAfter || (DUE_TIMES[t.task.timeSlot] ?? '21:00:00') > options.dueAfter));
         result.existing += person.tasks.length - missing.length;
         if (missing.length === 0) continue;
         const managerId = person.managerId ?? (plan.storeManagerId !== person.employeeId ? plan.storeManagerId : null) ?? options.systemId;
@@ -1785,11 +1788,28 @@ export class DailyTaskService {
     const systemId = await DailyTaskService.systemEmployeeId();
     let [created, failed] = [0, 0];
     for (const id of await TaskRuleService.storeIds()) {
-      const res = await DailyTaskService.createFromPlan(await TaskRuleService.plan(id), { onlySet: BILLER_TASK_SET, systemId });
+      const res = await DailyTaskService.createFromPlan(await TaskRuleService.plan(id), { onlySets: [BILLER_TASK_SET], systemId });
       created += res.created;
       failed += res.failed;
     }
     if (failed === 0) await execute("UPDATE system_settings SET setting_value = 'true' WHERE setting_key = ?", [BILLER_SWITCH]);
+    return created;
+  }
+
+  /**
+   * On the day the packing and housekeeping tasks are added the daily run is already over. Gives out, once,
+   * what can still be done in time today; from the next day everything comes with the daily run.
+   */
+  static async createSupplyTasksOnce(): Promise<number> {
+    if (await queryOne('SELECT 1 AS done FROM system_settings WHERE setting_key = ?', [SUPPLY_TASKS_GIVEN])) return 0;
+    const systemId = await DailyTaskService.systemEmployeeId();
+    let [created, failed] = [0, 0];
+    for (const id of await TaskRuleService.storeIds()) {
+      const res = await DailyTaskService.createFromPlan(await TaskRuleService.plan(id), { onlySets: [PACKING_TASK_SET, HOUSEKEEPING_TASK_SET], dueAfter: localTime(), systemId });
+      created += res.created;
+      failed += res.failed;
+    }
+    if (failed === 0) await execute("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, 'true')", [SUPPLY_TASKS_GIVEN]);
     return created;
   }
 

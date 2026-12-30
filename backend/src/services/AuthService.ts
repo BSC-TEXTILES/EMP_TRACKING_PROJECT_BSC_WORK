@@ -1,4 +1,5 @@
 import { isBiller } from '../lib/billing.js';
+import { seesCarryBags, supplyDuty } from '../lib/supplies.js';
 import { decidesEmployeeRequests, followsHeads, headAccess, seesHeadLocations } from '../lib/headAccess.js';
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
@@ -51,6 +52,11 @@ export interface AuthUser {
   headView?: boolean;
   /** Looks after the billing counters only: no stock, no deadlines (lib/billing.ts). */
   biller?: boolean;
+  /** Packing or housekeeping supervisor (lib/supplies.ts): what they may ask for. */
+  packing?: boolean;
+  housekeeping?: boolean;
+  /** Opens the carry bags of a store. */
+  seesCarryBags?: boolean;
   /** Data Analyst or Super Admin: decides which employees move to another head. */
   decidesEmployeeRequests?: boolean;
   seesHeadLocations?: boolean;
@@ -236,6 +242,7 @@ export class AuthService {
     ).catch(() => []);
     const headOf = units[0];
     const biller = isBiller(row.role_slug, units.map((u) => u.name ?? ''));
+    const duty = supplyDuty({ roleSlug: row.role_slug, designationTitle: row.designation_title, units: units.map((u) => u.name ?? '') });
     const { headView, roleLevel, permissions } = headAccess({ isHead: Boolean(headOf), roleSlug: row.role_slug, roleLevel: Number(row.role_level), permissions: rolePermissions, biller });
 
     // Determine allowed locations for the user
@@ -262,6 +269,8 @@ export class AuthService {
       isSectionHead: Boolean(headOf),
       headView,
       biller,
+      ...duty,
+      seesCarryBags: seesCarryBags({ roleSlug: row.role_slug, packing: duty.packing }),
       decidesEmployeeRequests: decidesEmployeeRequests({ roleSlug: row.role_slug, designationTitle: row.designation_title }),
       seesHeadLocations: seesHeadLocations({ roleSlug: row.role_slug }),
       seesHeadsWork: headOf?.scope_type === 'department' || (!headView && followsHeads({ roleSlug: row.role_slug, permissions, designationTitle: row.designation_title })),

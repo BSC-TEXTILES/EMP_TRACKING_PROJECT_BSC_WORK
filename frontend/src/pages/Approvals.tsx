@@ -15,7 +15,7 @@ interface Approval {
   kind: Kind; id: number; employeeId: number; employeeName: string; employeeCode: string; place: string | null;
   title: string; from: string | null; to: string | null; dates: [string, string] | null; days: number | null; reason: string | null;
   askedBy: string | null; createdAt: string; sentTo: string | null; documentFileId: number | null; resignation: boolean;
-  steps: { who: string; state: string }[]; support: 'hr' | 'maintenance' | 'stationery' | null; items: { name: string; quantity: number }[]; urgent: boolean;
+  steps: { who: string; state: string }[]; support: 'hr' | 'maintenance' | 'stationery' | 'bags' | 'housekeeping' | null; items: { name: string; quantity: number }[]; urgent: boolean;
 }
 
 const KINDS: [Kind, string][] = [['leave', 'Leave'], ['support', 'Stationery and help'], ['shift', 'Shift changes'], ['employee', 'Employee requests'], ['correction', 'Attendance corrections']];
@@ -92,7 +92,7 @@ export default function Approvals() {
   const present = KINDS.filter(([k]) => k === kind || items?.some((i) => i.kind === k));
   return (
     <div className="mx-auto max-w-5xl space-y-4">
-      <PageHeader title="Approvals" description={user?.roleSlug === 'junior_admin_manager' ? 'Stationery and everything else that waits for your answer.' : 'Leave, stationery and everything else that waits for your answer. A request nobody answers for a day goes to the next role.'}
+      <PageHeader title="Approvals" description={user?.roleSlug === 'junior_admin_manager' ? 'Stationery, carry bags, housekeeping materials and everything else that waits for your answer.' : 'Leave, stationery and everything else that waits for your answer. A request nobody answers for a day goes to the next role.'}
         actions={<><Link to="/support-requests" className="btn-secondary min-h-11">Requests</Link>{user?.decidesEmployeeRequests && <Link to="/employee-requests" className="btn-secondary min-h-11">Decided employee requests</Link>}</>} />
       {error && !items && <div role="alert" className="card flex flex-wrap items-center justify-between gap-3 p-4 text-sm text-red-700">{error}<button type="button" className="btn-secondary min-h-11" onClick={() => void load()}>Try again</button></div>}
       {!items && !error && <div className="card p-4"><Skeleton lines={6} /></div>}

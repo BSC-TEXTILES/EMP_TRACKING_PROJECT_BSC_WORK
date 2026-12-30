@@ -55,6 +55,7 @@ function suggestRole(roles: HeadRole[], name: string, scope: HeadScope): string 
     : n.includes('cash') ? 'cashier_supervisor'
     : n.includes('bill') ? 'billing_supervisor'
     : n.includes('pack') ? 'packing_supervisor'
+    : /house\s*-?\s*keep/.test(n) ? 'housekeeping_supervisor'
     : n.includes('maintenance') ? 'floor_maintenance_supervisor'
     : n.includes('inward') || n.includes('stock') ? 'stock_inward_outward_manager'
     : 'section_supervisor';
