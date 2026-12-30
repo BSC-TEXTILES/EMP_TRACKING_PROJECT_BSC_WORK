@@ -7,7 +7,7 @@ export const BILLER_ROLE = 'billing_supervisor';
 export const BILLER_TASK_SET = 'Billing Supervisor';
 /** A head with one of these general roles who looks after billing counters only is a biller too. */
 const GENERAL_HEAD_ROLES = new Set(['section_supervisor', 'department_head']);
-const isBillingUnit = (name) => /^bill(er|ing)/i.test(name.trim());
+export const isBillingUnit = (name) => /^bill(er|ing)/i.test(name.trim());
 export function isBiller(roleSlug, unitNames = []) {
     return roleSlug === BILLER_ROLE || (GENERAL_HEAD_ROLES.has(roleSlug) && unitNames.length > 0 && unitNames.every(isBillingUnit));
 }
@@ -27,9 +27,9 @@ export const MAX_TASK_PHOTOS = 10;
  */
 const DAILY = [
     { key: 1, order: 1, title: "Check previous day's pending and unsettled bills", description: 'Look at the bills of yesterday that are still pending or not settled, and settle them.', number: ['Pending bills', 'bills'] },
-    { key: 9, order: 1, title: 'Check pending delivery bills', description: 'Check every bill that still waits for delivery. Take photos of the bills or products kept at the delivery counter. If nothing is waiting, take a photo of the empty counter.', photo: true },
-    { key: 10, order: 1, title: 'Check return bills', description: 'Check every return bill of the day and that it is entered correctly in the billing software.' },
-    { key: 11, order: 1, title: 'Check exchange bills', description: 'Check every exchange bill of the day and take photos of them. If there were none, take a photo of the billing screen that shows it.', photo: true },
+    { key: 9, order: 1, title: 'Check paid bills pending customer collection', description: 'Check every bill that the customer has paid but whose products are still at the delivery counter. Write how many there are and take photos of the bills or products kept there. If nothing is waiting, write 0 and take a photo of the empty counter.', number: ['Paid bills not collected', 'bills'], photo: true },
+    { key: 10, order: 1, title: 'Check cancelled bills', description: 'Check every cancelled bill of the day and that it is recorded correctly in the billing software.' },
+    { key: 11, order: 1, title: 'Check exchange bills', description: 'Check every exchange bill of the day, write how many there are and take photos of them. If there were none, write 0 and take a photo of the billing screen that shows zero exchange bills.', number: ['Exchange bills', 'bills'], photo: true },
     { key: 2, order: 2, title: 'Verify hourly billing numbers', description: 'Compare the hourly numbers written here with the billing software.' },
     { key: 3, order: 3, title: 'Update hourly billing numbers manually from the separate billing software', description: 'Write the number of bills so far from the billing software. Change the answer again after every hour.', number: ['Bills so far', 'bills'] },
     { key: 4, order: 4, title: 'Verify bill entries and payment details', description: 'Check that bills and their payment details are entered correctly.' },

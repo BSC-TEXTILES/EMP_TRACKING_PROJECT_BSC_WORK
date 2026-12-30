@@ -9,7 +9,6 @@ import { DepartmentIssueQueryService } from './DepartmentIssueQueryService.js';
 import { EmployeeRequestService } from './EmployeeRequestService.js';
 import { LeaveService } from './LeaveService.js';
 import { ShiftChangeService } from './ShiftChangeService.js';
-import { canViewStock, StockTransferService } from './StockTransferService.js';
 import { TaskService } from './TaskService.js';
 const empty = () => ({ staff: 0, atWork: 0, half: 0, absent: 0, leave: 0, off: 0, notMarked: 0 });
 const COLUMN = {
@@ -22,14 +21,13 @@ export class StoreDashboardService {
             throw ApiError.forbidden('This dashboard is for managers.');
         const date = today();
         const can = (...perms) => user.permissions.includes('*') || perms.some((p) => user.permissions.includes(p));
-        const [attendance, eod, issues, shifts, leave, scope, stock, overdue, toVerify, people, moves] = await Promise.all([
+        const [attendance, eod, issues, shifts, leave, scope, overdue, toVerify, people, moves] = await Promise.all([
             AttendanceRegisterService.countsByDepartment(user, date),
             ConsolidatedEodService.getDashboard(user, { date }),
             DepartmentIssueQueryService.getDashboardAndEod(user, { date }),
             ShiftChangeService.list(user),
             can('leave.view.all', 'leave.view.team') ? LeaveService.list(user, { scope: can('leave.view.all') ? 'all' : 'team', pageSize: 100 }) : null,
             DepartmentAttendanceService.resolveScopeContext(user),
-            canViewStock(user) ? StockTransferService.summary(user, {}) : null,
             TaskService.list(user, { view: 'all', overdueOnly: true, pageSize: 5 }),
             TaskService.list(user, { view: 'all', status: 'pending_approval', pageSize: 5 }),
             can('employees.approve', 'employees.manage') ? this.newPeople(user) : 0,
@@ -47,7 +45,6 @@ export class StoreDashboardService {
             { key: 'people', label: 'New employees to approve', count: people, to: '/admin/employees', urgent: false },
             { key: 'verify', label: 'Finished tasks to check', count: toVerify.total, to: '/tasks?view=all&status=pending_approval', urgent: false },
             { key: 'overdue', label: 'Tasks past their date', count: overdue.total, to: '/tasks?view=all&overdue=true', urgent: true },
-            { key: 'parcels', label: `Parcels on the way for more than ${stock?.lateDays ?? 0} days`, count: stock?.cards.late.transfers ?? 0, to: '/department-stock?tab=transfers', urgent: true },
         ].filter((w) => w.count > 0);
         const total = empty();
         const stores = new Map();

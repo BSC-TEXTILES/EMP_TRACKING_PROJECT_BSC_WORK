@@ -5,6 +5,7 @@ import { recordAudit } from '../lib/audit.js';
 import { BILLER_DAILY_TASKS, BILLER_ROLE, BILLER_TASK_SET, notABillerTask } from '../lib/billing.js';
 import { localTime, today, zonedToUtc } from '../lib/dates.js';
 import { UNTOUCHED } from '../lib/taskState.js';
+import { giveDailyTasksToHeadsOnly, renewBillerTasks } from './OneTimeUpdateService.js';
 import { assertCanGenerate, TaskRuleService } from './TaskRuleService.js';
 export const DAILY_TASK_CATEGORY = 'Retail Store Ops';
 export const DUE_TIMES = { morning: '11:00:00', operations: '17:00:00', evening: '20:00:00', closing: '21:30:00' };
@@ -1521,6 +1522,8 @@ export class DailyTaskService {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
             await DailyTaskService.addMissingDefaults();
             await replaceBillerTasks();
+            await renewBillerTasks();
+            await giveDailyTasksToHeadsOnly();
             // Ensure required daily SOP columns exist on tasks table
             const colsToAdd = [
                 ['time_slot', "VARCHAR(32) NULL DEFAULT 'operations'"],
