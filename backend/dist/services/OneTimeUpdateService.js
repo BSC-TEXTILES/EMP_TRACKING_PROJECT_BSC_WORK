@@ -42,11 +42,11 @@ export async function giveDailyTasksToHeadsOnly() {
 export const BILLER_LIST = 'biller_paid_and_cancelled_bills';
 /**
  * The billers' list as asked for in December 2026: paid bills that wait for their customer in place of the
- * delivery bills, cancelled bills in place of the return bills, and a number for paid and exchange bills.
+ * delivery bills, no return bills any more, and a number for paid and exchange bills.
  */
 export async function renewBillerTasks() {
     return once(BILLER_LIST, async (conn) => {
-        for (const n of [9, 10, 11]) {
+        for (const n of [9, 11]) {
             const task = BILLER_DAILY_TASKS.find((t) => t.key === `billing_supervisor:any_time:${n}`);
             const rows = await txQuery(conn, `SELECT o.id FROM task_templates o LEFT JOIN task_templates b ON b.id = o.base_template_id WHERE COALESCE(b.default_key, o.default_key) = ?`, [task.key]);
             if (rows.length === 0)
@@ -61,6 +61,27 @@ export async function renewBillerTasks() {
         AND status NOT IN ('completed','verified','approved','pending_approval','cancelled')`, [...values, ids, today()]);
         }
         await conn.query("UPDATE task_templates SET is_active = 0 WHERE designation_title = 'Billing Supervisor' AND title REGEXP 'returns? (of )?bill|returned bill'");
+    });
+}
+export const CANCELLED_BILLS = 'biller_cancelled_bills_merged';
+/**
+ * Two tasks of the billers were about cancelled bills. The one that asks for the number stays; the other is
+ * switched off, also where a store has its own version. Handed-in and started work stays as it is.
+ */
+export async function mergeCancelledBills() {
+    return once(CANCELLED_BILLS, async (conn) => {
+        const idsOf = async (n) => (await txQuery(conn, 'SELECT o.id FROM task_templates o LEFT JOIN task_templates b ON b.id = o.base_template_id WHERE COALESCE(b.default_key, o.default_key) = ?', [`billing_supervisor:any_time:${n}`])).map((r) => r.id);
+        const [kept, second] = [await idsOf(5), await idsOf(10)];
+        if (kept.length === 0)
+            return;
+        const { description } = BILLER_DAILY_TASKS.find((t) => t.key === 'billing_supervisor:any_time:5');
+        // A text an administrator wrote themselves stays.
+        await conn.query("UPDATE task_templates SET description = ? WHERE id IN (?) AND description = 'Check every cancelled bill and every correction, and why it was made.'", [description, kept]);
+        if (second.length === 0)
+            return;
+        await conn.query("UPDATE task_templates SET is_active = 1 WHERE default_key = 'billing_supervisor:any_time:5'");
+        await conn.query('UPDATE task_templates SET is_active = 0 WHERE id IN (?)', [second]);
+        await conn.query(`UPDATE tasks t SET t.archived_at = NOW(3) WHERE t.template_id IN (?) AND t.start_date >= ? AND ${UNTOUCHED}`, [second, today()]);
     });
 }
 export const BILLER_DESIGNATION = 'biller_designation_corrected';
@@ -113,5 +134,5 @@ export async function addHousekeepingDesignation() {
     });
 }
 /** What is already switched, for the tests and the start-up log. */
-export const doneUpdates = async () => (await query('SELECT setting_key FROM system_settings WHERE setting_key IN (?)', [[HEADS_ONLY, BILLER_LIST, BILLER_DESIGNATION]])).map((r) => r.setting_key);
+export const doneUpdates = async () => (await query('SELECT setting_key FROM system_settings WHERE setting_key IN (?)', [[HEADS_ONLY, BILLER_LIST, CANCELLED_BILLS, BILLER_DESIGNATION]])).map((r) => r.setting_key);
 //# sourceMappingURL=OneTimeUpdateService.js.map

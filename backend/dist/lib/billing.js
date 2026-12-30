@@ -23,17 +23,16 @@ export const needsBillPhoto = (task) => Number(task.requires_evidence) === 1 && 
 export const MAX_TASK_PHOTOS = 10;
 /**
  * The daily work of a biller. All of it comes back every day and can be done at any time of the day.
- * A key stays with its task for good; tasks with the same order stand in the order of this list.
+ * A key stays with its task for good (10 was a second task about cancelled bills, now part of 5); tasks with the same order stand in the order of this list.
  */
 const DAILY = [
     { key: 1, order: 1, title: "Check previous day's pending and unsettled bills", description: 'Look at the bills of yesterday that are still pending or not settled, and settle them.', number: ['Pending bills', 'bills'] },
     { key: 9, order: 1, title: 'Check paid bills pending customer collection', description: 'Check every bill that the customer has paid but whose products are still at the delivery counter. Write how many there are and take photos of the bills or products kept there. If nothing is waiting, write 0 and take a photo of the empty counter.', number: ['Paid bills not collected', 'bills'], photo: true },
-    { key: 10, order: 1, title: 'Check cancelled bills', description: 'Check every cancelled bill of the day and that it is recorded correctly in the billing software.' },
     { key: 11, order: 1, title: 'Check exchange bills', description: 'Check every exchange bill of the day, write how many there are and take photos of them. If there were none, write 0 and take a photo of the billing screen that shows zero exchange bills.', number: ['Exchange bills', 'bills'], photo: true },
     { key: 2, order: 2, title: 'Verify hourly billing numbers', description: 'Compare the hourly numbers written here with the billing software.' },
     { key: 3, order: 3, title: 'Update hourly billing numbers manually from the separate billing software', description: 'Write the number of bills so far from the billing software. Change the answer again after every hour.', number: ['Bills so far', 'bills'] },
     { key: 4, order: 4, title: 'Verify bill entries and payment details', description: 'Check that bills and their payment details are entered correctly.' },
-    { key: 5, order: 5, title: 'Check cancelled bills and billing corrections', description: 'Check every cancelled bill and every correction, and why it was made.', number: ['Cancelled bills', 'bills'] },
+    { key: 5, order: 5, title: 'Check cancelled bills and billing corrections', description: 'Check every cancelled bill and every correction, why it was made, and that it is recorded correctly in the billing software. Write how many bills were cancelled.', number: ['Cancelled bills', 'bills'] },
     { key: 6, order: 6, title: 'Verify cash, card and UPI payment entries', description: 'Compare the cash, card and UPI entries with what was received.' },
     { key: 7, order: 7, title: 'Update daily billing totals', description: 'Write the total billing amount of the day from the billing software.', number: ['Total billing', 'rupees'] },
     { key: 8, order: 8, title: 'Complete daily closing billing report', description: 'Finish the closing billing report of the day. Yesterday can still be filled in or changed under Yesterday.' },
