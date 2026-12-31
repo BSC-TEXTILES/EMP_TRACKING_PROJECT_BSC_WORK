@@ -171,6 +171,7 @@ export default function DailyReports() {
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
   const [locationFilter, setLocationFilter] = useState('');
+  const [locations, setLocations] = useState<Array<{ id: number; code: string; name: string }>>([]);
   const [dateFilter, setDateFilter] = useState(() => todayDateString());
   const [employeeSearch, setEmployeeSearch] = useState('');
 
@@ -249,6 +250,13 @@ export default function DailyReports() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    api
+      .get<{ locations: Array<{ id: number; code: string; name: string }> }>('/store-org/locations')
+      .then((res) => setLocations(res.locations ?? []))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (tab === 'missing' || tab === 'compliance') {
@@ -757,10 +765,12 @@ export default function DailyReports() {
                     setPage(1);
                   }}
                 >
-                  <option value="">All Locations (BEL, DAV, HQ)</option>
-                  <option value="1">DAV – Davanagere</option>
-                  <option value="2">BEL – Belagavi</option>
-                  <option value="4">HUB-HQ – Head Office</option>
+                  <option value="">All Permitted Locations</option>
+                  {locations.map((loc) => (
+                    <option key={loc.id} value={String(loc.id)}>
+                      {loc.code} – {loc.name}
+                    </option>
+                  ))}
                 </select>
               </Field>
 
@@ -902,10 +912,12 @@ export default function DailyReports() {
                 value={locationFilter}
                 onChange={(e) => setLocationFilter(e.target.value)}
               >
-                <option value="">All Locations</option>
-                <option value="1">DAV – Davanagere</option>
-                <option value="2">BEL – Belagavi</option>
-                <option value="4">HUB-HQ – Head Office</option>
+                <option value="">All Permitted Locations</option>
+                {locations.map((loc) => (
+                  <option key={loc.id} value={String(loc.id)}>
+                    {loc.code} – {loc.name}
+                  </option>
+                ))}
               </select>
             </div>
 

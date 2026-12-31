@@ -360,12 +360,12 @@ export default function Employees() {
 
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="cursor-pointer" onClick={() => { setStatus(''); setLocationId(''); setGroupId(''); setDepartmentId(''); setPage(1); }} title="Show all employees in scope">
-          <StatCard label="Employees in scope" value={employeesList.length} icon={<Icon name="users" size={18} />} />
+          <StatCard label="Employees in scope" value={data?.total ?? employeesList.length} icon={<Icon name="users" size={18} />} />
         </div>
         <div className="cursor-pointer" onClick={() => { setStatus(status === 'pending_approval' ? '' : 'pending_approval'); setPage(1); }} title="Click to filter pending approvals">
           <StatCard label="Pending approval" value={pending.length} tone={pending.length > 0 ? 'warning' : 'neutral'} icon={<Icon name="clock" size={18} />} />
         </div>
-        <StatCard label="Departments" value={structure?.departments.length ?? '—'} tone="neutral" icon={<Icon name="building" size={18} />} />
+        <StatCard label="Departments" value={structure?.departments.length ?? '—'} tone="neutral" icon={<Icon name="building" size={18} />} to="/mall/floor-sections?tab=departments" />
       </div>
 
       <Card>

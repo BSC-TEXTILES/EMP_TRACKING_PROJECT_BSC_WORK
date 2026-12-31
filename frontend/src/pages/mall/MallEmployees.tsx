@@ -230,9 +230,11 @@ export default function MallEmployees() {
     setSearch('');
     setFloorId('');
     setSectionId('');
+    setDepartmentId('');
     setDesignationId('');
     setStatus('');
     setLocationId('');
+    setSortBy('name_asc');
     setPage(1);
   };
 

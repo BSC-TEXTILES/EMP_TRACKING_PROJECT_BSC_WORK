@@ -161,6 +161,7 @@ export default function DepartmentAttendance() {
   const [departmentId, setDepartmentId] = useState('');
   const [sectionId, setSectionId] = useState('');
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<AttStatus | 'not_marked' | ''>('');
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -403,15 +404,15 @@ export default function DepartmentAttendance() {
           <strong className={summary.notMarked ? 'font-semibold text-amber-800' : 'font-semibold text-emerald-700'}>{summary.notMarked ? `${summary.notMarked} of ${summary.total} left to mark.` : 'Everyone is marked.'}</strong>
         </p>
         <div className="hidden gap-3 sm:grid sm:grid-cols-3 lg:grid-cols-9">
-          <StatCard label="Total" value={summary.total} />
-          <StatCard label="Present" value={summary.present} tone="success" />
-          <StatCard label="Holiday Present" value={summary.holidayPresent} tone="success" />
-          <StatCard label="Absent" value={summary.absent} tone="danger" />
-          <StatCard label="Half Day" value={summary.halfDay} tone="warning" />
-          <StatCard label="On Leave" value={summary.onLeave} />
-          <StatCard label="Weekly Off" value={summary.weeklyOff} />
-          <StatCard label="Holiday" value={summary.holiday} />
-          <StatCard label="Not Marked" value={summary.notMarked} />
+          <StatCard label="Total" value={summary.total} onClick={() => setStatusFilter('')} />
+          <StatCard label="Present" value={summary.present} tone="success" onClick={() => setStatusFilter((s) => (s === 'present' ? '' : 'present'))} />
+          <StatCard label="Holiday Present" value={summary.holidayPresent} tone="success" onClick={() => setStatusFilter((s) => (s === 'holiday_present' ? '' : 'holiday_present'))} />
+          <StatCard label="Absent" value={summary.absent} tone="danger" onClick={() => setStatusFilter((s) => (s === 'absent' ? '' : 'absent'))} />
+          <StatCard label="Half Day" value={summary.halfDay} tone="warning" onClick={() => setStatusFilter((s) => (s === 'half_day' ? '' : 'half_day'))} />
+          <StatCard label="On Leave" value={summary.onLeave} onClick={() => setStatusFilter((s) => (s === 'leave' ? '' : 'leave'))} />
+          <StatCard label="Weekly Off" value={summary.weeklyOff} onClick={() => setStatusFilter((s) => (s === 'weekly_off' ? '' : 'weekly_off'))} />
+          <StatCard label="Holiday" value={summary.holiday} onClick={() => setStatusFilter((s) => (s === 'holiday' ? '' : 'holiday'))} />
+          <StatCard label="Not Marked" value={summary.notMarked} onClick={() => setStatusFilter((s) => (s === 'not_marked' ? '' : 'not_marked'))} />
         </div>
         </>
       )}
@@ -458,6 +459,15 @@ export default function DepartmentAttendance() {
                   ))}
                 </select>
               )}
+              {statusFilter && (
+                <button
+                  type="button"
+                  className="btn-secondary text-xs"
+                  onClick={() => setStatusFilter('')}
+                >
+                  Status: {choiceLabel(statusFilter)} ×
+                </button>
+              )}
               {scope && scope.sections.length > 1 && (
                 <select className="input" value={sectionId} onChange={(e) => setSectionId(e.target.value)}>
                   <option value="">All Sections</option>
@@ -491,7 +501,7 @@ export default function DepartmentAttendance() {
           ) : (
             <Card className="overflow-hidden">
               <ul className="divide-y divide-ink-100 lg:hidden">
-                {(register?.records ?? []).map((rec) => (
+                {(register?.records ?? []).filter((r) => !statusFilter || r.status === statusFilter).map((rec) => (
                   <li key={rec.employeeId} className="space-y-2 p-3.5">
                     <div className="flex items-center gap-3">
                       <Avatar name={rec.fullName} src={rec.photoUrl} size={38} />
@@ -523,7 +533,7 @@ export default function DepartmentAttendance() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(register?.records ?? []).map((rec) => (
+                  {(register?.records ?? []).filter((r) => !statusFilter || r.status === statusFilter).map((rec) => (
                     <tr key={rec.employeeId}>
                       <td className="font-medium">
                         {rec.fullName}
@@ -542,7 +552,12 @@ export default function DepartmentAttendance() {
                   ))}
                 </tbody>
               </table>
-              {(register?.records.length ?? 0) === 0 && <EmptyState title="No employees found" description="Nobody in the places you look after matches." />}
+              {(register?.records ?? []).filter((r) => !statusFilter || r.status === statusFilter).length === 0 && (
+                <EmptyState
+                  title="No employees found"
+                  description={statusFilter ? `No employees with status "${choiceLabel(statusFilter)}" match the current filters.` : 'Nobody in the places you look after matches.'}
+                />
+              )}
             </Card>
           )}
         </div>

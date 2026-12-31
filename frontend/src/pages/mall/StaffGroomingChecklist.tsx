@@ -279,10 +279,10 @@ export default function StaffGroomingChecklist({ setup, teams }: { setup: SetupL
       )}
       {roster && (
         <div className="hidden grid-cols-2 gap-3 sm:grid lg:grid-cols-5">
-          <StatCard label="Employees" value={roster.summary.employees} tone="neutral" />
+          <StatCard label="Employees" value={roster.summary.employees} tone="neutral" onClick={() => setCompliance('all')} />
           <StatCard label="Fully compliant" value={roster.summary.compliant} tone="success" onClick={() => setCompliance('compliant')} />
           <StatCard label="With pending items" value={roster.summary.pendingEmployees} tone="warning" onClick={() => setCompliance('pending')} />
-          <StatCard label="Pending items" value={roster.summary.pendingItems} tone="warning" />
+          <StatCard label="Pending items" value={roster.summary.pendingItems} tone="warning" onClick={() => setCompliance('pending')} />
           <StatCard label="Gender not recorded" value={roster.summary.genderMissing} tone={roster.summary.genderMissing ? 'danger' : 'neutral'} onClick={() => setCompliance('gender_missing')} />
         </div>
       )}
