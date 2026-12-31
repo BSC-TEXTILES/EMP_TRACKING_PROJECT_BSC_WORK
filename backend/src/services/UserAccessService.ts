@@ -1218,4 +1218,105 @@ export class UserAccessService {
 
     return { ok: true, mode, fullAccess, idCardMode, removedLocationIds, triggersExecuted: true };
   }
+
+  static async saveEmployeeLocationAccess(
+    actor: AuthUser,
+    targetEmployeeId: number,
+    input: { allLocations: boolean; locationIds: number[] },
+    ip?: string,
+  ) {
+    assertCanManageAccess(actor, targetEmployeeId);
+
+    const emp = await queryOne<{
+      id: number;
+      full_name: string;
+      role_slug: string;
+      role_level: number;
+      location_id: number | null;
+    }>(
+      `SELECT e.id, e.full_name, e.location_id, r.slug AS role_slug, r.level AS role_level
+       FROM employees e JOIN roles r ON r.id = e.role_id
+       WHERE e.id = ?`,
+      [targetEmployeeId],
+    );
+    if (!emp) throw ApiError.notFound('Employee not found.');
+
+    const fullAdmin = isFullAccessAdmin(actor);
+    const unrestricted = isUnrestrictedAccessAdmin(actor);
+    if (!unrestricted) {
+      if (emp.role_slug === 'super_admin') {
+        throw ApiError.forbidden('You cannot modify access for the Super Admin.');
+      }
+      if (Number(emp.role_level ?? 0) >= accessLevel(actor)) {
+        throw ApiError.forbidden('You cannot modify access for a role at or above your own.');
+      }
+    }
+
+    const locationScope = fullAdmin ? null : await rawAllowedLocationIds(actor);
+    const prevProfile = await queryOne<Record<string, unknown>>(
+      'SELECT all_locations FROM user_access_profiles WHERE employee_id = ?',
+      [targetEmployeeId],
+    );
+
+    if (input.allLocations && !fullAdmin && !Boolean(prevProfile?.all_locations)) {
+      throw ApiError.forbidden('Only Super Admin or Full Access administrators can grant All-Location access.');
+    }
+
+    const nextIds = Array.from(new Set((input.locationIds ?? []).map(Number).filter((id) => Number.isInteger(id) && id > 0)));
+    if (locationScope !== null) {
+      const outside = nextIds.filter((id) => !locationScope.includes(id));
+      if (outside.length > 0) {
+        throw ApiError.forbidden('You cannot grant access to locations outside your own permitted scope.');
+      }
+    }
+
+    const prevLocationRows = await query<{ location_id: number }>(
+      'SELECT location_id FROM employee_locations WHERE employee_id = ?',
+      [targetEmployeeId],
+    );
+    const prevLocationIds = prevLocationRows.map((r) => Number(r.location_id));
+
+    await transaction(async (conn) => {
+      await conn.query(
+        `INSERT INTO user_access_profiles (employee_id, permission_mode, full_project_access, id_card_mode, all_locations, updated_by)
+         VALUES (?, 'role_default', 0, 'none', ?, ?)
+         ON DUPLICATE KEY UPDATE all_locations = VALUES(all_locations), updated_by = VALUES(updated_by)`,
+        [targetEmployeeId, input.allLocations ? 1 : 0, actor.id],
+      );
+
+      await conn.query('DELETE FROM employee_locations WHERE employee_id = ?', [targetEmployeeId]);
+      for (const locId of nextIds) {
+        await conn.query(
+          'INSERT IGNORE INTO employee_locations (employee_id, location_id, granted_by) VALUES (?, ?, ?)',
+          [targetEmployeeId, locId, actor.id],
+        );
+      }
+
+      await conn.query(
+        `INSERT INTO permission_change_logs
+           (admin_employee_id, target_employee_id, module_key, action_performed, previous_value, new_value, location_scope)
+         VALUES (?, ?, 'LOCATION_ACCESS', 'SAVE_LOCATION_ACCESS', ?, ?, ?)`,
+        [
+          actor.id,
+          targetEmployeeId,
+          JSON.stringify({ allLocations: Boolean(prevProfile?.all_locations), locationIds: prevLocationIds }),
+          JSON.stringify({ allLocations: input.allLocations, locationIds: nextIds }),
+          input.allLocations ? 'ALL_LOCATIONS' : nextIds.join(','),
+        ],
+      );
+    });
+
+    await recordAudit({
+      actorId: actor.id,
+      action: 'user_access.locations.update',
+      entityType: 'employee',
+      entityId: targetEmployeeId,
+      before: { allLocations: Boolean(prevProfile?.all_locations), locationIds: prevLocationIds },
+      after: { allLocations: input.allLocations, locationIds: nextIds },
+      ip,
+    });
+
+    emitToEmployee(targetEmployeeId, 'permissions:updated', { employeeId: targetEmployeeId });
+    return { ok: true, allLocations: input.allLocations, locationIds: nextIds };
+  }
 }

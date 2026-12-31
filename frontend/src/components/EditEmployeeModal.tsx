@@ -51,6 +51,10 @@ export default function EditEmployeeModal({
   const [generatedPw, setGeneratedPw] = useState<string | null>(null);
   const [locations, setLocations] = useState<{ id: number; name: string; code: string }[]>([]);
   const [options, setOptions] = useState<ScopedOptions | null>(null);
+  const [canManageLocationAccess, setCanManageLocationAccess] = useState(false);
+  const [allLocations, setAllLocations] = useState(false);
+  const [accessLocationIds, setAccessLocationIds] = useState<number[]>([]);
+  const [availableAccessLocations, setAvailableAccessLocations] = useState<{ id: number; name: string; code: string }[]>([]);
 
   const [form, setForm] = useState({
     fullName: '',
@@ -79,12 +83,37 @@ export default function EditEmployeeModal({
     if (!employeeId) return;
     setLoading(true);
     setGeneratedPw(null);
+    setCanManageLocationAccess(false);
     Promise.all([
       api.get<EmployeeDetailResponse>(`/employees/${employeeId}`),
       api.get<{ locations: { id: number; name: string; code: string }[] }>('/store-org/locations'),
+      api
+        .get<{
+          allLocations?: boolean;
+          storeAccess?: {
+            allLocations: boolean;
+            locationIds: number[];
+            availableLocations: { id: number; code: string; name: string }[];
+          };
+        }>(`/user-access/employees/${employeeId}`)
+        .catch(() => null),
     ])
-      .then(([emp, locRes]) => {
+      .then(([emp, locRes, accessRes]) => {
         setLocations(locRes.locations);
+        if (accessRes?.storeAccess) {
+          setCanManageLocationAccess(true);
+          setAllLocations(Boolean(accessRes.storeAccess.allLocations ?? accessRes.allLocations));
+          setAccessLocationIds(accessRes.storeAccess.locationIds ?? (emp.locationId ? [emp.locationId] : []));
+          setAvailableAccessLocations(
+            accessRes.storeAccess.availableLocations?.length
+              ? accessRes.storeAccess.availableLocations
+              : locRes.locations,
+          );
+        } else {
+          setAllLocations(false);
+          setAccessLocationIds(emp.locationId ? [emp.locationId] : []);
+          setAvailableAccessLocations(locRes.locations);
+        }
         setForm({
           fullName: emp.fullName ?? '',
           employeeCode: emp.employeeCode ?? '',
@@ -166,6 +195,17 @@ export default function EditEmployeeModal({
         employmentType: form.employmentType,
         joiningDate: form.joiningDate || null,
       });
+
+      if (canManageLocationAccess) {
+        const primaryLocId = form.locationId ? Number(form.locationId) : null;
+        const nextLocationIds = allLocations
+          ? []
+          : Array.from(new Set([...accessLocationIds, ...(primaryLocId ? [primaryLocId] : [])]));
+        await api.patch(`/user-access/employees/${employeeId}/locations`, {
+          allLocations,
+          locationIds: nextLocationIds,
+        });
+      }
 
       window.dispatchEvent(new CustomEvent('org:synced'));
       toast.success(`Updated details for ${form.fullName.trim()}.`);
@@ -428,6 +468,90 @@ export default function EditEmployeeModal({
               </Field>
             </div>
           </div>
+
+          {canManageLocationAccess && (
+            <div className="rounded-xl border border-ink-200 bg-ink-50/50 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-600">
+                    Location Access (Multi-Store Permissions)
+                  </p>
+                  <p className="text-xs text-ink-500">
+                    Grant this user access to specific store locations or full all-location access across the project.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    onClick={() => {
+                      setAllLocations(false);
+                      setAccessLocationIds(availableAccessLocations.map((l) => l.id));
+                    }}
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    onClick={() => {
+                      setAllLocations(false);
+                      setAccessLocationIds(form.locationId ? [Number(form.locationId)] : []);
+                    }}
+                  >
+                    Primary Store Only
+                  </button>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 rounded-lg border border-brand-200 bg-brand-50/60 px-3 py-2 text-sm font-medium text-ink-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-ink-300 text-brand-700"
+                  checked={allLocations}
+                  onChange={(e) => setAllLocations(e.target.checked)}
+                />
+                <span>Full All-Location Access (All Stores &amp; Future Locations)</span>
+              </label>
+
+              {!allLocations && (
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {availableAccessLocations.map((loc) => {
+                    const isPrimary = String(loc.id) === form.locationId;
+                    const checked = isPrimary || accessLocationIds.includes(loc.id);
+                    return (
+                      <label
+                        key={loc.id}
+                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs cursor-pointer ${
+                          checked
+                            ? 'border-brand-300 bg-white text-ink-900 font-medium'
+                            : 'border-ink-200 bg-white/60 text-ink-600'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 rounded border-ink-300 text-brand-700"
+                          checked={checked}
+                          disabled={isPrimary}
+                          onChange={(e) => {
+                            setAccessLocationIds((prev) =>
+                              e.target.checked
+                                ? Array.from(new Set([...prev, loc.id]))
+                                : prev.filter((id) => id !== loc.id),
+                            );
+                          }}
+                        />
+                        <span className="truncate">
+                          {loc.code} – {loc.name}
+                          {isPrimary ? ' (Primary)' : ''}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="rounded-xl border border-ink-200 bg-ink-50/50 p-3 space-y-2.5">
             <p className="text-xs font-semibold uppercase tracking-wide text-ink-600">User Credentials & Password</p>

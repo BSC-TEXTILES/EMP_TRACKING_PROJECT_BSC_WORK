@@ -77,3 +77,24 @@ userAccessRouter.put(
     );
   }),
 );
+
+userAccessRouter.patch(
+  '/employees/:id/locations',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const body = parseBody(
+      z.object({
+        allLocations: z.boolean(),
+        locationIds: z.array(z.coerce.number().int().positive()),
+      }),
+      req.body,
+    );
+    res.json(
+      await UserAccessService.saveEmployeeLocationAccess(
+        currentUser(req),
+        intParam(req.params.id, 'id'),
+        body,
+        clientIp(req),
+      ),
+    );
+  }),
+);

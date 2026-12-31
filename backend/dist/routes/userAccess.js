@@ -47,4 +47,11 @@ userAccessRouter.put('/employees/:id', asyncHandler(async (req, res) => {
     }), req.body);
     res.json(await UserAccessService.saveEmployeeAccess(currentUser(req), intParam(req.params.id, 'id'), body, clientIp(req)));
 }));
+userAccessRouter.patch('/employees/:id/locations', asyncHandler(async (req, res) => {
+    const body = parseBody(z.object({
+        allLocations: z.boolean(),
+        locationIds: z.array(z.coerce.number().int().positive()),
+    }), req.body);
+    res.json(await UserAccessService.saveEmployeeLocationAccess(currentUser(req), intParam(req.params.id, 'id'), body, clientIp(req)));
+}));
 //# sourceMappingURL=userAccess.js.map
