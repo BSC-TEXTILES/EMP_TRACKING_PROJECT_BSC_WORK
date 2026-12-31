@@ -34,7 +34,8 @@ authRouter.get(
   '/test-accounts',
   asyncHandler(async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    if (config.isProd) {
+    // Automated tests only. The live site has run in development mode, so "not production" is not enough.
+    if (config.isProd || !config.isTest) {
       res.json({ enabled: false, environment: config.env, accounts: [] });
       return;
     }

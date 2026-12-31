@@ -366,12 +366,15 @@ export class DepartmentStockService {
         assertStockManage(user);
         await assertStockPlace(user, input);
         const itemsOut = input.itemsTakenOut ?? 0;
-        if (input.cartonsOpened < 0 || itemsOut < 0) {
+        const cartons = input.cartonsOpened ?? 0;
+        const invoice = input.referenceNo?.trim().toUpperCase() || null;
+        if (cartons < 0 || itemsOut < 0) {
             throw ApiError.badRequest('Opened cartons and items cannot be negative.');
         }
-        if (input.cartonsOpened === 0 && itemsOut === 0) {
-            throw ApiError.badRequest('Provide cartons opened or items taken out of cartons.');
-        }
+        if (cartons === 0 && itemsOut === 0)
+            throw ApiError.badRequest('Enter the number of pieces.');
+        if (cartons === 0 && !invoice)
+            throw ApiError.badRequest('Enter the invoice number.');
         const result = await transaction(async (conn) => {
             const row = await this.getOrCreateDailyRow(conn, user.id, {
                 stockDate: input.stockDate,
@@ -381,7 +384,7 @@ export class DepartmentStockService {
                 sectionId: input.sectionId,
                 unit: input.unit,
             });
-            const nextCartonsOpened = Number(row.cartons_opened) + input.cartonsOpened;
+            const nextCartonsOpened = Number(row.cartons_opened) + cartons;
             const nextItemsOpened = Number(row.items_opened_from_cartons) + itemsOut;
             // Intentionally do NOT modify closing_stock here!
             await conn.execute(`UPDATE department_stock_daily
@@ -389,8 +392,8 @@ export class DepartmentStockService {
          WHERE id = ?`, [nextCartonsOpened, nextItemsOpened, user.id, row.id]);
             const [txRes] = await conn.execute(`INSERT INTO department_stock_transactions
          (daily_id, stock_date, location_id, floor_id, department_id, section_id, tx_type,
-          quantity, cartons_count, unit, responsible_employee_id, remarks, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, 'opened', ?, ?, ?, ?, ?, ?)`, [
+          quantity, cartons_count, unit, reference_no, responsible_employee_id, remarks, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, 'opened', ?, ?, ?, ?, ?, ?, ?)`, [
                 row.id,
                 input.stockDate,
                 input.locationId,
@@ -398,8 +401,9 @@ export class DepartmentStockService {
                 input.departmentId,
                 input.sectionId ?? null,
                 itemsOut,
-                input.cartonsOpened,
+                cartons,
                 row.unit,
+                invoice,
                 input.responsibleEmployeeId ?? user.id,
                 input.remarks ?? null,
                 user.id,
@@ -679,14 +683,14 @@ export class DepartmentStockService {
         ts.addRow([
             'Transfer No.', 'Sent On', 'From Store', 'From Department', 'From Section', 'To Store', 'To Department', 'To Section', 'Unit',
             'Parcels Sent', 'Pieces Sent', 'Status', 'Parcels Received', 'Good Pieces', 'Damaged Pieces', 'Missing Pieces',
-            'Received On', 'Received By', 'Sent By', 'LR / Vehicle', 'Note',
+            'Received On', 'Received By', 'Sent By', 'LR / Vehicle', 'Note', 'Invoice No.',
         ]);
         ts.getRow(1).font = { bold: true };
         for (const t of transfers) {
             ts.addRow([
                 t.transferNo, formatLocal(t.sentAt), t.from.locationName, t.from.departmentName, t.from.sectionName ?? '', t.to.locationName, t.to.departmentName, t.to.sectionName ?? '', t.unit,
                 t.parcelsSent, t.piecesSent, TRANSFER_STATUS_LABEL[t.status], t.parcelsReceived ?? '', t.piecesReceived ?? '', t.piecesDamaged ?? '', t.piecesMissing ?? '',
-                t.receivedAt ? formatLocal(t.receivedAt) : '', t.receivedByName ?? '', t.sentByName, t.lrNumber ?? '', t.differenceNote ?? t.cancelReason ?? '',
+                t.receivedAt ? formatLocal(t.receivedAt) : '', t.receivedByName ?? '', t.sentByName, t.lrNumber ?? '', t.differenceNote ?? t.cancelReason ?? '', t.invoiceNo ?? '',
             ]);
         }
         const buf = await wb.xlsx.writeBuffer();
@@ -707,7 +711,7 @@ export class DepartmentStockService {
             for (const r of report.daily.slice(0, 60)) {
                 doc
                     .fontSize(8)
-                    .text(`${r.stockDate} | ${r.locationCode} | ${r.departmentName} (${r.unit}) | Open: ${r.openingStockBalance} | In: ${r.inwardQty} (${r.cartonsReceived} ctns) | Opened: ${r.cartonsOpened} ctns | Out: ${r.outwardQty} | Dmg: ${r.damagedQty} | Close: ${r.closingStock} | ${r.verificationStatus}`);
+                    .text(`${r.stockDate} | ${r.locationCode} | ${r.departmentName} (${r.unit}) | Open: ${r.openingStockBalance} | In: ${r.inwardQty} (${r.cartonsReceived} ctns) | Opened: ${r.itemsOpenedFromCartons} (${r.cartonsOpened} ctns) | Out: ${r.outwardQty} | Dmg: ${r.damagedQty} | Close: ${r.closingStock} | ${r.verificationStatus}`);
             }
             doc.moveDown(1).fontSize(12).text('Parcels between stores and departments');
             doc.moveDown(0.4).fontSize(8);
@@ -717,7 +721,7 @@ export class DepartmentStockService {
                 const result = t.piecesReceived === null
                     ? TRANSFER_STATUS_LABEL[t.status]
                     : `${TRANSFER_STATUS_LABEL[t.status]} | Good: ${t.piecesReceived} | Dmg: ${t.piecesDamaged} | Missing: ${t.piecesMissing}`;
-                doc.text(`${t.transferNo} | ${formatLocal(t.sentAt)} | ${placeName(t.from)} -> ${placeName(t.to)} | ${t.parcelsSent} parcels, ${t.piecesSent} ${t.unit} | ${result}`);
+                doc.text(`${t.transferNo} | ${formatLocal(t.sentAt)} | ${placeName(t.from)} -> ${placeName(t.to)} | ${t.invoiceNo ? `Invoice ${t.invoiceNo}, ` : ''}${t.parcelsSent > 0 ? `${t.parcelsSent} parcels, ` : ''}${t.piecesSent} ${t.unit} | ${result}`);
             }
             if (transfers.length > PDF_TRANSFER_ROWS)
                 doc.text(`${transfers.length - PDF_TRANSFER_ROWS} more in the Excel export.`);

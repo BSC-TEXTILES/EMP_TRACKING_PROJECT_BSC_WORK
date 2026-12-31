@@ -212,7 +212,7 @@ export default function StoreStructureAdmin() {
 
   // Edit modals for Floor, Department, Section, Role
   const [editingFloor, setEditingFloor] = useState<FloorItem | null>(null);
-  const [floorForm, setFloorForm] = useState({ name: '', code: '', sortOrder: '1', supervisorEmployeeId: '' });
+  const [floorForm, setFloorForm] = useState({ name: '', code: '', sortOrder: '1', supervisorEmployeeId: '', locationId: '' });
 
   const [editingDept, setEditingDept] = useState<DepartmentItem | null>(null);
   const [deptForm, setDeptForm] = useState({ name: '', code: '', locationId: '', floorId: '', headEmployeeId: '', description: '' });
@@ -575,7 +575,7 @@ export default function StoreStructureAdmin() {
                   <tbody>
                     {floors.map((f) => (
                       <tr key={f.id}>
-                        <td>{f.locationName ?? 'Global'}</td>
+                        <td>{f.locationName ?? <span className="badge bg-amber-50 text-amber-800" title="Edit the floor to choose its store">All stores</span>}</td>
                         <td className="font-medium">{f.name}</td>
                         <td>{f.code}</td>
                         <td>{f.supervisorName ?? '—'}</td>
@@ -594,6 +594,7 @@ export default function StoreStructureAdmin() {
                                     code: f.code,
                                     sortOrder: String(f.sortOrder ?? 1),
                                     supervisorEmployeeId: f.supervisorEmployeeId ? String(f.supervisorEmployeeId) : '',
+                                    locationId: f.locationId ? String(f.locationId) : '',
                                   });
                                 }}
                               >
@@ -704,7 +705,7 @@ export default function StoreStructureAdmin() {
                   <tbody>
                     {departments.map((d) => (
                       <tr key={d.id}>
-                        <td>{d.locationName ?? 'Global'}</td>
+                        <td>{d.locationName ?? 'All stores'}</td>
                         <td>{d.floorName ?? '—'}</td>
                         <td className="font-medium">{d.name}</td>
                         <td>{d.code}</td>
@@ -1435,13 +1436,15 @@ export default function StoreStructureAdmin() {
             if (!editingFloor) return;
             setBusy(true);
             try {
-              await api.patch(`/store-org/floors/${editingFloor.id}`, {
+              const moved = floorForm.locationId !== '' && Number(floorForm.locationId) !== editingFloor.locationId;
+              const saved = await api.patch<{ copies?: unknown[] }>(`/store-org/floors/${editingFloor.id}`, {
                 name: floorForm.name.trim(),
                 code: floorForm.code.trim(),
                 sortOrder: Number(floorForm.sortOrder || 0),
                 supervisorEmployeeId: floorForm.supervisorEmployeeId ? Number(floorForm.supervisorEmployeeId) : null,
+                ...(moved ? { locationId: Number(floorForm.locationId) } : {}),
               });
-              showToast('Floor updated.', 'success');
+              showToast(!moved ? 'Floor updated.' : saved.copies?.length ? `Floor updated. ${saved.copies.length} other store${saved.copies.length === 1 ? ' keeps' : 's keep'} an own floor with this name.` : 'Floor updated. It now belongs to the chosen store.', 'success');
               setEditingFloor(null);
               await loadAll();
             } catch (err) {
@@ -1451,6 +1454,13 @@ export default function StoreStructureAdmin() {
             }
           }}
         >
+          <Field label="Store Location" required
+            hint={editingFloor && !editingFloor.locationId ? 'This floor is shared by all stores now. Choose the store it belongs to. Other stores that use it keep an own floor with the same name.' : 'It can move to another store when no people, sections or departments of this store are left on it.'}>
+            <select className="input" required={Boolean(editingFloor?.locationId)} value={floorForm.locationId} onChange={(e) => setFloorForm((f) => ({ ...f, locationId: e.target.value, supervisorEmployeeId: activeEmployees.some((p) => String(p.id) === f.supervisorEmployeeId && String(p.locationId) === e.target.value) ? f.supervisorEmployeeId : '' }))}>
+              {!editingFloor?.locationId && <option value="">All stores (not chosen yet)</option>}
+              {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          </Field>
           <Field label="Floor Name" required>
             <input className="input" value={floorForm.name} onChange={(e) => setFloorForm((f) => ({ ...f, name: e.target.value }))} required minLength={2} />
           </Field>
@@ -1465,7 +1475,7 @@ export default function StoreStructureAdmin() {
           <Field label="Floor Supervisor">
             <select className="input" value={floorForm.supervisorEmployeeId} onChange={(e) => setFloorForm((f) => ({ ...f, supervisorEmployeeId: e.target.value }))}>
               <option value="">None</option>
-              {activeEmployees.map((emp) => (
+              {activeEmployees.filter((emp) => !floorForm.locationId || String(emp.locationId) === floorForm.locationId || String(emp.id) === floorForm.supervisorEmployeeId).map((emp) => (
                 <option key={emp.id} value={emp.id}>
                   {emp.fullName} ({emp.employeeCode})
                 </option>

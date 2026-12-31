@@ -57,7 +57,7 @@ export class AnalyticsService {
             queryOne(`SELECT COUNT(*) AS allocated,
                   SUM(t.status = 'completed') AS completed,
                   SUM(t.status IN ('assigned','accepted','in_progress','on_hold','not_started')) AS pending,
-                  SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled','rejected')) AS overdue,
+                  SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','pending_approval','cancelled','rejected')) AS overdue,
                   SUM(t.status = 'rejected') AS rejected,
                   SUM(t.status = 'pending_approval') AS awaiting_approval
            FROM tasks t
@@ -99,7 +99,7 @@ export class AnalyticsService {
                   (SELECT COUNT(*) FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
                     WHERE ta.employee_id = e.id AND t.archived_at IS NULL AND t.status IN ('assigned','accepted','in_progress','on_hold','pending_approval')) AS open_tasks,
                   (SELECT COUNT(*) FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id
-                    WHERE ta.employee_id = e.id AND t.archived_at IS NULL AND t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled','rejected')) AS overdue,
+                    WHERE ta.employee_id = e.id AND t.archived_at IS NULL AND t.due_date < CURDATE() AND t.status NOT IN ('completed','pending_approval','cancelled','rejected')) AS overdue,
                   (SELECT COALESCE(SUM(a.total_minutes),0)/60 FROM attendance a WHERE a.employee_id = e.id AND a.work_date BETWEEN ? AND ?) AS hours
            FROM employees e WHERE ${empWhere}
            ORDER BY open_tasks DESC LIMIT 10`, [from, to, ...empParams]),
@@ -189,7 +189,7 @@ export class AnalyticsService {
         const monthEnd = endOfMonth(monthStart);
         const [tasks, attendance, reports, tickets] = await Promise.all([
             queryOne(`SELECT COUNT(*) AS assigned, SUM(t.status = 'completed') AS completed,
-                SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled')) AS overdue
+                SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','pending_approval','cancelled')) AS overdue
          FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id WHERE ta.employee_id = ? AND t.archived_at IS NULL`, [employeeId]),
             queryOne(`SELECT SUM(status IN ('present','late','half_day','on_duty')) AS present, COALESCE(SUM(total_minutes),0) AS minutes
          FROM attendance WHERE employee_id = ? AND work_date BETWEEN ? AND ?`, [employeeId, monthStart, monthEnd]),

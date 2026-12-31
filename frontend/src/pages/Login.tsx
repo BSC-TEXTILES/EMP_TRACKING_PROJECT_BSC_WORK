@@ -7,6 +7,7 @@ import { useDocumentTitle } from '../lib/hooks';
 import type { CurrentUser } from '../lib/types';
 import { LanguageSwitch } from '../components/LanguageSwitch';
 import { Icon } from '../components/icons';
+import { isNative } from '../lib/native';
 
 type OtpMethod = 'email' | 'totp' | 'recovery';
 const OTP_HELP: Record<OtpMethod, { label: string; hint: string }> = {
@@ -118,7 +119,7 @@ export default function Login() {
     <div className="min-h-screen flex items-center justify-center bg-ink-100 px-4 py-12 sm:px-6 lg:px-8">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
-          <img src="/bsc-logo.jpg" alt="BSC Textiles" className="inline-block w-20 h-20 rounded-2xl bg-white p-1.5 shadow-lg mb-3 object-contain" />
+          <img src="/bsc-logo-192.webp" alt="BSC Textiles" width={80} height={80} className="inline-block w-20 h-20 rounded-2xl bg-white p-1.5 shadow-lg mb-3 object-contain" />
           <h1 className="text-2xl font-bold text-ink-900 tracking-tight">BSC Textiles</h1>
           <p className="text-xs font-semibold text-emerald-700 uppercase tracking-wider mt-0.5">Enterprise Workforce & Communication</p>
         </div>
@@ -196,7 +197,7 @@ export default function Login() {
             <div>
               <div className="flex items-center justify-between">
                 <label className="label" htmlFor="password">Password</label>
-                <Link to="/forgot-password" className="text-xs font-medium text-brand-700 hover:underline">
+                <Link to="/forgot-password" className="-my-1.5 py-1.5 text-xs font-medium text-brand-700 hover:underline">
                   Forgot password?
                 </Link>
               </div>
@@ -245,6 +246,12 @@ export default function Login() {
             </Link>
           </p>
         </div>
+
+        {!isNative && <nav aria-label="About BSC Textiles" className="mt-4 flex flex-wrap justify-center gap-x-2 text-sm text-ink-600">
+          {([['/about', 'About this app'], ['https://bsctextiles.in/contact', 'Contact'], ['https://bsctextiles.in/privacy', 'Privacy'], ['https://bsctextiles.in/terms', 'Terms']] as const).map(([href, label]) => (
+            <a key={href} href={href} className="px-2 py-2 hover:underline">{label}</a>
+          ))}
+        </nav>}
       </div>
     </div>
   );

@@ -70,10 +70,6 @@ function getGreeting(): string {
   return 'Good Evening';
 }
 
-function formatINR(value: number): string {
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(value);
-}
-
 export default function MallOverview() {
   const { has, canAny, user } = useAuth();
   const canAudit = canAny('*', 'audit.conduct', 'audit.verify');
@@ -202,14 +198,6 @@ export default function MallOverview() {
       tone: 'success' as const,
       to: canAudit ? '/mall/checklist?tab=grooming' : '/mall/grooming',
     },
-    {
-      title: "Today's Stock Value",
-      value: formatINR(cards.todayStockValue),
-      sub: cards.lowStockCount > 0 ? `${cards.lowStockCount} item(s) at low stock` : 'All stock levels healthy',
-      icon: 'project' as const,
-      tone: cards.lowStockCount > 0 ? 'warning' as const : 'brand' as const,
-      to: '/mall/stock',
-    },
     ...(canAudit ? [{
       title: 'Checklist Completion',
       value: `${cards.checklistCompletionPercent}%`,
@@ -253,13 +241,6 @@ export default function MallOverview() {
       visible: canAudit,
     },
     {
-      to: '/mall/stock',
-      label: 'Stock',
-      desc: 'Inventory valuation & low-stock alerts',
-      icon: 'project' as const,
-      visible: isAdminLevel || canAny('stock.view', 'stock.manage', 'admin.dashboard'),
-    },
-    {
       to: '/mall/reports',
       label: 'Reports',
       desc: 'CSV, Excel & PDF operational exports',
@@ -282,7 +263,7 @@ export default function MallOverview() {
                 value={locationId}
                 onChange={(e) => setLocationId(e.target.value)}
               >
-                <option value="">All Permitted Stores</option>
+                <option value="">All stores</option>
                 {data.availableLocations?.map((loc) => (
                   <option key={loc.id} value={loc.id}>{loc.code} · {loc.name}</option>
                 ))}

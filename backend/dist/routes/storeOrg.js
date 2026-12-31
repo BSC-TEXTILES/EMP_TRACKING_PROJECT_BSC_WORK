@@ -64,6 +64,7 @@ storeOrgRouter.patch('/floors/:id', requireAny('org.manage', 'locations.manage',
         isActive: z.boolean().optional(),
         supervisorEmployeeId: z.coerce.number().int().positive().nullable().optional(),
         force: z.boolean().optional(),
+        locationId: z.coerce.number().int().positive().optional(),
     }), req.body);
     res.json(await StoreOrgService.updateFloor(currentUser(req), intParam(req.params.id), body, clientIp(req)));
 }));
@@ -183,6 +184,7 @@ storeOrgRouter.post('/sections', requireAny('org.manage', 'locations.manage', 'h
         name: z.string().trim().min(2).max(120),
         code: z.string().trim().min(1).max(24),
         supervisorEmployeeId: z.coerce.number().int().positive().nullable().optional(),
+        isMain: z.boolean().optional(),
     }), req.body);
     res.status(201).json(await StoreOrgService.createSection(currentUser(req), body, clientIp(req)));
 }));
@@ -194,6 +196,7 @@ storeOrgRouter.patch('/sections/:id', requireAny('org.manage', 'locations.manage
         code: z.string().trim().min(1).max(24).optional(),
         supervisorEmployeeId: z.coerce.number().int().positive().nullable().optional(),
         isActive: z.boolean().optional(),
+        isMain: z.boolean().optional(),
     }), req.body);
     res.json(await StoreOrgService.updateSection(currentUser(req), intParam(req.params.id), body, clientIp(req)));
 }));

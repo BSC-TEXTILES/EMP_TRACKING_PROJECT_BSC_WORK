@@ -3,9 +3,12 @@ import { useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
 import { todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
+import { showList } from '../lib/motion';
 import { useToast } from '../contexts/ToastContext';
 import { useSocketEvent } from '../contexts/RealtimeContext';
-import { Avatar, Badge, Card, ConfirmDialog, EmptyState, Field, Modal, PageHeader, Skeleton, Tabs, StatCard } from '../components/ui';
+import { Avatar, Badge, Card, ConfirmDialog, EmptyState, Field, Modal, PageHeader, Skeleton, Tabs } from '../components/ui';
+import { Icon } from '../components/icons';
+import { CountTiles } from '../components/attendance/CountTiles';
 import { StatusButtons, StatusSelect } from '../components/attendance/StatusControls';
 import { ShiftName, ShiftRequests, useShiftWaiting, type PendingShift, type ShiftMode } from '../components/attendance/ShiftChange';
 import { CHOICES, choiceLabel, type AnyStatus, type HalfSession } from '../components/attendance/attendanceShared';
@@ -161,7 +164,8 @@ export default function DepartmentAttendance() {
   const [departmentId, setDepartmentId] = useState('');
   const [sectionId, setSectionId] = useState('');
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<AttStatus | 'not_marked' | ''>('');
+  const [only, setOnly] = useState('');
+  const listRef = useRef<HTMLDivElement>(null);
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -321,13 +325,16 @@ export default function DepartmentAttendance() {
   const summary = register?.summary;
 
   const tabs = [
-    { value: 'register', label: 'Daily Register', count: summary?.total },
+    { value: 'register', label: 'Daily register', count: summary?.total },
     ...(scope && scope.shiftMode !== 'none' ? [{ value: 'shifts', label: 'Shift changes', count: waitingShifts || undefined }] : []),
     { value: 'corrections', label: 'Corrections', count: corrections.filter((c) => c.status === 'pending').length || undefined },
-    { value: 'history', label: 'Date-wise History' },
-    ...(scope?.isStoreWide || scope?.isGlobalAdmin ? [{ value: 'management', label: 'Management Summary' }] : []),
+    { value: 'history', label: 'Earlier days' },
+    ...(scope?.isStoreWide || scope?.isGlobalAdmin ? [{ value: 'management', label: 'By department' }] : []),
   ];
 
+  // A card shows only those people. The list is further down, so it comes into view.
+  const shown = (register?.records ?? []).filter((r) => !only || r.status === only);
+  const tap = (status: string) => { setOnly((o) => (o === status ? '' : status)); window.requestAnimationFrame(() => showList(listRef.current)); };
   const unmarked = (register?.records ?? []).filter((r) => r.status === 'not_marked');
   const isFuture = date > todayDateString();
   const statusProps = (rec: RegisterRecord) => ({
@@ -361,31 +368,17 @@ export default function DepartmentAttendance() {
         }
       />
 
-      {/* Auto-detected Scope Banner */}
+      {/* What this person looks after, in one line. */}
       {scope && (
-        <Card className="card-pad hidden bg-ink-50 sm:block">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-ink-800">Authorized Scope:</span>
-              <Badge tone="brand">
-                Stores: {scope.locations.map((l) => l.name).join(', ') || 'None'}
-              </Badge>
-              {!scope.isStoreWide && !scope.isGlobalAdmin && (
-                <>
-                  {scope.floors.length > 0 && <Badge tone="neutral">Floors: {scope.floors.map((f) => f.name).join(', ')}</Badge>}
-                  {scope.departments.length > 0 && <Badge tone="neutral">Depts: {scope.departments.map((d) => d.name).join(', ')}</Badge>}
-                  {scope.sections.length > 0 && <Badge tone="neutral">Sections: {scope.sections.map((s) => s.name).join(', ')}</Badge>}
-                </>
-              )}
-              {(scope.isStoreWide || scope.isGlobalAdmin) && <Badge tone="success">Store-wide Access</Badge>}
-            </div>
-            {register?.submission && (
-              <span className="text-emerald-700 font-medium">
-                Submitted by {register.submission.submittedByName}
-              </span>
-            )}
-          </div>
-        </Card>
+        <p className="hidden flex-wrap items-center gap-x-2 text-sm text-ink-600 sm:flex">
+          <Icon name="mapPin" size={16} className="shrink-0 text-ink-500" />
+          <span>
+            <strong className="font-medium text-ink-800">{scope.locations.map((l) => l.name).join(', ') || 'No store'}</strong>
+            {scope.isStoreWide || scope.isGlobalAdmin ? ', every department'
+              : [...scope.floors, ...scope.departments, ...scope.sections].length > 0 ? `: ${[...scope.floors, ...scope.departments, ...scope.sections].map((x) => x.name).join(', ')}` : ''}
+          </span>
+          {register?.submission && <Badge tone="success">Submitted by {register.submission.submittedByName}</Badge>}
+        </p>
       )}
 
       {error && (
@@ -403,17 +396,17 @@ export default function DepartmentAttendance() {
           <strong className="font-semibold text-ink-900">{summary.present + summary.holidayPresent} present</strong>, {summary.absent} absent, {summary.halfDay} half day, {summary.onLeave + summary.weeklyOff + summary.holiday} off or on leave.{' '}
           <strong className={summary.notMarked ? 'font-semibold text-amber-800' : 'font-semibold text-emerald-700'}>{summary.notMarked ? `${summary.notMarked} of ${summary.total} left to mark.` : 'Everyone is marked.'}</strong>
         </p>
-        <div className="hidden gap-3 sm:grid sm:grid-cols-3 lg:grid-cols-9">
-          <StatCard label="Total" value={summary.total} onClick={() => setStatusFilter('')} />
-          <StatCard label="Present" value={summary.present} tone="success" onClick={() => setStatusFilter((s) => (s === 'present' ? '' : 'present'))} />
-          <StatCard label="Holiday Present" value={summary.holidayPresent} tone="success" onClick={() => setStatusFilter((s) => (s === 'holiday_present' ? '' : 'holiday_present'))} />
-          <StatCard label="Absent" value={summary.absent} tone="danger" onClick={() => setStatusFilter((s) => (s === 'absent' ? '' : 'absent'))} />
-          <StatCard label="Half Day" value={summary.halfDay} tone="warning" onClick={() => setStatusFilter((s) => (s === 'half_day' ? '' : 'half_day'))} />
-          <StatCard label="On Leave" value={summary.onLeave} onClick={() => setStatusFilter((s) => (s === 'leave' ? '' : 'leave'))} />
-          <StatCard label="Weekly Off" value={summary.weeklyOff} onClick={() => setStatusFilter((s) => (s === 'weekly_off' ? '' : 'weekly_off'))} />
-          <StatCard label="Holiday" value={summary.holiday} onClick={() => setStatusFilter((s) => (s === 'holiday' ? '' : 'holiday'))} />
-          <StatCard label="Not Marked" value={summary.notMarked} onClick={() => setStatusFilter((s) => (s === 'not_marked' ? '' : 'not_marked'))} />
-        </div>
+        <CountTiles className="hidden sm:block" marked={summary.total - summary.notMarked} total={summary.total} tiles={[
+          { key: 'all', label: 'Everyone', value: summary.total, tone: 'neutral', active: !only, onClick: () => tap('') },
+          { key: 'not_marked', label: 'Not marked', value: summary.notMarked, tone: 'neutral', active: only === 'not_marked', onClick: () => tap('not_marked') },
+          { key: 'present', label: 'Present', value: summary.present, tone: 'success', active: only === 'present', onClick: () => tap('present') },
+          { key: 'absent', label: 'Absent', value: summary.absent, tone: 'danger', active: only === 'absent', onClick: () => tap('absent') },
+          { key: 'half_day', label: 'Half day', value: summary.halfDay, tone: 'warning', active: only === 'half_day', onClick: () => tap('half_day') },
+          { key: 'leave', label: 'Leave', value: summary.onLeave, tone: 'brand', active: only === 'leave', onClick: () => tap('leave') },
+          { key: 'weekly_off', label: 'Weekly off', value: summary.weeklyOff, tone: 'neutral', active: only === 'weekly_off', onClick: () => tap('weekly_off') },
+          { key: 'holiday', label: 'Holiday', value: summary.holiday, tone: 'violet', active: only === 'holiday', onClick: () => tap('holiday') },
+          { key: 'holiday_present', label: 'Holiday present', value: summary.holidayPresent, tone: 'sky', active: only === 'holiday_present', onClick: () => tap('holiday_present') },
+        ]} />
         </>
       )}
 
@@ -425,13 +418,13 @@ export default function DepartmentAttendance() {
               <input
                 type="search"
                 className="input"
-                placeholder="Search employee..."
+                placeholder="Name or employee ID"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
               {scope && scope.locations.length > 1 && (
                 <select className="input" value={locationId} onChange={(e) => setLocationId(e.target.value)}>
-                  <option value="">All Authorized Stores</option>
+                  <option value="">All my stores</option>
                   {scope.locations.map((l) => (
                     <option key={l.id} value={l.id}>
                       {l.name}
@@ -441,7 +434,7 @@ export default function DepartmentAttendance() {
               )}
               {scope && scope.floors.length > 1 && (
                 <select className="input" value={floorId} onChange={(e) => setFloorId(e.target.value)}>
-                  <option value="">All Floors</option>
+                  <option value="">All floors</option>
                   {scope.floors.map((f) => (
                     <option key={f.id} value={f.id}>
                       {f.name}
@@ -451,7 +444,7 @@ export default function DepartmentAttendance() {
               )}
               {scope && scope.departments.length > 1 && (
                 <select className="input" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
-                  <option value="">All Departments</option>
+                  <option value="">All departments</option>
                   {scope.departments.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.name}
@@ -459,18 +452,9 @@ export default function DepartmentAttendance() {
                   ))}
                 </select>
               )}
-              {statusFilter && (
-                <button
-                  type="button"
-                  className="btn-secondary text-xs"
-                  onClick={() => setStatusFilter('')}
-                >
-                  Status: {choiceLabel(statusFilter)} ×
-                </button>
-              )}
               {scope && scope.sections.length > 1 && (
                 <select className="input" value={sectionId} onChange={(e) => setSectionId(e.target.value)}>
-                  <option value="">All Sections</option>
+                  <option value="">All sections</option>
                   {scope.sections.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -499,9 +483,16 @@ export default function DepartmentAttendance() {
               <Skeleton className="h-32 w-full" />
             </Card>
           ) : (
+            <div ref={listRef} className="scroll-mt-20">
             <Card className="overflow-hidden">
+              {only && (
+                <div role="status" className="flex flex-wrap items-center justify-between gap-x-3 border-b border-ink-100 px-4 py-2 text-sm text-ink-800">
+                  <span>Showing only: <strong className="font-semibold text-ink-900">{choiceLabel(only as AnyStatus)}</strong> ({shown.length})</span>
+                  <button type="button" className="btn-ghost btn-sm" onClick={() => tap('')}>Show everyone</button>
+                </div>
+              )}
               <ul className="divide-y divide-ink-100 lg:hidden">
-                {(register?.records ?? []).filter((r) => !statusFilter || r.status === statusFilter).map((rec) => (
+                {shown.map((rec) => (
                   <li key={rec.employeeId} className="space-y-2 p-3.5">
                     <div className="flex items-center gap-3">
                       <Avatar name={rec.fullName} src={rec.photoUrl} size={38} />
@@ -525,7 +516,7 @@ export default function DepartmentAttendance() {
                 <thead>
                   <tr>
                     <th>Employee</th>
-                    <th>Department / section</th>
+                    <th>Department and section</th>
                     <th>Attendance</th>
                     <th>Shift</th>
                     <th>Reason</th>
@@ -533,12 +524,17 @@ export default function DepartmentAttendance() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(register?.records ?? []).filter((r) => !statusFilter || r.status === statusFilter).map((rec) => (
+                  {shown.map((rec) => (
                     <tr key={rec.employeeId}>
-                      <td className="font-medium">
-                        {rec.fullName}
-                        <div className="text-xs font-normal text-ink-600">{rec.employeeCode} · {rec.designationTitle ?? 'Staff'}</div>
-                        {rec.holidayName && <div className="text-xs font-normal text-violet-800">{rec.holidayName}</div>}
+                      <td>
+                        <div className="flex items-center gap-3">
+                          <Avatar name={rec.fullName} src={rec.photoUrl} size={36} />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-ink-900">{rec.fullName}</p>
+                            <p className="text-xs text-ink-600">{rec.employeeCode} · {rec.designationTitle ?? 'Staff'}</p>
+                            {rec.holidayName && <p className="text-xs text-violet-800">{rec.holidayName}</p>}
+                          </div>
+                        </div>
                       </td>
                       <td>
                         {rec.departmentName ?? '—'}
@@ -552,13 +548,9 @@ export default function DepartmentAttendance() {
                   ))}
                 </tbody>
               </table>
-              {(register?.records ?? []).filter((r) => !statusFilter || r.status === statusFilter).length === 0 && (
-                <EmptyState
-                  title="No employees found"
-                  description={statusFilter ? `No employees with status "${choiceLabel(statusFilter)}" match the current filters.` : 'Nobody in the places you look after matches.'}
-                />
-              )}
+              {shown.length === 0 && <EmptyState title="No employees found" description={only ? 'Nobody has this status on this day.' : 'Nobody in the places you look after matches.'} />}
             </Card>
+            </div>
           )}
         </div>
       )}
@@ -573,7 +565,7 @@ export default function DepartmentAttendance() {
               <tr>
                 <th>Date</th>
                 <th>Employee</th>
-                <th>Requested Status</th>
+                <th>Asked for</th>
                 <th>Reason</th>
                 <th>Status</th>
                 {scope?.canApproveCorrections && <th>Review</th>}
@@ -663,7 +655,7 @@ export default function DepartmentAttendance() {
               <input type="date" className="input" value={historyTo} onChange={(e) => setHistoryTo(e.target.value)} />
             </Field>
             <button type="button" className="btn-primary" onClick={() => void loadHistory()}>
-              Load History
+              Show
             </button>
           </Card>
 
@@ -673,10 +665,10 @@ export default function DepartmentAttendance() {
                 <tr>
                   <th>Date</th>
                   <th>Employee</th>
-                  <th>Department / Section</th>
+                  <th>Department and section</th>
                   <th>Status</th>
                   <th>Remarks</th>
-                  <th>Marked By</th>
+                  <th>Marked by</th>
                 </tr>
               </thead>
               <tbody>
@@ -710,10 +702,10 @@ export default function DepartmentAttendance() {
         <div className="space-y-4">
           <Card className="card-pad flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-base font-semibold text-ink-900">Consolidated Store & Department Attendance</h3>
+              <h3 className="text-base font-semibold text-ink-900">Attendance by department</h3>
               <p className="text-xs text-ink-500">Date: {mgmtSummary.date}</p>
             </div>
-            <Badge tone="brand">Overall Attendance: {mgmtSummary.overall.attendancePercent}%</Badge>
+            <Badge tone="brand">Overall {mgmtSummary.overall.attendancePercent}%</Badge>
           </Card>
 
           <Card className="overflow-x-auto">
@@ -725,10 +717,10 @@ export default function DepartmentAttendance() {
                   <th>Total</th>
                   <th>Present</th>
                   <th>Absent</th>
-                  <th>Half Day</th>
+                  <th>Half day</th>
                   <th>Leave</th>
-                  <th>Weekly Off</th>
-                  <th>Not Marked</th>
+                  <th>Weekly off</th>
+                  <th>Not marked</th>
                   <th>Attendance %</th>
                 </tr>
               </thead>

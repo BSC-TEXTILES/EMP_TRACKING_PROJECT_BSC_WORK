@@ -1,5 +1,6 @@
 import { query, transaction, txQuery, txQueryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { needsBillPhoto } from '../lib/billing.js';
 import { today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { assertLocationAccess, headUnitEmployeeIds } from '../lib/scope.js';
@@ -7,7 +8,12 @@ import type { AuthUser } from './AuthService.js';
 import { generatedTaskKey } from './DailyTaskService.js';
 import { broadcastEvent } from '../realtime/io.js';
 import { NotificationService } from './NotificationService.js';
+import { correctable } from './TaskService.js';
 import { TaskRuleService } from './TaskRuleService.js';
+
+/** The pictures added to task t, in the order they were added. */
+export const TASK_PHOTOS = "(SELECT GROUP_CONCAT(x.file_id ORDER BY x.id) FROM task_attachments x JOIN files xf ON xf.id = x.file_id AND xf.mime_type LIKE 'image/%' WHERE x.task_id = t.id)";
+export const photoIds = (list: unknown): number[] => (list ? String(list).split(',').map(Number) : []);
 
 /** Nothing more to do for the person who has the task. */
 const FINISHED = "('completed','verified','approved','cancelled','pending_approval')";
@@ -21,16 +27,19 @@ function assertHeadAdmin(user: AuthUser): void {
 
 /** The Tasks step of My Section, and moving today's tasks when a head changes. */
 export class HeadTaskService {
-  static async myDay(user: AuthUser) {
-    const date = today();
+  /** The head's tasks of one day. Today also lists what is still open from before. */
+  static async myDay(user: AuthUser, day?: string) {
+    const now = today();
+    const date = day ?? now;
+    if (date > now) throw ApiError.badRequest('Choose today or an earlier day.');
     const rows = await query<Record<string, unknown>>(
-      `SELECT t.id, t.title, t.description, t.status, t.priority, t.time_slot, t.due_date, t.due_time, t.requires_evidence, t.evidence_file_id,
-              t.requires_metric, t.metric_label, t.metric_unit, t.metric_value, t.rejection_reason, d.name AS department_name
+      `SELECT t.id, t.title, t.description, t.status, t.priority, t.time_slot, t.start_date, t.due_date, t.due_time, t.requires_evidence, t.evidence_type, t.evidence_file_id, ${TASK_PHOTOS} AS photo_ids,
+              t.requires_metric, t.metric_label, t.metric_unit, t.metric_value, t.rejection_reason, ta.completion_note, d.name AS department_name
        FROM task_assignments ta JOIN tasks t ON t.id = ta.task_id LEFT JOIN departments d ON d.id = t.department_id
        WHERE ta.employee_id = ? AND t.archived_at IS NULL AND t.status <> 'cancelled'
-         AND (t.start_date = ? OR t.due_date = ? OR (t.start_date < ? AND t.due_date > ?) OR (t.due_date < ? AND t.status NOT IN ${FINISHED}))
+         AND (t.start_date = ? OR t.due_date = ? OR (t.start_date < ? AND t.due_date > ?) OR (? = ? AND (t.due_date < ? OR (t.due_date IS NULL AND t.generated_key IS NULL AND t.start_date < ?)) AND t.status NOT IN ${FINISHED}))
        ORDER BY t.due_date DESC, FIELD(t.time_slot, 'morning','operations','evening','closing'), t.due_time, t.id LIMIT 300`,
-      [user.id, date, date, date, date, date],
+      [user.id, date, date, date, date, date, now, date, date],
     );
     return {
       date,
@@ -43,17 +52,23 @@ export class HeadTaskService {
           description: r.description ? String(r.description) : null,
           status,
           done,
-          overdue: !done && r.due_date !== null && String(r.due_date).slice(0, 10) < date,
+          // A biller may finish at any time, so nothing of theirs is late.
+          overdue: !user.biller && !done && r.due_date !== null && String(r.due_date).slice(0, 10) < now,
           priority: String(r.priority),
           timeSlot: r.time_slot ? String(r.time_slot) : null,
           dueDate: r.due_date ? String(r.due_date).slice(0, 10) : null,
-          dueTime: r.due_time ? String(r.due_time).slice(0, 5) : null,
+          dueTime: r.due_time && !user.biller ? String(r.due_time).slice(0, 5) : null,
           needsPhoto: Number(r.requires_evidence) === 1 && !r.evidence_file_id,
+          /** Cannot be finished without a photo, and takes more photos later on. */
+          photoRequired: needsBillPhoto(r),
+          photoIds: photoIds(r.photo_ids),
           needsNumber: Number(r.requires_metric) === 1,
           numberLabel: r.metric_label ? String(r.metric_label) : null,
           numberUnit: r.metric_unit ? String(r.metric_unit) : null,
           numberValue: r.metric_value === null ? null : String(r.metric_value),
           rejectionReason: r.rejection_reason ? String(r.rejection_reason) : null,
+          note: r.completion_note ? String(r.completion_note) : null,
+          canCorrect: status === 'pending_approval' && correctable({ due_date: r.due_date as string | null, start_date: r.start_date as string | null }),
           departmentName: r.department_name ? String(r.department_name) : null,
         };
       }),
@@ -67,7 +82,7 @@ export class HeadTaskService {
     if (ids === undefined) throw ApiError.forbidden('Only a department or section head can see this.');
     if (ids.length === 0) return { date, people: [] };
     const rows = await query<Record<string, unknown>>(
-      `SELECT e.id, e.full_name, e.photo_url, e.app_access, dg.title AS designation, t.id AS task_id, t.title, t.status, t.due_date, t.requires_metric
+      `SELECT e.id, e.full_name, e.photo_url, e.app_access, dg.title AS designation, t.id AS task_id, t.title, t.status, t.due_date, t.requires_metric, t.requires_evidence, t.evidence_type
        FROM employees e LEFT JOIN designations dg ON dg.id = e.designation_id
        JOIN task_assignments ta ON ta.employee_id = e.id JOIN tasks t ON t.id = ta.task_id
        WHERE e.id IN (?) AND t.archived_at IS NULL AND t.status <> 'cancelled'
@@ -84,7 +99,7 @@ export class HeadTaskService {
       if (done) p.done += 1;
       else {
         p.open.push(String(r.title));
-        p.openTasks.push({ id: Number(r.task_id), title: String(r.title), canFinish: Number(r.app_access) !== 1 && Number(r.requires_metric) !== 1 });
+        p.openTasks.push({ id: Number(r.task_id), title: String(r.title), canFinish: Number(r.app_access) !== 1 && Number(r.requires_metric) !== 1 && !needsBillPhoto(r) });
         if (r.due_date && String(r.due_date).slice(0, 10) < date) p.overdue += 1;
       }
       people.set(id, p);
@@ -95,12 +110,13 @@ export class HeadTaskService {
   /** Employees have no login, so their head ticks off what they did. */
   static async finishForStaff(user: AuthUser, taskId: number, ip?: string) {
     const team = (await headUnitEmployeeIds(user))?.filter((id) => id !== user.id) ?? [];
-    const rows = await query<{ employee_id: number; title: string; status: string; app_access: number; requires_metric: number }>(
-      `SELECT ta.employee_id, t.title, t.status, e.app_access, t.requires_metric
+    const rows = await query<{ employee_id: number; title: string; status: string; app_access: number; requires_metric: number; requires_evidence: number; evidence_type: string | null }>(
+      `SELECT ta.employee_id, t.title, t.status, e.app_access, t.requires_metric, t.requires_evidence, t.evidence_type
        FROM tasks t JOIN task_assignments ta ON ta.task_id = t.id JOIN employees e ON e.id = ta.employee_id WHERE t.id = ? AND t.archived_at IS NULL`, [taskId]);
     if (rows.length === 0 || !rows.every((r) => team.includes(Number(r.employee_id)))) throw ApiError.forbidden('This is not a task of your own team.');
     if (rows.some((r) => Number(r.app_access) === 1)) throw ApiError.forbidden('This person signs in and finishes the task themselves.');
     if (Number(rows[0].requires_metric) === 1) throw ApiError.badRequest('This task needs a number. Ask your store manager to close it.');
+    if (needsBillPhoto(rows[0])) throw ApiError.badRequest('This task needs photos of the bills, so the person has to finish it themselves.');
     await transaction(async (conn) => {
       const task = await txQueryOne<{ status: string }>(conn, 'SELECT status FROM tasks WHERE id = ? FOR UPDATE', [taskId]);
       if (!task || ['completed', 'verified', 'approved', 'cancelled'].includes(task.status)) throw ApiError.conflict('This task is already finished.');

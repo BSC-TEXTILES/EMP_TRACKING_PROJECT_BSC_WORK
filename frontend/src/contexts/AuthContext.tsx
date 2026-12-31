@@ -36,7 +36,8 @@ function isTransient(error: unknown): boolean {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Nobody has signed in on this device: there is nothing to wait for, so the sign-in page shows at once.
+  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem(SESSION_KEY)));
   const [unreadNotifications, setUnreadNotifications] = useState(0);
 
   const refresh = useCallback(async () => {

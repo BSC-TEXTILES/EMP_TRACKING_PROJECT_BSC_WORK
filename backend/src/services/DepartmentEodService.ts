@@ -1,5 +1,6 @@
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { isBiller } from '../lib/billing.js';
 import { dayBounds, formatDateDDMMYYYY, formatDateTime24, formatTime24, localDate, parseUtc } from '../lib/dates.js';
 import { readAnswer } from '../lib/checklistAnswers.js';
 import { sopAppliesSql } from '../lib/sopAudience.js';
@@ -19,12 +20,14 @@ export type EodStatus = 'draft' | 'submitted' | 'under_review' | 'approved' | 'r
 
 /**
  * Tasks that belong to one business day: still open and already started, due that day, or finished that day.
- * Takes the table prefix; the values are the date twice and then the day's start and end.
+ * Daily tasks without a deadline (billers) belong to their own day only.
+ * Takes the table prefix; the values are the date three times and then the day's start and end.
  */
 export const tasksOfDaySql = (t = '') => `${t}archived_at IS NULL AND ${t}status <> 'cancelled'
-  AND (${t}due_date = ? OR (COALESCE(${t}start_date, ${t}due_date, DATE(${t}created_at)) <= ? AND ${t}status <> 'completed')
+  AND (${t}due_date = ? OR (COALESCE(${t}start_date, ${t}due_date, DATE(${t}created_at)) <= ? AND ${t}status <> 'completed'
+      AND (${t}due_date IS NOT NULL OR ${t}generated_key IS NULL OR ${t}start_date = ?))
     OR (${t}completed_at >= ? AND ${t}completed_at < ?))`;
-export const tasksOfDayParams = (date: string) => { const day = dayBounds(date); return [date, date, day.start, day.end]; };
+export const tasksOfDayParams = (date: string) => { const day = dayBounds(date); return [date, date, date, day.start, day.end]; };
 
 /** What a day counts as in the reports. Each person is counted once: a half day is not also a present day. */
 export type Mark = 'present' | 'half' | 'absent' | 'leave' | 'off' | 'notMarked';
@@ -65,18 +68,24 @@ export function dayInParts(work: Work[]): { part: string; entries: TimelineEntry
   }));
 }
 
-function assertEodReviewer(user: AuthUser): void {
+interface EodPlace { location_id: unknown; department_id: unknown; section_id: unknown; supervisor_id: unknown }
+interface EodHead { employee_id: number; location_id: number; scope_type: string; department_id: number | null; section_id: number | null }
+const EOD_HEADS = "SELECT employee_id, location_id, scope_type, department_id, section_id FROM supervisor_assignments WHERE is_active = 1 AND scope_type IN ('department','section')";
+/** Whether this head looks after exactly the unit of the report. */
+const headsUnit = (h: EodHead, r: EodPlace) => Number(h.location_id) === Number(r.location_id)
+  && (r.section_id ? h.scope_type === 'section' && Number(h.section_id) === Number(r.section_id) : h.scope_type === 'department' && Number(h.department_id) === Number(r.department_id));
+
+/**
+ * Who may check a report: the managers of the store, and for the report of a section also the heads of
+ * its department. Nobody below them checks the report of a unit they head themselves, alone or with others.
+ */
+function mayReviewEod(user: AuthUser, r: EodPlace, own: EodHead[]): boolean {
   const perms = user.permissions ?? [];
-  if (
-    user.roleSlug === 'super_admin' ||
-    perms.includes('*') ||
-    perms.includes('reports.review') ||
-    ['store_manager', 'assistant_store_manager', 'floor_operations_manager', 'general_manager'].includes(user.roleSlug) ||
-    (user.roleLevel ?? 0) >= 45
-  ) {
-    return;
-  }
-  throw ApiError.forbidden('You do not have permission to review or approve EOD reports.');
+  const level = user.roleLevel ?? 0;
+  if (level < 45 && (Number(r.supervisor_id) === user.id || own.some((h) => headsUnit(h, r)))) return false;
+  return user.roleSlug === 'super_admin' || perms.includes('*') || perms.includes('reports.review') || level >= 45
+    || ['store_manager', 'assistant_store_manager', 'floor_operations_manager', 'general_manager'].includes(user.roleSlug)
+    || (Boolean(r.section_id) && own.some((h) => h.scope_type === 'department' && Number(h.location_id) === Number(r.location_id) && Number(h.department_id) === Number(r.department_id)));
 }
 
 export class DepartmentEodService {
@@ -143,6 +152,7 @@ export class DepartmentEodService {
               SUM(inward_qty) AS inward,
               SUM(cartons_received) AS cartons_received,
               SUM(cartons_opened) AS cartons_opened,
+              SUM(items_opened_from_cartons) AS pieces_opened,
               SUM(outward_qty) AS outward,
               SUM(damaged_qty) AS damaged,
               SUM(closing_stock) AS closing
@@ -153,11 +163,14 @@ export class DepartmentEodService {
     );
     const hasStockRecord = Number(stockRow?.row_count ?? 0) > 0;
     const stock = {
+      /** Billing counters have no stock; the report leaves that part out. */
+      applies: !(user.biller || isBiller('department_head', [String(deptRow.name)])),
       hasRecord: hasStockRecord,
       openingBalance: hasStockRecord ? Number(stockRow?.opening ?? 0) : null,
       inwardQty: hasStockRecord ? Number(stockRow?.inward ?? 0) : null,
       cartonsReceived: hasStockRecord ? Number(stockRow?.cartons_received ?? 0) : null,
       cartonsOpened: hasStockRecord ? Number(stockRow?.cartons_opened ?? 0) : null,
+      piecesOpened: hasStockRecord ? Number(stockRow?.pieces_opened ?? 0) : null,
       outwardQty: hasStockRecord ? Number(stockRow?.outward ?? 0) : null,
       damagedQty: hasStockRecord ? Number(stockRow?.damaged ?? 0) : null,
       closingStock: hasStockRecord ? Number(stockRow?.closing ?? 0) : null,
@@ -204,7 +217,7 @@ export class DepartmentEodService {
       `SELECT COUNT(*) AS total,
               SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,
               SUM(CASE WHEN status IN ('assigned','accepted','acknowledged','in_progress','on_hold','pending','pending_approval') THEN 1 ELSE 0 END) AS pending,
-              SUM(CASE WHEN status = 'overdue' OR (status NOT IN ('completed','cancelled') AND due_date < ?) THEN 1 ELSE 0 END) AS overdue,
+              SUM(CASE WHEN status = 'overdue' OR (status NOT IN ('completed','pending_approval','cancelled') AND due_date < ?) THEN 1 ELSE 0 END) AS overdue,
               SUM(CASE WHEN status NOT IN ('completed','cancelled') AND start_date < ? THEN 1 ELSE 0 END) AS carried_forward
        FROM tasks
        WHERE ${tasksOfDaySql()} AND location_id = ? AND department_id = ?`,
@@ -240,8 +253,8 @@ export class DepartmentEodService {
          WHERE m.work_date = ? AND m.done = 1 AND i.location_id = ? AND COALESCE(i.department_id, s.department_id) = ? AND (? IS NULL OR i.section_id = ?)`,
         [input.businessDate, input.locationId, input.departmentId, section, section]),
       // An entry that was corrected later is left to the totals.
-      query<{ tx_type: string; quantity: string; cartons_count: number | null; unit: string | null; tx_timestamp: string; person: string | null }>(
-        `SELECT x.tx_type, x.quantity, x.cartons_count, x.unit, x.tx_timestamp, e.full_name AS person
+      query<{ tx_type: string; quantity: string; cartons_count: number | null; unit: string | null; reference_no: string | null; tx_timestamp: string; person: string | null }>(
+        `SELECT x.tx_type, x.quantity, x.cartons_count, x.unit, x.reference_no, x.tx_timestamp, e.full_name AS person
          FROM department_stock_transactions x LEFT JOIN employees e ON e.id = x.created_by
          WHERE x.stock_date = ? AND x.location_id = ? AND x.department_id = ? AND (? IS NULL OR x.section_id = ?)
            AND x.tx_type IN ('inward','opened','outward','damaged') AND x.is_correction = 0
@@ -256,8 +269,8 @@ export class DepartmentEodService {
       const cartons = Number(m.cartons_count ?? 0);
       const parcels = cartons > 0 ? `${cartons} carton${cartons === 1 ? '' : 's'}` : '';
       const pieces = Number(m.quantity) > 0 ? `${Number(m.quantity)} ${m.unit ?? 'pieces'}` : '';
-      const label = ({ inward: 'Stock received', opened: 'Cartons opened', outward: 'Stock sent out', damaged: 'Damaged stock noted' } as Record<string, string>)[m.tx_type];
-      return `${label}: ${[pieces, parcels].filter(Boolean).join(', ') || 'no quantity'}`;
+      const label = ({ inward: 'Stock received', opened: 'Stock opened', outward: 'Stock sent out', damaged: 'Damaged stock noted' } as Record<string, string>)[m.tx_type];
+      return `${label}: ${[pieces, parcels, m.tx_type === 'opened' && m.reference_no && `invoice ${m.reference_no}`].filter(Boolean).join(', ') || 'no quantity'}`;
     };
     const work: Work[] = [
       ...daySops.filter((x) => x.status === 'completed').map((x) => ({ at: at(x.completed_at), kind: 'SOP' as const, title: String(x.title), person: String(x.person) })),
@@ -495,7 +508,9 @@ export class DepartmentEodService {
     });
     const info = fresh.departmentInfo;
     await NotificationService.notify({
-      employeeIds: (await storeManagerIds(Number(row.location_id))).filter((id) => id !== user.id),
+      // The report of a section also goes to the heads of its department.
+      employeeIds: [...new Set([...(await storeManagerIds(Number(row.location_id))), ...(!row.section_id ? [] : (await query<{ employee_id: number }>(
+        "SELECT employee_id FROM supervisor_assignments WHERE is_active = 1 AND scope_type = 'department' AND location_id = ? AND department_id = ?", [Number(row.location_id), Number(row.department_id)])).map((h) => Number(h.employee_id)))])].filter((id) => id !== user.id),
       type: 'department_eod',
       title: `EOD report: ${info.departmentName}`,
       body: `${info.supervisorName} submitted the report for ${info.businessDate}. Please review it.`,
@@ -511,14 +526,15 @@ export class DepartmentEodService {
     input: { status: 'under_review' | 'approved' | 'rejected' | 'revision_requested'; note?: string | null },
     ip?: string,
   ) {
-    assertEodReviewer(user);
     const row = await queryOne<Record<string, unknown>>('SELECT * FROM department_eod_reports WHERE id = ?', [eodId]);
     if (!row) throw ApiError.notFound('EOD report not found.');
     await assertReportAccess(user, { locationId: Number(row.location_id), departmentId: Number(row.department_id) });
-    // A head may review the reports of their sections, but their own goes to the store manager.
-    if (Number(row.supervisor_id) === user.id && (user.roleLevel ?? 0) < 45) {
-      throw ApiError.forbidden('Your own report is reviewed by your store manager.');
+    const heads = await query<EodHead>(`${EOD_HEADS} AND location_id = ?`, [Number(row.location_id)]);
+    const eod = row as unknown as EodPlace;
+    if (!mayReviewEod(user, eod, heads.filter((h) => Number(h.employee_id) === user.id))) {
+      throw ApiError.forbidden('The next role checks this report, not the heads who made it.');
     }
+    const unitHeads = heads.filter((h) => headsUnit(h, eod)).map((h) => Number(h.employee_id));
 
     const unlock = input.status === 'revision_requested';
     const nextRev = unlock ? Number(row.revision_no) + 1 : Number(row.revision_no);
@@ -547,7 +563,7 @@ export class DepartmentEodService {
     });
     if (Number(row.supervisor_id) !== user.id && input.status !== 'under_review') {
       await NotificationService.notify({
-        employeeIds: [Number(row.supervisor_id)],
+        employeeIds: [...new Set([Number(row.supervisor_id), ...unitHeads])].filter((id) => id !== user.id),
         type: 'department_eod',
         title: `EOD report ${input.status.replace(/_/g, ' ')}: ${row.eod_no}`,
         body: input.note ?? undefined,
@@ -623,8 +639,10 @@ export class DepartmentEodService {
       params,
     );
 
+    const own = await query<EodHead>(`${EOD_HEADS} AND employee_id = ?`, [user.id]);
     return rows.map((r) => ({
       id: Number(r.id),
+      canReview: ['submitted', 'under_review'].includes(String(r.status)) && mayReviewEod(user, r as unknown as EodPlace, own),
       eodNo: String(r.eod_no),
       businessDate: String(r.business_date),
       locationName: String(r.location_name),
@@ -731,11 +749,13 @@ export class DepartmentEodService {
         if (s.open.length < s.pending + s.notCompleted) pdf.text('Only the first ones are named here; all of them are in the app.');
       }
 
-      pdf.heading('Stock');
+      const goods = k.applies !== false || k.hasRecord;
+      if (goods) pdf.heading('Stock');
       if (k.hasRecord) {
         pdf.figures([['Opening', amount(k.openingBalance)], ['Received', amount(k.inwardQty)], ['Sent out', amount(k.outwardQty)], ['Damaged', amount(k.damagedQty)], ['Closing', amount(k.closingStock)]]);
         if (k.cartonsReceived || k.cartonsOpened) pdf.text(`Cartons: ${amount(k.cartonsReceived)} received, ${amount(k.cartonsOpened)} opened.`);
-      } else pdf.text('No stock entry for this day.');
+        if (k.piecesOpened) pdf.text(`Pieces opened: ${amount(k.piecesOpened)}.`);
+      } else if (goods) pdf.text('No stock entry for this day.');
 
       pdf.heading('Issues and queries', `${snap.issues.openIssues} open issues, ${snap.queries.pendingQueries} open queries`);
       const raised = [...(snap.issues.items ?? []).map((x) => ['Issue', x] as const), ...(snap.queries.items ?? []).map((x) => ['Query', x] as const)];

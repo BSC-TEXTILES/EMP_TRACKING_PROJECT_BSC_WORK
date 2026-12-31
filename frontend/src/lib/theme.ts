@@ -1,3 +1,4 @@
+import { lessMotion } from './motion';
 import { isNative } from './native';
 
 /**
@@ -40,7 +41,9 @@ export function setThemePreference(pref: ThemePreference): void {
   } catch {
     /* storage blocked: still applies for this session */
   }
-  applyTheme();
+  // The two looks fade into each other where the browser can do that.
+  if (typeof document.startViewTransition === 'function' && !lessMotion()) document.startViewTransition(applyTheme);
+  else applyTheme();
 }
 
 /** Applies the theme now (before first paint) and follows OS changes. */

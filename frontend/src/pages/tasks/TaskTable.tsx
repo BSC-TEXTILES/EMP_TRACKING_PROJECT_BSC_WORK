@@ -2,6 +2,7 @@ import { Icon } from '../../components/icons';
 import { PriorityBadge, StatusBadge } from '../../components/ui';
 import { cx } from '../../lib/format';
 import type { TaskSummary } from '../../lib/types';
+import { TaskPhotos } from '../../components/TaskPhotos';
 import { QuickActionButton } from './TaskCard';
 import { displayName, dueLabel, nextAction, slotLabel, taskRole, type QuickAction } from './taskConfig';
 
@@ -119,10 +120,11 @@ export function TaskTable({
                     {task.requiresMetric && (
                       <span className="inline-flex items-center gap-1 font-semibold text-[10px] rounded bg-amber-50 px-1.5 py-0.2 text-amber-800 border border-amber-200">
                         <Icon name="chart" size={10} />
-                        {task.metricLabel ?? 'Metric'}
+                        {task.metricLabel ?? 'Number'}{task.metricValue !== null && task.metricValue !== undefined ? `: ${task.metricValue.toLocaleString('en-IN')}` : ''}
                       </span>
                     )}
                   </p>
+                  {(task.photoIds?.length ?? 0) > 0 && <div className="mt-2"><TaskPhotos ids={task.photoIds!} title={task.title} about={assignee} size="sm" limit={4} /></div>}
                 </td>
 
                 {/* SOP Slot */}

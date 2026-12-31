@@ -67,6 +67,7 @@ function initialValues(request: EditorRequest): Values {
         departmentId: String(r?.departmentId ?? ''),
         name: r?.name ?? '',
         code: r?.code ?? '',
+        isMain: r?.isMain ? 'yes' : '',
       };
     }
     case 'department': {
@@ -131,8 +132,7 @@ function buildFields(request: EditorRequest, values: Values, data: MasterData): 
           required: true,
           options: locationOptions,
           emptyOption: 'Select a location',
-          disabled: editing,
-          hint: editing ? 'A floor stays in its location. Create a new floor to use another store.' : undefined,
+          hint: editing ? ((request.record as { locationId?: number | null } | undefined)?.locationId ? 'It can move to another store when no people, sections or departments of this store are left on it.' : 'This floor is shared by all stores now. Choose the store it belongs to. Other stores that use it keep an own floor with the same name.') : undefined,
           validate: (v) => (v ? null : 'Choose the location this floor belongs to.'),
         },
         { name: 'name', label: 'Floor name', required: true, placeholder: 'e.g. Ground Floor', maxLength: 120, validate: lengthRule('Floor name', 2, 120) },
@@ -192,6 +192,7 @@ function buildFields(request: EditorRequest, values: Values, data: MasterData): 
           validate: lengthRule('Section code', 1, 24),
         },
         { name: 'departmentId', label: 'Department', type: 'select', options: departments, emptyOption: 'No department' },
+        { name: 'isMain', label: 'Main section', type: 'select', options: [{ value: 'yes', label: 'Yes' }], emptyOption: 'No', hint: 'Department heads find main sections in their list. While none is chosen on a floor, they see all of them.' },
       ];
     }
     case 'department':
@@ -278,7 +279,7 @@ async function save(request: EditorRequest, values: Values, initial: Values): Pr
     }
     case 'floor': {
       const body = { name: values.name.trim(), code: values.code.trim().toUpperCase(), sortOrder: Number(values.sortOrder || 1) };
-      if (id) await api.patch(`/store-org/floors/${id}`, body);
+      if (id) await api.patch(`/store-org/floors/${id}`, { ...body, ...(values.locationId !== initial.locationId ? { locationId: Number(values.locationId) } : {}) });
       else await api.post('/store-org/floors', { ...body, locationId: Number(values.locationId) });
       return;
     }
@@ -288,6 +289,7 @@ async function save(request: EditorRequest, values: Values, initial: Values): Pr
         departmentId: idOrNull(values.departmentId),
         name: values.name.trim(),
         code: values.code.trim().toUpperCase(),
+        isMain: values.isMain === 'yes',
       };
       if (id) await api.patch(`/store-org/sections/${id}`, body);
       else await api.post('/store-org/sections', { ...body, locationId: Number(values.locationId) });

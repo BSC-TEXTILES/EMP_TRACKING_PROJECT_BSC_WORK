@@ -1,9 +1,11 @@
 import { execute, nextSequence, query, queryOne, transaction, txQuery, txQueryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
-import { addDays, today, toIso } from '../lib/dates.js';
+import { needsBillPhoto, notABillerTask } from '../lib/billing.js';
+import { addDays, dayBounds, today, toIso } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { assertNoSuperAdmin, withoutSuperAdmin } from '../lib/superAdmin.js';
 import { assertCanAllocateTo, assertEmployeeAccess, locationEmployeeClause, subtreeIds } from '../lib/scope.js';
+import { USABLE_FILE_SQL } from '../lib/uploadSecurity.js';
 import { emitToEmployee, emitToEmployees } from '../realtime/io.js';
 import { NotificationService } from './NotificationService.js';
 export const TASK_STATUSES = [
@@ -35,7 +37,18 @@ export const TASK_ACTIONS = [
     'reject',
     'escalate',
 ];
-async function taskAccessClause(user) {
+/** The day a task belongs to. Work of billers has no due date; very old tasks have neither. */
+export const TASK_DAY = 'COALESCE(t.start_date, t.due_date, DATE(t.created_at))';
+/** Tasks of one day: given for it, due on it or running over it, and other tasks that were finished on it. */
+export function onDay(day) {
+    const { start, end } = dayBounds(day);
+    return {
+        sql: `(${TASK_DAY} = ? OR t.due_date = ? OR (t.start_date < ? AND t.due_date > ?) OR (t.generated_key IS NULL AND COALESCE(t.submitted_at, t.completed_at) >= ? AND COALESCE(t.submitted_at, t.completed_at) < ?))`,
+        params: [day, day, day, day, start, end],
+    };
+}
+const PHOTOS_SQL = "(SELECT GROUP_CONCAT(x.file_id ORDER BY x.id) FROM task_attachments x JOIN files xf ON xf.id = x.file_id AND xf.mime_type LIKE 'image/%' WHERE x.task_id = t.id)";
+export async function taskAccessClause(user) {
     if (user.permissions.includes('tasks.view.all')) {
         const location = await locationEmployeeClause(user, 'ta_loc.employee_id');
         if (location.clause === '1 = 1')
@@ -62,6 +75,18 @@ async function taskAccessClause(user) {
         params: [user.id, user.id],
     };
 }
+/** Tasks of one person: for those who may see the person, and for whoever manages a task of theirs. */
+export async function assertTaskPerson(user, employeeId) {
+    try {
+        await assertEmployeeAccess(user, employeeId, 'tasks');
+    }
+    catch (err) {
+        const access = await taskAccessClause(user);
+        const visible = await queryOne(`SELECT t.id FROM tasks t JOIN task_assignments ta0 ON ta0.task_id = t.id WHERE ta0.employee_id = ? AND t.archived_at IS NULL ${access.clause} LIMIT 1`, [employeeId, ...access.params]);
+        if (!visible)
+            throw err;
+    }
+}
 /** Kanban stages. Must match the four board columns in the frontend. */
 export const TASK_STAGES = {
     assigned: ['assigned', 'not_started', 'overdue', 'rejected'],
@@ -71,7 +96,7 @@ export const TASK_STAGES = {
 };
 /** Extra list filters on top of the stages (summary card "Verified & completed" excludes cancelled tasks). */
 const STAGE_FILTERS = { ...TASK_STAGES, completed: ['completed', 'verified'] };
-const OVERDUE_SQL = "(t.due_date < CURDATE() AND t.status NOT IN ('completed','verified','cancelled','rejected'))";
+const OVERDUE_SQL = "(t.due_date < CURDATE() AND t.status NOT IN ('completed','pending_approval','verified','cancelled','rejected'))";
 /** Each sort is a list of ORDER BY expressions; the direction applies to all but the NULLS-last guard. */
 const SORTS = {
     task: ['t.task_no'],
@@ -82,6 +107,11 @@ const SORTS = {
     progress: ['t.progress'],
     slot: ["FIELD(t.time_slot, 'morning','operations','evening','closing')"],
 };
+/** Answers of today and yesterday may still be put right by the person who gave them. */
+export function correctable(task) {
+    const day = task.due_date ?? task.start_date;
+    return Boolean(day) && String(day).slice(0, 10) >= addDays(today(), -1);
+}
 export class TaskService {
     /** Throws 404 if not found, or 403 unless the task is inside the user's task scope (role + location). */
     static async assertAccess(taskId, user) {
@@ -95,6 +125,13 @@ export class TaskService {
         ]);
         if (!row)
             throw ApiError.forbidden('You do not have access to this task.');
+    }
+    /** Whoever may open a task may also see the photos and papers added to it. */
+    static async mayReadFile(user, fileId) {
+        if (!user.permissions.some((p) => p === 'tasks.view.all' || p === 'tasks.view.team'))
+            return false;
+        const access = await taskAccessClause(user);
+        return Boolean(await queryOne(`SELECT t.id FROM tasks t WHERE t.archived_at IS NULL AND (t.evidence_file_id = ? OR EXISTS (SELECT 1 FROM task_attachments x WHERE x.task_id = t.id AND x.file_id = ?)) ${access.clause} LIMIT 1`, [fileId, fileId, ...access.params]));
     }
     static async create(input, actor, context) {
         if (input.assigneeIds.length === 0)
@@ -117,9 +154,9 @@ export class TaskService {
                 throw ApiError.badRequest('Select a valid project.');
         }
         for (const fileId of input.attachmentIds ?? []) {
-            const file = await queryOne("SELECT id FROM files WHERE id = ? AND owner_id = ? AND scan_status = 'clean'", [fileId, actor.id]);
+            const file = await queryOne(`SELECT id FROM files WHERE id = ? AND owner_id = ? AND ${USABLE_FILE_SQL}`, [fileId, actor.id]);
             if (!file)
-                throw ApiError.forbidden('Task references must be clean files uploaded by you.');
+                throw ApiError.forbidden('You can only add files that you uploaded yourself.');
         }
         const created = await transaction(async (conn) => {
             const seq = await nextSequence(conn, 'task_no_seq');
@@ -210,7 +247,7 @@ export class TaskService {
             params.push(filters.priority);
         }
         if (filters.assigneeId) {
-            await assertEmployeeAccess(user, filters.assigneeId, 'tasks');
+            await assertTaskPerson(user, filters.assigneeId);
             clauses.push('EXISTS (SELECT 1 FROM task_assignments ta3 WHERE ta3.task_id = t.id AND ta3.employee_id = ?)');
             params.push(filters.assigneeId);
         }
@@ -235,6 +272,16 @@ export class TaskService {
             clauses.push('t.due_date <= ?');
             params.push(filters.dueTo);
         }
+        // Work of earlier days that is still open is counted before the day narrows the list.
+        const olderSql = `${clauses.join(' AND ')} AND t.due_date < ? AND t.status NOT IN ('completed','verified','approved','pending_approval','cancelled')`;
+        const olderParams = [...params, filters.day];
+        if (filters.day) {
+            const day = onDay(filters.day);
+            clauses.push(day.sql);
+            params.push(...day.params);
+        }
+        if (filters.withPhotos)
+            clauses.push("EXISTS (SELECT 1 FROM task_attachments xp JOIN files fp ON fp.id = xp.file_id AND fp.mime_type LIKE 'image/%' WHERE xp.task_id = t.id)");
         // Per-shift progress ignores the shift / status / overdue filters, so all four SOP cards always show real numbers.
         const slotWhere = clauses.join(' AND ');
         const slotParams = [...params];
@@ -264,14 +311,16 @@ export class TaskService {
             ? `${SORTS[filters.sort].map((part) => (part.endsWith('IS NULL') ? part : `${part} ${dir}`)).join(', ')}, t.id DESC`
             : `FIELD(t.status, 'pending_approval','in_progress','accepted','assigned','not_started','on_hold','overdue','rejected','completed','cancelled'),
                 FIELD(t.priority, 'critical','high','medium','low'), t.due_date IS NULL, t.due_date ASC, t.id DESC`;
-        const [totalRow, rows, statusRows, overdueRow, slotRows] = await Promise.all([
+        const [totalRow, rows, statusRows, overdueRow, slotRows, olderRow] = await Promise.all([
             queryOne(`SELECT COUNT(*) AS total FROM tasks t WHERE ${where}`, params),
             query(`SELECT t.*, c.full_name AS creator_name, m.full_name AS manager_name, d.name AS department_name, p.name AS project_name,
               (SELECT GROUP_CONCAT(e.full_name SEPARATOR ', ') FROM task_assignments ta JOIN employees e ON e.id = ta.employee_id WHERE ta.task_id = t.id) AS assignee_names,
               (SELECT GROUP_CONCAT(ta.employee_id) FROM task_assignments ta WHERE ta.task_id = t.id) AS assignee_ids,
               (SELECT GROUP_CONCAT(DISTINCT l.code ORDER BY l.code SEPARATOR ', ')
                  FROM task_assignments ta JOIN employees e ON e.id = ta.employee_id JOIN locations l ON l.id = e.location_id
-                WHERE ta.task_id = t.id) AS location_codes
+                WHERE ta.task_id = t.id) AS location_codes,
+              ${PHOTOS_SQL} AS photo_ids,
+              (SELECT GROUP_CONCAT(NULLIF(ta.completion_note, 'Completed') SEPARATOR '; ') FROM task_assignments ta WHERE ta.task_id = t.id) AS notes
        FROM tasks t
        LEFT JOIN employees c ON c.id = t.created_by
        LEFT JOIN employees m ON m.id = t.manager_id
@@ -284,6 +333,7 @@ export class TaskService {
             queryOne(`SELECT COUNT(*) AS total FROM tasks t WHERE ${summaryWhere} AND ${OVERDUE_SQL}`, summaryParams),
             query(`SELECT t.time_slot, COUNT(*) AS total, SUM(t.status IN ('completed','verified')) AS done
          FROM tasks t WHERE ${slotWhere} AND t.status <> 'cancelled' GROUP BY t.time_slot`, slotParams),
+            filters.day ? queryOne(`SELECT COUNT(*) AS total FROM tasks t WHERE ${olderSql}`, olderParams) : null,
         ]);
         const byStatus = {};
         for (const row of statusRows)
@@ -309,6 +359,8 @@ export class TaskService {
                 stages,
                 completed: (byStatus.completed ?? 0) + (byStatus.verified ?? 0),
                 cancelled: byStatus.cancelled ?? 0,
+                /** Still open from before the chosen day. */
+                olderOpen: Number(olderRow?.total ?? 0),
             },
             slots,
         };
@@ -352,10 +404,12 @@ export class TaskService {
             metricLabel: r.metric_label ?? null,
             metricValue: r.metric_value !== null && r.metric_value !== undefined ? Number(r.metric_value) : null,
             metricUnit: r.metric_unit ?? null,
+            photoIds: r.photo_ids ? String(r.photo_ids).split(',').map(Number) : [],
+            note: r.notes ?? null,
             verificationStatus: r.verification_status ?? 'unverified',
             isOverdue: Boolean(r.due_date) &&
                 String(r.due_date) < today() &&
-                !['completed', 'verified', 'cancelled', 'rejected'].includes(r.status),
+                !['completed', 'verified', 'pending_approval', 'cancelled', 'rejected'].includes(r.status),
         };
     }
     static async detail(taskId, user) {
@@ -470,6 +524,7 @@ export class TaskService {
             approve: ['pending_approval'], verify: ['pending_approval'],
             reject: ['assigned', 'not_started', 'accepted', 'in_progress', 'overdue', 'delayed', 'pending_approval'],
             progress: ['assigned', 'not_started', 'accepted', 'in_progress', 'overdue', 'delayed'],
+            correct: ['pending_approval'],
         };
         if (transitions[action] && !transitions[action].includes(task.status)) {
             throw ApiError.conflict(`Cannot ${action} a task while it is ${task.status}.`);
@@ -477,14 +532,33 @@ export class TaskService {
         if ((action === 'hold' || (action === 'set_status' && payload.status === 'on_hold')) && !payload.note?.trim()) {
             throw ApiError.badRequest('Provide a reason for putting this task on hold.');
         }
-        if (payload.evidenceFileId) {
-            const file = await queryOne("SELECT id FROM files WHERE id = ? AND owner_id = ? AND scan_status = 'clean'", [payload.evidenceFileId, user.id]);
-            if (!file)
-                throw ApiError.forbidden('Completion proof must be a clean file uploaded by you.');
+        const billPhoto = needsBillPhoto(task);
+        const proof = [...new Set([payload.evidenceFileId, ...(payload.evidenceFileIds ?? [])].filter((id) => Boolean(id)))];
+        if (proof.length > 0) {
+            const files = await query(`SELECT id, mime_type FROM files WHERE id IN (?) AND owner_id = ? AND ${USABLE_FILE_SQL}`, [proof, user.id]);
+            if (files.length !== proof.length)
+                throw ApiError.forbidden('The photo must be one that you uploaded yourself. Choose it again.');
+            if (billPhoto && files.some((f) => !f.mime_type.startsWith('image/')))
+                throw ApiError.badRequest('Add photos here, not other files.');
+            if (billPhoto && await queryOne('SELECT id FROM task_attachments WHERE file_id IN (?) AND task_id <> ? LIMIT 1', [proof, taskId])) {
+                throw ApiError.badRequest('This photo already belongs to another task. Take a new one.');
+            }
         }
-        if (action === 'submit' && Number(task.requires_metric) === 1 && !Number.isFinite(payload.metricValue)) {
-            throw ApiError.badRequest('Enter the required completion metric.');
+        const keepProof = async (conn) => {
+            for (const fileId of proof) {
+                await conn.query('INSERT INTO task_attachments (task_id, file_id, uploaded_by) SELECT ?, ?, ? FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM task_attachments x WHERE x.task_id = ? AND x.file_id = ?)', [taskId, fileId, user.id, taskId, fileId]);
+            }
+        };
+        const noNumber = Boolean(payload.metricUnavailable) && Boolean(user.isSectionHead) && Number(task.requires_metric) === 1;
+        if ((action === 'submit' || action === 'correct') && Number(task.requires_metric) === 1) {
+            if (noNumber && (payload.completionNote ?? '').trim().length < 5)
+                throw ApiError.badRequest('Write why you cannot give the number.');
+            // Adding a photo later on keeps the number that was given.
+            const keepsNumber = action === 'correct' && payload.metricValue === undefined && proof.length > 0;
+            if (!noNumber && !keepsNumber && !Number.isFinite(payload.metricValue))
+                throw ApiError.badRequest('Enter the required completion metric.');
         }
+        const completionNote = noNumber ? `Number not available: ${payload.completionNote.trim()}` : payload.completionNote?.trim();
         const closeOpenLog = async (conn, employeeId) => {
             await conn.query(`UPDATE task_time_logs SET ended_at = NOW(3), minutes = GREATEST(0, TIMESTAMPDIFF(MINUTE, started_at, NOW(3)))
          WHERE task_id = ? AND employee_id = ? AND ended_at IS NULL`, [taskId, employeeId]);
@@ -579,24 +653,24 @@ export class TaskService {
                 if (!payload.completionNote || payload.completionNote.trim().length < 5) {
                     throw ApiError.badRequest('Describe the completed work before submitting for approval.');
                 }
-                // Section and department heads may add a photo, but do not have to.
-                if (!user.isSectionHead && Number(task.requires_evidence) === 1 && !payload.evidenceFileId && !task.evidence_file_id) {
+                if (billPhoto && proof.length === 0 && !task.evidence_file_id)
+                    throw ApiError.badRequest('Add at least one photo before you finish this task.');
+                // Section and department heads may add any other photo, but do not have to.
+                if (!user.isSectionHead && Number(task.requires_evidence) === 1 && proof.length === 0 && !task.evidence_file_id) {
                     throw ApiError.badRequest('This SOP task needs proof (photo or document) before it can be submitted.');
                 }
                 await transaction(async (conn) => {
                     await closeOpenLog(conn, user.id);
-                    await conn.query(`UPDATE task_assignments SET status = 'pending_approval', completed_at = NOW(3), completion_note = ? WHERE id = ?`, [payload.completionNote.trim(), assignment.id]);
+                    await conn.query(`UPDATE task_assignments SET status = 'pending_approval', completed_at = NOW(3), completion_note = ? WHERE id = ?`, [completionNote, assignment.id]);
                     await conn.query(`UPDATE tasks SET 
               status = 'pending_approval', 
               submitted_at = NOW(3), 
               progress = 100, 
               rejection_reason = NULL,
               evidence_file_id = COALESCE(?, evidence_file_id),
-              metric_value = COALESCE(?, metric_value)
-             WHERE id = ?`, [payload.evidenceFileId ?? null, payload.metricValue ?? null, taskId]);
-                    if (payload.evidenceFileId) {
-                        await conn.query('INSERT IGNORE INTO task_attachments (task_id, file_id, uploaded_by) VALUES (?, ?, ?)', [taskId, payload.evidenceFileId, user.id]);
-                    }
+              metric_value = IF(?, NULL, COALESCE(?, metric_value))
+             WHERE id = ?`, [proof[0] ?? null, noNumber ? 1 : 0, payload.metricValue ?? null, taskId]);
+                    await keepProof(conn);
                 });
                 await NotificationService.notify({
                     employeeIds: [Number(task.created_by), ...(task.manager_id ? [Number(task.manager_id)] : [])],
@@ -606,6 +680,26 @@ export class TaskService {
                     link: `/tasks?task=${taskId}`,
                     priority: 'high',
                     actorId: user.id,
+                });
+                break;
+            }
+            case 'correct': {
+                // Like the closing figures: today's and yesterday's answers can be put right until the manager has checked them.
+                if (!isAssignee)
+                    throw ApiError.forbidden('Only the person who did this task can change the answer.');
+                if (!correctable(task))
+                    throw ApiError.badRequest('Only answers of today and yesterday can be changed. Ask your manager to send this one back.');
+                await transaction(async (conn) => {
+                    const [locked] = await conn.query('SELECT status, metric_value FROM tasks WHERE id = ? FOR UPDATE', [taskId]);
+                    if (locked[0]?.status !== 'pending_approval')
+                        throw ApiError.conflict('Your manager has already checked this task.');
+                    await conn.query('UPDATE tasks SET evidence_file_id = COALESCE(?, evidence_file_id), metric_value = IF(?, NULL, COALESCE(?, metric_value)) WHERE id = ?', [proof[0] ?? null, noNumber ? 1 : 0, payload.metricValue ?? null, taskId]);
+                    if (completionNote)
+                        await conn.query('UPDATE task_assignments SET completion_note = ? WHERE id = ?', [completionNote, assignment.id]);
+                    await keepProof(conn);
+                    const was = locked[0].metric_value === null ? 'no number' : Number(locked[0].metric_value);
+                    const now = noNumber ? 'no number' : payload.metricValue ?? was;
+                    await conn.query("INSERT INTO task_history (task_id, actor_id, event_type, from_status, to_status, notes) VALUES (?, ?, 'correct', 'pending_approval', 'pending_approval', ?)", [taskId, user.id, Number(task.requires_metric) === 1 && was !== now ? `Answer changed from ${was} to ${now}` : proof.length > 0 ? `${proof.length} photo(s) added` : 'Answer changed']);
                 });
                 break;
             }
@@ -807,7 +901,7 @@ export class TaskService {
             userAgent: context.userAgent,
         });
         if (isAssignee && !['accept', 'submit', 'reject'].includes(action)) {
-            await NotificationService.notify({ employeeIds: [...new Set([detail.createdBy, ...(detail.managerId ? [detail.managerId] : [])])].filter((id) => id !== user.id), type: 'task_update', title: 'Task status updated', body: `${user.fullName}: ${detail.title} — ${detail.status}`, link: `/tasks?task=${taskId}`, actorId: user.id });
+            await NotificationService.notify({ employeeIds: [...new Set([detail.createdBy, ...(detail.managerId ? [detail.managerId] : [])])].filter((id) => id !== user.id), type: 'task_update', title: action === 'correct' ? 'Task answer changed' : 'Task status updated', body: action === 'correct' ? `${user.fullName} changed the answer of "${detail.title}". It still waits for your check.` : `${user.fullName}: ${detail.title} — ${detail.status}`, link: `/tasks?task=${taskId}`, actorId: user.id });
         }
         emitToEmployees([...detail.assigneeIds, detail.createdBy, ...(detail.managerId ? [detail.managerId] : [])].filter(Boolean), 'task:updated', {
             id: taskId,
@@ -918,7 +1012,7 @@ export class TaskService {
               SUM(t.status IN ('assigned','accepted','in_progress','on_hold','not_started')) AS active,
               SUM(t.status = 'completed') AS completed,
               SUM(t.status IN ('assigned','accepted','in_progress','on_hold','not_started','pending_approval')) AS pending,
-              SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','cancelled','rejected')) AS overdue,
+              SUM(t.due_date < CURDATE() AND t.status NOT IN ('completed','pending_approval','cancelled','rejected')) AS overdue,
               SUM(t.status = 'pending_approval') AS pending_approval
        FROM tasks t WHERE t.archived_at IS NULL ${access.clause.replace(/^ AND /, ' AND ')}`, access.params);
         return {
@@ -932,8 +1026,13 @@ export class TaskService {
     }
     /** Marks tasks past their due date as overdue and notifies once per task per day. */
     static async markOverdue() {
+        // Work that was handed in and waits for a check is not overdue. Earlier versions marked it so, and nobody could check it any more.
+        await execute(`UPDATE tasks t SET t.status = 'pending_approval'
+       WHERE t.archived_at IS NULL AND t.status = 'overdue'
+         AND EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = t.id AND a.status = 'pending_approval')`);
         const rows = await query(`SELECT id, title, created_by, manager_id, generated_key FROM tasks
-       WHERE archived_at IS NULL AND due_date < CURDATE() AND status NOT IN ('completed','cancelled','rejected','overdue')
+       WHERE archived_at IS NULL AND due_date < CURDATE() AND status NOT IN ('completed','pending_approval','cancelled','rejected','overdue')
+         AND ${notABillerTask('tasks')}
        LIMIT 500`);
         const daily = new Map();
         for (const row of rows) {

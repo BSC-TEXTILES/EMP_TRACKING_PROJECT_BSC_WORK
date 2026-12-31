@@ -63,6 +63,8 @@ const needs = async (store: Store) => (await TaskRuleService.plan(store.id)).ent
 beforeAll(async () => {
   await syncRbac();
   await DailyTaskService.ensureTemplatesExist();
+  // Sets for all staff of a department are off by default; here they are on, to test how they work.
+  await execute('UPDATE task_assignment_rules SET is_active = 1 WHERE default_key IS NOT NULL AND location_id IS NULL');
   north = await makeStore('N');
   south = await makeStore('S');
   superAdminId = Number((await queryOne<{ id: number }>("SELECT id FROM employees WHERE email = 'renukaradhya@bsctextiles.in'"))!.id);
@@ -83,7 +85,7 @@ describe('Migration 092 and the default task list', () => {
     await conn.end();
     await ensureStoreOpsSchema();
     const rows = await query<{ default_key: string; is_active: number }>('SELECT default_key, is_active FROM task_assignment_rules WHERE default_key IS NOT NULL');
-    expect(rows).toHaveLength(18);
+    expect(rows).toHaveLength(20);
     expect(rows.find((r) => r.default_key === 'crm_manager')!.is_active, 'a rule switched off stays off').toBe(0);
     await execute("UPDATE task_assignment_rules SET is_active = 1 WHERE default_key = 'crm_manager'");
   });
@@ -91,9 +93,9 @@ describe('Migration 092 and the default task list', () => {
   it('adds only missing defaults and never brings back one that was switched off or renamed', async () => {
     const active = async () => Number((await queryOne<{ n: number }>('SELECT COUNT(*) AS n FROM task_templates WHERE is_active = 1 AND location_id IS NULL'))!.n);
     const total = async () => Number((await queryOne<{ n: number }>('SELECT COUNT(*) AS n FROM task_templates'))!.n);
-    expect(await active()).toBe(116);
+    expect(await active()).toBe(136);
     const [count, ids] = [await total(), (await query<{ id: number }>("SELECT id FROM task_templates WHERE designation_title = 'Store Manager' AND is_active = 1 ORDER BY id LIMIT 30")).map((r) => r.id)];
-    const others = (await query<{ id: number }>('SELECT id FROM task_templates WHERE is_active = 1 AND id NOT IN (?) ORDER BY id LIMIT 20', [ids])).map((r) => r.id);
+    const others = (await query<{ id: number }>('SELECT id FROM task_templates WHERE is_active = 1 AND id NOT IN (?) ORDER BY id LIMIT 40', [ids])).map((r) => r.id);
     await execute('UPDATE task_templates SET is_active = 0 WHERE id IN (?)', [others]);
     await execute("UPDATE task_templates SET title = 'Renamed by admin' WHERE id = ?", [ids[0]]);
     await DailyTaskService.ensureTemplatesExist();
@@ -140,7 +142,7 @@ describe('Who receives which daily tasks', () => {
   it('gives each head their own copy and leaves departments without a head to "Needs a person"', async () => {
     const headed = { 'GF – SAREES': 'Section Supervisor', '1F – SAREES': 'Section Supervisor', '2F – COSMETICS': 'Section Supervisor', '2F – KIDS WEAR': 'Section Supervisor', '2F – LADIES WEAR': 'Section Supervisor',
       '3F – HOME FURNISHING': 'Section Supervisor', '3F – MENS WEAR': 'Section Supervisor', 'BRAND MENS': 'Section Supervisor', BILLERS: 'Billing Supervisor', CASHIERS: 'Cashier Supervisor', 'CRM TEAM': 'CRM Manager', 'WAREHOUSE & STOCK': 'Warehouse Manager' };
-    expect((await needs(north)).filter((n) => !n.includes('floor'))).toHaveLength(18 - 1);
+    expect((await needs(north)).filter((n) => !n.includes('floor'))).toHaveLength(20 - 1);
     await generate(north);
     const heads: Record<string, number> = {};
     for (const dept of Object.keys(headed)) {
@@ -156,7 +158,7 @@ describe('Who receives which daily tasks', () => {
       expect(new Set((await taskRows(heads[dept])).map((t) => t.department_id))).toEqual(new Set([north.dept[dept]]));
     }
     expect((await needs(north)).filter((n) => !n.includes('floor')).sort()).toEqual([
-      'Assistant Store Manager @ EXECUTIVE OFFICE', 'CRM Executive @ CRM TEAM', 'Cashier @ CASHIERS', 'Store Manager @ EXECUTIVE OFFICE', 'Warehouse Staff @ WAREHOUSE & STOCK',
+      'Assistant Store Manager @ EXECUTIVE OFFICE', 'CRM Executive @ CRM TEAM', 'Cashier @ CASHIERS', 'Housekeeping Supervisor @ HOUSEKEEPING', 'Packing Supervisor @ PACKING', 'Store Manager @ EXECUTIVE OFFICE', 'Warehouse Staff @ WAREHOUSE & STOCK',
     ]);
     await leave(...Object.values(heads));
   });
@@ -477,10 +479,10 @@ describe('Department heads', () => {
     await makeHead(after.id, north.id, { department: north.dept.BILLERS });
     const place = { locationId: north.id, departmentId: north.dept.BILLERS };
     const offer = await admin.get('/api/store-tasks/old-head-tasks').query(place);
-    expect(offer.body.from).toContainEqual({ id: before.id, name: before.name, count: 10 });
+    expect(offer.body.from).toContainEqual({ id: before.id, name: before.name, count: 9 });
     const move = await admin.post('/api/store-tasks/old-head-tasks/move').send({ ...place, fromEmployeeId: before.id, toEmployeeId: after.id });
     expect(move.status, JSON.stringify(move.body)).toBe(200);
-    expect(move.body).toEqual({ moved: 10, alreadyThere: 0 });
+    expect(move.body).toEqual({ moved: 9, alreadyThere: 0 });
     expect((await taskRows(before.id)).map((t) => t.id), 'finished work stays with the person who did it').toEqual([rows[0].id]);
     await generate(north);
     await expectSets(after.id, 'Billing Supervisor');

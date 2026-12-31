@@ -56,7 +56,7 @@ export function LineChart({
             stroke="#e2e8f0"
             strokeWidth="1"
           />
-          <text x={2} y={padding.top + (height - padding.top - padding.bottom) * ratio + 3} fontSize="9" fill="#94a3b8">
+          <text x={2} y={padding.top + (height - padding.top - padding.bottom) * ratio + 3} fontSize="11" className="fill-ink-500">
             {Math.round(max * (1 - ratio))}
           </text>
         </g>
@@ -71,7 +71,7 @@ export function LineChart({
       ))}
       {points.map((point, index) =>
         index % Math.ceil(points.length / 7) === 0 || index === points.length - 1 ? (
-          <text key={`${point.label}-label`} x={point.x} y={height - 6} fontSize="9" fill="#94a3b8" textAnchor="middle">
+          <text key={`${point.label}-label`} x={point.x} y={height - 6} fontSize="11" className="fill-ink-500" textAnchor="middle">
             {point.label}
           </text>
         ) : null,
@@ -113,7 +113,7 @@ export function BarChart({
             y2={padding.top + innerH * ratio}
             stroke="#e2e8f0"
           />
-          <text x={2} y={padding.top + innerH * ratio + 3} fontSize="9" fill="#94a3b8">
+          <text x={2} y={padding.top + innerH * ratio + 3} fontSize="11" className="fill-ink-500">
             {Math.round(max * (1 - ratio))}
           </text>
         </g>
@@ -126,7 +126,7 @@ export function BarChart({
             <rect x={x} y={padding.top + innerH - barHeight} width={barWidth} height={Math.max(2, barHeight)} rx="4" fill={color}>
               <title>{`${point.label}: ${point.value}${suffix}`}</title>
             </rect>
-            <text x={x + barWidth / 2} y={height - 6} fontSize="9" fill="#64748b" textAnchor="middle">
+            <text x={x + barWidth / 2} y={height - 6} fontSize="11" className="fill-ink-500" textAnchor="middle">
               {point.label}
             </text>
           </g>

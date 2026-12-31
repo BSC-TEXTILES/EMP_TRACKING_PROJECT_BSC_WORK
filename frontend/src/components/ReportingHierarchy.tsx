@@ -1498,8 +1498,8 @@ function ProfileDrawer({ employeeId, canManage, employees, locations, onClose, o
   const e = detail?.employee;
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Employee profile">
-      <button type="button" className="absolute inset-0 bg-ink-900/40" onClick={onClose} aria-label="Close" />
-      <aside className="relative flex h-full w-full max-w-md flex-col overflow-y-auto bg-white shadow-2xl">
+      <button type="button" className="backdrop-enter absolute inset-0 bg-ink-900/40" onClick={onClose} aria-label="Close" />
+      <aside className="side-enter relative flex h-full w-full max-w-md flex-col overflow-y-auto bg-white shadow-2xl">
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-ink-100 bg-white px-5 py-3">
           <p className="text-sm font-semibold text-ink-800">Employee profile</p>
           <button type="button" className="rounded p-1 text-ink-500 hover:bg-ink-100" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>

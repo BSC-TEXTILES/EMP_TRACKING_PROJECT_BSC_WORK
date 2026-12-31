@@ -32,6 +32,8 @@ const USUAL_CHECKS = [
     'Section is clean and swept', 'Lights and fans are working', 'Stock is arranged by size and price', 'Price tags are on every piece',
     'Display and mannequins are neat', 'Trial room is clean', 'Damaged pieces are kept aside', 'Lights and fans are switched off at closing',
 ];
+/** Billing counters have no goods to arrange. */
+const BILLER_CHECKS = USUAL_CHECKS.filter((c) => /clean and swept|Lights and fans/.test(c));
 export class HeadUnitService {
     // ---------------------------------------------------------------- sections
     static async sections(user, unitId) {
@@ -77,6 +79,10 @@ export class HeadUnitService {
             if (await queryOne('SELECT id FROM mall_sections WHERE code = ?', [code]))
                 continue;
             id = Number((await execute('INSERT INTO mall_sections (location_id, floor_id, department_id, name, code, is_active) VALUES (?, ?, ?, ?, ?, 1)', [u.locationId, input.floorId, u.departmentId, name, code])).insertId);
+        }
+        // Where main sections are chosen, a section somebody adds themselves belongs to them.
+        if (await queryOne('SELECT id FROM mall_sections WHERE is_main = 1 AND is_active = 1 AND location_id = ? AND (floor_id = ? OR department_id = ?) LIMIT 1', [u.locationId, input.floorId, u.departmentId])) {
+            await execute('UPDATE mall_sections SET is_main = 1 WHERE id = ?', [id]);
         }
         await recordAudit({ actorId: user.id, action: 'store_org.section.created', entityType: 'mall_section', entityId: id, after: { name, floorId: input.floorId, departmentId: u.departmentId, byHead: true }, ip });
         broadcastEvent('org:structure-updated', { kind: 'section', id });
@@ -214,7 +220,7 @@ export class HeadUnitService {
        WHERE ${list.clause} AND (i.is_active = 1 OR m.done = 1 OR m.answer IS NOT NULL) ORDER BY i.id`, [date, ...list.params]);
         return {
             date, submission, canMark: date === today() && !submission, answerTypes: ANSWER_TYPES,
-            usual: USUAL_CHECKS.filter((title) => !rows.some((r) => String(r.title).toLowerCase() === title.toLowerCase())),
+            usual: (user.biller ? BILLER_CHECKS : USUAL_CHECKS).filter((title) => !rows.some((r) => String(r.title).toLowerCase() === title.toLowerCase())),
             items: rows.map((r) => {
                 const read = readAnswer(String(r.answer_type), Number(r.done ?? 0) === 1, r.answer ? String(r.answer) : null);
                 const open = read.result === 'open';

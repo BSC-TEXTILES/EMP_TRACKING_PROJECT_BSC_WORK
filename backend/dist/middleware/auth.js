@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
+import { closedToBillers } from '../lib/billing.js';
 import { closedToHeads } from '../lib/headAccess.js';
 import { ApiError } from '../lib/http.js';
 import { runWithSelectedLocation } from '../lib/locationContext.js';
@@ -50,6 +51,8 @@ export async function authenticate(req, _res, next) {
             throw ApiError.unauthorized('Your session has expired. Please sign in again.');
         if (user.headView && closedToHeads(req.originalUrl))
             throw ApiError.forbidden('This page is not part of a department head\'s work.');
+        if (user.biller && closedToBillers(req.originalUrl))
+            throw ApiError.forbidden('Stock and parcels are not part of the billing work.');
         const payload = jwt.decode(candidate);
         _res.setHeader('X-Access-Expires-At', String(payload.exp * 1000));
         req.user = user;

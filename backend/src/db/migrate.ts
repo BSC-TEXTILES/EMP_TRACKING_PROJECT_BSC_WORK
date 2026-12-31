@@ -37,6 +37,40 @@ export function assertNonDestructive(file: string, sql: string): void {
     + 'Migrations must not delete existing data. If this is truly intended, back up the database and set ALLOW_DESTRUCTIVE_MIGRATION to the file name for one run.');
 }
 
+/**
+ * Files that also put in starting data (example stores, departments, permissions, checklists), each
+ * with a table it creates. The app builds these tables itself at start-up (ensure*Schema). When the
+ * table is already there although the file never ran, people have been working with that data: they
+ * may have renamed, switched off or removed parts of it. Only the structure is applied then, so
+ * nothing they changed comes back.
+ */
+export const STARTING_DATA_FILES: Readonly<Record<string, string>> = {
+  '063_mall_operations_system.sql': 'mall_floors',
+  '064_user_access_management.sql': 'user_access_profiles',
+  '069_store_operations_audit.sql': 'floor_audit_item_history',
+  '070_user_access_rules_qr.sql': 'qr_codes',
+  '071_bsc_cinematic_qr_experience.sql': 'qr_campaigns',
+  '074_store_org_structure_and_role_mapping.sql': 'supervisor_assignments',
+  '077_role_wise_sop_management.sql': 'role_sop_templates',
+  '084_grooming_checklists_and_audit.sql': 'grooming_checklist_policies',
+  '092_task_assignment.sql': 'task_assignment_rules',
+  '105_carry_bags_and_housekeeping.sql': 'carry_bag_sizes',
+};
+
+/** The statements of a file that do not add or change rows. Semicolons in texts and comments are not ends. */
+export function structureOnly(sql: string): string {
+  const statements: string[] = [];
+  let current = '';
+  const token = /'(?:[^'\\]|\\[\s\S]|'')*'|"(?:[^"\\]|\\[\s\S]|"")*"|`[^`]*`|--(?=\s)[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|;|[\s\S]/g;
+  for (const [part] of sql.matchAll(token)) {
+    if (part === ';') { statements.push(current); current = ''; }
+    else if (/^(--|#|\/\*)/.test(part)) current += ' ';
+    else current += part;
+  }
+  statements.push(current);
+  return statements.map((s) => s.trim()).filter((s) => s && !/^(INSERT|UPDATE|REPLACE|DELETE)\b/i.test(s)).map((s) => `${s};`).join('\n');
+}
+
 async function ensureDatabase(): Promise<void> {
   try {
     const root = await mysql.createConnection({
@@ -99,8 +133,13 @@ export async function runMigrations(db = config.db, createDatabase = true): Prom
         continue;
       }
       assertNonDestructive(file, sql);
-      console.log(`[migrate] applying ${file}`);
-      await connection.query(sql);
+      const ownTable = STARTING_DATA_FILES[file];
+      const [builtByApp] = ownTable
+        ? await connection.query<mysql.RowDataPacket[]>('SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', [ownTable])
+        : [[]];
+      const structure = builtByApp.length > 0;
+      console.log(`[migrate] applying ${file}${structure ? ' (structure only: this database is already in use, its data stays as it is)' : ''}`);
+      await connection.query(structure ? structureOnly(sql) : sql);
       await connection.query('INSERT IGNORE INTO schema_migrations (filename) VALUES (?)', [file]);
     }
     console.log('[migrate] up to date');

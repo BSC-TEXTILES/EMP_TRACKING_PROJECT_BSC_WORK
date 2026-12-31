@@ -12,6 +12,7 @@ import { apiRouter } from './routes/index.js';
 import { initRealtime } from './realtime/io.js';
 import { mobileCors, originGuard, rateLimit, securityHeaders } from './middleware/security.js';
 import { ApiError } from './lib/http.js';
+import { cacheControlFor, servePages } from './lib/publicPages.js';
 import { catchUpBackup, catchUpDailyTasks, startJobs } from './jobs/scheduler.js';
 import { closePool, query, queryOne } from './db/index.js';
 import { FileService } from './services/FileService.js';
@@ -62,11 +63,7 @@ export function createApp() {
       express.static(clientDir, {
         index: false,
         setHeaders: (res, filePath) => {
-          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
-            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-          } else {
-            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-          }
+          res.setHeader('Cache-Control', cacheControlFor(filePath));
         },
       }),
     );
@@ -74,9 +71,7 @@ export function createApp() {
     app.use('/assets', (_req: Request, res: Response) => {
       res.status(404).set('Cache-Control', 'no-cache, no-store, must-revalidate').send('Asset not found');
     });
-    app.get(/^\/(?!api\/|socket\.io\/).*/, (_req: Request, res: Response) => {
-      res.sendFile(path.join(clientDir, 'index.html'));
-    });
+    servePages(app, clientDir);
   } else {
     app.get('/', (_req: Request, res: Response) => {
       res.status(200).send(`<!DOCTYPE html><html><head><title>${config.appName}</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:system-ui,-apple-system,sans-serif;margin:40px;line-height:1.6;color:#1e293b;background:#f8fafc;}h1{color:#0f172a;}code{background:#e2e8f0;padding:2px 6px;border-radius:4px;font-size:0.9em;}.card{background:white;padding:24px;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,0.1);max-width:600px;margin:20px 0;}</style></head><body><h1>${config.appName} Backend is Running</h1><div class="card"><p>The API server is operational, but the frontend client build was not detected at <code>frontend/dist</code>.</p><p>To build the frontend, run: <code>npm run build</code></p><p>API Health Check: <a href="/api/health">/api/health</a></p></div></body></html>`);
@@ -360,6 +355,19 @@ async function ensureDatabaseReady(): Promise<void> {
           }
         } catch (rbacErr) {
           console.warn('[startup] RBAC sync note:', rbacErr);
+        }
+        try {
+          const { correctBillerDesignation } = await import('./services/OneTimeUpdateService.js');
+          const corrected = await correctBillerDesignation();
+          if (corrected > 0) console.log(`[startup] Designation corrected to Billing Supervisor: ${corrected} employee(s)`);
+        } catch (billerErr) {
+          console.warn('[startup] Biller designation note:', billerErr);
+        }
+        try {
+          const { addHousekeepingDesignation } = await import('./services/OneTimeUpdateService.js');
+          await addHousekeepingDesignation();
+        } catch (designationErr) {
+          console.warn('[startup] Housekeeping designation note:', designationErr);
         }
         try {
           const { HierarchyService } = await import('./services/HierarchyService.js');

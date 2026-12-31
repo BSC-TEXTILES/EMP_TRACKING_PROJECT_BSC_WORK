@@ -27,6 +27,7 @@ interface EodHistoryItem {
   sectionName: string | null;
   supervisorId: number;
   supervisorName: string;
+  canReview: boolean;
   status: string;
   isLocked: boolean;
   revisionNo: number;
@@ -39,14 +40,8 @@ interface OrgOption { id: number; name: string; locationId?: number | null; depa
 
 export default function DepartmentEod() {
   useDocumentTitle('Department EOD Report');
-  const { user, has } = useAuth();
   const { toast } = useToast();
-
-  const canReview =
-    user?.roleSlug === 'super_admin' ||
-    has('reports.review') ||
-    ['store_manager', 'assistant_store_manager', 'floor_operations_manager', 'general_manager'].includes(user?.roleSlug ?? '') ||
-    (user?.roleLevel ?? 0) >= 45;
+  const biller = Boolean(useAuth().user?.biller);
 
   // My Section links here with the head's own store, department and section already chosen.
   const [params] = useSearchParams();
@@ -162,7 +157,7 @@ export default function DepartmentEod() {
       <button type="button" className="btn-secondary" onClick={() => void handleDownloadPdf(h.id)}>
         PDF
       </button>
-      {canReview && (h.supervisorId !== user?.id || (user?.roleLevel ?? 0) >= 45) && (h.status === 'submitted' || h.status === 'under_review') && (
+      {h.canReview && (
         <>
           <button
             type="button"
@@ -187,7 +182,7 @@ export default function DepartmentEod() {
     <div className="touch space-y-5">
       <PageHeader
         title="Department EOD Report"
-        description="One report for the day from what is already saved: attendance, stock, SOPs, tasks, issues and queries. Generate it, add your remarks and submit."
+        description={`One report for the day from what is already saved: attendance, SOPs, tasks, issues and queries. Generate it, add your remarks and submit.`}
         actions={
           <button type="button" className="btn-secondary print:hidden" onClick={() => window.print()}>
             Print View

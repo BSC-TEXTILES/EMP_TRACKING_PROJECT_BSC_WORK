@@ -554,11 +554,11 @@ export default function ManageAccessModal({
 
   const modal = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs"
+      className="backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs"
       role="dialog" aria-modal="true" aria-label="User access"
       onClick={(e) => { if (e.target === e.currentTarget) requestClose(); }}
     >
-      <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-ink-200 bg-surface shadow-2xl">
+      <div className="modal-enter flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-ink-200 bg-surface shadow-2xl">
         <div className="flex flex-wrap items-center justify-between gap-3 bg-[#435b59] px-5 py-4 text-white">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/15"><Icon name="shield" size={20} /></div>

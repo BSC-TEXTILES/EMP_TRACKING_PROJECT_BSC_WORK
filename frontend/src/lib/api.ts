@@ -524,6 +524,11 @@ export const api = {
   },
 };
 
+/** A photo that was added to a task: a missing one gives an error, never a stand-in picture. */
+export function photoUrl(fileId: number): string {
+  return isNative ? mediaUrl(`/api/files/${fileId}?photo=1`) : `${BASE}/files/${fileId}?photo=1`;
+}
+
 export function fileUrl(fileId: number, download = false): string {
   // Mobile app: absolute URL with a short-lived media token (img/video/links cannot send headers).
   if (isNative) return mediaUrl(`/api/files/${fileId}${download ? '?download=1' : ''}`);

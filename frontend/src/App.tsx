@@ -1,12 +1,18 @@
 import { Suspense, useEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './contexts/AuthContext';
-import { AppShell } from './components/AppShell';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
-import { CallProvider } from './components/CallInterface';
 import { Skeleton } from './components/ui';
 import { headMayOpen, isHeadView } from './lib/headPages';
 import { lazyWithRetry } from './lib/lazyWithRetry';
+
+// Only for people who are signed in, so the sign-in page does not download them. When this device
+// has a session they are asked for straight away, together with the rest of the app.
+const loadAppShell = () => import('./components/AppShell').then((m) => ({ default: m.AppShell }));
+const loadCalls = () => import('./components/CallInterface').then((m) => ({ default: m.CallProvider }));
+if (localStorage.getItem('wfm_session_known')) void Promise.all([loadAppShell(), loadCalls()]).catch(() => undefined);
+const AppShell = lazyWithRetry(loadAppShell, 'app-shell');
+const CallProvider = lazyWithRetry(loadCalls, 'calls-provider');
 
 const Setup = lazyWithRetry(() => import('./pages/Setup'), 'setup');
 const Login = lazyWithRetry(() => import('./pages/Login'), 'login');
@@ -28,8 +34,6 @@ const Activity = lazyWithRetry(() => import('./pages/Activity'), 'activity');
 const UserActivityTracking = lazyWithRetry(() => import('./pages/UserActivityTracking'), 'user-activity-tracking');
 const TrackingEmployeeDetails = lazyWithRetry(() => import('./pages/TrackingEmployeeDetails'), 'tracking-employee-details');
 const Leave = lazyWithRetry(() => import('./pages/Leave'), 'leave');
-const Projects = lazyWithRetry(() => import('./pages/Projects'), 'projects');
-const Collections = lazyWithRetry(() => import('./pages/Collections'), 'collections');
 const Employees = lazyWithRetry(() => import('./pages/Employees'), 'employees');
 const EmployeeDocuments = lazyWithRetry(() => import('./pages/EmployeeDocuments'), 'employee-documents');
 const Groups = lazyWithRetry(() => import('./pages/Groups'), 'groups');
@@ -39,7 +43,6 @@ const OfficeTimesAdmin = lazyWithRetry(() => import('./pages/OfficeTimesAdmin'),
 const Analytics = lazyWithRetry(() => import('./pages/Analytics'), 'analytics');
 const RolesAdmin = lazyWithRetry(() => import('./pages/RolesAdmin'), 'roles-admin');
 const UserAccessManagement = lazyWithRetry(() => import('./pages/UserAccessManagement'), 'user-access');
-const QrManagement = lazyWithRetry(() => import('./pages/QrManagement'), 'qr-management');
 const BscExperience = lazyWithRetry(() => import('./pages/BscExperience'), 'qr-experience');
 const EmailConfiguration = lazyWithRetry(() => import('./pages/EmailConfiguration'), 'email-config');
 const Notifications = lazyWithRetry(() => import('./pages/Notifications'), 'notifications');
@@ -53,14 +56,12 @@ const MallAttendanceRegister = lazyWithRetry(() => import('./pages/mall/MallAtte
 const StaffGrooming = lazyWithRetry(() => import('./pages/mall/StaffGrooming'), 'staff-grooming');
 const DailyChecklist = lazyWithRetry(() => import('./pages/mall/DailyChecklist'), 'mall-checklist');
 const AuditIssues = lazyWithRetry(() => import('./pages/mall/AuditIssues'), 'mall-audit-issues');
-const StockManagement = lazyWithRetry(() => import('./pages/mall/StockManagement'), 'mall-stock');
 const MallReports = lazyWithRetry(() => import('./pages/mall/MallReports'), 'mall-reports');
 const EmployeeRecords = lazyWithRetry(() => import('./pages/employee-records/EmployeeRecords'), 'employee-records');
 const StoreDirectory = lazyWithRetry(() => import('./pages/mall/StoreDirectory'), 'store-directory');
 const MyEmployeeDetails = lazyWithRetry(() => import('./pages/mall/EmployeePortal').then((m) => ({ default: m.MyEmployeeDetails })), 'my-details');
 const StoreStructureAdmin = lazyWithRetry(() => import('./pages/StoreStructureAdmin'), 'store-structure-admin');
 const DepartmentAttendance = lazyWithRetry(() => import('./pages/DepartmentAttendance'), 'department-attendance');
-const DepartmentStock = lazyWithRetry(() => import('./pages/DepartmentStock'), 'department-stock');
 const RoleSopManagement = lazyWithRetry(() => import('./pages/RoleSopManagement'), 'role-sop');
 const MySection = lazyWithRetry(() => import('./pages/MySection'), 'my-section');
 const EmployeeRequests = lazyWithRetry(() => import('./pages/EmployeeRequests'), 'employee-requests');
@@ -72,6 +73,8 @@ const AttendanceReport = lazyWithRetry(() => import('./pages/AttendanceReport'),
 const SupportRequests = lazyWithRetry(() => import('./pages/SupportRequests'), 'support-requests');
 const HeadsWork = lazyWithRetry(() => import('./pages/HeadsWork'), 'heads-work');
 const HeadLocations = lazyWithRetry(() => import('./pages/HeadLocations'), 'head-locations');
+const DailyFigures = lazyWithRetry(() => import('./pages/DailyFigures'), 'daily-figures');
+const CarryBags = lazyWithRetry(() => import('./pages/CarryBags'), 'carry-bags');
 const StoreTasks = lazyWithRetry(() => import('./pages/StoreTasks'), 'store-tasks');
 const DepartmentIssues = lazyWithRetry(() => import('./pages/DepartmentIssues'), 'department-issues');
 const DepartmentEod = lazyWithRetry(() => import('./pages/DepartmentEod'), 'department-eod');
@@ -205,6 +208,7 @@ export function App() {
           <Route path="approvals" element={<Approvals />} />
           <Route path="leaving" element={<PeopleLeaving />} />
           <Route path="support-requests" element={<SupportRequests />} />
+          <Route path="carry-bags" element={<CarryBags />} />
           {/* Everybody gets only the people they see in the attendance register. */}
           <Route path="attendance-report" element={<AttendanceReport />} />
           <Route path="health-report" element={<HealthReport />} />
@@ -219,11 +223,16 @@ export function App() {
           <Route path="mall/checklist" element={<RequireAudit><DailyChecklist /></RequireAudit>} />
           <Route path="mall/grooming" element={<RequireAdmin><StaffGrooming /></RequireAdmin>} />
           <Route path="mall/audit-issues" element={<AuditIssues />} />
-          <Route path="mall/stock" element={<RequireAdmin><StockManagement /></RequireAdmin>} />
           {/* Removed pages; old links still lead somewhere. */}
           <Route path="id-cards" element={<Navigate to="/mall/overview" replace />} />
           <Route path="store-comparison" element={<Navigate to="/mall/overview" replace />} />
           <Route path="mall/sales" element={<Navigate to="/mall/overview" replace />} />
+          <Route path="mall/stock" element={<Navigate to="/mall/overview" replace />} />
+          <Route path="department-stock" element={<Navigate to="/" replace />} />
+          <Route path="my-section/stock" element={<Navigate to="/my-section" replace />} />
+          <Route path="projects" element={<Navigate to="/tasks" replace />} />
+          <Route path="collections" element={<Navigate to="/daily-figures" replace />} />
+          <Route path="admin/qr-codes" element={<Navigate to="/mall/overview" replace />} />
           <Route path="mall/reports" element={<RequireAdmin><MallReports /></RequireAdmin>} />
           <Route path="mall/employee-records" element={<RequireAdmin><EmployeeRecords /></RequireAdmin>} />
           <Route path="mall/employee-import" element={<Navigate to="/mall/employee-records?tab=import" replace />} />
@@ -233,7 +242,6 @@ export function App() {
           <Route path="my/checklist" element={<Navigate to="/role-sop" replace />} />
           <Route path="attendance" element={<Attendance />} />
           <Route path="department-attendance" element={<DepartmentAttendance />} />
-          <Route path="department-stock" element={<DepartmentStock />} />
           <Route path="role-sop" element={<RoleSopManagement />} />
           <Route path="store-tasks" element={<StoreTasks />} />
           <Route path="department-issues" element={<DepartmentIssues />} />
@@ -241,6 +249,7 @@ export function App() {
           <Route path="consolidated-eod" element={<RequireAdmin><ConsolidatedEodDashboard /></RequireAdmin>} />
           <Route path="whatsapp-eod" element={<RequireAdmin><WhatsAppEodSharing /></RequireAdmin>} />
           <Route path="tasks" element={<Tasks />} />
+          <Route path="daily-figures" element={<DailyFigures />} />
           <Route path="reports" element={<DailyReports />} />
           <Route path="chat" element={<Chat />} />
           <Route path="mailbox" element={<Mailbox />} />
@@ -256,8 +265,6 @@ export function App() {
           {/* Access to one employee is enforced by the API: self, reporting team or permitted location. */}
           <Route path="activity-tracking/:id" element={<TrackingEmployeeDetails />} />
           <Route path="leave" element={<Leave />} />
-          <Route path="projects" element={<Projects />} />
-          <Route path="collections" element={<Collections />} />
           <Route path="groups" element={<RequireAdmin><Groups /></RequireAdmin>} />
           <Route path="admin/employees" element={<RequireAdmin><Employees /></RequireAdmin>} />
           <Route path="employee-documents" element={<RequireAdmin><EmployeeDocuments /></RequireAdmin>} />
@@ -272,7 +279,6 @@ export function App() {
           <Route path="analytics" element={<RequireAdmin><Analytics /></RequireAdmin>} />
           <Route path="admin/roles" element={<RequireAdmin><RolesAdmin /></RequireAdmin>} />
           <Route path="admin/user-access" element={<RequireAdmin><UserAccessManagement /></RequireAdmin>} />
-          <Route path="admin/qr-codes" element={<RequireAdmin><QrManagement /></RequireAdmin>} />
           <Route path="admin/settings" element={<Navigate to="/" replace />} />
           <Route path="admin/email" element={<RequireAdmin><EmailConfiguration /></RequireAdmin>} />
           <Route path="notifications" element={<Notifications />} />

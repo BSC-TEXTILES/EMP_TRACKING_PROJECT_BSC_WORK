@@ -4,13 +4,14 @@ import { api, errorMessage } from '../lib/api';
 import { cx, formatTime, todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
-import { Avatar, Badge, EmptyState, Modal, PageHeader, Skeleton } from '../components/ui';
+import { Avatar, Badge, EmptyState, Modal, PageHeader, Skeleton, Tabs } from '../components/ui';
+import { AllWork } from './heads-work/AllWork';
 
 interface Count { done: number; all: number }
 interface Head {
-  id: number; name: string; employeeCode: string; photoUrl: string | null; role: string; store: string | null; canSignIn: boolean; kind: 'department' | 'section' | 'junior_admin'; units: { scope: string; name: string }[];
-  checkInAt: string | null; checkOutAt: string | null; dayStatus: string | null; team: { all: number; marked: number; present: number; submittedAt: string | null } | null; marked: number;
-  checklist: (Count & { submittedAt: string | null }) | null; sops: Count; tasks: Count; eodAt: string | null; lastAt: string | null;
+  id: number; name: string; employeeCode: string; photoUrl: string | null; role: string; store: string | null; canSignIn: boolean; kind: 'department' | 'section' | 'junior_admin' | 'supervisor'; units: { scope: string; name: string }[];
+  checkInAt: string | null; checkOutAt: string | null; dayStatus: string | null; team: { all: number; marked: number; present: number; submittedAt: string | null; submittedBy: string | null } | null; marked: number;
+  checklist: (Count & { submittedAt: string | null }) | null; sops: Count; tasks: Count; eodAt: string | null; eodBy: string | null; lastAt: string | null;
 }
 type Result = 'done' | 'not_done' | 'na' | 'open';
 interface Detail {
@@ -21,21 +22,23 @@ interface Detail {
   steps: { at: string; what: string; about: string | null }[];
 }
 
-const KIND = { department: 'Department head', section: 'Section head', junior_admin: 'Junior Admin Manager' } as const;
+const KIND = { department: 'Department head', section: 'Section head', junior_admin: 'Junior Admin Manager', supervisor: 'Supervisor without a section' } as const;
 const SOP_WORD: Record<string, string> = { completed: 'Done', not_completed: 'Could not do', not_applicable: 'NA', pending: 'Not done yet' };
 const isDone = (status: string) => ['completed', 'verified', 'approved', 'pending_approval'].includes(status);
 
 /** The parts of a head's day: what is finished is green, what was started amber, what is missing plain. */
 function partsOf(h: Head) {
   const parts: { label: string; value: string; tone: 'good' | 'part' | 'none' }[] = [];
-  const count = (label: string, c: Count, sent?: string | null) => { if (c.all > 0) parts.push({ label, value: sent ? `Sent ${formatTime(sent)}` : `${c.done} of ${c.all}`, tone: sent || c.done >= c.all ? 'good' : c.done > 0 ? 'part' : 'none' }); };
-  if (h.team) count('Team attendance', { done: h.team.marked, all: h.team.all }, h.team.submittedAt);
+  // With two heads, what one of them sent counts for both.
+  const by = (name: string | null) => (name ? ` by ${name}` : '');
+  const count = (label: string, c: Count, sent?: string | null, who: string | null = null) => { if (c.all > 0) parts.push({ label, value: sent ? `Sent ${formatTime(sent)}${by(who)}` : `${c.done} of ${c.all}`, tone: sent || c.done >= c.all ? 'good' : c.done > 0 ? 'part' : 'none' }); };
+  if (h.team) count('Team attendance', { done: h.team.marked, all: h.team.all }, h.team.submittedAt, h.team.submittedBy);
   else parts.push({ label: 'Attendance marked', value: h.marked === 1 ? '1 person' : `${h.marked} people`, tone: h.marked > 0 ? 'good' : 'none' });
   if (h.checklist) count('Checklist', h.checklist, h.checklist.submittedAt);
   if (h.checklist?.all === 0) parts.push({ label: 'Checklist', value: 'No list yet', tone: 'none' });
   count('Daily SOPs', h.sops);
   count('Tasks', h.tasks);
-  if (h.team) parts.push({ label: 'End-of-day report', value: h.eodAt ? `Sent ${formatTime(h.eodAt)}` : 'Not sent', tone: h.eodAt ? 'good' : 'none' });
+  if (h.team) parts.push({ label: 'End-of-day report', value: h.eodAt ? `Sent ${formatTime(h.eodAt)}${by(h.eodBy)}` : 'Not sent', tone: h.eodAt ? 'good' : 'none' });
   return parts;
 }
 const PART_TONE = { good: 'text-emerald-800', part: 'text-amber-800', none: 'text-ink-700' };
@@ -51,10 +54,15 @@ export default function HeadsWork() {
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('');
   const open = Number(params.get('person')) || null;
+  const view = params.get('view') === 'people' ? 'people' : 'work';
+  const go = (next: { view?: string; person?: number | null }) => {
+    const v = next.view ?? view;
+    setParams({ ...(v === 'people' ? { view: v } : {}), ...(next.person ? { person: String(next.person) } : {}) });
+  };
   const load = useCallback(async () => {
     try { setPeople((await api.get<{ people: Head[] }>(`/heads-work?date=${date}`)).people); setError(''); } catch (err) { setError(errorMessage(err)); }
   }, [date]);
-  useEffect(() => { void load(); const t = window.setInterval(() => void load(), 120_000); return () => window.clearInterval(t); }, [load]);
+  useEffect(() => { if (view !== 'people') return undefined; void load(); const t = window.setInterval(() => void load(), 120_000); return () => window.clearInterval(t); }, [load, view]);
 
   const kinds = [...new Set((people ?? []).map((p) => p.kind))];
   const shown = useMemo(() => {
@@ -64,16 +72,19 @@ export default function HeadsWork() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
-      <PageHeader title="Heads at Work" description={user?.headView ? 'What the section heads of your department did on a day.' : 'What department heads, section heads and Junior Admin Managers did on a day.'} />
+      <PageHeader title="Heads at Work" description={user?.headView ? 'Everything the section heads of your department did, from the morning on.' : 'Everything the section heads, department heads and Junior Admin Managers did, from the morning on.'} />
+      <div className="touch"><Tabs ariaLabel="Heads at Work" value={view} onChange={(v) => go({ view: v })} tabs={[{ value: 'work', label: 'All work' }, { value: 'people', label: 'Person by person' }]} /></div>
       <div className="touch flex flex-wrap gap-2">
         <input type="date" className="input w-auto" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
-        {kinds.length > 1 && (
+        {view === 'people' && kinds.length > 1 && (
           <select className="input w-auto max-w-full" aria-label="Which heads" value={kind} onChange={(e) => setKind(e.target.value)}>
-            <option value="">Everybody</option>{kinds.map((k) => <option key={k} value={k}>{`${KIND[k]}s`}</option>)}
+            <option value="">Everybody</option>{kinds.map((k) => <option key={k} value={k}>{k === 'supervisor' ? 'Without a section' : `${KIND[k]}s`}</option>)}
           </select>
         )}
-        {(people?.length ?? 0) > 5 && <input type="search" className="input min-w-0 flex-1 basis-48" placeholder="Find by name, ID or section" aria-label="Find heads" value={search} onChange={(e) => setSearch(e.target.value)} />}
+        {view === 'people' && (people?.length ?? 0) > 5 && <input type="search" className="input min-w-0 flex-1 basis-48" placeholder="Find by name, ID or section" aria-label="Find heads" value={search} onChange={(e) => setSearch(e.target.value)} />}
       </div>
+      {view === 'work' && <AllWork date={date} onPerson={(id) => go({ person: id })} />}
+      {view === 'people' && <>
       {error && <div role="alert" className="card flex flex-wrap items-center justify-between gap-3 p-4 text-sm text-red-700">{error}<button type="button" className="btn-secondary min-h-11" onClick={() => void load()}>Try again</button></div>}
       {!people && !error && <div className="card p-4"><Skeleton lines={8} /></div>}
       {people?.length === 0 && (
@@ -84,7 +95,7 @@ export default function HeadsWork() {
       <ul className="grid gap-3 md:grid-cols-2">
         {shown.map((h) => (
           <li key={h.id}>
-            <button type="button" className="card row-tap block h-full w-full p-4 text-left" onClick={() => setParams({ person: String(h.id) })}>
+            <button type="button" className="card row-tap block h-full w-full p-4 text-left" onClick={() => go({ person: h.id })}>
               <span className="flex items-start gap-3">
                 <Avatar name={h.name} src={h.photoUrl} size={42} />
                 <span className="min-w-0 flex-1">
@@ -104,7 +115,8 @@ export default function HeadsWork() {
           </li>
         ))}
       </ul>
-      {open !== null && <HeadDay id={open} date={date} onClose={() => setParams({})} />}
+      </>}
+      {open !== null && <HeadDay id={open} date={date} onClose={() => go({ person: null })} />}
     </div>
   );
 }

@@ -1,6 +1,8 @@
 import { execute, query, queryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { BILL_PHOTO } from '../lib/billing.js';
 import { ApiError } from '../lib/http.js';
+import { HOUSEKEEPING_TASK_SET, PACKING_TASK_SET, supplyDuty } from '../lib/supplies.js';
 import { assertLocationAccess, rawAllowedLocationIds, structuralScope } from '../lib/scope.js';
 import type { AuthUser } from './AuthService.js';
 import { departmentNameKey, normalizeDepartmentName } from './DepartmentImportService.js';
@@ -51,6 +53,8 @@ interface StoreEmployee {
   sectionId: number | null;
   managerId: number | null;
   designation: string | null;
+  /** Packing or housekeeping supervisor, also when they head a section or have only the role. */
+  duty: ReturnType<typeof supplyDuty>;
 }
 
 export interface PlanPerson {
@@ -241,13 +245,15 @@ export class TaskRuleService {
       ),
       query<Record<string, unknown>>(
         `SELECT e.id, e.full_name, e.employee_code, e.location_id, e.department_id, e.floor_id, e.section_id, e.manager_id,
-                dg.title AS designation, r.slug AS role_slug
+                dg.title AS designation, r.slug AS role_slug,
+                (SELECT GROUP_CONCAT(COALESCE(hd.name, hs.name) SEPARATOR '\n') FROM supervisor_assignments h LEFT JOIN departments hd ON hd.id = h.department_id AND h.scope_type = 'department'
+                   LEFT JOIN mall_sections hs ON hs.id = h.section_id AND h.scope_type = 'section' WHERE h.employee_id = e.id AND h.location_id = ? AND h.is_active = 1) AS headed
          FROM employees e JOIN roles r ON r.id = e.role_id LEFT JOIN designations dg ON dg.id = e.designation_id
          WHERE e.status = 'active' AND (e.location_id = ?
             OR e.id IN (SELECT sa.employee_id FROM supervisor_assignments sa WHERE sa.location_id = ? AND sa.is_active = 1)
             OR e.id IN (SELECT f.supervisor_employee_id FROM mall_floors f WHERE f.location_id = ? AND f.supervisor_employee_id IS NOT NULL))
          ORDER BY e.id`,
-        [locationId, locationId, locationId],
+        [locationId, locationId, locationId, locationId],
       ),
       query<{ employee_id: number; scope_type: string; department_id: number | null; floor_id: number | null }>(
         `SELECT employee_id, scope_type, department_id, floor_id FROM supervisor_assignments
@@ -275,6 +281,7 @@ export class TaskRuleService {
         sectionId: num(row.section_id),
         managerId: num(row.manager_id),
         designation: row.designation ? String(row.designation) : null,
+        duty: supplyDuty({ roleSlug: String(row.role_slug), designationTitle: row.designation as string | null, units: String(row.headed ?? '').split('\n') }),
       });
     }
     // The Super Admin runs the system; daily store work never goes to them.
@@ -322,6 +329,12 @@ export class TaskRuleService {
     const headPeople = (rule: TaskRule): PlanPerson[] => {
       const ids = matchDepartments(rule.departmentName).map((d) => d.id);
       const heads = realHeads(ids);
+      const duty = rule.taskSet === PACKING_TASK_SET ? 'packing' : rule.taskSet === HOUSEKEEPING_TASK_SET ? 'housekeeping' : null;
+      if (duty) {
+        // Everybody who supervises it, also with the role only or as head of a section: a store can have one for each shift.
+        const others = staff.filter((e) => e.duty[duty] && !heads.includes(e));
+        return [...heads.map((e) => person(e, 'Department head')), ...others.map((e) => person(e, `Works as ${rule.taskSet}`))];
+      }
       if (heads.length > 0) return heads.map((e) => person(e, 'Department head'));
       const standIns = staff.filter((e) => same(e.designation, rule.taskSet));
       const inside = standIns.find((e) => e.departmentId !== null && ids.includes(e.departmentId));
@@ -624,7 +637,7 @@ export class TaskRuleService {
     };
     if (!same(next.title, task.title)) await TaskRuleService.assertTitleFree(input.locationId, next.title, task.baseId);
     const values = [
-      next.title, next.description, next.priority, next.timeSlot, next.requiresEvidence ? 1 : 0, next.requiresEvidence ? task.evidenceType ?? 'photo' : null,
+      next.title, next.description, next.priority, next.timeSlot, next.requiresEvidence ? 1 : 0, next.requiresEvidence ? task.evidenceType ?? 'photo' : task.evidenceType === BILL_PHOTO ? BILL_PHOTO : null,
       next.requiresMetric ? 1 : 0, next.requiresMetric ? next.metricLabel ?? 'Number' : null, next.requiresMetric ? next.metricUnit : null, next.isActive ? 1 : 0, user.id,
     ];
     const columns = ['title', 'description', 'priority', 'time_slot', 'requires_evidence', 'evidence_type', 'requires_metric', 'metric_label', 'metric_unit', 'is_active', 'updated_by'];

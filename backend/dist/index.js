@@ -11,6 +11,7 @@ import { config, needsSetup } from './config.js';
 import { apiRouter } from './routes/index.js';
 import { initRealtime } from './realtime/io.js';
 import { mobileCors, originGuard, rateLimit, securityHeaders } from './middleware/security.js';
+import { cacheControlFor, servePages } from './lib/publicPages.js';
 import { catchUpBackup, catchUpDailyTasks, startJobs } from './jobs/scheduler.js';
 import { closePool, queryOne } from './db/index.js';
 import { FileService } from './services/FileService.js';
@@ -55,21 +56,14 @@ export function createApp() {
         app.use(express.static(clientDir, {
             index: false,
             setHeaders: (res, filePath) => {
-                if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
-                    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-                }
-                else {
-                    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-                }
+                res.setHeader('Cache-Control', cacheControlFor(filePath));
             },
         }));
         // Missing asset chunks must return 404, never fallback to index.html
         app.use('/assets', (_req, res) => {
             res.status(404).set('Cache-Control', 'no-cache, no-store, must-revalidate').send('Asset not found');
         });
-        app.get(/^\/(?!api\/|socket\.io\/).*/, (_req, res) => {
-            res.sendFile(path.join(clientDir, 'index.html'));
-        });
+        servePages(app, clientDir);
     }
     else {
         app.get('/', (_req, res) => {
@@ -326,6 +320,22 @@ async function ensureDatabaseReady() {
                 }
                 catch (rbacErr) {
                     console.warn('[startup] RBAC sync note:', rbacErr);
+                }
+                try {
+                    const { correctBillerDesignation } = await import('./services/OneTimeUpdateService.js');
+                    const corrected = await correctBillerDesignation();
+                    if (corrected > 0)
+                        console.log(`[startup] Designation corrected to Billing Supervisor: ${corrected} employee(s)`);
+                }
+                catch (billerErr) {
+                    console.warn('[startup] Biller designation note:', billerErr);
+                }
+                try {
+                    const { addHousekeepingDesignation } = await import('./services/OneTimeUpdateService.js');
+                    await addHousekeepingDesignation();
+                }
+                catch (designationErr) {
+                    console.warn('[startup] Housekeeping designation note:', designationErr);
                 }
                 try {
                     const { HierarchyService } = await import('./services/HierarchyService.js');

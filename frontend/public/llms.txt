@@ -1,0 +1,16 @@
+# BSC Textiles Workforce
+
+> The staff app of BSC Textiles, a family textile retailer founded in 1938 with stores in Belagavi, Davanagere and Shivamogga, Karnataka, India. Employees use it for attendance, tasks, leave, store checklists, daily reports, chat and calls.
+
+This is an internal work tool, not a shop. Only the start page and the About page are public; all other screens need a BSC Textiles employee account. To shop, or to ask about products and stores, use https://bsctextiles.in/.
+
+## This app
+- [Start page](https://emptrack.bsctextiles.in/): Employees sign in here with their employee number, email or mobile number.
+- [About the app](https://emptrack.bsctextiles.in/about): What the app does, who it is for and how to get help.
+
+## BSC Textiles
+- [Company website](https://bsctextiles.in/): Sarees, menswear and wedding collections.
+- [About BSC Textiles](https://bsctextiles.in/about): Company history since 1938.
+- [Contact](https://bsctextiles.in/contact): Stores and customer care, +91 831 200 7777.
+- [Privacy](https://bsctextiles.in/privacy): Privacy policy.
+- [Terms](https://bsctextiles.in/terms): Terms of use.

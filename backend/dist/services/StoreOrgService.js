@@ -1,4 +1,4 @@
-import { execute, query, queryOne, transaction } from '../db/index.js';
+import { execute, query, queryOne, transaction, txQuery, txQueryOne } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, assertDepartmentAccess, assertFloorAccess, assertLocationAccess, assertSectionAccess, rawAllowedLocationIds, structuralScope, } from '../lib/scope.js';
@@ -138,27 +138,43 @@ export class StoreOrgService {
     static async updateFloor(user, floorId, input, ip) {
         assertOrgAdmin(user);
         await assertFloorAccess(user, floorId);
-        const existing = await queryOne('SELECT id, location_id, code, is_active FROM mall_floors WHERE id = ?', [floorId]);
+        const existing = await queryOne('SELECT id, location_id, name, code, sort_order, is_active, supervisor_employee_id FROM mall_floors WHERE id = ?', [floorId]);
         if (!existing)
             throw ApiError.notFound('Floor not found.');
-        if (input.name !== undefined)
-            await this.assertUniqueFloorName(existing.location_id, input.name, floorId);
+        const from = existing.location_id === null ? null : Number(existing.location_id);
+        const to = input.locationId ?? from;
+        const moving = input.locationId !== undefined && input.locationId !== from;
+        if (moving) {
+            if (from === null && (await rawAllowedLocationIds(user)) !== null)
+                throw ApiError.forbidden('This floor belongs to every store. Only people with access to all stores can give it to one store.');
+            await assertLocationAccess(user, input.locationId);
+            const store = await queryOne('SELECT is_active FROM locations WHERE id = ?', [input.locationId]);
+            if (!store)
+                throw ApiError.notFound('Location not found.');
+            if (!Number(store.is_active))
+                throw ApiError.badRequest('Activate this location before moving floors to it.');
+        }
+        if (input.name !== undefined || moving)
+            await this.assertUniqueFloorName(to, input.name ?? existing.name, floorId);
         // Deactivating through PATCH must obey the same rules as DELETE unless force is requested.
         if (input.isActive === false && Number(existing.is_active) && !input.force)
             await this.assertFloorCanDeactivate(floorId);
-        if (input.isActive === true && !Number(existing.is_active) && existing.location_id) {
-            const loc = await queryOne('SELECT is_active FROM locations WHERE id = ?', [existing.location_id]);
+        if (input.isActive === true && !Number(existing.is_active) && to) {
+            const loc = await queryOne('SELECT is_active FROM locations WHERE id = ?', [to]);
             if (!loc || !Number(loc.is_active))
                 throw ApiError.badRequest('Activate the floor\'s location first.');
         }
-        if (input.code && existing.location_id) {
-            const code = input.code.trim().toUpperCase();
-            const dup = await queryOne('SELECT id FROM mall_floors WHERE location_id = ? AND code = ? AND id <> ?', [existing.location_id, code, floorId]);
+        if ((input.code || moving) && to) {
+            const code = (input.code ?? existing.code).trim().toUpperCase();
+            const dup = await queryOne('SELECT id FROM mall_floors WHERE location_id = ? AND code = ? AND id <> ?', [to, code, floorId]);
             if (dup)
                 throw ApiError.conflict(`Floor code "${code}" already exists in this store.`);
         }
         if (input.supervisorEmployeeId) {
-            await this.assertValidActiveEmployee(input.supervisorEmployeeId, existing.location_id ?? undefined);
+            await this.assertValidActiveEmployee(input.supervisorEmployeeId, to ?? undefined);
+        }
+        else if (moving && input.supervisorEmployeeId === undefined && existing.supervisor_employee_id) {
+            await this.assertValidActiveEmployee(Number(existing.supervisor_employee_id), to ?? undefined);
         }
         const sets = [];
         const params = [];
@@ -182,9 +198,32 @@ export class StoreOrgService {
             sets.push('supervisor_employee_id = ?');
             params.push(input.supervisorEmployeeId);
         }
+        if (moving) {
+            sets.push('location_id = ?');
+            params.push(input.locationId);
+        }
         if (sets.length === 0)
             return { ok: true };
         params.push(floorId);
+        let copies = [];
+        if (moving) {
+            copies = await transaction(async (conn) => {
+                const made = await this.leaveFloorToOtherStores(conn, existing, input.locationId);
+                await conn.execute(`UPDATE mall_floors SET ${sets.join(', ')} WHERE id = ?`, params);
+                await conn.execute("UPDATE mall_sections SET location_id = ? WHERE floor_id = ? AND location_id IS NULL", [input.locationId, floorId]);
+                await conn.execute("UPDATE qr_codes SET location_id = ? WHERE floor_id = ? AND (location_id IS NULL OR location_id = ?)", [input.locationId, floorId, from]);
+                return made;
+            });
+            broadcastEvent('employees:updated', { floorId });
+            await recordAudit({ actorId: user.id, action: 'store_org.floor.moved', entityType: 'mall_floor', entityId: floorId, before: existing, after: { ...input, copies }, ip });
+            structureChanged('floor', floorId);
+            if (input.isActive === undefined)
+                return { ok: true, copies };
+            params.length = 0;
+            sets.length = 0;
+            sets.push('is_active = ?');
+            params.push(Number(input.isActive), floorId);
+        }
         if (input.isActive === false && input.force) {
             await transaction(async (conn) => {
                 await conn.execute('UPDATE employees SET floor_id = NULL, section_id = NULL WHERE floor_id = ?', [floorId]);
@@ -202,6 +241,41 @@ export class StoreOrgService {
         await recordAudit({ actorId: user.id, action, entityType: 'mall_floor', entityId: floorId, before: existing, after: input, ip });
         structureChanged('floor', floorId);
         return { ok: true };
+    }
+    /**
+     * A floor moves to one store. If it was shared by all stores, every other store that has people or sections
+     * on it gets a floor of its own with the same name, so nobody loses their place. A floor of one store only
+     * moves when nobody of that store is left on it.
+     */
+    static async leaveFloorToOtherStores(conn, floor, to) {
+        const users = await txQuery(conn, `SELECT l.id AS location_id, l.name,
+              (SELECT COUNT(*) FROM employees e WHERE e.floor_id = ? AND e.location_id = l.id AND e.status = 'active') AS people,
+              (SELECT COUNT(*) FROM mall_sections s WHERE s.floor_id = ? AND s.location_id = l.id AND s.is_active = 1) AS sections,
+              (SELECT COUNT(*) FROM departments d WHERE d.floor_id = ? AND d.location_id = l.id AND d.is_active = 1) AS departments
+       FROM locations l WHERE l.id <> ? HAVING people + sections + departments > 0 ORDER BY l.id`, [floor.id, floor.id, floor.id, to]);
+        if (floor.location_id !== null && users.length > 0) {
+            const u = users[0];
+            const what = [[u.people, 'employee'], [u.sections, 'section'], [u.departments, 'department']].filter(([n]) => Number(n) > 0).map(([n, word]) => `${n} ${word}${Number(n) === 1 ? '' : 's'}`).join(', ');
+            throw ApiError.conflict(`${u.name} still uses this floor (${what}). Move them to another floor first, or add a new floor to the other store.`);
+        }
+        // A section without a store follows the floor, so nobody of another store may stand in it.
+        const shared = await txQueryOne(conn, `SELECT s.name, l.name AS store FROM mall_sections s JOIN employees e ON e.section_id = s.id AND e.status = 'active' AND e.location_id <> ? JOIN locations l ON l.id = e.location_id
+       WHERE s.floor_id = ? AND (s.location_id IS NULL OR s.location_id = ?) LIMIT 1`, [to, floor.id, to]);
+        if (shared)
+            throw ApiError.conflict(`People of ${shared.store} are in the section "${shared.name}" on this floor. Choose another section for them first.`);
+        const copies = [];
+        for (const u of users) {
+            const own = await txQueryOne(conn, 'SELECT id FROM mall_floors WHERE location_id = ? AND (code = ? OR LOWER(name) = LOWER(?)) ORDER BY is_active DESC, id LIMIT 1', [u.location_id, floor.code, floor.name]);
+            const copy = own ? Number(own.id) : (await conn.execute('INSERT INTO mall_floors (location_id, name, code, sort_order, is_active) VALUES (?, ?, ?, ?, 1)', [u.location_id, floor.name, floor.code, floor.sort_order]))[0].insertId;
+            if (own)
+                await conn.execute('UPDATE mall_floors SET is_active = 1 WHERE id = ?', [copy]);
+            await conn.execute('UPDATE employees SET floor_id = ? WHERE floor_id = ? AND location_id = ?', [copy, floor.id, u.location_id]);
+            await conn.execute('UPDATE mall_sections SET floor_id = ? WHERE floor_id = ? AND location_id = ?', [copy, floor.id, u.location_id]);
+            await conn.execute('UPDATE departments SET floor_id = ? WHERE floor_id = ? AND location_id = ?', [copy, floor.id, u.location_id]);
+            await conn.execute('UPDATE supervisor_assignments SET floor_id = ? WHERE floor_id = ? AND location_id = ?', [copy, floor.id, u.location_id]);
+            copies.push({ locationId: Number(u.location_id), floorId: copy });
+        }
+        return copies;
     }
     static async deleteFloor(user, floorId, ip, force = false) {
         assertOrgAdmin(user);
@@ -517,7 +591,7 @@ export class StoreOrgService {
               l.name AS location_name, l.code AS location_code,
               s.floor_id, f.name AS floor_name,
               s.department_id, d.name AS department_name,
-              s.name, s.code, s.is_active, s.supervisor_employee_id,
+              s.name, s.code, s.is_active, s.is_main, s.supervisor_employee_id,
               sup.full_name AS supervisor_name, sup.employee_code AS supervisor_code,
               (SELECT COUNT(*) FROM employees e WHERE e.section_id = s.id AND e.status = 'active') AS employee_count
        FROM mall_sections s
@@ -539,6 +613,7 @@ export class StoreOrgService {
             name: String(r.name),
             code: String(r.code),
             isActive: Boolean(r.is_active),
+            isMain: Number(r.is_main) === 1,
             supervisorEmployeeId: r.supervisor_employee_id ? Number(r.supervisor_employee_id) : null,
             supervisorName: r.supervisor_name ? String(r.supervisor_name) : null,
             supervisorCode: r.supervisor_code ? String(r.supervisor_code) : null,
@@ -570,7 +645,7 @@ export class StoreOrgService {
         if (dup)
             throw ApiError.conflict(`Section code "${code}" is already used. Section codes are unique across all stores; prefix it with the store code, e.g. BEL-${code}.`);
         await this.assertUniqueSectionName(resolvedLocationId, input.floorId, input.name, null);
-        const res = await execute('INSERT INTO mall_sections (location_id, floor_id, department_id, name, code, supervisor_employee_id, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)', [resolvedLocationId, input.floorId, input.departmentId ?? null, normalizeSectionName(input.name), code, input.supervisorEmployeeId ?? null]);
+        const res = await execute('INSERT INTO mall_sections (location_id, floor_id, department_id, name, code, supervisor_employee_id, is_active, is_main) VALUES (?, ?, ?, ?, ?, ?, 1, ?)', [resolvedLocationId, input.floorId, input.departmentId ?? null, normalizeSectionName(input.name), code, input.supervisorEmployeeId ?? null, input.isMain ? 1 : 0]);
         await recordAudit({ actorId: user.id, action: 'store_org.section.created', entityType: 'mall_section', entityId: res.insertId, after: input, ip });
         structureChanged('section', res.insertId);
         return { id: res.insertId };
@@ -630,6 +705,10 @@ export class StoreOrgService {
         if (input.isActive !== undefined) {
             sets.push('is_active = ?');
             params.push(Number(input.isActive));
+        }
+        if (input.isMain !== undefined) {
+            sets.push('is_main = ?');
+            params.push(Number(input.isMain));
         }
         if (sets.length === 0)
             return { ok: true };

@@ -26,6 +26,8 @@ beforeAll(async () => {
   await syncRbac();
   dav = await storeId('DAV');
   unit = await sectionOf(dav, 'Saree');
+  // A section of its own: other test files leave attendance in the first one.
+  unit = { ...unit, id: (await execute("INSERT INTO mall_sections (location_id, floor_id, department_id, name, code) VALUES (?, ?, ?, 'Follow up', 'T-FOLLOWUP')", [dav, unit.floor_id, unit.department_id])).insertId };
   const place = { location: dav, department: unit.department_id, section: unit.id };
   for (const key of ['a', 'b', 'c']) who[key] = await addEmployee('employee', place);
   who.asm = await addEmployee('assistant_store_manager', { location: dav });

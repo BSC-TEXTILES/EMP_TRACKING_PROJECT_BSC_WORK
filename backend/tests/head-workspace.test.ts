@@ -39,6 +39,8 @@ beforeAll(async () => {
   who.stranger = await addEmployee('employee', { location: await storeId('SHI') });
   await execute('UPDATE employees SET app_access = 1 WHERE id IN (?)', [['head', 'sect', 'jam', 'hr', 'fix', 'sm', 'far'].map((k) => who[k].id)]);
   await execute('UPDATE employees SET app_access = 0 WHERE id IN (?)', [['a', 'b', 'c', 'd'].map((k) => who[k].id)]);
+  // Heads that other test files made for this department would get its questions too.
+  await execute("UPDATE supervisor_assignments SET is_active = 0 WHERE scope_type = 'department' AND department_id = ?", [unit.department_id]);
   await makeHead(who.head.id, dav, { department: unit.department_id });
   await makeHead(who.sect.id, dav, { section: unit.id });
   const idOf = async (p: Person) => Number((await queryOne<{ id: number }>('SELECT id FROM supervisor_assignments WHERE employee_id = ?', [p.id]))!.id);
@@ -50,6 +52,10 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await execute('UPDATE employees SET weekly_off_day = 0');
+  // The section and its people are used by other test files as well.
+  await execute("UPDATE employees SET status = 'inactive' WHERE id IN (?)", [Object.values(who).map((p) => p.id)]);
+  await execute('DELETE m FROM section_checklist_marks m JOIN section_checklist_items i ON i.id = m.item_id WHERE i.section_id = ?', [unit.id]);
+  await execute('DELETE FROM section_checklist_items WHERE section_id = ?', [unit.id]);
   await closePool();
 });
 
@@ -265,7 +271,7 @@ describe('requests to HR, maintenance and for stationery', () => {
     expect(paper.status, JSON.stringify(paper.body)).toBe(201);
     expect((await told(who.hr.id, 'HR request%')).some((n) => n.body.includes('Salary slip'))).toBe(true);
     const line = ((await as.head.get('/api/support-requests')).body.requests as { id: number; line: { role: string; names: string }[] }[]).find((r) => r.id === paper.body.id)!.line;
-    expect(line.map((l) => l.role)).toEqual(['Junior Admin Manager', 'Store Manager', 'Super Admin']);
+    expect(line.map((l) => l.role)).toEqual(['Junior Admin Manager or HR', 'Store Manager', 'Super Admin']);
     expect(await told(who.fix.id, 'Maintenance request, urgent')).toHaveLength(1);
     expect((await told(who.jam.id, 'Stationery request%'))[0].body).toContain('10 Bill rolls, 5 Pens');
     expect(await seen(as.hr, hr)).toMatchObject({ canAnswer: true });

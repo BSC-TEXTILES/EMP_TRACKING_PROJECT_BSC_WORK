@@ -1,3 +1,4 @@
+import { carryBagsRouter } from './carryBags.js';
 import { emailSettingsRouter } from './emailSettings.js';
 import { internalEmailsRouter } from './internalEmails.js';
 import { publicDownloadsRouter } from './publicDownloads.js';
@@ -125,6 +126,7 @@ apiRouter.use('/my-unit', myUnitRouter);
 apiRouter.use('/attendance-reports', attendanceReportsRouter);
 apiRouter.use('/health-reports', healthReportsRouter);
 apiRouter.use('/support-requests', supportRequestsRouter);
+apiRouter.use('/carry-bags', carryBagsRouter);
 apiRouter.use('/employee-documents', employeeDocumentsRouter);
 apiRouter.use('/head-location', headLocationRouter);
 apiRouter.use('/department-stock', departmentStockRouter);

@@ -346,6 +346,7 @@ export const ROLE_DEFINITIONS: {
       'employees.view.all',
       'attendance.view.all',
       'leave.view.all',
+      'leave.approve.hr',
       'reports.view.team',
       'notifications.send',
       'reports.export',
@@ -538,7 +539,7 @@ export const ROLE_DEFINITIONS: {
     category: 'retail',
     level: 35,
     description: 'Central operations junior administrative management: sees the people and the attendance of the whole store.',
-    permissions: [...STORE_SUPERVISOR_PERMISSIONS, 'attendance.view.all', AUDIT_CONDUCT],
+    permissions: [...STORE_SUPERVISOR_PERMISSIONS.filter((code) => code !== 'leave.view.team' && code !== 'leave.approve.manager'), 'attendance.view.all', AUDIT_CONDUCT],
   },
   {
     slug: 'stock_inward_outward_manager',
@@ -554,6 +555,14 @@ export const ROLE_DEFINITIONS: {
     category: 'retail',
     level: 30,
     description: 'Supervises packing operations.',
+    permissions: STORE_SUPERVISOR_PERMISSIONS,
+  },
+  {
+    slug: 'housekeeping_supervisor',
+    name: 'Housekeeping Supervisor',
+    category: 'retail',
+    level: 30,
+    description: 'Supervises housekeeping and cleaning.',
     permissions: STORE_SUPERVISOR_PERMISSIONS,
   },
   {

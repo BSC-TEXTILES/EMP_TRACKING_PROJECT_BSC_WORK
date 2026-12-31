@@ -1,8 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { MAX_TASK_PHOTOS } from '../lib/billing.js';
 import { ApiError, asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser, requireAny } from '../middleware/auth.js';
 import { TaskService } from '../services/TaskService.js';
+import { TaskDayService } from '../services/TaskDayService.js';
+import { addDays, today } from '../lib/dates.js';
 import { ProjectService } from '../services/ProjectService.js';
 import { DailyTaskService } from '../services/DailyTaskService.js';
 import { assertCanGenerate } from '../services/TaskRuleService.js';
@@ -17,6 +20,47 @@ tasksRouter.get(
   '/stats',
   asyncHandler(async (req: AuthedRequest, res) => {
     res.json(await TaskService.stats(currentUser(req)));
+  }),
+);
+
+const viewTasks = requireAny('tasks.view.own', 'tasks.view.team', 'tasks.view.all');
+const DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)), 'Choose a valid date.');
+
+/** Everyone with tasks on a day, with how far they are. */
+tasksRouter.get(
+  '/people',
+  viewTasks,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const user = currentUser(req);
+    const { day } = parseBody(z.object({ day: DAY.optional() }), { day: req.query.day });
+    res.json(await TaskDayService.people(user, { day: day ?? today(), locationId: await requestedLocation(user, req.query.locationId) }));
+  }),
+);
+
+/** The numbers written into the daily tasks, by date. */
+const figureFilters = async (req: AuthedRequest) => {
+  const user = currentUser(req);
+  const q = parseBody(z.object({ from: DAY.optional(), to: DAY.optional(), employeeId: z.coerce.number().int().positive().optional() }), { from: req.query.from, to: req.query.to, employeeId: req.query.employeeId || undefined });
+  const to = q.to ?? today();
+  return { user, filters: { from: q.from ?? addDays(to, -6), to, employeeId: q.employeeId, locationId: await requestedLocation(user, req.query.locationId) } };
+};
+tasksRouter.get(
+  '/figures',
+  viewTasks,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const { user, filters } = await figureFilters(req);
+    res.json(await TaskDayService.figures(user, filters));
+  }),
+);
+tasksRouter.get(
+  '/figures/export',
+  viewTasks,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const { user, filters } = await figureFilters(req);
+    const file = await TaskDayService.figuresExcel(user, filters);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    res.send(file.buffer);
   }),
 );
 
@@ -43,6 +87,8 @@ tasksRouter.get(
       dueFrom: req.query.dueFrom ? String(req.query.dueFrom) : undefined,
       dueTo: req.query.dueTo ? String(req.query.dueTo) : undefined,
       overdueOnly: req.query.overdue === 'true',
+      day: req.query.day ? parseBody(DAY, req.query.day) : undefined,
+      withPhotos: req.query.photos === 'true',
       view: (req.query.view as 'mine' | 'allocated' | 'all' | undefined) ?? undefined,
       page: req.query.page ? Number(req.query.page) : 1,
       pageSize: req.query.pageSize ? Number(req.query.pageSize) : 20,
@@ -214,6 +260,7 @@ tasksRouter.post(
           'resume',
           'progress',
           'submit',
+          'correct',
           'approve',
           'request_changes',
           'reassign',
@@ -230,7 +277,9 @@ tasksRouter.post(
         assigneeId: z.number().int().positive().optional(),
         completionNote: z.string().max(4000).optional(),
         evidenceFileId: z.number().int().positive().optional(),
+        evidenceFileIds: z.array(z.number().int().positive()).max(MAX_TASK_PHOTOS).optional(),
         metricValue: z.number().optional(),
+        metricUnavailable: z.boolean().optional(),
         rejectionReason: z.string().max(2000).optional(),
       }),
       req.body,

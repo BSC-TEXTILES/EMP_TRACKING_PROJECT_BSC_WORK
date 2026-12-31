@@ -23,10 +23,6 @@ interface Team extends Record<Mark, number> {
 
 interface DepartmentRow extends Team {
   departmentId: number;
-  hasStockEntry: boolean;
-  inward: number;
-  outward: number;
-  damaged: number;
   hasSopSubmissions: boolean;
   sopPercent: number;
   tasksTotal: number;
@@ -38,19 +34,19 @@ interface DepartmentRow extends Team {
   eodStatus: string;
 }
 
-type Missing = 'notSubmitted' | 'incompleteAttendance' | 'pendingSops' | 'missingStock' | 'criticalIssues';
+type Missing = 'notSubmitted' | 'incompleteAttendance' | 'pendingSops' | 'criticalIssues';
 
 interface Payload {
   date: string;
   authorizedLocations: { id: number; name: string; code: string }[];
   storeSummary: Record<
     | 'totalDepartments' | 'totalAssignedEmployees' | 'totalPresent' | 'totalHalf' | 'totalAbsent' | 'totalLeave' | 'totalOff' | 'totalNotMarked' | 'groomingChecked'
-    | 'totalStockInward' | 'totalCartonsReceived' | 'totalCartonsOpened' | 'totalOutwardStock' | 'totalDamagedStock' | 'averageSopCompletion'
+    | 'averageSopCompletion'
     | 'totalTasks' | 'pendingTasks' | 'overdueTasks' | 'totalOpenIssues' | 'totalUnresolvedQueries', number>;
   departments: DepartmentRow[];
   otherStaff: Team[];
   missingReports: Record<Missing, { departmentId: number }[]>;
-  storeComparison: { locationId: number; locationName: string; totalDepartments: number; submittedCount: number; totalStaff: number; present: number; inward: number; openIssues: number }[];
+  storeComparison: { locationId: number; locationName: string; totalDepartments: number; submittedCount: number; totalStaff: number; present: number; openIssues: number }[];
 }
 
 interface Details {
@@ -155,7 +151,7 @@ export default function ConsolidatedEodDashboard() {
     <div className="space-y-4">
       <PageHeader
         title="End of Day"
-        description="Attendance, stock, SOPs, tasks, issues and the report of every department for one day."
+        description="Attendance, SOPs, tasks, issues and the report of every department for one day."
         actions={
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <input type="date" className="input min-h-11 flex-1 sm:w-40 sm:flex-none" value={date} max={todayDateString()} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="Date" />
@@ -185,9 +181,7 @@ export default function ConsolidatedEodDashboard() {
             <StatCard label="Weekly off or holiday" value={s.totalOff} />
             <StatCard label="Not marked" value={s.totalNotMarked} tone={s.totalNotMarked ? 'warning' : undefined} />
           </section>
-          <section aria-label="Stock and work" className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <StatCard label="Stock in" value={s.totalStockInward} hint={`${s.totalCartonsReceived} cartons received, ${s.totalCartonsOpened} opened`} />
-            <StatCard label="Stock out" value={s.totalOutwardStock} hint={`${s.totalDamagedStock} damaged`} />
+          <section aria-label="Work" className="grid grid-cols-2 gap-3 lg:grid-cols-3">
             <StatCard label="SOPs done" value={`${s.averageSopCompletion}%`} />
             <StatCard label="Tasks" value={s.totalTasks} hint={`${s.pendingTasks} pending, ${s.overdueTasks} late`} />
             <StatCard label="Open issues" value={s.totalOpenIssues} hint={`${s.totalUnresolvedQueries} open queries`} />
@@ -211,11 +205,10 @@ export default function ConsolidatedEodDashboard() {
               <h2 className="border-b border-ink-100 px-4 py-3 text-sm font-semibold text-ink-900">Each store</h2>
               <ul className="divide-y divide-ink-100">
                 {data.storeComparison.map((st) => (
-                  <li key={st.locationId} className="grid gap-x-4 gap-y-1 px-4 py-2.5 text-sm text-ink-700 sm:grid-cols-5">
+                  <li key={st.locationId} className="grid gap-x-4 gap-y-1 px-4 py-2.5 text-sm text-ink-700 sm:grid-cols-4">
                     <span className="font-medium text-ink-900">{st.locationName}</span>
                     <span>{st.submittedCount} of {st.totalDepartments} reports sent</span>
                     <span>{st.present} of {st.totalStaff} present</span>
-                    <span>{st.inward} stock in</span>
                     <span>{st.openIssues} open issues</span>
                   </li>
                 ))}
@@ -225,7 +218,7 @@ export default function ConsolidatedEodDashboard() {
 
           <Card className="overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 px-4 py-3">
-              <h2 className="text-sm font-semibold text-ink-900">{only ? `Departments: ${MISSING.find((m) => m.key === only)!.label.toLowerCase()}` : 'Departments'}<span className="block text-xs font-normal text-ink-600">Open one to see the names, stock, tasks and its report.</span></h2>
+              <h2 className="text-sm font-semibold text-ink-900">{only ? `Departments: ${MISSING.find((m) => m.key === only)!.label.toLowerCase()}` : 'Departments'}<span className="block text-xs font-normal text-ink-600">Open one to see the names, tasks and its report.</span></h2>
               {only && <button type="button" className="btn-secondary min-h-11 sm:min-h-0" onClick={() => setOnly(null)}>Show all</button>}
             </div>
             {rows.length === 0 && <EmptyState title="No departments here" description="Choose another store or day." />}
@@ -244,7 +237,7 @@ export default function ConsolidatedEodDashboard() {
                     </span>
                     {isDepartment(t) && (
                       <span className="mt-1 block text-xs text-ink-600">
-                        {t.hasStockEntry ? `Stock in ${t.inward}, out ${t.outward}` : 'No stock entry'} · {t.hasSopSubmissions ? `SOPs ${t.sopPercent}%` : 'No SOPs'} · {t.tasksPending} tasks pending · {t.openIssues} issues
+                        {t.hasSopSubmissions ? `SOPs ${t.sopPercent}%` : 'No SOPs'} · {t.tasksPending} tasks pending · {t.openIssues} issues
                       </span>
                     )}
                   </button>
@@ -257,7 +250,7 @@ export default function ConsolidatedEodDashboard() {
                 <thead>
                   <tr>
                     <th>Department</th><th>Staff</th>{MARKS.map((m) => <th key={m.key}>{m.label}</th>)}
-                    <th>Stock in / out</th><th>SOPs</th><th>Tasks pending</th><th>Issues / queries</th><th>Report</th>
+                    <th>SOPs</th><th>Tasks pending</th><th>Issues / queries</th><th>Report</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -268,13 +261,12 @@ export default function ConsolidatedEodDashboard() {
                       {MARKS.map((m) => <td key={m.key} className={t[m.key] ? cx('font-medium', m.tone) : '!text-ink-400'}>{t[m.key]}</td>)}
                       {isDepartment(t) ? (
                         <>
-                          <td>{t.hasStockEntry ? <>{t.inward} / {t.outward}{t.damaged > 0 && <span className="block text-xs text-red-700">{t.damaged} damaged</span>}</> : <span className="text-ink-600">No entry</span>}</td>
                           <td>{t.hasSopSubmissions ? `${t.sopPercent}%` : <span className="text-ink-600">None</span>}</td>
                           <td>{t.tasksPending} of {t.tasksTotal}{t.tasksOverdue > 0 && <span className="block text-xs text-red-700">{t.tasksOverdue} late</span>}</td>
                           <td>{t.openIssues} / {t.pendingQueries}{t.criticalIssues > 0 && <span className="block text-xs text-red-700">{t.criticalIssues} critical</span>}</td>
                           <td><ReportStatus status={t.eodStatus} /></td>
                         </>
-                      ) : <td colSpan={5} className="!text-ink-600">Attendance only</td>}
+                      ) : <td colSpan={4} className="!text-ink-600">Attendance only</td>}
                     </tr>
                   ))}
                 </tbody>

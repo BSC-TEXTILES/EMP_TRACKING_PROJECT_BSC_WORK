@@ -12,6 +12,9 @@ const dateOf = (req: AuthedRequest) => (typeof req.query.date === 'string' && re
 headsWorkRouter.get('/', asyncHandler(async (req: AuthedRequest, res) => {
   res.json(await HeadWorkService.list(currentUser(req), dateOf(req)));
 }));
+headsWorkRouter.get('/all', asyncHandler(async (req: AuthedRequest, res) => {
+  res.json(await HeadWorkService.work(currentUser(req), dateOf(req)));
+}));
 headsWorkRouter.get('/:employeeId', asyncHandler(async (req: AuthedRequest, res) => {
   res.json(await HeadWorkService.one(currentUser(req), intParam(req.params.employeeId), dateOf(req)));
 }));

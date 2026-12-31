@@ -64,8 +64,12 @@ export async function catchUpDailyTasks() {
         return false;
     const day = dayBounds(today());
     const done = await queryOne("SELECT id FROM job_runs WHERE job_name = ? AND status = 'success' AND started_at >= ? AND started_at < ? LIMIT 1", [DAILY_TASKS_JOB, day.start, day.end]);
-    if (done)
+    if (done) {
+        const { DailyTaskService } = await import('../services/DailyTaskService.js');
+        await DailyTaskService.createBillerTasksAfterSwitch();
+        await DailyTaskService.createSupplyTasksOnce();
         return false;
+    }
     await runDailyTasksJob();
     return true;
 }

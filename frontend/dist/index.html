@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0c3023" />
-    <meta name="description" content="BSC Textiles Workforce Management — Employee activities, calls, meetings, notifications, tasks and collaboration." />
+    <meta name="description" content="The staff app of BSC Textiles, Karnataka: attendance, tasks, leave, store checklists, daily reports, chat and calls for employees." />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="icon" href="/favicon.ico" />
@@ -18,10 +18,93 @@
     <meta name="msapplication-TileColor" content="#0c3023" />
     <meta name="msapplication-TileImage" content="/icons/bsc-app-192.png" />
     <title>BSC Textiles Workforce</title>
-    <script type="module" crossorigin src="/assets/index-D_gIjQcg.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-B2bu6bVJ.css">
+    <link rel="canonical" href="https://emptrack.bsctextiles.in/" />
+    <link rel="alternate" type="text/markdown" href="https://emptrack.bsctextiles.in/about.md" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="BSC Textiles Workforce" />
+    <meta property="og:title" content="BSC Textiles Workforce" />
+    <meta property="og:description" content="The staff app of BSC Textiles, Karnataka: attendance, tasks, leave, store checklists, daily reports, chat and calls for employees." />
+    <meta property="og:url" content="https://emptrack.bsctextiles.in/" />
+    <meta property="og:image" content="https://emptrack.bsctextiles.in/icons/bsc-app-512.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://bsctextiles.in/#organization",
+            "name": "BSC Textiles",
+            "alternateName": ["BSC Exclusive", "BSC"],
+            "url": "https://bsctextiles.in/",
+            "logo": "https://bsctextiles.in/images/bsc-logo-480.webp",
+            "description": "Family textile retailer founded in 1938, with stores in Belagavi, Davanagere and Shivamogga, Karnataka, India.",
+            "foundingDate": "1938",
+            "telephone": "+91 831 200 7777",
+            "email": "itteam@bscdvg.com",
+            "contactPoint": { "@type": "ContactPoint", "contactType": "customer service", "telephone": "+91 831 200 7777", "url": "https://bsctextiles.in/contact", "availableLanguage": ["en", "kn", "hi"] },
+            "address": { "@type": "PostalAddress", "streetAddress": "Shukrawar Peth Rd 1st gate road, Shivaji Colony, Tilakwadi", "addressLocality": "Belagavi", "addressRegion": "Karnataka", "postalCode": "590006", "addressCountry": "IN" },
+            "sameAs": ["https://www.facebook.com/bsctextiles", "https://www.instagram.com/bsctextiles"]
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://emptrack.bsctextiles.in/#website",
+            "url": "https://emptrack.bsctextiles.in/",
+            "name": "BSC Textiles Workforce",
+            "inLanguage": ["en", "kn"],
+            "publisher": { "@id": "https://bsctextiles.in/#organization" }
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "https://emptrack.bsctextiles.in/#app",
+            "url": "https://emptrack.bsctextiles.in/",
+            "name": "BSC Textiles Workforce",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web, Android",
+            "description": "Staff app for BSC Textiles employees: attendance, tasks, leave, store checklists, daily reports, chat and calls. An employee account is required.",
+            "provider": { "@id": "https://bsctextiles.in/#organization" }
+          }
+        ]
+      }
+    </script>
+    <style>
+      /* Shown until the app has started; React then replaces everything inside #root. */
+      .boot { box-sizing: border-box; min-height: 100vh; padding: 3rem 1.25rem; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; background: #f5f7f6; color: #4b5751; font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+      .boot img { width: 80px; height: 80px; border-radius: 1rem; background: #fff; }
+      .boot h1 { margin: .75rem 0 .5rem; font-size: 1.5rem; line-height: 1.3; font-weight: 700; color: #131c19; }
+      .boot p { max-width: 28rem; margin: 0 0 1rem; }
+      .boot a { display: inline-block; padding: .5rem; color: #103d2d; }
+      /* Somebody is signed in on this device: only the name while the app opens. */
+      .known .boot p, .known .boot nav { display: none; }
+      .night .boot { background: #0b1220; }
+      .night .boot h1 { color: #f1f5f9; }
+    </style>
+    <script>
+      try {
+        if (localStorage.getItem('wfm_session_known') || window.Capacitor) document.documentElement.classList.add('known');
+        var look = localStorage.getItem('wfm_theme') || (window.Capacitor ? 'system' : 'light');
+        if (look === 'dark' || (look === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.classList.add('night');
+      } catch (e) { /* storage blocked */ }
+    </script>
+    <script type="module" crossorigin src="/assets/index-D3GwUPVl.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-BbE4v51B.css">
+    <link rel="modulepreload" crossorigin fetchpriority="low" href="/assets/start-DNfKdgWF.js">
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="boot">
+        <img src="/bsc-logo-192.webp" alt="BSC Textiles" width="80" height="80" />
+        <h1>BSC Textiles Workforce</h1>
+        <p>The staff app of BSC Textiles, a family textile retailer founded in 1938 with stores in Belagavi, Davanagere and Shivamogga, Karnataka. Employees use it to mark attendance, work through tasks, ask for leave, fill in store checklists and daily reports, and chat or call colleagues.</p>
+        <p>You need a BSC Textiles employee account to sign in. Shopping with us? Visit <a href="https://bsctextiles.in/">bsctextiles.in</a> or call <a href="tel:+918312007777">+91 831 200 7777</a>.</p>
+        <nav aria-label="Start">
+          <a href="/login">Sign in</a>
+          <a href="/register">Create your account</a>
+          <a href="/about">About this app</a>
+          <a href="https://bsctextiles.in/contact">Contact</a>
+          <a href="https://bsctextiles.in/privacy">Privacy</a>
+          <a href="https://bsctextiles.in/terms">Terms</a>
+        </nav>
+      </main>
+    </div>
   </body>
 </html>

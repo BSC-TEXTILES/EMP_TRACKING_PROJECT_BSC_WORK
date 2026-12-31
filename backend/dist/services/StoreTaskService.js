@@ -1,6 +1,7 @@
 import { assertNoSuperAdmin, withoutSuperAdmin } from '../lib/superAdmin.js';
 import { execute, nextSequence, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { needsBillPhoto, notABillerTask } from '../lib/billing.js';
 import { today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, assertCanAllocateTo, assertDepartmentAccess, assertLocationAccess, assertSectionAccess, locationEmployeeIds, structuralScope, } from '../lib/scope.js';
@@ -356,7 +357,7 @@ export class StoreTaskService {
     }
     // ------------------------------------------------------------------ Employee Task Updates
     static async updateMyTask(user, taskId, input, ip) {
-        const task = await queryOne('SELECT id, title, status, created_by, progress, requires_evidence, evidence_file_id, requires_metric, metric_value FROM tasks WHERE id = ? AND archived_at IS NULL', [taskId]);
+        const task = await queryOne('SELECT id, title, status, created_by, progress, requires_evidence, evidence_type, evidence_file_id, requires_metric, metric_value FROM tasks WHERE id = ? AND archived_at IS NULL', [taskId]);
         if (!task)
             throw ApiError.notFound('Task not found.');
         const assignment = await queryOne('SELECT id FROM task_assignments WHERE task_id = ? AND employee_id = ?', [taskId, user.id]);
@@ -369,8 +370,8 @@ export class StoreTaskService {
         if (task.status === 'completed') {
             throw ApiError.badRequest('Completed tasks cannot be modified by an employee. A manager must reopen the task first.');
         }
-        // This form cannot take the photo or the number, so it must not be a way around them. Heads do not need the photo.
-        if (input.status === 'completed' && ((Number(task.requires_evidence) === 1 && !task.evidence_file_id && !user.isSectionHead) || (Number(task.requires_metric) === 1 && task.metric_value === null))) {
+        // This form cannot take the photo or the number, so it must not be a way around them. Heads need a photo only of bills.
+        if (input.status === 'completed' && ((Number(task.requires_evidence) === 1 && !task.evidence_file_id && (!user.isSectionHead || needsBillPhoto(task))) || (Number(task.requires_metric) === 1 && task.metric_value === null))) {
             throw ApiError.badRequest('This task needs a photo or a number. Open it under Tasks and press Done there.');
         }
         const nextStatus = input.status ?? (task.status === 'assigned' ? 'in_progress' : task.status);
@@ -614,7 +615,7 @@ export class StoreTaskService {
     static async checkDeadlinesAndNotify(user) {
         assertTaskAssigner(user);
         const todayStr = today();
-        const overdueRows = await query("SELECT id, title FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','cancelled','overdue') AND due_date < ?", [todayStr]);
+        const overdueRows = await query(`SELECT id, title FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','pending_approval','cancelled','overdue') AND due_date < ? AND ${notABillerTask('tasks')}`, [todayStr]);
         for (const row of overdueRows) {
             await execute("UPDATE tasks SET status = 'overdue' WHERE id = ?", [row.id]);
             const assignees = await query('SELECT employee_id FROM task_assignments WHERE task_id = ?', [row.id]);
@@ -628,7 +629,7 @@ export class StoreTaskService {
                 dedupeKey: `task-overdue-${row.id}-${todayStr}`,
             });
         }
-        const approachingRows = await query("SELECT id, title, DATE_FORMAT(due_date, '%Y-%m-%d') AS due_date FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','cancelled','overdue') AND due_date = ?", [todayStr]);
+        const approachingRows = await query("SELECT id, title, DATE_FORMAT(due_date, '%Y-%m-%d') AS due_date FROM tasks WHERE archived_at IS NULL AND status NOT IN ('completed','pending_approval','cancelled','overdue') AND due_date = ?", [todayStr]);
         for (const row of approachingRows) {
             const assignees = await query('SELECT employee_id FROM task_assignments WHERE task_id = ?', [row.id]);
             await NotificationService.notify({

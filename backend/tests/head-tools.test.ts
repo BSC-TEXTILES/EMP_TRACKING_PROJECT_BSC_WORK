@@ -26,6 +26,8 @@ beforeAll(async () => {
   dav = await storeId('DAV');
   bel = await storeId('BEL');
   unit = await sectionOf(dav, 'Saree');
+  // A section of its own: other test files leave their checklist questions in the first one.
+  unit = { ...unit, id: (await execute("INSERT INTO mall_sections (location_id, floor_id, department_id, name, code) VALUES (?, ?, ?, 'Head tools', 'T-HEADTOOLS')", [dav, unit.floor_id, unit.department_id])).insertId };
   kids = await sectionOf(dav, 'Kids');
   const place = { location: dav, department: unit.department_id, section: unit.id };
   for (const key of ['a', 'b', 'c', 'd', 'e']) who[key] = await addEmployee('employee', place);
@@ -60,7 +62,8 @@ describe('own checklist with own questions', () => {
     expect((await as.sect.get(url())).body).toMatchObject({ items: [], answerTypes: expect.arrayContaining([expect.objectContaining({ key: 'yesno' }), expect.objectContaining({ key: 'number' })]) });
     for (const [title, kind] of [['Mannequins dressed'], ['Lights working', 'yesno'], ['Trial room', 'rating'], ['Customers', 'number'], ['Remark', 'text'], ['Escalator']]) expect((await add(title, kind)).status, title).toBe(201);
     expect((await add('Wrong', 'stars')).status).toBe(400);
-    expect((await as.head.get(`/api/my-unit/${deptUnit}/checklist`)).body.items, 'the department has a list of its own').toEqual([]);
+    // Other test files may have left questions in the list of the department.
+    expect((await as.head.get(`/api/my-unit/${deptUnit}/checklist`)).body.items.map((i: { title: string }) => i.title), 'the department has a list of its own').not.toContain('Mannequins dressed');
     expect((await as.head.get(url())).status).toBe(403);
   });
 

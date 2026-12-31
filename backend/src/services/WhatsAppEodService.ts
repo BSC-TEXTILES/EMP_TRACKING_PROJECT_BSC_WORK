@@ -145,7 +145,7 @@ export class WhatsAppEodService {
     totalPresent: number;
     totalHalf: number;
     stockInward: number;
-    cartonsOpened: number;
+    piecesOpened: number;
     stockOutward: number;
     sopCompletion: number;
     pendingTasks: number;
@@ -167,7 +167,7 @@ export class WhatsAppEodService {
       `Total Staff Present: ${params.totalPresent}${params.totalHalf ? ` (and ${params.totalHalf} half day)` : ''}`,
       '',
       `Stock Inwarded: ${params.stockInward}`,
-      `Cartons Opened: ${params.cartonsOpened}`,
+      `Pieces Opened: ${params.piecesOpened}`,
       `Stock Outwarded: ${params.stockOutward}`,
       '',
       `SOP Completion: ${params.sopCompletion}%`,
@@ -191,7 +191,9 @@ export class WhatsAppEodService {
     businessDate: string;
     present: number;
     inward: number | null;
-    cartonsOpened: number | null;
+    piecesOpened: number | null;
+    /** Reports sent before pieces were counted hold only cartons. */
+    cartonsOpened?: number | null;
     outward: number | null;
     sopPercent: number;
     pendingTasks: number;
@@ -213,7 +215,7 @@ export class WhatsAppEodService {
       `Total Staff Present: ${params.present}`,
       '',
       `Stock Inwarded: ${params.inward ?? 'Not Submitted'}`,
-      `Cartons Opened: ${params.cartonsOpened ?? 'Not Submitted'}`,
+      params.piecesOpened === null && params.cartonsOpened ? `Cartons Opened: ${params.cartonsOpened}` : `Pieces Opened: ${params.piecesOpened ?? 'Not Submitted'}`,
       `Stock Outwarded: ${params.outward ?? 'Not Submitted'}`,
       '',
       `SOP Completion: ${params.sopPercent}%`,
@@ -329,7 +331,7 @@ export class WhatsAppEodService {
       totalPresent: dash.storeSummary.totalPresent,
       totalHalf: dash.storeSummary.totalHalf,
       stockInward: dash.storeSummary.totalStockInward,
-      cartonsOpened: dash.storeSummary.totalCartonsOpened,
+      piecesOpened: dash.storeSummary.totalPiecesOpened,
       stockOutward: dash.storeSummary.totalOutwardStock,
       sopCompletion: dash.storeSummary.averageSopCompletion,
       pendingTasks: dash.storeSummary.pendingTasks,
@@ -386,6 +388,7 @@ export class WhatsAppEodService {
       businessDate: String(eod.bdate),
       present: snap.attendance.present,
       inward: snap.stock.inwardQty,
+      piecesOpened: snap.stock.piecesOpened ?? null,
       cartonsOpened: snap.stock.cartonsOpened,
       outward: snap.stock.outwardQty,
       sopPercent: snap.sop.completionPercent,

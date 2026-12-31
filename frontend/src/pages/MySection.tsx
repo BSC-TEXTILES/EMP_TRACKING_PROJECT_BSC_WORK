@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
 import { SENT } from '../lib/offline';
-import { cx, formatDate, formatTime, todayDateString } from '../lib/format';
+import { cx, formatTime, todayDateString } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -20,15 +20,15 @@ import { SectionsStep } from './my-section/SectionsStep';
 import { ChecklistStep } from './my-section/ChecklistStep';
 import { AttendanceAlerts } from '../components/AttendanceAlerts';
 import { EmployeeDocumentList } from '../components/EmployeeDocuments';
-import { CancelModal, ReceiveModal, SendForm, TransferCard, parcelText, type Transfer } from './stock/transfers';
 
 /** The daily round of a section / department head, laid out for a phone. */
 
 interface Unit {
   id: number; scopeType: 'department' | 'section'; name: string; locationId: number; locationName: string;
   sectionId: number | null; departmentId: number | null; departmentName: string | null; floorId: number | null;
+  sharedWith: string[]; departmentHeads: string[];
 }
-interface Mine { ready: { attendance: boolean; stock: boolean }; units: Unit[] }
+interface Mine { ready: { attendance: boolean }; units: Unit[] }
 
 type AttStatus = 'present' | 'holiday_present' | 'absent' | 'half_day' | 'weekly_off' | 'holiday' | 'leave';
 interface Member { employeeId: number; employeeCode: string; fullName: string; photoUrl: string | null; designationTitle: string | null; status: AttStatus | 'not_marked'; notes: string | null; halfDaySession: HalfSession | null; holidayName: string | null; isOffDay: boolean; shiftCode: string | null; pendingShift: PendingShift | null }
@@ -39,36 +39,12 @@ interface Register {
   submission: { submittedAt: string; submittedByName: string } | null;
   records: Member[];
 }
-interface StockDay { id: number; stockDate: string; departmentId: number; sectionId: number | null; unit: string; openingStockBalance: number; inwardQty: number; cartonsReceived: number; cartonsOpened: number; outwardQty: number; damagedQty: number; closingStock: number }
-interface StockEntry { id: number; txType: string; quantity: number; cartonsCount: number; unit: string; supplierName: string | null; referenceNo: string | null; destinationName: string | null; damageReason: string | null; transferId: number | null; createdAt: string }
 type SopStatus = 'pending' | 'completed' | 'not_completed' | 'not_applicable';
 interface Sop { templateId: number; title: string; description: string | null; timeSlot: string | null; deadlineTime: string | null; status: SopStatus; isOverdue: boolean; remarks: string | null; verificationStatus: string; verificationNote: string | null }
 interface SopDay { summary: { totalAssigned: number; completed: number; pending: number; notCompleted: number; notApplicable: number; overdue: number }; sops: Sop[] }
 
 const unitQuery = (u: Pick<Unit, 'locationId' | 'scopeType' | 'sectionId' | 'departmentId'>) => `locationId=${u.locationId}&${u.scopeType === 'section' ? `sectionId=${u.sectionId}` : `departmentId=${u.departmentId}`}`;
 export const registerPath = (u: Parameters<typeof unitQuery>[0], date: string) => `/department-attendance/register?date=${date}&${unitQuery(u)}`;
-/** Totals over the rows of this unit only (a department head's list also holds section-level rows). */
-function stockTotals(rows: StockDay[], u: Unit) {
-  const own = rows.filter((r) => (u.scopeType === 'section' ? r.sectionId === u.sectionId : r.departmentId === u.departmentId));
-  const sum = (k: 'cartonsReceived' | 'cartonsOpened' | 'inwardQty' | 'outwardQty' | 'damagedQty' | 'closingStock') => own.reduce((n, r) => n + r[k], 0);
-  return { entries: own.length, received: sum('cartonsReceived'), opened: sum('cartonsOpened'), inward: sum('inwardQty'), outward: sum('outwardQty'), damaged: sum('damagedQty'), closing: sum('closingStock') };
-}
-
-const daysBefore = (date: string, n: number) => { const d = new Date(`${date}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
-/** Yesterday's closing stock is still there today, before anything is entered. Rows arrive newest first. */
-function carriedClosing(rows: StockDay[], u: Unit) {
-  const latest = new Map<string, StockDay>();
-  for (const r of rows) if (!latest.has(`${r.departmentId}-${r.sectionId}-${r.unit}`)) latest.set(`${r.departmentId}-${r.sectionId}-${r.unit}`, r);
-  return stockTotals([...latest.values()], u).closing;
-}
-/** A parcel often arrives days after it was sent, so its result must stay visible to the sender. */
-const SENT_DAYS = 14;
-const CARRY_DAYS = 90;
-
-/** Parcels this unit can take in: named for it, or for its department without a section. */
-const isForUnit = (t: Transfer, u: Unit) => t.to.locationId === u.locationId && t.to.departmentId === u.departmentId && (u.scopeType === 'department' || t.to.sectionId === null || t.to.sectionId === u.sectionId);
-const isFromUnit = (t: Transfer, u: Unit) => t.from.locationId === u.locationId && t.from.departmentId === u.departmentId && (u.scopeType === 'department' || t.from.sectionId === u.sectionId);
-const comingPath = '/department-stock/transfers?direction=in&status=in_transit';
 
 export default function MySection() {
   const { step } = useParams();
@@ -100,26 +76,28 @@ export default function MySection() {
   }
 
   // The SOPs and the tasks used to be two pages; the old address opens the same one.
-  const active = step === 'sop' ? 'tasks' : step === 'attendance' || step === 'stock' || step === 'tasks' || step === 'team' || step === 'documents' || step === 'sections' || step === 'checklist' ? step : 'home';
-  const titles = { home: unit.name, attendance: 'Attendance', stock: 'Stock and parcels', tasks: 'Daily SOPs and tasks', team: 'My team', documents: 'Employee documents', sections: 'Sections', checklist: 'Checklist' };
+  const active = step === 'sop' ? 'tasks' : step === 'attendance' || step === 'tasks' || step === 'team' || step === 'documents' || step === 'sections' || step === 'checklist' ? step : 'home';
+  const titles = { home: unit.name, attendance: 'Attendance', tasks: user?.biller ? 'Billing tasks' : 'Daily SOPs and tasks', team: 'My team', documents: 'Employee documents', sections: 'Sections', checklist: 'Checklist' };
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold text-ink-900">{titles[active]}</h1>
-          <p className="text-sm text-ink-600">{active === 'home' ? `${unit.locationName}${unit.departmentName && unit.departmentName !== unit.name ? ` · ${unit.departmentName}` : ''} · ${user?.fullName ?? ''}` : `${unit.name}, ${unit.locationName}`}</p>
+          <p className="text-sm text-ink-600">{active === 'home' ? `${unit.locationName}${unit.departmentName && unit.departmentName !== unit.name ? ` · ${unit.departmentName}` : ''} · ${user?.fullName ?? ''}` : active === 'sections' ? [...new Set(mine.units.map((u) => u.locationName))].join(', ') : `${unit.name}, ${unit.locationName}`}</p>
+          {active === 'home' && unit.sharedWith.length > 0 && <p className="text-sm text-ink-600"><span>Together with</span> <strong className="font-semibold text-ink-800">{unit.sharedWith.join(', ')}</strong></p>}
+          {active === 'home' && unit.departmentHeads.length > 0 && <p className="text-sm text-ink-600"><span>{unit.departmentHeads.length === 1 ? 'Department head:' : 'Department heads:'}</span> <strong className="font-semibold text-ink-800">{unit.departmentHeads.join(', ')}</strong></p>}
         </div>
         {active !== 'team' && active !== 'documents' && active !== 'sections' && <input type="date" className="input h-11 w-auto text-base" aria-label="Date" max={todayDateString()} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />}
       </div>
-      {mine.units.length > 1 && active !== 'tasks' && (
+      {mine.units.length > 1 && active !== 'tasks' && active !== 'sections' && (
         <select className="input h-11 text-base" aria-label="Section" value={unit.id} onChange={(e) => { setUnitId(Number(e.target.value)); sessionStorage.setItem('my_section_unit', e.target.value); }}>
           {mine.units.map((u) => <option key={u.id} value={u.id}>{u.name}, {u.locationName}</option>)}
         </select>
       )}
-      {(!mine.ready.attendance || !mine.ready.stock) && (
+      {!mine.ready.attendance && (
         <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          Your role cannot {[!mine.ready.attendance && 'mark attendance', !mine.ready.stock && 'enter stock'].filter(Boolean).join(' or ')} yet. Ask your administrator to give you a head role.
+          Your role cannot mark attendance yet. Ask your administrator to give you a head role.
         </p>
       )}
       {active === 'home' && (
@@ -133,10 +111,9 @@ export default function MySection() {
       {active === 'documents' && <EmployeeDocumentList key={unit.id} unit={{ id: unit.id, locationId: unit.locationId, departmentId: unit.departmentId, sectionId: unit.scopeType === 'section' ? unit.sectionId : null }} />}
       {active === 'attendance' && <Link to="/attendance-report" className="btn-secondary min-h-11 w-full justify-center">Month to date report</Link>}
       {active === 'attendance' && <AttendanceStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.attendance} />}
-      {active === 'stock' && <StockStep key={`${unit.id}-${date}`} unit={unit} date={date} canEdit={mine.ready.stock} />}
-      {active === 'sections' && <SectionsStep key={unit.id} unit={unit} registerUrl={registerPath(unit, todayDateString())} />}
+      {active === 'sections' && <SectionsStep registerUrl={(d) => registerPath({ ...d, scopeType: 'department', sectionId: null }, todayDateString())} />}
       {active === 'checklist' && <ChecklistStep key={`${unit.id}-${date}`} unit={unit} date={date} />}
-      {active === 'tasks' && <TasksStep unit={unit} registerUrl={registerPath(unit, todayDateString())} isToday={date === todayDateString()} sops={<SopStep key={date} date={date} />} />}
+      {active === 'tasks' && <TasksStep unit={unit} registerUrl={registerPath(unit, todayDateString())} date={date} onDate={setDate} sops={<SopStep key={date} date={date} />} />}
     </div>
   );
 }
@@ -153,10 +130,11 @@ function LoadError({ message, onRetry }: { message: string; onRetry: () => void 
 // ------------------------------------------------------------------ Today
 
 function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsent: number | null }) {
+  const { user } = useAuth();
+  const biller = Boolean(user?.biller);
+  const [bags, setBags] = useState<{ used: number | null; left: number; sizes: number } | null>(null);
   const [att, setAtt] = useState<Register | null>(null);
-  const [stock, setStock] = useState<StockDay[] | null>(null);
   const [sop, setSop] = useState<SopDay | null>(null);
-  const [coming, setComing] = useState<Transfer[]>([]);
   const [tasks, setTasks] = useState<DayTask[]>([]);
   const [approvals, setApprovals] = useState(0);
   const [checks, setChecks] = useState<{ done: number; all: number; submitted: boolean } | null>(null);
@@ -164,14 +142,12 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
 
   const load = useCallback(async () => {
     try {
-      const [a, s, p, c, k] = await Promise.all([
+      const [a, p, k] = await Promise.all([
         api.get<Register>(registerPath(unit, date)),
-        unit.departmentId ? api.get<{ records: StockDay[] }>(`/department-stock/daily?date=${date}&locationId=${unit.locationId}`) : Promise.resolve({ records: [] }),
         api.get<SopDay>(`/role-sop/dashboard?date=${date}`),
-        unit.departmentId ? api.get<{ transfers: Transfer[] }>(comingPath) : Promise.resolve({ transfers: [] }),
         api.get<{ tasks: DayTask[] }>('/store-tasks/my-day'),
       ]);
-      setTasks(k.tasks); setAtt(a); setStock(s.records); setSop(p); setComing(c.transfers.filter((t) => isForUnit(t, unit))); setError('');
+      setTasks(k.tasks); setAtt(a); setSop(p); setError('');
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -184,14 +160,26 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
   useEffect(() => {
     api.get<{ submission: object | null; items: { result: string }[] }>(`/my-unit/${unit.id}/checklist?date=${date}`).then((r) => setChecks({ done: r.items.filter((i) => i.result !== 'open').length, all: r.items.length, submitted: r.submission !== null })).catch(() => {});
   }, [unit.id, date]);
+  const loadBags = useCallback(() => {
+    if (!user?.packing) return;
+    api.get<{ sizes: { active: boolean; inHand: number }[]; recent: Record<string, Record<number, number>> }>(`/carry-bags?locationId=${unit.locationId}`).then((r) => {
+      const day = r.recent[date];
+      const active = r.sizes.filter((s) => s.active);
+      setBags({ used: day ? Object.values(day).reduce((n, x) => n + x, 0) : null, left: active.reduce((n, s) => n + s.inHand, 0), sizes: active.length });
+    }).catch(() => {});
+  }, [user?.packing, unit.locationId, date]);
+  useEffect(() => { loadBags(); }, [loadBags]);
+  useSocketEvent('bags:updated', loadBags);
   useSocketEvent('mall:updated', () => void load());
   useSocketEvent('task:updated', () => void load());
 
   if (error) return <LoadError message={error} onRetry={() => void load()} />;
-  if (!att || !stock || !sop) return <div className="card p-4"><Skeleton lines={7} /></div>;
+  if (!att || !sop) return <div className="card p-4"><Skeleton lines={7} /></div>;
 
-  const t = stockTotals(stock, unit);
-  const comingParcels = coming.reduce((n, c) => n + c.parcelsSent, 0);
+  const help: [string, string, string][] = [
+    ...(user?.packing ? [['bags', 'bag', 'Carry bags'] as [string, string, string]] : []), ...(user?.housekeeping ? [['housekeeping', 'bucket', 'Housekeeping materials'] as [string, string, string]] : []),
+    ['hr', 'users', 'HR'], ['maintenance', 'settings', 'Maintenance'], ['stationery', 'file', 'Stationery'],
+  ];
   const sopTotal = sop.summary.totalAssigned - sop.summary.notApplicable;
   const sopOpen = sop.summary.pending + sop.summary.notCompleted;
   const late = sop.summary.overdue + tasks.filter((k) => k.overdue).length;
@@ -206,15 +194,13 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
       )}
       <div className="card divide-y divide-ink-100">
         <StepLink to="attendance" icon="userCheck" title="Attendance" done={Boolean(att.submission)}
-          status={att.submission ? `Submitted at ${formatTime(att.submission.submittedAt)}` : att.summary.total === 0 ? 'No employees allocated yet' : att.summary.notMarked > 0 ? `${att.summary.notMarked} of ${att.summary.total} still to mark` : 'All marked. Submit to finish'}
+          status={att.submission ? `Submitted at ${formatTime(att.submission.submittedAt)}${unit.sharedWith.length > 0 ? ` by ${att.submission.submittedByName}` : ''}` : att.summary.total === 0 ? 'No employees allocated yet' : att.summary.notMarked > 0 ? `${att.summary.notMarked} of ${att.summary.total} still to mark` : 'All marked. Submit to finish'}
           detail={att.summary.total > 0 ? `${att.summary.present + att.summary.holidayPresent} present, ${att.summary.absent} absent${att.summary.halfDay ? `, ${att.summary.halfDay} half day` : ''}` : undefined} />
         <StepLink to="team" icon="users" title="My team" done={false} status={`${att.summary.total} ${att.summary.total === 1 ? 'person' : 'people'}`} detail="Ask for someone from another department" />
-        <StepLink to="stock" icon="inbox" title="Stock and parcels" done={t.entries > 0 && coming.length === 0}
-          detail={coming.length > 0 ? `${parcelText(comingParcels)} coming to you${coming.some((c) => c.isLate) ? ', some late' : ''}` : undefined} urgent={coming.length > 0}
-          status={!unit.departmentId ? 'This section has no department set' : t.entries === 0 ? 'Only if stock came or left' : `${t.received} parcel${t.received === 1 ? '' : 's'} received, ${t.opened} opened`} />
-        <StepLink to="tasks" icon="tasks" title="Daily SOPs and tasks" done={sop.summary.totalAssigned + tasks.length > 0 && sopOpen === 0 && tasks.every((k) => k.done)}
+        <StepLink to="tasks" icon="tasks" title={biller ? 'Billing tasks' : 'Daily SOPs and tasks'} done={sop.summary.totalAssigned + tasks.length > 0 && sopOpen === 0 && tasks.every((k) => k.done)}
           status={[sop.summary.totalAssigned > 0 && `${sop.summary.completed} of ${sopTotal} SOPs done`, tasks.length > 0 && `${tasks.filter((k) => k.done).length} of ${tasks.length} tasks done`].filter(Boolean).join(', ') || 'None for today'}
           detail={late > 0 ? `${late} overdue` : undefined} urgent={late > 0} />
+        {user?.packing && <StepLink to="/carry-bags" icon="bag" title="Carry bags" done={bags?.used != null} status={!bags ? '' : bags.sizes === 0 ? 'Add your bag sizes' : bags.used === null ? 'Bags used not entered yet' : `${bags.used.toLocaleString('en-IN')} used`} detail={bags && bags.sizes > 0 ? `${bags.left.toLocaleString('en-IN')} in hand` : undefined} />}
         <StepLink to="checklist" icon="check" title="Checklist" done={Boolean(checks?.submitted)} status={!checks?.all ? 'Make your own list' : checks.submitted ? 'Submitted' : checks.done === checks.all ? 'All answered. Submit to finish' : `${checks.done} of ${checks.all} answered`} />
       </div>
       {approvals > 0 && (
@@ -227,9 +213,9 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
       </Link>
       <section className="card overflow-hidden">
         <h2 className="px-4 pb-1 pt-3 text-base font-semibold text-ink-900">Ask for help</h2>
-        <div className="grid grid-cols-3 gap-2 p-3">
-          {([['hr', 'users', 'HR'], ['maintenance', 'settings', 'Maintenance'], ['stationery', 'file', 'Stationery']] as const).map(([kind, icon, label]) => (
-            <Link key={kind} to={`/support-requests?ask=${kind}`} className="flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-lg border border-ink-200 px-1 py-2 text-sm font-medium text-ink-800 active:bg-ink-50"><Icon name={icon} size={20} className="text-brand-700" /><span>{label}</span></Link>
+        <div className={cx('grid gap-2 p-3', help.length % 2 ? 'grid-cols-3' : 'grid-cols-2')}>
+          {help.map(([kind, icon, label]) => (
+            <Link key={kind} to={`/support-requests?ask=${kind}`} className="flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-lg border border-ink-200 px-1 py-2 text-sm font-medium text-ink-800 active:bg-ink-50"><Icon name={icon} size={20} className="text-brand-700" /><span className="text-center">{label}</span></Link>
           ))}
         </div>
       </section>
@@ -247,7 +233,7 @@ function Today({ unit, date, longAbsent }: { unit: Unit; date: string; longAbsen
 
 function StepLink({ to, icon, title, status, detail, done, urgent }: { to: string; icon: string; title: string; status: string; detail?: string; done: boolean; urgent?: boolean }) {
   return (
-    <Link to={`/my-section/${to}`} className="flex min-h-20 items-center gap-3.5 px-4 py-3.5 active:bg-ink-50">
+    <Link to={to.startsWith('/') ? to : `/my-section/${to}`} className="flex min-h-20 items-center gap-3.5 px-4 py-3.5 active:bg-ink-50">
       <span className={cx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full', done ? 'bg-emerald-100 text-emerald-700' : 'bg-brand-50 text-brand-700')}>
         <Icon name={done ? 'check' : icon} size={22} />
       </span>
@@ -400,190 +386,10 @@ function StickyBar({ children }: { children: ReactNode }) {
   return <div className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-20 -mx-4 border-t border-ink-200 bg-surface px-4 py-3 sm:mx-0 sm:rounded-xl sm:border lg:bottom-4">{children}</div>;
 }
 
-// ------------------------------------------------------------------ Stock
-
-type Entry = 'inward' | 'opened' | 'outward' | 'damaged' | 'opening';
-const ENTRY: Record<Entry, { button: string; title: string; icon: string }> = {
-  inward: { button: 'Parcels received', title: 'Parcels received', icon: 'inbox' },
-  opened: { button: 'Parcels opened', title: 'Parcels opened', icon: 'folder' },
-  outward: { button: 'Sent out', title: 'Stock sent out', icon: 'arrowRight' },
-  damaged: { button: 'Damaged', title: 'Damaged stock', icon: 'alertTriangle' },
-  opening: { button: 'Opening stock', title: 'Opening stock', icon: 'edit' },
-};
-
-function StockStep({ unit, date, canEdit }: { unit: Unit; date: string; canEdit: boolean }) {
-  const { toast } = useToast();
-  const [coming, setComing] = useState<Transfer[]>([]);
-  const [sent, setSent] = useState<Transfer[]>([]);
-  const [receiving, setReceiving] = useState<Transfer | null>(null);
-  const [cancelling, setCancelling] = useState<Transfer | null>(null);
-  const [days, setDays] = useState<StockDay[] | null>(null);
-  const [closing, setClosing] = useState(0);
-  const [entries, setEntries] = useState<StockEntry[]>([]);
-  const [error, setError] = useState('');
-  const [open, setOpen] = useState<Entry | null>(null);
-
-  const load = useCallback(async () => {
-    if (!unit.departmentId) return;
-    try {
-      const [d, t, c, s] = await Promise.all([
-        api.get<{ records: StockDay[] }>(`/department-stock/daily?from=${daysBefore(date, CARRY_DAYS)}&to=${date}&${unitQuery(unit)}`),
-        api.get<{ transactions: StockEntry[] }>(`/department-stock/transactions?from=${date}&to=${date}&${unitQuery(unit)}`),
-        api.get<{ transfers: Transfer[] }>(comingPath),
-        api.get<{ transfers: Transfer[] }>(`/department-stock/transfers?direction=out&includeOpen=true&from=${daysBefore(date, SENT_DAYS)}&to=${date}`),
-      ]);
-      setDays(d.records.filter((r) => r.stockDate === date)); setClosing(carriedClosing(d.records, unit)); setEntries(t.transactions); setError('');
-      setComing(c.transfers.filter((x) => isForUnit(x, unit))); setSent(s.transfers.filter((x) => isFromUnit(x, unit)));
-    } catch (err) {
-      setError(errorMessage(err));
-    }
-  }, [unit, date]);
-  useEffect(() => { void load(); }, [load]);
-  useSocketEvent('mall:updated', (p) => { if ((p as { module?: string } | undefined)?.module === 'stock_transfer') void load(); });
-  const done = (message: string) => { toast(message, 'success'); setReceiving(null); setCancelling(null); void load(); };
-
-  if (!unit.departmentId) return <div className="card"><EmptyState title="Stock is not ready for this section" description="The section has no department. Ask your administrator to set one in Floors & Sections." /></div>;
-  if (error && !days) return <LoadError message={error} onRetry={() => void load()} />;
-  if (!days) return <div className="card p-4"><Skeleton lines={7} /></div>;
-
-  const t = stockTotals(days, unit);
-  const figures: [string, number][] = [['Pieces in', t.inward], ['Pieces out', t.outward], ['Damaged', t.damaged], ['Closing stock', closing]];
-  return (
-    <>
-      {coming.length > 0 && (
-        <section>
-          <h2 className="mb-2 text-sm font-semibold text-ink-900">Coming to you ({coming.length})</h2>
-          <ul className="card divide-y divide-ink-100">
-            {coming.map((c) => (
-              <TransferCard key={c.id} transfer={c} side="in">
-                {c.canReceive && <button type="button" className="btn-primary min-h-12 w-full text-base" onClick={() => setReceiving(c)}>Receive</button>}
-              </TransferCard>
-            ))}
-          </ul>
-        </section>
-      )}
-      <div className="card">
-        <div className="grid grid-cols-2 divide-x divide-ink-100">
-          {([['Parcels received', t.received], ['Parcels opened', t.opened]] as const).map(([label, value]) => (
-            <div key={label} className="p-4"><p className="text-3xl font-semibold tabular-nums text-ink-900">{value.toLocaleString('en-IN')}</p><p className="text-sm text-ink-600">{label}</p></div>
-          ))}
-        </div>
-        <dl className="border-t border-ink-100 px-4 py-2">
-          {figures.map(([label, value]) => <div key={label} className="flex justify-between py-1.5 text-sm"><dt className="text-ink-600">{label}</dt><dd className="font-medium tabular-nums text-ink-900">{value.toLocaleString('en-IN')}</dd></div>)}
-        </dl>
-      </div>
-      <MoreLink to="/department-stock">Full stock register and reports</MoreLink>
-      {canEdit && (
-        <div className="grid grid-cols-2 gap-2">
-          {(Object.keys(ENTRY) as Entry[]).map((k) => (
-            <button key={k} type="button" className={cx(k === 'inward' ? 'btn-primary col-span-2' : 'btn-secondary', 'min-h-12 px-2 text-base max-sm:gap-1.5')} onClick={() => setOpen(k)}>
-              <Icon name={ENTRY[k].icon} size={18} className="shrink-0" />{ENTRY[k].button}
-            </button>
-          ))}
-        </div>
-      )}
-      {sent.length > 0 && (
-        <section>
-          <h2 className="mb-2 text-sm font-semibold text-ink-900">You sent <span className="font-normal text-ink-600">(last {SENT_DAYS} days)</span></h2>
-          <ul className="card divide-y divide-ink-100">
-            {sent.map((c) => (
-              <TransferCard key={c.id} transfer={c} side="out">
-                {c.canCancel && <button type="button" className="btn-secondary min-h-11" onClick={() => setCancelling(c)}>Cancel sending</button>}
-              </TransferCard>
-            ))}
-          </ul>
-        </section>
-      )}
-      <section>
-        <h2 className="mb-2 text-sm font-semibold text-ink-900">Entries on {formatDate(date)}</h2>
-        {entries.length === 0 ? <p className="card p-4 text-sm text-ink-600">Nothing entered yet. Start with Parcels received.</p> : (
-          <ul className="card divide-y divide-ink-100">
-            {entries.map((e) => (
-              <li key={e.id} className="flex items-start justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-ink-900">{ENTRY[e.txType as Entry]?.title ?? 'Correction'}</p>
-                  <p className="break-words text-xs text-ink-600">{[e.supplierName, e.destinationName, e.damageReason, e.referenceNo && (e.txType === 'inward' && !e.transferId ? `Bill ${e.referenceNo}` : e.referenceNo)].filter(Boolean).join(' · ') || 'No details'}</p>
-                </div>
-                <p className="shrink-0 text-right text-sm tabular-nums text-ink-900">
-                  {e.cartonsCount > 0 && <span className="block font-semibold">{e.cartonsCount} parcel{e.cartonsCount === 1 ? '' : 's'}</span>}
-                  {(e.quantity > 0 || e.cartonsCount === 0) && <span className="block">{e.quantity} {e.unit}</span>}
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      {receiving && <ReceiveModal transfer={receiving} intoSectionId={unit.sectionId} onClose={() => setReceiving(null)} onDone={done} />}
-      {cancelling && <CancelModal transfer={cancelling} onClose={() => setCancelling(null)} onDone={done} />}
-      {open && <StockModal kind={open} unit={unit} date={date} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); void load(); }} />}
-    </>
-  );
-}
-
-function StockModal({ kind, unit, date, onClose, onSaved }: { kind: Entry; unit: Unit; date: string; onClose: () => void; onSaved: () => void }) {
-  const { toast } = useToast();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const submit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const num = (k: string) => Number(f.get(k) || 0);
-    const text = (k: string) => String(f.get(k) || '').trim();
-    const base = { stockDate: date, locationId: unit.locationId, departmentId: unit.departmentId, sectionId: unit.sectionId, floorId: unit.floorId, unit: 'pcs', remarks: text('remarks') || null };
-    const body = {
-      inward: { cartonsReceived: num('parcels'), itemsReceived: num('pieces'), supplierName: text('supplier'), referenceNo: text('reference') },
-      opened: { cartonsOpened: num('parcels'), itemsTakenOut: num('pieces') },
-      outward: { quantity: num('pieces'), destinationName: text('destination'), referenceNo: text('reference') },
-      damaged: { quantity: num('pieces'), damageReason: text('reason') },
-      opening: { openingQuantity: num('pieces') },
-    }[kind];
-    setBusy(true);
-    setError('');
-    try {
-      await api.post(`/department-stock/${kind}`, { ...base, ...body });
-      toast('Saved.', 'success');
-      onSaved();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const parcels = kind === 'inward' || kind === 'opened';
-  const cls = 'input h-11 text-base';
-  const form = (
-    <form onSubmit={submit} className="space-y-4">
-      {error && <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-      <div className={cx('grid gap-3', parcels && 'grid-cols-2')}>
-        {parcels && <Field label="Parcels" required><input name="parcels" className={cls} type="number" inputMode="numeric" min="1" step="1" required /></Field>}
-        <Field label={parcels ? 'Pieces' : 'Number of pieces'} required={!parcels} hint={parcels ? 'If counted' : undefined}>
-          <input name="pieces" className={cls} type="number" inputMode="decimal" min={kind === 'outward' || kind === 'damaged' ? '0.01' : '0'} step="0.01" required={!parcels} />
-        </Field>
-      </div>
-      {kind === 'inward' && <Field label="Supplier" required><input name="supplier" className={cls} minLength={2} maxLength={160} required /></Field>}
-      {kind === 'outward' && <Field label="Sent to" required><input name="destination" className={cls} maxLength={160} required placeholder="Supplier or other place" /></Field>}
-      {(kind === 'inward' || kind === 'outward') && <Field label={kind === 'inward' ? 'Bill or LR number' : 'Transfer number'} required><input name="reference" className={cls} minLength={2} maxLength={80} required autoCapitalize="characters" /></Field>}
-      {kind === 'damaged' && <Field label="What is damaged?" required><input name="reason" className={cls} minLength={2} maxLength={200} required /></Field>}
-      <Field label="Remarks"><input name="remarks" className={cls} maxLength={500} /></Field>
-      <div className="grid grid-cols-2 gap-2">
-        <button type="button" className="btn-secondary min-h-12 text-base" onClick={onClose}>Cancel</button>
-        <button type="submit" className="btn-primary min-h-12 text-base" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
-      </div>
-    </form>
-  );
-  return (
-    <Modal className="touch" open onClose={onClose} title={ENTRY[kind].title} description={`${unit.name}, ${formatDate(date)}`}>
-      {kind !== 'outward' ? form : (
-        <SendForm origin={unit.departmentId ? { locationId: unit.locationId, departmentId: unit.departmentId, sectionId: unit.sectionId } : null} unit="pcs" notToday={date !== todayDateString()}
-          onCancel={onClose} onSent={(message) => { toast(message, 'success'); onSaved(); }} outside={form} />
-      )}
-    </Modal>
-  );
-}
-
 // ------------------------------------------------------------------ SOPs
 
 function SopStep({ date }: { date: string }) {
+  const biller = Boolean(useAuth().user?.biller);
   const { toast } = useToast();
   const [day, setDay] = useState<SopDay | null>(null);
   const [error, setError] = useState('');
@@ -616,11 +422,13 @@ function SopStep({ date }: { date: string }) {
   const sorted = useMemo(() => [...(day?.sops ?? [])].sort((a, b) => (a.deadlineTime ?? '99').localeCompare(b.deadlineTime ?? '99')), [day]);
   if (error && !day) return <LoadError message={error} onRetry={() => void load()} />;
   if (!day) return <div className="card p-4"><Skeleton lines={8} /></div>;
-  if (sorted.length === 0) return <div className="card"><EmptyState title="No daily SOPs for your role" description="Your administrator adds them in Role SOPs." /></div>;
+  // A biller works from the billing tasks; SOPs only show when the office gave some.
+  if (sorted.length === 0) return biller ? null : <div className="card"><EmptyState title="No daily SOPs for your role" description="Your administrator adds them in Role SOPs." /></div>;
 
   const total = day.summary.totalAssigned - day.summary.notApplicable;
   return (
     <>
+      {biller && <h2 className="pt-2 text-base font-semibold text-ink-900">Daily SOPs</h2>}
       <div>
         <p className="text-sm text-ink-700" aria-live="polite">
           <strong className="font-semibold text-ink-900">{day.summary.completed} of {total} done.</strong>
@@ -637,7 +445,7 @@ function SopStep({ date }: { date: string }) {
             <li key={s.templateId} className="flex items-start gap-3 p-3.5">
               <button type="button" aria-pressed={done} aria-label={done ? `Mark ${s.title} not done yet` : `Mark ${s.title} done`} disabled={saving === s.templateId}
                 onClick={() => void save(s, done ? 'pending' : 'completed', s.remarks)}
-                className={cx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2', done ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-ink-400 text-transparent active:bg-ink-100')}>
+                className={cx('tick flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2', done ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-ink-400 text-transparent active:bg-ink-100')}>
                 <Icon name="check" size={22} />
               </button>
               <div className="min-w-0 flex-1 pt-0.5">

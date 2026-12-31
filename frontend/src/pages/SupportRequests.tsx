@@ -10,8 +10,9 @@ import { useSocketEvent } from '../contexts/RealtimeContext';
 import { Badge, EmptyState, Field, Modal, PageHeader, Skeleton } from '../components/ui';
 import { AddFile } from '../components/EmployeeDocuments';
 import { Icon } from '../components/icons';
+import { USUAL_SIZES } from '../lib/carryBags';
 
-type Kind = 'hr' | 'maintenance' | 'stationery';
+type Kind = 'hr' | 'maintenance' | 'stationery' | 'bags' | 'housekeeping';
 type Status = 'open' | 'in_progress' | 'done' | 'declined' | 'cancelled';
 interface Request {
   id: number; kind: Kind; subject: string; details: string | null; items: { name: string; quantity: number }[]; urgent: boolean; status: Status;
@@ -23,38 +24,48 @@ interface Unit { id: number; name: string; locationName: string }
 interface Stock { id: number; name: string; quantity: number }
 interface Form {
   people: { id: number; name: string; code: string; designation: string | null }[]; floors: { id: number; name: string }[]; sections: { id: number; name: string; floorId: number | null; own: boolean }[];
-  stationery: Stock[]; place: { floorId: number | null; sectionId: number | null }; problems: { value: string; label: string }[]; maxPhotos: number;
+  stationery: Stock[]; housekeeping: Stock[]; bags: Stock[]; place: { floorId: number | null; sectionId: number | null }; problems: { value: string; label: string }[]; maxPhotos: number;
 }
 
 const KINDS: { kind: Kind; title: string; to: string; icon: string; subject: string }[] = [
   { kind: 'hr', title: 'HR', to: 'Goes to the HR of your store', icon: 'users', subject: 'What is it about?' },
   { kind: 'maintenance', title: 'Maintenance', to: 'Goes to the maintenance head', icon: 'settings', subject: 'What is broken or needed?' },
-  { kind: 'stationery', title: 'Stationery', to: 'Goes to the Junior Admin Manager', icon: 'file', subject: '' },
+  { kind: 'stationery', title: 'Stationery', to: 'Goes to the Junior Admin Manager and HR', icon: 'file', subject: '' },
+  { kind: 'bags', title: 'Carry bags', to: 'Goes to the Junior Admin Manager', icon: 'bag', subject: '' },
+  { kind: 'housekeeping', title: 'Housekeeping materials', to: 'Goes to the Junior Admin Manager', icon: 'bucket', subject: '' },
 ];
+/** Things that are handed over; the others are questions or repairs. */
+const isSupply = (kind: Kind) => kind === 'stationery' || kind === 'bags' || kind === 'housekeeping';
+type Listed = 'stationery' | 'housekeeping';
 const STATUS: Record<Status, [string, string]> = { open: ['Waiting', 'warning'], in_progress: ['Being worked on', 'info'], done: ['Done', 'success'], declined: ['Not accepted', 'danger'], cancelled: ['Taken back', 'neutral'] };
 const USUAL_ITEMS = ['Bill rolls', 'Carry bags', 'Price tags', 'Barcode stickers', 'Pens', 'Markers', 'Registers', 'A4 paper', 'Tape', 'Stapler pins', 'Scissors', 'Measuring tape'];
+const USUAL_MATERIALS = ['Phenyl', 'Floor cleaner', 'Toilet cleaner', 'Glass cleaner', 'Hand wash', 'Brooms', 'Mops', 'Dustpans', 'Buckets', 'Dust cloths', 'Garbage bags', 'Tissue paper', 'Gloves', 'Air freshener'];
 const SPARE_PARTS = ['Tube light', 'LED bulb', 'Fan', 'Switch', 'Socket', 'AC remote', 'Lock', 'Door handle', 'Mirror', 'Hanger rod', 'Trolley wheel'];
+/** Supplies are accepted and handed over; other requests are worked on. */
+const statusText = (kind: Kind, s: Status) => (isSupply(kind) && s === 'in_progress' ? 'Accepted' : isSupply(kind) && s === 'done' ? 'Handed over' : STATUS[s][0]);
 const isOpen = (r: Request) => r.status === 'open' || r.status === 'in_progress';
 
-/** Requests to HR, the maintenance head and, for stationery, the Junior Admin Manager of the store. */
+/** Requests to HR, the maintenance head and, for stationery, carry bags and housekeeping materials, the Junior Admin Manager of the store. */
 export default function SupportRequests() {
   useDocumentTitle('Requests');
   const { user } = useAuth();
   const { toast } = useToast();
   const [params, setParams] = useSearchParams();
-  const asking = KINDS.find((k) => k.kind === params.get('ask'))?.kind ?? null;
+  // Carry bags are asked for by the packing supervisor, housekeeping materials by the housekeeping supervisor.
+  const mine = KINDS.filter((k) => (k.kind !== 'bags' || user?.packing) && (k.kind !== 'housekeeping' || user?.housekeeping)).sort((a, b) => Number(b.kind === 'bags' || b.kind === 'housekeeping') - Number(a.kind === 'bags' || a.kind === 'housekeeping'));
+  const asking = mine.find((k) => k.kind === params.get('ask'))?.kind ?? null;
   const [rows, setRows] = useState<Request[] | null>(null);
   const [units, setUnits] = useState<Unit[]>([]);
   const [error, setError] = useState('');
-  const [managesStationery, setManagesStationery] = useState(false);
-  const [stockOpen, setStockOpen] = useState(false);
+  const [manages, setManages] = useState<Listed[]>([]);
+  const [stockOpen, setStockOpen] = useState<Listed | null>(null);
   const [answering, setAnswering] = useState<{ request: Request; status: Exclude<Status, 'open'> } | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const r = await api.get<{ requests: Request[]; managesStationery: boolean }>('/support-requests');
+      const r = await api.get<{ requests: Request[]; managesStationery: boolean; managesHousekeeping: boolean }>('/support-requests');
       setRows(r.requests);
-      setManagesStationery(r.managesStationery);
+      setManages([...(r.managesStationery ? ['stationery' as const] : []), ...(r.managesHousekeeping ? ['housekeeping' as const] : [])]);
       setError('');
     } catch (err) {
       setError(errorMessage(err));
@@ -72,10 +83,13 @@ export default function SupportRequests() {
 
   return (
     <div className="touch mx-auto max-w-3xl space-y-4">
-      <PageHeader title="Requests" description="Ask HR, maintenance or for stationery. A request nobody answers for a day goes to the store manager."
-        actions={managesStationery ? <button type="button" className="btn-secondary" onClick={() => setStockOpen(true)}><Icon name="file" size={18} /> Stationery in the store</button> : undefined} />
-      <div className="grid gap-2 sm:grid-cols-3">
-        {KINDS.map((k) => (
+      <PageHeader title="Requests" description="Ask HR, maintenance or for things you need. A request nobody answers for a day goes to the store manager."
+        actions={manages.length > 0 ? <>
+          {manages.includes('stationery') && <button type="button" className="btn-secondary" onClick={() => setStockOpen('stationery')}><Icon name="file" size={18} /> Stationery in the store</button>}
+          {manages.includes('housekeeping') && <button type="button" className="btn-secondary" onClick={() => setStockOpen('housekeeping')}><Icon name="bucket" size={18} /> Housekeeping materials</button>}
+        </> : undefined} />
+      <div className={cx('grid gap-2', mine.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
+        {mine.map((k) => (
           <button key={k.kind} type="button" onClick={() => setParams({ ask: k.kind })} className="card row-tap flex min-h-16 items-center gap-3 px-4 py-3 text-left">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-700"><Icon name={k.icon} size={20} /></span>
             <span className="min-w-0"><span className="block text-base font-semibold text-ink-900">{k.title}</span><span className="block text-sm text-ink-600">{k.to}</span></span>
@@ -94,10 +108,10 @@ export default function SupportRequests() {
                 <div>
                   <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="text-sm text-ink-600">{r.purchase ? 'Purchase' : KINDS.find((k) => k.kind === r.kind)?.title}{r.problem ? `, ${r.problem}` : ''}</span>
-                    <Badge tone={STATUS[r.status][1]}>{STATUS[r.status][0]}</Badge>
+                    <Badge tone={STATUS[r.status][1]}>{statusText(r.kind, r.status)}</Badge>
                     {r.urgent && isOpen(r) && <Badge tone="danger">Urgent</Badge>}
                   </p>
-                  {(r.kind !== 'stationery' || r.items.length === 0) && <p className="mt-1 break-words text-base font-medium text-ink-900">{r.subject}</p>}
+                  {(!isSupply(r.kind) || r.items.length === 0) && <p className="mt-1 break-words text-base font-medium text-ink-900">{r.subject}</p>}
                   {r.items.length > 0 && <ul className="mt-1 text-base text-ink-900">{r.items.map((i) => <li key={i.name}><strong className="font-semibold tabular-nums">{i.quantity}</strong> {i.name}</li>)}</ul>}
                   {r.people.length > 0 && <p className="break-words text-sm text-ink-800"><strong className="font-semibold">Employees:</strong> {r.people.map((p) => `${p.name} (${p.code})`).join(', ')}</p>}
                   {r.details && <p className="whitespace-pre-line break-words text-sm text-ink-800">{r.details}</p>}
@@ -117,13 +131,13 @@ export default function SupportRequests() {
                   </ol>
                 )}
                 {r.updates.map((u) => (
-                  <p key={u.at} className="border-l-2 border-ink-200 pl-3 text-sm text-ink-700"><strong className="font-semibold">{STATUS[u.status][0]}</strong>, {u.by}, {formatDateTime(u.at)}{u.note ? <span className="block break-words text-ink-900">{u.note}</span> : null}</p>
+                  <p key={u.at} className="border-l-2 border-ink-200 pl-3 text-sm text-ink-700"><strong className="font-semibold">{statusText(r.kind, u.status)}</strong>, {u.by}, {formatDateTime(u.at)}{u.note ? <span className="block break-words text-ink-900">{u.note}</span> : null}</p>
                 ))}
                 {r.canAnswer && (
                   <div className="grid grid-cols-2 gap-2 sm:flex">
-                    {r.status === 'open' && <button type="button" className="btn-secondary" onClick={() => setAnswering({ request: r, status: 'in_progress' })}>Start work</button>}
+                    {r.status === 'open' && <button type="button" className="btn-secondary" onClick={() => setAnswering({ request: r, status: 'in_progress' })}><span>{isSupply(r.kind) ? 'Accept' : 'Start work'}</span></button>}
                     <button type="button" className="btn-secondary" onClick={() => setAnswering({ request: r, status: 'declined' })}>Not possible</button>
-                    <button type="button" className={cx('btn-primary', r.status === 'open' && 'col-span-2')} onClick={() => setAnswering({ request: r, status: 'done' })}>Done</button>
+                    <button type="button" className={cx('btn-primary', r.status === 'open' && 'col-span-2')} onClick={() => setAnswering({ request: r, status: 'done' })}>{isSupply(r.kind) ? 'Handed over' : 'Done'}</button>
                   </div>
                 )}
                 {r.mine && isOpen(r) && <button type="button" className="btn-ghost -ml-3" onClick={() => setAnswering({ request: r, status: 'cancelled' })}>Take back</button>}
@@ -133,7 +147,7 @@ export default function SupportRequests() {
         </section>
       ))}
       {asking && <AskModal kind={asking} units={units} onClose={() => setParams({}, { replace: true })} onSent={() => { toast('Sent. You are told when there is an answer.', 'success'); setParams({}, { replace: true }); void load(); }} />}
-      {stockOpen && <StationeryModal onClose={() => setStockOpen(false)} />}
+      {stockOpen && <StockModal kind={stockOpen} onClose={() => setStockOpen(null)} />}
       {answering && <AnswerModal {...answering} onClose={() => setAnswering(null)} onDone={() => { setAnswering(null); void load(); }} />}
     </div>
   );
@@ -143,19 +157,19 @@ interface Line { name: string; quantity: string }
 const blank: Line = { name: '', quantity: '1' };
 
 /** Things written in words, with a number each. */
-function Lines({ lines, onChange, suggestions, required }: { lines: Line[]; onChange: (lines: Line[]) => void; suggestions: string[]; required?: boolean }) {
+function Lines({ lines, onChange, suggestions, required, bags }: { lines: Line[]; onChange: (lines: Line[]) => void; suggestions: string[]; required?: boolean; bags?: boolean }) {
   const change = (i: number, next: Partial<Line>) => onChange(lines.map((x, n) => (n === i ? { ...x, ...next } : x)));
   return (
     <>
       <datalist id="usual-items">{suggestions.map((i) => <option key={i} value={i} />)}</datalist>
       {lines.map((x, i) => (
         <div key={i} className="flex gap-2">
-          <input className="input min-w-0 flex-1" list="usual-items" maxLength={80} required={required && i === 0} placeholder="Name of the item" aria-label={`Item ${i + 1}`} value={x.name} onChange={(e) => change(i, { name: e.target.value })} />
-          <input className="input w-20 shrink-0" type="number" inputMode="numeric" min={1} max={9999} required aria-label={`Number of item ${i + 1}`} value={x.quantity} onChange={(e) => change(i, { quantity: e.target.value })} />
+          <input className="input min-w-0 flex-1" list="usual-items" maxLength={80} required={required && i === 0} placeholder={bags ? 'Size' : 'Name of the item'} aria-label={bags ? `Size ${i + 1}` : `Item ${i + 1}`} value={x.name} onChange={(e) => change(i, { name: e.target.value })} />
+          <input className={cx('input shrink-0', bags ? 'w-24' : 'w-20')} type="number" inputMode="numeric" min={bags ? 0 : 1} max={99999} required={!bags} placeholder={bags ? '0' : undefined} aria-label={`Number of ${bags ? 'size' : 'item'} ${i + 1}`} value={x.quantity} onChange={(e) => change(i, { quantity: e.target.value })} />
           {(lines.length > 1 || !required) && <button type="button" className="btn-ghost shrink-0 px-2" aria-label={`Remove item ${i + 1}`} onClick={() => onChange(lines.filter((_, n) => n !== i))}><Icon name="close" size={18} /></button>}
         </div>
       ))}
-      {lines.length < 30 && <button type="button" className="btn-ghost -ml-2" onClick={() => onChange([...lines, blank])}><Icon name="plus" size={18} /> {lines.length === 0 ? 'Ask to buy something' : 'Add another item'}</button>}
+      {lines.length < 30 && <button type="button" className="btn-ghost -ml-2" onClick={() => onChange([...lines, blank])}><Icon name="plus" size={18} /> {bags ? 'Add another size' : lines.length === 0 ? 'Ask to buy something' : 'Add another item'}</button>}
     </>
   );
 }
@@ -221,15 +235,16 @@ function AskModal({ kind, units, onClose, onSent }: { kind: Kind; units: Unit[];
       setFloorId(String(f.place.floorId ?? ''));
       setSectionId(String(f.place.sectionId ?? ''));
       // With a list to choose from, writing something down means it has to be bought.
-      setLines(kind === 'stationery' && f.stationery.length > 0 ? [] : [blank]);
+      setLines(kind === 'bags' && f.bags.length === 0 ? USUAL_SIZES.map((name) => ({ name, quantity: '' })) : isSupply(kind) && stockOf(kind, f).length > 0 ? [] : [blank]);
     }).catch((err) => { if (current) setError(errorMessage(err)); });
     return () => { current = false; };
   }, [unitKey, kind]);
 
   // Own sections first; after a floor is chosen only the sections of that floor.
   const sections = useMemo(() => (form?.sections ?? []).filter((s) => !floorId || !s.floorId || String(s.floorId) === floorId).sort((a, b) => Number(b.own) - Number(a.own)), [form, floorId]);
-  const hasList = kind === 'stationery' && (form?.stationery.length ?? 0) > 0;
-  const wanted = (form?.stationery ?? []).filter((i) => Number(taken[i.id]) > 0);
+  const stock = form ? stockOf(kind, form) : [];
+  const hasList = stock.length > 0;
+  const wanted = stock.filter((i) => Number(taken[i.id]) > 0);
 
   const addPhotos = async (files: File[]) => {
     setSending(true);
@@ -248,8 +263,8 @@ function AskModal({ kind, units, onClose, onSent }: { kind: Kind; units: Unit[];
 
   const send = async (e: FormEvent) => {
     e.preventDefault();
-    const written = lines.filter((i) => i.name.trim()).map((i) => ({ name: i.name.trim(), quantity: Number(i.quantity) || 1 }));
-    if (kind === 'stationery' && wanted.length + written.length === 0) { setError('Choose or write at least one thing you need.'); return; }
+    const written = lines.filter((i) => i.name.trim() && (kind !== 'bags' || Number(i.quantity) > 0)).map((i) => ({ name: i.name.trim(), quantity: Number(i.quantity) || 1 }));
+    if (isSupply(kind) && wanted.length + written.length === 0) { setError(kind === 'bags' ? 'Write how many bags you need of at least one size.' : 'Choose or write at least one thing you need.'); return; }
     setBusy(true);
     setError('');
     try {
@@ -257,7 +272,7 @@ function AskModal({ kind, units, onClose, onSent }: { kind: Kind; units: Unit[];
         kind, unitId: unitKey, details: details.trim() || null, urgent,
         ...(kind === 'hr' ? { subject: subject.trim(), employeeIds: people } : {}),
         ...(kind === 'maintenance' ? { subject: subject.trim(), items: written, floorId: Number(floorId) || null, sectionId: Number(sectionId) || null, problem: problem || null, photoIds: photos.map((p) => p.id) } : {}),
-        ...(kind === 'stationery' ? { items: [...wanted.map((i) => ({ itemId: i.id, quantity: Number(taken[i.id]) })), ...written] } : {}),
+        ...(isSupply(kind) ? { items: [...wanted.map((i) => ({ itemId: i.id, quantity: Number(taken[i.id]) })), ...written] } : {}),
       });
       onSent();
     } catch (err) {
@@ -266,7 +281,7 @@ function AskModal({ kind, units, onClose, onSent }: { kind: Kind; units: Unit[];
     }
   };
   return (
-    <Modal open size="sm" onClose={onClose} title={kind === 'stationery' ? 'Ask for stationery' : kind === 'hr' ? 'Ask HR' : 'Ask maintenance'} description={`${about.to}.`}>
+    <Modal open size="sm" onClose={onClose} title={kind === 'bags' ? 'Ask for carry bags' : kind === 'housekeeping' ? 'Ask for housekeeping materials' : kind === 'stationery' ? 'Ask for stationery' : kind === 'hr' ? 'Ask HR' : 'Ask maintenance'} description={`${about.to}.`}>
       <form className="touch space-y-4" onSubmit={(e) => void send(e)}>
         {units.length > 1 && <Field label="For"><select className="input" value={unit?.id ?? ''} onChange={(e) => setUnitId(e.target.value)}>{units.map((u) => <option key={u.id} value={u.id}>{u.name}, {u.locationName}</option>)}</select></Field>}
         {!form && !error && <Skeleton lines={5} />}
@@ -283,7 +298,7 @@ function AskModal({ kind, units, onClose, onSent }: { kind: Kind; units: Unit[];
           </>
         )}
 
-        {form && kind !== 'stationery' && <Field label={about.subject} required><input className="input" required minLength={3} maxLength={200} value={subject} onChange={(e) => setSubject(e.target.value)} /></Field>}
+        {form && !isSupply(kind) && <Field label={about.subject} required><input className="input" required minLength={3} maxLength={200} value={subject} onChange={(e) => setSubject(e.target.value)} /></Field>}
 
         {form && kind === 'maintenance' && (
           <div>
@@ -304,13 +319,13 @@ function AskModal({ kind, units, onClose, onSent }: { kind: Kind; units: Unit[];
 
         {form && hasList && (
           <fieldset>
-            <legend className="mb-1 text-sm font-medium text-ink-800">What do you need?</legend>
+            <legend className="mb-1 text-sm font-medium text-ink-800">{kind === 'bags' ? 'How many of each size?' : 'What do you need?'}</legend>
             <ul className="max-h-72 divide-y divide-ink-100 overflow-y-auto rounded-lg border border-ink-200">
-              {form.stationery.map((i) => (
+              {stock.map((i) => (
                 <li key={i.id} className="flex min-h-14 items-center gap-3 px-3 py-1.5">
-                  <span className="min-w-0 flex-1"><span className="block break-words text-sm font-medium text-ink-900">{i.name}</span><span className={cx('block text-xs', i.quantity === 0 ? 'font-medium text-red-700' : 'text-ink-600')}>{i.quantity === 0 ? 'None left' : `${i.quantity} left`}</span></span>
-                  {i.quantity > 0
-                    ? <input className="input w-20 shrink-0" type="number" inputMode="numeric" min={0} max={i.quantity} placeholder="0" aria-label={`How many ${i.name}`} value={taken[i.id] ?? ''} onChange={(e) => setTaken((t) => ({ ...t, [i.id]: e.target.value }))} />
+                  <span className="min-w-0 flex-1"><span className="block break-words text-sm font-medium text-ink-900">{i.name}</span><span className={cx('block text-xs', i.quantity === 0 ? 'font-medium text-red-700' : 'text-ink-600')}>{kind === 'bags' ? `${i.quantity} in hand` : i.quantity === 0 ? 'None left' : `${i.quantity} left`}</span></span>
+                  {i.quantity > 0 || kind === 'bags'
+                    ? <input className="input w-24 shrink-0" type="number" inputMode="numeric" min={0} max={kind === 'bags' ? 99999 : i.quantity} placeholder="0" aria-label={`How many ${i.name}`} value={taken[i.id] ?? ''} onChange={(e) => setTaken((t) => ({ ...t, [i.id]: e.target.value }))} />
                     : <button type="button" className="btn-secondary shrink-0" disabled={lines.some((l) => l.name === i.name)} onClick={() => setLines((list) => [...list, { name: i.name, quantity: '1' }])}>Ask to buy</button>}
                 </li>
               ))}
@@ -319,9 +334,9 @@ function AskModal({ kind, units, onClose, onSent }: { kind: Kind; units: Unit[];
         )}
         {form && kind !== 'hr' && (
           <fieldset className="space-y-2">
-            <legend className="mb-1 text-sm font-medium text-ink-800">{kind === 'maintenance' ? 'Items needed (optional)' : hasList ? 'Not in the list, or not enough?' : 'What do you need?'}</legend>
-            {hasList && lines.length > 0 && <p className="text-sm text-ink-600">These go as a purchase request to the Junior Admin Manager and the store manager.</p>}
-            <Lines lines={lines} onChange={setLines} suggestions={kind === 'maintenance' ? SPARE_PARTS : hasList ? [] : USUAL_ITEMS} required={kind === 'stationery' && !hasList} />
+            <legend className="mb-1 text-sm font-medium text-ink-800">{kind === 'maintenance' ? 'Items needed (optional)' : kind === 'bags' ? (hasList ? 'A size that is not in the list?' : 'How many of each size?') : hasList ? 'Not in the list, or not enough?' : 'What do you need?'}</legend>
+            {hasList && lines.length > 0 && kind !== 'bags' && <p className="text-sm text-ink-600">{kind === 'housekeeping' ? 'These go as a purchase request to the Junior Admin Manager.' : 'These go as a purchase request to the Junior Admin Manager and the store manager.'}</p>}
+            <Lines lines={lines} onChange={setLines} suggestions={kind === 'maintenance' ? SPARE_PARTS : hasList ? [] : kind === 'bags' ? USUAL_SIZES : kind === 'housekeeping' ? USUAL_MATERIALS : USUAL_ITEMS} required={isSupply(kind) && !hasList} bags={kind === 'bags'} />
           </fieldset>
         )}
 
@@ -337,10 +352,14 @@ function AskModal({ kind, units, onClose, onSent }: { kind: Kind; units: Unit[];
   );
 }
 
+/** The list a request of this kind is chosen from. */
+const stockOf = (kind: Kind, form: Form): Stock[] => (kind === 'stationery' || kind === 'housekeeping' || kind === 'bags' ? form[kind] : []);
+
 interface StoreStock { stores: { id: number; name: string }[]; locationId: number; items: Stock[] }
 
 /** What the store has, kept by the Junior Admin Manager. Heads choose from this list. */
-function StationeryModal({ onClose }: { onClose: () => void }) {
+function StockModal({ kind, onClose }: { kind: Listed; onClose: () => void }) {
+  const usual = kind === 'housekeeping' ? USUAL_MATERIALS : USUAL_ITEMS;
   const [stock, setStock] = useState<StoreStock | null>(null);
   const [numbers, setNumbers] = useState<Record<number, string>>({});
   const [fresh, setFresh] = useState<Line[]>([]);
@@ -351,7 +370,7 @@ function StationeryModal({ onClose }: { onClose: () => void }) {
     setError('');
     try { setStock(await work()); setNumbers({}); return true; } catch (err) { setError(errorMessage(err)); return false; } finally { setBusy(false); }
   }, []);
-  useEffect(() => { void run(() => api.get<StoreStock>('/support-requests/stationery')); }, [run]);
+  useEffect(() => { void run(() => api.get<StoreStock>(`/support-requests/stationery?kind=${kind}`)); }, [run, kind]);
   const changed = (stock?.items ?? []).filter((i) => numbers[i.id] !== undefined && numbers[i.id] !== '' && Number(numbers[i.id]) !== i.quantity);
   const toAdd = fresh.filter((l) => l.name.trim() && l.quantity !== '');
   const save = async (e: FormEvent) => {
@@ -360,18 +379,18 @@ function StationeryModal({ onClose }: { onClose: () => void }) {
     const saved = await run(async () => {
       let next = stock;
       for (const i of changed) next = await api.patch<StoreStock>(`/support-requests/stationery/${i.id}`, { quantity: Number(numbers[i.id]) });
-      if (toAdd.length > 0) next = await api.post<StoreStock>('/support-requests/stationery', { locationId: stock.locationId, items: toAdd.map((l) => ({ name: l.name.trim(), quantity: Number(l.quantity) })) });
+      if (toAdd.length > 0) next = await api.post<StoreStock>('/support-requests/stationery', { kind, locationId: stock.locationId, items: toAdd.map((l) => ({ name: l.name.trim(), quantity: Number(l.quantity) })) });
       return next;
     });
     if (saved) setFresh([]);
   };
   const line = (i: number, next: Partial<Line>) => setFresh((list) => list.map((x, n) => (n === i ? { ...x, ...next } : x)));
   return (
-    <Modal open size="sm" onClose={onClose} title="Stationery in the store" description="Heads choose from this list. When you press Done on a request, the numbers go down by themselves.">
+    <Modal open size="sm" onClose={onClose} title={kind === 'housekeeping' ? 'Housekeeping materials in the store' : 'Stationery in the store'} description={`${kind === 'housekeeping' ? 'The housekeeping supervisor chooses' : 'Heads choose'} from this list. When you press Handed over on a request, the numbers go down by themselves.`}>
       <form className="touch space-y-4" onSubmit={(e) => void save(e)}>
         {!stock && !error && <Skeleton lines={5} />}
-        {stock && stock.stores.length > 1 && <Field label="Store"><select className="input" value={stock.locationId} disabled={busy} onChange={(e) => { const id = e.target.value; setFresh([]); void run(() => api.get<StoreStock>(`/support-requests/stationery?locationId=${id}`)); }}>{stock.stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>}
-        {stock && stock.items.length === 0 && fresh.length === 0 && <p className="text-sm text-ink-700">The list is empty. Until you add something, heads write what they need in their own words.</p>}
+        {stock && stock.stores.length > 1 && <Field label="Store"><select className="input" value={stock.locationId} disabled={busy} onChange={(e) => { const id = e.target.value; setFresh([]); void run(() => api.get<StoreStock>(`/support-requests/stationery?kind=${kind}&locationId=${id}`)); }}>{stock.stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>}
+        {stock && stock.items.length === 0 && fresh.length === 0 && <p className="text-sm text-ink-700">The list is empty. {kind === 'housekeeping' ? 'Until you add something, the housekeeping supervisor writes what is needed in their own words.' : 'Until you add something, heads write what they need in their own words.'}</p>}
         {stock && stock.items.length > 0 && (
           <ul className="divide-y divide-ink-100 rounded-lg border border-ink-200">
             {stock.items.map((i) => (
@@ -392,7 +411,7 @@ function StationeryModal({ onClose }: { onClose: () => void }) {
         {stock && (
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn-ghost -ml-2" onClick={() => setFresh((list) => [...list, { name: '', quantity: '' }])}><Icon name="plus" size={18} /> Add an item</button>
-            {stock.items.length === 0 && fresh.length === 0 && <button type="button" className="btn-secondary" onClick={() => setFresh(USUAL_ITEMS.map((name) => ({ name, quantity: '' })))}>Start with the usual items</button>}
+            {stock.items.length === 0 && fresh.length === 0 && <button type="button" className="btn-secondary" onClick={() => setFresh(usual.map((name) => ({ name, quantity: '' })))}>Start with the usual items</button>}
           </div>
         )}
         {fresh.length > 0 && <p className="text-sm text-ink-600">Lines without a number are not saved.</p>}
@@ -408,7 +427,10 @@ function StationeryModal({ onClose }: { onClose: () => void }) {
 
 const ASK: Record<Exclude<Status, 'open'>, [string, string]> = { in_progress: ['Start work on this?', 'Start work'], done: ['Is this done?', 'Yes, done'], declined: ['Not possible?', 'Send answer'], cancelled: ['Take this request back?', 'Take back'] };
 
+const ASK_SUPPLY: Partial<typeof ASK> = { in_progress: ['Accept this request?', 'Accept'], done: ['Did you hand this over?', 'Yes, handed over'] };
+
 function AnswerModal({ request, status, onClose, onDone }: { request: Request; status: Exclude<Status, 'open'>; onClose: () => void; onDone: () => void }) {
+  const [title, button] = (isSupply(request.kind) && ASK_SUPPLY[status]) || ASK[status];
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -424,13 +446,13 @@ function AnswerModal({ request, status, onClose, onDone }: { request: Request; s
     }
   };
   return (
-    <Modal open size="sm" onClose={onClose} title={ASK[status][0]} description={request.subject}>
+    <Modal open size="sm" onClose={onClose} title={title} description={request.subject}>
       <form className="touch space-y-4" onSubmit={(e) => void save(e)}>
         {status !== 'cancelled' && <Field label={status === 'declined' ? 'Why not?' : 'Note (optional)'} required={status === 'declined'}><input className="input" maxLength={500} required={status === 'declined'} value={note} onChange={(e) => setNote(e.target.value)} /></Field>}
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={onClose}>Back</button>
-          <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : ASK[status][1]}</button>
+          <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : button}</button>
         </div>
       </form>
     </Modal>

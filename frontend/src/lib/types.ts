@@ -32,6 +32,12 @@ export interface CurrentUser {
   isSectionHead?: boolean;
   /** Sees only the head screens (lib/headPages.ts). */
   headView?: boolean;
+  /** Looks after the billing counters only: no stock and no deadlines. */
+  biller?: boolean;
+  /** Packing or housekeeping supervisor: what they ask the Junior Admin Manager for. */
+  packing?: boolean;
+  housekeeping?: boolean;
+  seesCarryBags?: boolean;
   decidesEmployeeRequests?: boolean;
   seesHeadLocations?: boolean;
   seesHeadsWork?: boolean;
@@ -125,6 +131,9 @@ export interface TaskSummary {
   metricLabel?: string | null;
   metricValue?: number | null;
   metricUnit?: string | null;
+  /** Photos added to the task, and what was written when it was finished (lists only). */
+  photoIds?: number[];
+  note?: string | null;
   verificationStatus?: string | null;
   assignments?: {
     id: number;

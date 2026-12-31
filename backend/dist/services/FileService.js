@@ -176,6 +176,15 @@ export class FileService {
         const { SupportRequestService } = await import('./SupportRequestService.js');
         if (await SupportRequestService.mayReadPhoto(user, fileId))
             return file;
+        const { LeaveService } = await import('./LeaveService.js');
+        if (await LeaveService.mayReadPaper(user, fileId))
+            return file;
+        const { TaskService } = await import('./TaskService.js');
+        if (await TaskService.mayReadFile(user, fileId))
+            return file;
+        const { HeadWorkService } = await import('./HeadWorkService.js');
+        if (await HeadWorkService.mayReadProof(user, fileId))
+            return file;
         throw ApiError.forbidden('You do not have access to this file.');
     }
     static absolutePath(storageKey) {
@@ -198,6 +207,10 @@ export class FileService {
         const file = await FileService.getForUser(fileId, user);
         if (Number(file.owner_id) !== user.id && !user.permissions.includes('employees.manage')) {
             throw ApiError.forbidden('You cannot delete this file.');
+        }
+        // The proof of a task stays with it.
+        if (await queryOne('SELECT id FROM task_attachments WHERE file_id = ? LIMIT 1', [fileId])) {
+            throw ApiError.conflict('This photo belongs to a task and cannot be deleted.');
         }
         await fs.unlink(FileService.absolutePath(file.storage_key)).catch(() => undefined);
         await execute('DELETE FROM files WHERE id = ?', [fileId]);

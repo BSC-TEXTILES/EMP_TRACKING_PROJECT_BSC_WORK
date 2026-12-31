@@ -701,7 +701,7 @@ export default function DailyReports() {
                     key={report.id}
                     className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-ink-50 transition-colors"
                   >
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 basis-full sm:basis-0">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-bold text-ink-900">{formatDate(report.reportDate)}</span>
                         <StatusBadge status={report.status} />
@@ -826,7 +826,7 @@ export default function DailyReports() {
                     key={report.id}
                     className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5 hover:bg-ink-50 transition-colors"
                   >
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 basis-full sm:basis-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-bold text-ink-900">{report.employeeName}</span>
                         <span className="font-mono text-xs text-ink-500">({report.employeeCode})</span>

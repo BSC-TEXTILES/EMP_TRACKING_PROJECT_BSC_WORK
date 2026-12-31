@@ -19,13 +19,12 @@ export function LeaveFor({ employeeId, name, onClose, onDone }: { employeeId: nu
   const [from, setFrom] = useState(todayDateString());
   const [to, setTo] = useState(todayDateString());
   const [reason, setReason] = useState('');
-  const [hrId, setHrId] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api.get<Options>(`/leave/for/${employeeId}`).then((o) => { setOptions(o); setHrId(String(o.route.hrApprovers[0]?.id ?? '')); }).catch((e) => setError(errorMessage(e)));
+    api.get<Options>(`/leave/for/${employeeId}`).then(setOptions).catch((e) => setError(errorMessage(e)));
   }, [employeeId]);
 
   const type = options?.balances.find((b) => String(b.leaveTypeId) === typeId);
@@ -37,7 +36,7 @@ export function LeaveFor({ employeeId, name, onClose, onDone }: { employeeId: nu
       const documentFileId = file ? (await api.uploadFile(file)).id : undefined;
       const half = length !== 'days';
       const res = await api.post<{ days: number }>(`/leave/for/${employeeId}`, {
-        leaveTypeId: Number(typeId), startDate: from, endDate: half ? from : to, reason: reason.trim() || null, hrApproverId: Number(hrId) || undefined, documentFileId,
+        leaveTypeId: Number(typeId), startDate: from, endDate: half ? from : to, reason: reason.trim() || null, documentFileId,
         ...(half ? { isHalfDay: true, halfDaySlot: length } : {}),
       });
       success(`Leave for ${name} sent to HR: ${res.days} ${res.days === 1 ? 'day' : 'days'}.`);
@@ -76,9 +75,7 @@ export function LeaveFor({ employeeId, name, onClose, onDone }: { employeeId: nu
           <Field label="Reason (optional)"><input className="input" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
           {type?.requiresDocument && <Field label="Supporting document" required><input type="file" className="input" required accept="image/*,application/pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></Field>}
           {options.route.hrApprovers.length > 1 && (
-            <Field label="HR who decides">
-              <select className="input" value={hrId} onChange={(e) => setHrId(e.target.value)}>{options.route.hrApprovers.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}</select>
-            </Field>
+            <p className="text-sm text-ink-700"><span>Goes to HR. Any one of them can answer:</span> <strong className="font-semibold">{options.route.hrApprovers.map((h) => h.name).join(', ')}</strong></p>
           )}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           <div className="flex justify-end gap-2">

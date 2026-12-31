@@ -5,6 +5,8 @@ export interface TaskListSummary {
   overdue: number;
   completed: number;
   cancelled: number;
+  /** Still open from before the chosen day. */
+  olderOpen?: number;
   byStatus: Record<string, number>;
   stages: Record<StageId, number>;
 }
