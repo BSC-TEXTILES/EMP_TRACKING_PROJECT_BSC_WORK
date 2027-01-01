@@ -59,6 +59,7 @@ import { departmentIssuesRouter } from './departmentIssues.js';
 import { departmentEodRouter } from './departmentEod.js';
 import { consolidatedEodRouter } from './consolidatedEod.js';
 import { whatsappEodRouter } from './whatsappEod.js';
+import { billingRouter } from './billing.js';
 import { asyncHandler } from '../lib/http.js';
 export const apiRouter = Router();
 apiRouter.get('/live', (_req, res) => { res.json({ status: 'ok' }); });
@@ -136,4 +137,5 @@ apiRouter.use('/department-issues', departmentIssuesRouter);
 apiRouter.use('/department-eod', departmentEodRouter);
 apiRouter.use('/consolidated-eod', consolidatedEodRouter);
 apiRouter.use('/whatsapp-eod', whatsappEodRouter);
+apiRouter.use('/billing', billingRouter);
 //# sourceMappingURL=index.js.map

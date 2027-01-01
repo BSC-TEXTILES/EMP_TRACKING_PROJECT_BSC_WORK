@@ -5,7 +5,7 @@ async function safeAlter(sql: string): Promise<void> {
     await execute(sql);
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code;
-    if (code !== 'ER_DUP_FIELDNAME' && code !== 'ER_DUP_KEYNAME' && code !== 'ER_CANT_DROP_FIELD_OR_KEY') {
+    if (code !== 'ER_DUP_FIELDNAME' && code !== 'ER_DUP_KEYNAME' && code !== 'ER_CANT_DROP_FIELD_OR_KEY' && code !== 'ER_FK_DUP_NAME') {
       console.warn('[ensureStoreOpsSchema] alter note:', code || (err as Error)?.message);
     }
   }
@@ -1087,4 +1087,156 @@ async function ensureTaskAssignment(): Promise<void> {
     recorded_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     KEY idx_hlp_employee (employee_id, recorded_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+  // ---- Billing Management & Pending Bills ----
+  await safeExec(`CREATE TABLE IF NOT EXISTS billing_customers (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(160) NOT NULL,
+    phone VARCHAR(30) NULL,
+    email VARCHAR(160) NULL,
+    address VARCHAR(500) NULL,
+    gstin VARCHAR(30) NULL,
+    location_id BIGINT UNSIGNED NULL,
+    created_by BIGINT UNSIGNED NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    KEY idx_bc_phone (phone),
+    KEY idx_bc_name (name),
+    KEY idx_bc_loc (location_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+  await safeExec(`CREATE TABLE IF NOT EXISTS bills (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    bill_number VARCHAR(64) NOT NULL,
+    customer_id BIGINT UNSIGNED NULL,
+    customer_name VARCHAR(160) NOT NULL,
+    customer_phone VARCHAR(30) NULL,
+    customer_details VARCHAR(500) NULL,
+    bill_date DATE NOT NULL,
+    due_date DATE NOT NULL,
+    location_id BIGINT UNSIGNED NOT NULL,
+    employee_id BIGINT UNSIGNED NULL,
+    subtotal DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    discount_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    tax_rate DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+    tax_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    grand_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    paid_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    pending_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    status ENUM('pending','partially_paid','fully_paid','overdue','cancelled','refunded') NOT NULL DEFAULT 'pending',
+    last_payment_date DATETIME(3) NULL,
+    notes TEXT NULL,
+    created_by BIGINT UNSIGNED NOT NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    cancelled_by BIGINT UNSIGNED NULL,
+    cancelled_at DATETIME(3) NULL,
+    cancel_reason VARCHAR(500) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_bills_number (bill_number),
+    KEY idx_bills_loc_status_date (location_id, status, bill_date),
+    KEY idx_bills_due_status (due_date, status),
+    KEY idx_bills_phone (customer_phone),
+    KEY idx_bills_emp (employee_id),
+    CONSTRAINT fk_bills_customer FOREIGN KEY (customer_id) REFERENCES billing_customers (id) ON DELETE SET NULL,
+    CONSTRAINT fk_bills_location FOREIGN KEY (location_id) REFERENCES locations (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_bills_employee FOREIGN KEY (employee_id) REFERENCES employees (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+  await safeExec(`CREATE TABLE IF NOT EXISTS bill_line_items (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    bill_id BIGINT UNSIGNED NOT NULL,
+    item_order INT UNSIGNED NOT NULL DEFAULT 1,
+    description VARCHAR(255) NOT NULL,
+    quantity DECIMAL(12,2) NOT NULL DEFAULT 1.00,
+    unit_price DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    discount_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    tax_rate DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+    tax_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    line_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    KEY idx_bli_bill (bill_id, item_order),
+    CONSTRAINT fk_bli_bill FOREIGN KEY (bill_id) REFERENCES bills (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+  await safeExec(`CREATE TABLE IF NOT EXISTS bill_payments (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    payment_number VARCHAR(64) NOT NULL,
+    bill_id BIGINT UNSIGNED NOT NULL,
+    amount DECIMAL(14,2) NOT NULL,
+    payment_date DATETIME(3) NOT NULL,
+    payment_method ENUM('cash','upi','card','bank_transfer','cheque','other') NOT NULL DEFAULT 'cash',
+    reference_number VARCHAR(120) NULL,
+    remarks TEXT NULL,
+    verification_status ENUM('recorded','verified','reversed','refunded') NOT NULL DEFAULT 'recorded',
+    idempotency_key VARCHAR(80) NULL,
+    recorded_by BIGINT UNSIGNED NOT NULL,
+    verified_by BIGINT UNSIGNED NULL,
+    verified_at DATETIME(3) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_bp_number (payment_number),
+    UNIQUE KEY uq_bp_idempotency (bill_id, idempotency_key),
+    KEY idx_bp_bill_date (bill_id, payment_date),
+    KEY idx_bp_method (payment_method),
+    CONSTRAINT fk_bp_bill FOREIGN KEY (bill_id) REFERENCES bills (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+  await safeExec(`CREATE TABLE IF NOT EXISTS bill_attachments (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    bill_id BIGINT UNSIGNED NOT NULL,
+    payment_id BIGINT UNSIGNED NULL,
+    file_id BIGINT UNSIGNED NOT NULL,
+    attachment_type ENUM('bill_image','scanned_invoice','payment_receipt','upi_screenshot','bank_proof','cheque_image','document') NOT NULL DEFAULT 'bill_image',
+    caption VARCHAR(255) NULL,
+    uploaded_by BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_ba_bill (bill_id),
+    KEY idx_ba_payment (payment_id),
+    CONSTRAINT fk_ba_bill FOREIGN KEY (bill_id) REFERENCES bills (id) ON DELETE CASCADE,
+    CONSTRAINT fk_ba_payment FOREIGN KEY (payment_id) REFERENCES bill_payments (id) ON DELETE SET NULL,
+    CONSTRAINT fk_ba_file FOREIGN KEY (file_id) REFERENCES files (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+  await safeExec(`CREATE TABLE IF NOT EXISTS bill_activity_logs (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    bill_id BIGINT UNSIGNED NOT NULL,
+    payment_id BIGINT UNSIGNED NULL,
+    action VARCHAR(60) NOT NULL,
+    summary VARCHAR(255) NOT NULL,
+    details_json JSON NULL,
+    actor_id BIGINT UNSIGNED NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_bal_bill (bill_id, created_at),
+    CONSTRAINT fk_bal_bill FOREIGN KEY (bill_id) REFERENCES bills (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+
+  // Seed billing permissions and assign defaults to admin / manager / billing roles
+  const billingPerms: Array<[string, string]> = [
+    ['billing.view', 'View bills and pending bills'],
+    ['billing.create', 'Create new bills'],
+    ['billing.edit', 'Edit existing bills'],
+    ['billing.pay', 'Record bill payments'],
+    ['billing.verify', 'Verify or reverse recorded payments'],
+    ['billing.cancel', 'Cancel bills'],
+    ['billing.refund', 'Process bill refunds'],
+    ['billing.export', 'Export billing reports'],
+    ['billing.attachments.delete', 'Delete bill and payment attachments'],
+  ];
+  for (const [code, description] of billingPerms) {
+    await safeExec('INSERT IGNORE INTO permissions (code, description) VALUES (?, ?)', [code, description]);
+  }
+  await safeExec(
+    `INSERT IGNORE INTO role_permissions (role_id, permission_id)
+     SELECT r.id, p.id
+     FROM roles r
+     JOIN permissions p ON p.code LIKE 'billing.%'
+     WHERE r.slug IN ('super_admin', 'admin', 'store_manager', 'billing_supervisor')`,
+  );
+  await safeExec(
+    `INSERT IGNORE INTO role_permissions (role_id, permission_id)
+     SELECT r.id, p.id
+     FROM roles r
+     JOIN permissions p ON p.code IN ('billing.view', 'billing.create', 'billing.pay', 'billing.export')
+     WHERE r.slug IN ('hr', 'hr_manager', 'department_head', 'section_supervisor', 'junior_admin_manager')`,
+  );
 }

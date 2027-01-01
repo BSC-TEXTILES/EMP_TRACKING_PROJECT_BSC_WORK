@@ -80,6 +80,9 @@ const DepartmentIssues = lazyWithRetry(() => import('./pages/DepartmentIssues'),
 const DepartmentEod = lazyWithRetry(() => import('./pages/DepartmentEod'), 'department-eod');
 const ConsolidatedEodDashboard = lazyWithRetry(() => import('./pages/ConsolidatedEodDashboard'), 'consolidated-eod');
 const WhatsAppEodSharing = lazyWithRetry(() => import('./pages/WhatsAppEodSharing'), 'whatsapp-eod');
+const BillingPage = lazyWithRetry(() => import('./pages/billing/BillingPage'), 'billing');
+const PendingBillsPage = lazyWithRetry(() => import('./pages/billing/PendingBillsPage'), 'pending-bills');
+const BillDetailPage = lazyWithRetry(() => import('./pages/billing/BillDetailPage'), 'bill-detail');
 
 function FullPageLoader() {
   return (
@@ -248,6 +251,9 @@ export function App() {
           <Route path="department-eod" element={<DepartmentEod />} />
           <Route path="consolidated-eod" element={<RequireAdmin><ConsolidatedEodDashboard /></RequireAdmin>} />
           <Route path="whatsapp-eod" element={<RequireAdmin><WhatsAppEodSharing /></RequireAdmin>} />
+          <Route path="billing" element={<BillingPage />} />
+          <Route path="pending-bills" element={<PendingBillsPage />} />
+          <Route path="billing/:id" element={<BillDetailPage />} />
           <Route path="tasks" element={<Tasks />} />
           <Route path="daily-figures" element={<DailyFigures />} />
           <Route path="reports" element={<DailyReports />} />

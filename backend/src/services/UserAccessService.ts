@@ -173,6 +173,19 @@ export const MODULE_CATALOG: ModuleDefinition[] = [
     },
   },
   {
+    key: 'billing',
+    label: 'Billing & Pending Bills',
+    category: 'MALL OPERATIONS',
+    actions: {
+      view: ['billing.view'],
+      create: ['billing.create'],
+      edit: ['billing.edit'],
+      delete: ['billing.cancel', 'billing.attachments.delete'],
+      export: ['billing.export'],
+      approve: ['billing.pay', 'billing.verify', 'billing.refund'],
+    },
+  },
+  {
     key: 'chat',
     label: 'Messages & Groups',
     category: 'WORKSPACE & HRMS',

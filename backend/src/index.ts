@@ -458,20 +458,56 @@ async function ensureDatabaseReady(): Promise<void> {
 
 export async function main(): Promise<void> {
   process.on('unhandledRejection', (reason) => console.error('[process] unhandled promise rejection', reason));
+  const app = createApp();
+  const server = http.createServer(app);
+  initRealtime(server);
+
+  // Bind HTTP port immediately so Hostinger / Passenger lsnode never times out waiting for listen().
+  const rawPort = process.env.PORT;
+  const isPassenger = (typeof (global as any).PhusionPassenger !== 'undefined') ||
+    rawPort === 'passenger' ||
+    (typeof rawPort === 'string' && (rawPort.startsWith('/') || rawPort.startsWith('\\\\.\\pipe\\')));
+
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    console.error('[server] HTTP server listen error:', err);
+  });
+
+  if (isPassenger) {
+    const target = (rawPort && rawPort !== 'passenger') ? rawPort : 'passenger';
+    server.listen(target, () => {
+      console.log(`\n  ${config.appName} API ready under Passenger / LiteSpeed socket: ${target}`);
+      console.log(`  Environment: ${config.env} · Timezone: ${config.timezone}`);
+      console.log(`  Health: /api/health\n`);
+    });
+  } else {
+    const PORT = Number(process.env.PORT) || config.port || 3000;
+    server.listen(PORT, () => {
+      console.log(`\n  ${config.appName} API ready on port ${PORT}`);
+      console.log(`  Environment: ${config.env} · Timezone: ${config.timezone}`);
+      console.log(`  Health: /api/health\n`);
+    });
+  }
+
+  const shutdown = (signal: string) => {
+    console.log(`\n[shutdown] ${signal} received, closing server`);
+    server.close(() => {
+      void closePool().finally(() => process.exit(0));
+    });
+    setTimeout(() => process.exit(0), 10_000).unref();
+  };
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+
   try {
     await recoverPendingInstallation();
   } catch (err) {
     console.error('[startup] Could not recover pending installation; continuing.', err);
   }
-  const app = createApp();
   try {
     await FileService.ensureStorage();
   } catch (err) {
     console.error('[startup] Could not prepare upload storage; uploads may fail.', err);
   }
-
-  const server = http.createServer(app);
-  initRealtime(server);
 
   if (needsSetup()) {
     configStore.setupCode();
@@ -522,41 +558,6 @@ export async function main(): Promise<void> {
     else if (scanMode() === 'required') console.warn('  Uploads: DISABLED — UPLOAD_SCAN_MODE=required but CLAMAV_HOST is not set');
     else console.log('  Uploads: content-verified (set CLAMAV_HOST to add virus scanning)');
   }).catch(() => undefined);
-
-  const rawPort = process.env.PORT;
-  const isPassenger = (typeof (global as any).PhusionPassenger !== 'undefined') ||
-    rawPort === 'passenger' ||
-    (typeof rawPort === 'string' && (rawPort.startsWith('/') || rawPort.startsWith('\\\\.\\pipe\\')));
-
-  server.on('error', (err: NodeJS.ErrnoException) => {
-    console.error('[server] HTTP server listen error:', err);
-  });
-
-  if (isPassenger) {
-    const target = (rawPort && rawPort !== 'passenger') ? rawPort : 'passenger';
-    server.listen(target, () => {
-      console.log(`\n  ${config.appName} API ready under Passenger / LiteSpeed socket: ${target}`);
-      console.log(`  Environment: ${config.env} · Timezone: ${config.timezone}`);
-      console.log(`  Health: /api/health\n`);
-    });
-  } else {
-    const PORT = Number(process.env.PORT) || config.port || 3000;
-    server.listen(PORT, () => {
-      console.log(`\n  ${config.appName} API ready on port ${PORT}`);
-      console.log(`  Environment: ${config.env} · Timezone: ${config.timezone}`);
-      console.log(`  Health: /api/health\n`);
-    });
-  }
-
-  const shutdown = (signal: string) => {
-    console.log(`\n[shutdown] ${signal} received, closing server`);
-    server.close(() => {
-      void closePool().finally(() => process.exit(0));
-    });
-    setTimeout(() => process.exit(0), 10_000).unref();
-  };
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
 if (process.env.NODE_ENV !== 'test') {
