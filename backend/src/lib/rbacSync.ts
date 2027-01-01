@@ -16,7 +16,11 @@ export async function syncRbac(): Promise<{ newPermissions: string[]; newRoles: 
   const existing = new Set((await query<{ code: string }>('SELECT code FROM permissions')).map((p) => p.code));
   const newPermissions: string[] = [];
   for (const permission of PERMISSION_DEFINITIONS) {
-    if (existing.has(permission.code)) continue;
+    if (existing.has(permission.code)) {
+      // The billing permissions were first added without a module, so Roles listed them under an empty name.
+      await execute("UPDATE permissions SET module = ?, action = ? WHERE code = ? AND module = ''", [permission.module, permission.action, permission.code]);
+      continue;
+    }
     await execute('INSERT IGNORE INTO permissions (code, module, action, description) VALUES (?, ?, ?, ?)', [
       permission.code,
       permission.module,

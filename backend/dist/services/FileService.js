@@ -182,6 +182,9 @@ export class FileService {
         const { TaskService } = await import('./TaskService.js');
         if (await TaskService.mayReadFile(user, fileId))
             return file;
+        const { BillingService } = await import('./BillingService.js');
+        if (await BillingService.mayReadFile(user, fileId))
+            return file;
         const { HeadWorkService } = await import('./HeadWorkService.js');
         if (await HeadWorkService.mayReadProof(user, fileId))
             return file;

@@ -26,4 +26,5 @@ function runTsx(args: string[]): void {
 export default function setup(): void {
   runTsx(['tests/reset-test-db.ts']);
   runTsx(['src/db/seed.ts', '--demo']);
+  runTsx(['tests/clear-seeded-holidays.ts']);
 }

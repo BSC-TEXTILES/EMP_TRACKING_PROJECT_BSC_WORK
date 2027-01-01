@@ -56,6 +56,9 @@
     "@capacitor/android": "^8.7.2",
     "@capacitor/ios": "^8.7.2",
     "@capacitor/core": "^8.7.2",
-    "@capacitor/cli": "^8.7.2"
+    "@capacitor/cli": "^8.7.2",
+    "rimraf": {
+      "glob": "^15.0.21"
+    }
   }
 }

@@ -2,10 +2,12 @@ import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
+import { addDays, localDate, toIso, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { allowedLocationIds, assertLocationAccess } from '../lib/scope.js';
 import { getIO } from '../realtime/io.js';
 import type { AuthUser } from './AuthService.js';
+import { FileService } from './FileService.js';
 
 export type BillStatus =
   | 'pending'
@@ -112,19 +114,32 @@ function resolveBillStatus(grandTotal: number, paidAmount: number, dueDate: stri
   const pending = round2(Math.max(0, grandTotal - paidAmount));
   if (pending <= 0 && grandTotal > 0) return 'fully_paid';
   if (pending <= 0 && grandTotal === 0) return 'fully_paid';
-  const today = new Date().toISOString().slice(0, 10);
-  if (dueDate && dueDate < today) return 'overdue';
+  if (dueDate && dueDate < today()) return 'overdue';
   if (paidAmount > 0) return 'partially_paid';
   return 'pending';
+}
+
+const TIMESTAMPS = ['createdAt', 'updatedAt', 'paymentDate', 'lastPaymentDate', 'verifiedAt', 'cancelledAt'];
+/** The database returns UTC without a zone, which a browser takes for its own time. */
+function withIsoTimes(row: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...row };
+  for (const key of TIMESTAMPS) if (out[key]) out[key] = toIso(out[key] as string);
+  return out;
+}
+
+/** A file can be put on a bill only by somebody who may open it. */
+async function assertFilesReadable(user: AuthUser, items: { fileId: number }[] = []): Promise<void> {
+  for (const item of items) await FileService.getForUser(item.fileId, user);
 }
 
 async function syncOverdueBills(): Promise<void> {
   await execute(
     `UPDATE bills
      SET status = 'overdue'
-     WHERE due_date < CURDATE()
+     WHERE due_date < ?
        AND pending_amount > 0
        AND status IN ('pending', 'partially_paid')`,
+    [today()],
   );
 }
 
@@ -193,28 +208,11 @@ async function notifyStoreManagers(locationId: number, actorId: number, title: s
 }
 
 function resolveDateRange(preset?: string, from?: string, to?: string): { dateFrom?: string; dateTo?: string } {
-  const today = new Date();
-  const fmt = (d: Date) => d.toISOString().slice(0, 10);
-  if (preset === 'today') {
-    const t = fmt(today);
-    return { dateFrom: t, dateTo: t };
-  }
-  if (preset === 'yesterday') {
-    const y = new Date(today);
-    y.setDate(y.getDate() - 1);
-    const s = fmt(y);
-    return { dateFrom: s, dateTo: s };
-  }
-  if (preset === '7d') {
-    const s = new Date(today);
-    s.setDate(s.getDate() - 6);
-    return { dateFrom: fmt(s), dateTo: fmt(today) };
-  }
-  if (preset === '30d') {
-    const s = new Date(today);
-    s.setDate(s.getDate() - 29);
-    return { dateFrom: fmt(s), dateTo: fmt(today) };
-  }
+  const day = today();
+  if (preset === 'today') return { dateFrom: day, dateTo: day };
+  if (preset === 'yesterday') return { dateFrom: addDays(day, -1), dateTo: addDays(day, -1) };
+  if (preset === '7d') return { dateFrom: addDays(day, -6), dateTo: day };
+  if (preset === '30d') return { dateFrom: addDays(day, -29), dateTo: day };
   if (from || to) return { dateFrom: from || undefined, dateTo: to || undefined };
   return {};
 }
@@ -279,11 +277,11 @@ function buildBillWhere(
     params.push(filters.dueTo);
   }
   if (filters.dueOnly === 'today') {
-    where.push("b.due_date = CURDATE() AND b.pending_amount > 0 AND b.status NOT IN ('cancelled', 'refunded')");
+    where.push(`b.due_date = '${today()}' AND b.pending_amount > 0 AND b.status NOT IN ('cancelled', 'refunded')`);
   } else if (filters.dueOnly === 'overdue') {
-    where.push("(b.status = 'overdue' OR (b.due_date < CURDATE() AND b.pending_amount > 0 AND b.status NOT IN ('cancelled', 'refunded')))");
+    where.push(`(b.status = 'overdue' OR (b.due_date < '${today()}' AND b.pending_amount > 0 AND b.status NOT IN ('cancelled', 'refunded')))`);
   } else if (filters.dueOnly === 'upcoming') {
-    where.push("b.due_date > CURDATE() AND b.pending_amount > 0 AND b.status NOT IN ('cancelled', 'refunded')");
+    where.push(`b.due_date > '${today()}' AND b.pending_amount > 0 AND b.status NOT IN ('cancelled', 'refunded')`);
   }
   if (filters.minOutstanding !== undefined && Number.isFinite(filters.minOutstanding)) {
     where.push('b.pending_amount >= ?');
@@ -302,7 +300,27 @@ function buildBillWhere(
   return { whereSql: where.join(' AND '), params };
 }
 
+/** More than this in one file is refused rather than cut off. */
+const EXPORT_MAX = 10000;
+
 export class BillingService {
+  /** Photos and receipts of a bill open for everybody who may open the bill. */
+  static async mayReadFile(user: AuthUser, fileId: number): Promise<boolean> {
+    if (!hasBillingPerm(user, 'billing.view')) return false;
+    const bills = await query<{ location_id: number }>(
+      'SELECT DISTINCT b.location_id FROM bill_attachments ba JOIN bills b ON b.id = ba.bill_id WHERE ba.file_id = ?',
+      [fileId],
+    ).catch((error: { code?: string }) => {
+      // The bills are added when the server starts; until then no file belongs to one.
+      if (error?.code === 'ER_NO_SUCH_TABLE') return [];
+      throw error;
+    });
+    for (const bill of bills) {
+      if (await assertLocationAccess(user, Number(bill.location_id)).then(() => true, () => false)) return true;
+    }
+    return false;
+  }
+
   static async getDashboard(
     user: AuthUser,
     filters: { locationId?: number; preset?: string; from?: string; to?: string },
@@ -330,8 +348,8 @@ export class BillingService {
          SUM(CASE WHEN b.status = 'partially_paid' THEN 1 ELSE 0 END) AS partiallyPaidCount,
          SUM(CASE WHEN b.status = 'fully_paid' THEN 1 ELSE 0 END) AS fullyPaidCount,
          SUM(CASE WHEN b.status = 'overdue' THEN 1 ELSE 0 END) AS overdueCount,
-         SUM(CASE WHEN b.due_date = CURDATE() AND b.pending_amount > 0 AND b.status NOT IN ('cancelled','refunded') THEN 1 ELSE 0 END) AS dueTodayCount,
-         SUM(CASE WHEN b.due_date > CURDATE() AND b.pending_amount > 0 AND b.status NOT IN ('cancelled','refunded') THEN 1 ELSE 0 END) AS upcomingDueCount,
+         SUM(CASE WHEN b.due_date = '${today()}' AND b.pending_amount > 0 AND b.status NOT IN ('cancelled','refunded') THEN 1 ELSE 0 END) AS dueTodayCount,
+         SUM(CASE WHEN b.due_date > '${today()}' AND b.pending_amount > 0 AND b.status NOT IN ('cancelled','refunded') THEN 1 ELSE 0 END) AS upcomingDueCount,
          SUM(CASE WHEN b.status = 'cancelled' THEN 1 ELSE 0 END) AS cancelledCount,
          SUM(CASE WHEN b.status = 'refunded' THEN 1 ELSE 0 END) AS refundedCount
        FROM bills b
@@ -349,8 +367,8 @@ export class BillingService {
          COALESCE(SUM(b.pending_amount), 0) AS totalOutstandingAmount,
          SUM(CASE WHEN b.status = 'partially_paid' THEN 1 ELSE 0 END) AS partiallyPaidPendingCount,
          SUM(CASE WHEN b.status = 'overdue' THEN 1 ELSE 0 END) AS overduePendingCount,
-         SUM(CASE WHEN b.due_date = CURDATE() THEN 1 ELSE 0 END) AS dueTodayPendingCount,
-         SUM(CASE WHEN b.due_date > CURDATE() THEN 1 ELSE 0 END) AS upcomingDuePendingCount
+         SUM(CASE WHEN b.due_date = '${today()}' THEN 1 ELSE 0 END) AS dueTodayPendingCount,
+         SUM(CASE WHEN b.due_date > '${today()}' THEN 1 ELSE 0 END) AS upcomingDuePendingCount
        FROM bills b
        WHERE ${pendingLoc.whereSql}`,
       pendingLoc.params,
@@ -412,8 +430,8 @@ export class BillingService {
         dueTodayCount: Number(pendingTotals?.dueTodayPendingCount ?? 0),
         upcomingDueCount: Number(pendingTotals?.upcomingDuePendingCount ?? 0),
       },
-      recentBills,
-      recentPayments,
+      recentBills: recentBills.map(withIsoTimes),
+      recentPayments: recentPayments.map(withIsoTimes),
       permissions: {
         canCreate: hasBillingPerm(user, 'billing.create'),
         canEdit: hasBillingPerm(user, 'billing.edit'),
@@ -447,6 +465,7 @@ export class BillingService {
       page?: number;
       pageSize?: number;
     },
+    maxPageSize = 100,
   ) {
     assertBillingPerm(user, 'billing.view');
     await syncOverdueBills();
@@ -456,7 +475,7 @@ export class BillingService {
 
     const { whereSql, params } = buildBillWhere(allowedLocs, filters);
     const page = Math.max(1, Number(filters.page ?? 1));
-    const pageSize = Math.min(100, Math.max(1, Number(filters.pageSize ?? 25)));
+    const pageSize = Math.min(maxPageSize, Math.max(1, Number(filters.pageSize ?? 25)));
     const offset = (page - 1) * pageSize;
 
     const sortMap: Record<string, string> = {
@@ -499,7 +518,7 @@ export class BillingService {
     );
 
     return {
-      items,
+      items: items.map(withIsoTimes),
       total: Number(totalRow?.total ?? 0),
       page,
       pageSize,
@@ -584,15 +603,15 @@ export class BillingService {
     ]);
 
     return {
-      bill,
+      bill: withIsoTimes(bill),
       lineItems,
-      payments,
+      payments: payments.map(withIsoTimes),
       attachments: attachments.map((a) => ({
-        ...a,
+        ...withIsoTimes(a),
         url: `/api/files/${a.fileId}`,
         downloadUrl: `/api/files/${a.fileId}?download=1`,
       })),
-      activityLogs,
+      activityLogs: activityLogs.map(withIsoTimes),
     };
   }
 
@@ -620,6 +639,7 @@ export class BillingService {
   ) {
     assertBillingPerm(user, 'billing.create');
     await assertLocationAccess(user, input.locationId);
+    await assertFilesReadable(user, input.attachments);
 
     const calc = computeLineItems(input.lineItems, input.discountAmount ?? 0, input.taxRate ?? 0);
     const initialPaid = round2(Math.max(0, input.initialPaidAmount ?? 0));
@@ -919,7 +939,8 @@ export class BillingService {
     if (Number.isNaN(payTimestamp.getTime())) {
       throw ApiError.badRequest('Invalid payment date.');
     }
-    const payDateStr = payTimestamp.toISOString().slice(0, 10);
+    const payDateStr = localDate(payTimestamp);
+    await assertFilesReadable(user, input.attachments);
 
     const result = await transaction(async (conn) => {
       const [rows] = (await conn.query('SELECT * FROM bills WHERE id = ? FOR UPDATE', [billId])) as [
@@ -1077,6 +1098,14 @@ export class BillingService {
       if (!bill) throw ApiError.notFound('Bill not found.');
       await assertLocationAccess(user, Number(bill.location_id));
 
+      if (bill.status === 'cancelled' || bill.status === 'refunded') {
+        throw ApiError.badRequest(`Cannot change a payment of a ${bill.status} bill.`);
+      }
+      const current = String(payment.verification_status);
+      if (current === 'reversed' || current === 'refunded' || current === status) {
+        throw ApiError.badRequest(`This payment is already ${current}.`);
+      }
+
       await conn.query(
         `UPDATE bill_payments
          SET verification_status = ?, verified_by = ?, verified_at = NOW(3),
@@ -1177,6 +1206,7 @@ export class BillingService {
       if (!bill) throw ApiError.notFound('Bill not found.');
       await assertLocationAccess(user, Number(bill.location_id));
 
+      if (bill.status === 'refunded') throw ApiError.badRequest('Bill is already refunded.');
       if (Number(bill.paid_amount ?? 0) <= 0) {
         throw ApiError.badRequest('Only bills with received payments can be refunded.');
       }
@@ -1230,7 +1260,11 @@ export class BillingService {
     if (!bill) throw ApiError.notFound('Bill not found.');
     await assertLocationAccess(user, Number(bill.location_id));
 
+    await assertFilesReadable(user, items);
     for (const item of items) {
+      if (item.paymentId && !(await queryOne('SELECT id FROM bill_payments WHERE id = ? AND bill_id = ?', [item.paymentId, billId]))) {
+        throw ApiError.badRequest('This payment does not belong to the bill.');
+      }
       await execute(
         `INSERT INTO bill_attachments (bill_id, payment_id, file_id, attachment_type, caption, uploaded_by)
          VALUES (?, ?, ?, ?, ?, ?)`,
@@ -1368,10 +1402,11 @@ export class BillingService {
     filters: Parameters<typeof BillingService.listBills>[1],
   ): Promise<{ buffer: Buffer; filename: string; contentType: string }> {
     assertBillingPerm(user, 'billing.export');
-    const data = await this.listBills(user, { ...filters, page: 1, pageSize: 2000 });
+    const data = await this.listBills(user, { ...filters, page: 1, pageSize: EXPORT_MAX }, EXPORT_MAX);
+    if (data.total > EXPORT_MAX) throw ApiError.badRequest(`More than ${EXPORT_MAX} bills match. Choose a shorter period.`);
     const rows = data.items as Array<Record<string, unknown>>;
     const label = filters.mode === 'pending' ? 'pending-bills' : 'billing-register';
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = today();
 
     if (format === 'xlsx') {
       const wb = new ExcelJS.Workbook();
@@ -1431,7 +1466,7 @@ export class BillingService {
     doc.moveDown(0.6);
 
     doc.fontSize(8).font('Helvetica');
-    for (const r of rows.slice(0, 120)) {
+    for (const r of rows) {
       doc.text(
         `${r.billNumber} | ${String(r.billDate).slice(0, 10)} | ${r.locationCode} | ${r.customerName} (${r.customerPhone ?? '-'}) | Total: ${Number(r.grandTotal).toFixed(2)} | Paid: ${Number(r.paidAmount).toFixed(2)} | Pending: ${Number(r.pendingAmount).toFixed(2)} | ${String(r.status).toUpperCase()}`,
       );

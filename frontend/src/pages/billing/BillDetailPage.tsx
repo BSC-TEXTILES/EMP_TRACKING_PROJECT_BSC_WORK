@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, errorMessage, fileUrl } from '../../lib/api';
+import { formatDateTime } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/hooks';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -313,7 +314,7 @@ export default function BillDetailPage() {
               {payments.map((p) => (
                 <tr key={p.id}>
                   <td className="font-mono text-xs font-semibold">{p.paymentNumber}</td>
-                  <td className="text-xs whitespace-nowrap">{new Date(p.paymentDate).toLocaleString()}</td>
+                  <td className="text-xs whitespace-nowrap">{formatDateTime(p.paymentDate)}</td>
                   <td>{PAYMENT_METHOD_LABEL[p.paymentMethod]}</td>
                   <td className="font-mono text-xs">{p.referenceNumber ?? '—'}</td>
                   <td className="font-semibold text-emerald-700">{formatINR(p.amount)}</td>
@@ -386,7 +387,7 @@ export default function BillDetailPage() {
                 <div className="text-xs">
                   <p className="truncate font-semibold text-ink-900">{att.fileName}</p>
                   <p className="text-ink-500">{ATTACHMENT_TYPE_LABEL[att.attachmentType]} · {att.uploadedByName ?? 'Staff'}</p>
-                  <p className="text-ink-400">{new Date(att.createdAt).toLocaleString()}</p>
+                  <p className="text-ink-400">{formatDateTime(att.createdAt)}</p>
                 </div>
                 <div className="flex items-center justify-between gap-2 pt-1 print:hidden">
                   <a href={fileUrl(att.fileId, true)} className="btn-secondary btn-xs">
@@ -414,7 +415,7 @@ export default function BillDetailPage() {
                 <span className="font-semibold text-ink-900">{log.summary}</span>
                 {log.actorName && <span className="ml-2 text-ink-500">by {log.actorName}</span>}
               </div>
-              <span className="text-ink-400">{new Date(log.createdAt).toLocaleString()}</span>
+              <span className="text-ink-400">{formatDateTime(log.createdAt)}</span>
             </li>
           ))}
         </ul>

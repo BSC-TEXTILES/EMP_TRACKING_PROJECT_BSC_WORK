@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, downloadFile, errorMessage } from '../../lib/api';
+import { formatDateTime } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/hooks';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -435,7 +436,7 @@ export default function BillingPage() {
                       <td>{p.locationCode}</td>
                       <td>{PAYMENT_METHOD_LABEL[p.paymentMethod]}</td>
                       <td className="font-semibold text-emerald-700">{formatINR(p.amount)}</td>
-                      <td className="text-xs">{new Date(p.paymentDate).toLocaleString()}</td>
+                      <td className="text-xs">{formatDateTime(p.paymentDate)}</td>
                       <td className="text-xs">{p.recordedByName ?? '—'}</td>
                     </tr>
                   ))}

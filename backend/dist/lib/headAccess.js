@@ -38,7 +38,8 @@ export function headAccess(input) {
     if (!input.isHead || !(roleLevel < 40 || departmentHead) || administers) {
         return { headView: false, roleLevel, permissions };
     }
-    const allowed = permissions.filter((p) => HEAD_PERMISSIONS.has(p));
+    // Bills are the work of a biller, and of no other head.
+    const allowed = permissions.filter((p) => HEAD_PERMISSIONS.has(p) || (input.biller && p.startsWith('billing.')));
     // This role marks attendance and stock through its level, which is lowered here.
     if (departmentHead)
         allowed.push('attendance.manage', ...(input.biller ? [] : ['stock.view', 'stock.manage']));

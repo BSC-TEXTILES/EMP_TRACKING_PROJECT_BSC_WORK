@@ -4,6 +4,7 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../config.js';
+import { localAuth } from './localAuth.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const migrationCandidates = [
     path.resolve(here, '../../../database/migrations'),
@@ -74,6 +75,7 @@ export function structureOnly(sql) {
 async function ensureDatabase() {
     try {
         const root = await mysql.createConnection({
+            ...localAuth(config.db.host),
             host: config.db.host,
             port: config.db.port,
             user: config.db.user,
@@ -97,6 +99,7 @@ export async function runMigrations(db = config.db, createDatabase = true) {
     if (createDatabase)
         await ensureDatabase();
     const connection = await mysql.createConnection({
+        ...localAuth(db.host),
         host: db.host,
         port: db.port,
         user: db.user,

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, errorMessage, fileUrl } from '../../lib/api';
+import { todayDateString } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { Field, Modal } from '../../components/ui';
 import {
@@ -51,7 +52,7 @@ export default function CreateEditBillModal({
 }) {
   const toast = useToast();
   const isEdit = Boolean(initialBill?.id);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayDateString();
 
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);

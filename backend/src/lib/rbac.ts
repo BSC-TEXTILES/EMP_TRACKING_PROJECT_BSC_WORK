@@ -137,11 +137,25 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   { code: 'stock.verify', module: 'stock', action: 'verify', description: 'Verify and approve department stock reports' },
   { code: 'sop.manage', module: 'sop', action: 'manage', description: 'Configure role-wise SOP templates' },
   { code: 'sop.verify', module: 'sop', action: 'verify', description: 'Verify submitted role-wise SOP checklists' },
+  { code: 'billing.view', module: 'billing', action: 'view', description: 'View bills and pending bills' },
+  { code: 'billing.create', module: 'billing', action: 'create', description: 'Create new bills' },
+  { code: 'billing.edit', module: 'billing', action: 'edit', description: 'Edit existing bills' },
+  { code: 'billing.pay', module: 'billing', action: 'pay', description: 'Record bill payments' },
+  { code: 'billing.verify', module: 'billing', action: 'verify', description: 'Verify or reverse recorded payments' },
+  { code: 'billing.cancel', module: 'billing', action: 'cancel', description: 'Cancel bills' },
+  { code: 'billing.refund', module: 'billing', action: 'refund', description: 'Process bill refunds' },
+  { code: 'billing.export', module: 'billing', action: 'export', description: 'Export billing reports' },
+  { code: 'billing.attachments.delete', module: 'billing', action: 'attachments.delete', description: 'Delete bill and payment attachments' },
 ];
 
 export const P = Object.fromEntries(PERMISSION_DEFINITIONS.map((p) => [p.code, p.code])) as Record<string, string>;
 
 export const ALL_PERMISSIONS = PERMISSION_DEFINITIONS.map((p) => p.code);
+
+/** Everything with bills: the store manager and the billing supervisor. */
+const BILLING_ALL = ALL_PERMISSIONS.filter((code) => code.startsWith('billing.'));
+/** Bills without editing, verifying, cancelling or refunding. */
+const BILLING_BASIC = ['billing.view', 'billing.create', 'billing.pay', 'billing.export'];
 
 export const EMPLOYEE_BASE_PERMISSIONS = [
   'dashboard.view',
@@ -317,7 +331,7 @@ export const ROLE_DEFINITIONS: {
     category: 'management',
     level: 70,
     description: 'Owns a department, its people, delivery and KPIs.',
-    permissions: [...MANAGER_PERMISSIONS, 'kpi.view.all', 'notifications.send', 'jobs.view'],
+    permissions: [...MANAGER_PERMISSIONS, 'kpi.view.all', 'notifications.send', 'jobs.view', ...BILLING_BASIC],
   },
   {
     slug: 'manager',
@@ -333,7 +347,7 @@ export const ROLE_DEFINITIONS: {
     category: 'hr',
     level: 65,
     description: 'HR operations, employee records, leave and attendance governance.',
-    permissions: HR_PERMISSIONS,
+    permissions: [...HR_PERMISSIONS, ...BILLING_BASIC],
   },
   {
     slug: 'hr_executive',
@@ -375,7 +389,7 @@ export const ROLE_DEFINITIONS: {
     category: 'retail',
     level: 50,
     description: 'Retail location management with location-scoped access.',
-    permissions: [...MANAGER_PERMISSIONS, 'attendance.view.all', 'reports.view.all', 'hierarchy.view.all', 'groups.view.all', 'issues.view.all', 'stock.view', 'stock.manage', 'stock.verify', 'sop.manage', 'sop.verify', AUDIT_CONDUCT, AUDIT_VERIFY],
+    permissions: [...MANAGER_PERMISSIONS, 'attendance.view.all', 'reports.view.all', 'hierarchy.view.all', 'groups.view.all', 'issues.view.all', 'stock.view', 'stock.manage', 'stock.verify', 'sop.manage', 'sop.verify', AUDIT_CONDUCT, AUDIT_VERIFY, ...BILLING_ALL],
   },
   {
     slug: 'software_manager',
@@ -515,7 +529,7 @@ export const ROLE_DEFINITIONS: {
     category: 'retail',
     level: 32,
     description: 'Supervises an assigned store section.',
-    permissions: STORE_SUPERVISOR_PERMISSIONS,
+    permissions: [...STORE_SUPERVISOR_PERMISSIONS, ...BILLING_BASIC],
   },
   {
     slug: 'billing_supervisor',
@@ -523,7 +537,7 @@ export const ROLE_DEFINITIONS: {
     category: 'retail',
     level: 32,
     description: 'Supervises billing counter operations and staff.',
-    permissions: STORE_SUPERVISOR_PERMISSIONS,
+    permissions: [...STORE_SUPERVISOR_PERMISSIONS, ...BILLING_ALL],
   },
   {
     slug: 'cashier_supervisor',
@@ -539,7 +553,7 @@ export const ROLE_DEFINITIONS: {
     category: 'retail',
     level: 35,
     description: 'Central operations junior administrative management: sees the people and the attendance of the whole store.',
-    permissions: [...STORE_SUPERVISOR_PERMISSIONS.filter((code) => code !== 'leave.view.team' && code !== 'leave.approve.manager'), 'attendance.view.all', AUDIT_CONDUCT],
+    permissions: [...STORE_SUPERVISOR_PERMISSIONS.filter((code) => code !== 'leave.view.team' && code !== 'leave.approve.manager'), 'attendance.view.all', AUDIT_CONDUCT, ...BILLING_BASIC],
   },
   {
     slug: 'stock_inward_outward_manager',

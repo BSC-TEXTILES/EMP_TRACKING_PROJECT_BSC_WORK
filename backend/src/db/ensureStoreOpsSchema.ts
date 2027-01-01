@@ -1210,33 +1210,5 @@ async function ensureTaskAssignment(): Promise<void> {
     CONSTRAINT fk_bal_bill FOREIGN KEY (bill_id) REFERENCES bills (id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
-  // Seed billing permissions and assign defaults to admin / manager / billing roles
-  const billingPerms: Array<[string, string]> = [
-    ['billing.view', 'View bills and pending bills'],
-    ['billing.create', 'Create new bills'],
-    ['billing.edit', 'Edit existing bills'],
-    ['billing.pay', 'Record bill payments'],
-    ['billing.verify', 'Verify or reverse recorded payments'],
-    ['billing.cancel', 'Cancel bills'],
-    ['billing.refund', 'Process bill refunds'],
-    ['billing.export', 'Export billing reports'],
-    ['billing.attachments.delete', 'Delete bill and payment attachments'],
-  ];
-  for (const [code, description] of billingPerms) {
-    await safeExec('INSERT IGNORE INTO permissions (code, description) VALUES (?, ?)', [code, description]);
-  }
-  await safeExec(
-    `INSERT IGNORE INTO role_permissions (role_id, permission_id)
-     SELECT r.id, p.id
-     FROM roles r
-     JOIN permissions p ON p.code LIKE 'billing.%'
-     WHERE r.slug IN ('super_admin', 'admin', 'store_manager', 'billing_supervisor')`,
-  );
-  await safeExec(
-    `INSERT IGNORE INTO role_permissions (role_id, permission_id)
-     SELECT r.id, p.id
-     FROM roles r
-     JOIN permissions p ON p.code IN ('billing.view', 'billing.create', 'billing.pay', 'billing.export')
-     WHERE r.slug IN ('hr', 'hr_manager', 'department_head', 'section_supervisor', 'junior_admin_manager')`,
-  );
+  // The billing permissions and who has them by default are in lib/rbac.ts; syncRbac grants each once.
 }

@@ -1,4 +1,5 @@
 import { useSendMyPlace } from '../lib/headLocation';
+import { mayViewBilling } from '../lib/billingAccess';
 import { isHeadView } from '../lib/headPages';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -353,8 +354,8 @@ export function AppShell() {
               { to: '/my-section/sections', label: 'Sections', icon: 'building', show: true },
               { to: '/my-section/checklist', label: 'Checklist', icon: 'check', show: true },
               { to: '/my-section/tasks', label: user?.biller ? 'Billing Tasks' : 'Daily SOPs and Tasks', icon: 'tasks', show: true },
-              { to: '/billing', label: 'Billing', icon: 'wallet', show: Boolean(user?.biller) || has('billing.view') },
-              { to: '/pending-bills', label: 'Pending Bills', icon: 'report', show: Boolean(user?.biller) || has('billing.view') },
+              { to: '/billing', label: 'Billing', icon: 'wallet', show: mayViewBilling(user) },
+              { to: '/pending-bills', label: 'Pending Bills', icon: 'report', show: mayViewBilling(user) },
               { ...bags, show: headFirst && bags.show },
               { to: '/daily-figures', label: 'Daily Figures', icon: 'chart', show: true },
               { ...headsWork, show: headFirst && headsWork.show },
@@ -408,7 +409,7 @@ export function AppShell() {
       }
       const viewTeam = canAny('employees.view.team', 'employees.view.all');
       const viewAttendance = canAny('attendance.view.team', 'attendance.view.all', 'attendance.manage');
-      const viewBilling = has('billing.view') || Boolean(user?.biller) || isAdministrative;
+      const viewBilling = mayViewBilling(user);
       const level = user?.roleLevel ?? 0;
       return [
         ...mySection,

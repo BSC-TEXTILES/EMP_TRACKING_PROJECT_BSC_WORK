@@ -13,6 +13,12 @@ interface PayBillTarget {
   pendingAmount: number;
 }
 
+/** Now, as the date and time field wants it: on this device's clock, not in UTC. */
+function nowForInput(): string {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
 export default function PayBillModal({
   bill,
   onClose,
@@ -26,7 +32,7 @@ export default function PayBillModal({
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [amount, setAmount] = useState('');
-  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 16));
+  const [paymentDate, setPaymentDate] = useState(nowForInput);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [referenceNumber, setReferenceNumber] = useState('');
   const [remarks, setRemarks] = useState('');
@@ -36,7 +42,7 @@ export default function PayBillModal({
   useEffect(() => {
     if (!bill) return;
     setAmount(String(Number(bill.pendingAmount ?? 0)));
-    setPaymentDate(new Date().toISOString().slice(0, 16));
+    setPaymentDate(nowForInput());
     setPaymentMethod('cash');
     setReferenceNumber('');
     setRemarks('');

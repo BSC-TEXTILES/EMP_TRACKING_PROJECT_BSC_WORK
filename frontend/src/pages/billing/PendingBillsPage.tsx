@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, downloadFile, errorMessage } from '../../lib/api';
+import { formatDate } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/hooks';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -372,7 +373,7 @@ export default function PendingBillsPage() {
                   <td className="whitespace-nowrap text-amber-700 font-bold">{formatINR(b.pendingAmount)}</td>
                   <td className="whitespace-nowrap">{String(b.dueDate).slice(0, 10)}</td>
                   <td className="whitespace-nowrap text-xs">
-                    {b.lastPaymentDate ? new Date(b.lastPaymentDate).toLocaleDateString() : '—'}
+                    {b.lastPaymentDate ? formatDate(b.lastPaymentDate) : '—'}
                   </td>
                   <td>
                     <Badge tone={BILL_STATUS_TONE[b.status]}>{BILL_STATUS_LABEL[b.status]}</Badge>

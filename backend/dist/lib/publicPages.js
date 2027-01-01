@@ -12,7 +12,7 @@ const APP_ROUTES = [
     '/mall/audit-issues', '/mall/stock', '/mall/sales', '/mall/reports', '/mall/employee-records', '/mall/employee-import', '/mall/store-directory',
     '/my/details', '/my/attendance', '/my/checklist',
     '/attendance', '/department-attendance', '/department-stock', '/role-sop', '/store-tasks', '/daily-figures', '/department-issues', '/department-eod',
-    '/consolidated-eod', '/whatsapp-eod', '/tasks', '/reports', '/chat', '/mailbox', '/tickets', '/issues', '/calendar',
+    '/consolidated-eod', '/whatsapp-eod', '/billing', '/billing/:id', '/pending-bills', '/tasks', '/reports', '/chat', '/mailbox', '/tickets', '/issues', '/calendar',
     '/meetings', '/meetings/:id/room', '/meet/:code', '/kpi', '/activity', '/activity-tracking', '/activity-tracking/:id',
     '/leave', '/projects', '/collections', '/groups', '/employee-documents', '/hr/*', '/travel', '/organization', '/analytics',
     '/admin/backups', '/admin/employees', '/admin/organization', '/admin/store-structure', '/admin/office-times', '/admin/roles',

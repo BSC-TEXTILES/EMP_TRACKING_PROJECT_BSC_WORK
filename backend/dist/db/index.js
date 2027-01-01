@@ -1,8 +1,10 @@
 import mysql from 'mysql2/promise';
 import { retryDeadlock } from '../lib/deadlockRetry.js';
 import { config } from '../config.js';
+import { localAuth } from './localAuth.js';
 function createPool() {
     const result = mysql.createPool({
+        ...localAuth(config.db.host),
         host: config.db.host,
         port: config.db.port,
         user: config.db.user,

@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-
 import { useAuth } from './contexts/AuthContext';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
 import { Skeleton } from './components/ui';
+import { mayViewBilling } from './lib/billingAccess';
 import { headMayOpen, isHeadView } from './lib/headPages';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 
@@ -123,6 +124,13 @@ function RequireFlag({ flag, children }: { flag: 'decidesEmployeeRequests' | 'se
   const { loading, user } = useAuth();
   if (loading) return <FullPageLoader />;
   return user?.[flag] ? <>{children}</> : <Navigate to="/" replace />;
+}
+
+/** Bills are for the roles the billing API accepts; it answers 403 to everyone else. */
+function RequireBilling({ children }: { children: ReactNode }) {
+  const { loading, user } = useAuth();
+  if (loading) return <FullPageLoader />;
+  return mayViewBilling(user) ? <>{children}</> : <Navigate to="/" replace />;
 }
 
 /** Store audits are for the roles that conduct or verify them; the API refuses everyone else. */
@@ -251,9 +259,9 @@ export function App() {
           <Route path="department-eod" element={<DepartmentEod />} />
           <Route path="consolidated-eod" element={<RequireAdmin><ConsolidatedEodDashboard /></RequireAdmin>} />
           <Route path="whatsapp-eod" element={<RequireAdmin><WhatsAppEodSharing /></RequireAdmin>} />
-          <Route path="billing" element={<BillingPage />} />
-          <Route path="pending-bills" element={<PendingBillsPage />} />
-          <Route path="billing/:id" element={<BillDetailPage />} />
+          <Route path="billing" element={<RequireBilling><BillingPage /></RequireBilling>} />
+          <Route path="pending-bills" element={<RequireBilling><PendingBillsPage /></RequireBilling>} />
+          <Route path="billing/:id" element={<RequireBilling><BillDetailPage /></RequireBilling>} />
           <Route path="tasks" element={<Tasks />} />
           <Route path="daily-figures" element={<DailyFigures />} />
           <Route path="reports" element={<DailyReports />} />
