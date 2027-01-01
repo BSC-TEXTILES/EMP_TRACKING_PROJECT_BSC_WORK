@@ -29,6 +29,8 @@ export interface BillListItem {
   locationId: number;
   locationCode: string;
   locationName: string;
+  departmentId: number | null;
+  departmentName: string | null;
   employeeId: number | null;
   employeeName: string | null;
   employeeCode: string | null;
@@ -103,6 +105,8 @@ export interface BillActivityLog {
 }
 
 export interface BillingPermissions {
+  /** Works with bills. Everybody else only sees the list of pending bills. */
+  canView: boolean;
   canCreate: boolean;
   canEdit: boolean;
   canPay: boolean;

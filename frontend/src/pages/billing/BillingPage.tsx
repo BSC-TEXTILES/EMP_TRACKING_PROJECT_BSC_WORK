@@ -17,6 +17,8 @@ import {
   type BillListItem,
   type PaymentMethod,
 } from './types';
+import UploadBillModal from './UploadBillModal';
+import { sectionLabel, useBillingOptions } from './useBillingOptions';
 
 interface DashboardResponse {
   summary: {
@@ -58,6 +60,20 @@ interface DashboardResponse {
   permissions: BillingPermissions;
 }
 
+interface SectionRow {
+  departmentId: number | null;
+  name: string;
+  locationId: number;
+  locationCode: string;
+  canUpload: boolean;
+  billCount: number;
+  pendingCount: number;
+  fileCount: number;
+  totalAmount: number;
+  receivedAmount: number;
+  pendingAmount: number;
+}
+
 interface ReportsResponse {
   byLocation: Array<{ locationCode: string; locationName: string; billCount: number; totalAmount: number; receivedAmount: number; pendingAmount: number }>;
   byEmployee: Array<{ employeeName: string; employeeCode: string; billCount: number; totalAmount: number; receivedAmount: number; pendingAmount: number }>;
@@ -71,40 +87,35 @@ export default function BillingPage() {
   const navigate = useNavigate();
   const toast = useToast();
 
-  const [tab, setTab] = useState<'overview' | 'reports'>('overview');
+  const [tab, setTab] = useState<'overview' | 'sections' | 'reports'>('overview');
   const [preset, setPreset] = useState<'all' | 'today' | 'yesterday' | '7d' | '30d' | 'custom'>('30d');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const [locationId, setLocationId] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
 
-  const [locations, setLocations] = useState<{ id: number; code: string; name: string }[]>([]);
-  const [employees, setEmployees] = useState<{ id: number; employeeCode: string; fullName: string }[]>([]);
+  const options = useBillingOptions();
+  const { locations, employees, sections } = options;
   const [dash, setDash] = useState<DashboardResponse | null>(null);
   const [bills, setBills] = useState<{ items: BillListItem[]; total: number; pageSize: number } | null>(null);
   const [reports, setReports] = useState<ReportsResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [sectionRows, setSectionRows] = useState<SectionRow[] | null>(null);
+  /** The section to upload for; null lets the person choose. */
+  const [uploadFor, setUploadFor] = useState<{ sectionId: number | null } | null>(null);
   const [payTarget, setPayTarget] = useState<BillListItem | null>(null);
-
-  useEffect(() => {
-    Promise.all([
-      api.get<{ locations: { id: number; code: string; name: string }[] }>('/store-org/locations').catch(() => ({ locations: [] })),
-      api.get<{ items: { id: number; employeeCode: string; fullName: string }[] }>('/employees?pageSize=200').catch(() => ({ items: [] })),
-    ]).then(([locRes, empRes]) => {
-      setLocations(locRes.locations ?? []);
-      setEmployees(empRes.items ?? []);
-    });
-  }, []);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
       const dashQs = new URLSearchParams();
       if (locationId) dashQs.set('locationId', locationId);
+      if (departmentId) dashQs.set('departmentId', departmentId);
       if (preset !== 'all' && preset !== 'custom') dashQs.set('preset', preset);
       if (preset === 'custom') {
         if (customFrom) dashQs.set('from', customFrom);
@@ -113,12 +124,13 @@ export default function BillingPage() {
 
       const listQs = new URLSearchParams({ mode: 'all', page: String(page), pageSize: '20' });
       if (locationId) listQs.set('locationId', locationId);
+      if (departmentId) listQs.set('departmentId', departmentId);
       if (status) listQs.set('status', status);
       if (search.trim()) listQs.set('search', search.trim());
       if (preset === 'custom') {
         if (customFrom) listQs.set('dateFrom', customFrom);
         if (customTo) listQs.set('dateTo', customTo);
-      }
+      } else if (preset !== 'all') listQs.set('preset', preset);
 
       const [dRes, bRes] = await Promise.all([
         api.get<DashboardResponse>(`/billing/dashboard?${dashQs.toString()}`),
@@ -131,19 +143,36 @@ export default function BillingPage() {
     } finally {
       setLoading(false);
     }
-  }, [locationId, preset, customFrom, customTo, status, search, page, toast]);
+  }, [locationId, departmentId, preset, customFrom, customTo, status, search, page, toast]);
 
   const loadReports = useCallback(async () => {
     try {
       const qs = new URLSearchParams();
       if (locationId) qs.set('locationId', locationId);
-      if (customFrom) qs.set('dateFrom', customFrom);
-      if (customTo) qs.set('dateTo', customTo);
+      if (departmentId) qs.set('departmentId', departmentId);
+      if (preset === 'custom') {
+        if (customFrom) qs.set('dateFrom', customFrom);
+        if (customTo) qs.set('dateTo', customTo);
+      } else if (preset !== 'all') qs.set('preset', preset);
       setReports(await api.get<ReportsResponse>(`/billing/reports?${qs.toString()}`));
     } catch (err) {
       toast.error(errorMessage(err));
     }
-  }, [locationId, customFrom, customTo, toast]);
+  }, [locationId, departmentId, preset, customFrom, customTo, toast]);
+
+  const loadSections = useCallback(async () => {
+    try {
+      const qs = new URLSearchParams();
+      if (locationId) qs.set('locationId', locationId);
+      if (preset === 'custom') {
+        if (customFrom) qs.set('from', customFrom);
+        if (customTo) qs.set('to', customTo);
+      } else if (preset !== 'all') qs.set('preset', preset);
+      setSectionRows((await api.get<{ sections: SectionRow[] }>(`/billing/sections?${qs.toString()}`)).sections);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }, [locationId, preset, customFrom, customTo, toast]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void loadAll(), 150);
@@ -152,17 +181,25 @@ export default function BillingPage() {
 
   useEffect(() => {
     if (tab === 'reports') void loadReports();
-  }, [tab, loadReports]);
+    if (tab === 'sections') void loadSections();
+  }, [tab, loadReports, loadSections]);
 
-  useSocketEvent('billing:updated', () => {
+  const refresh = () => {
     void loadAll();
     if (tab === 'reports') void loadReports();
-  });
+    if (tab === 'sections') void loadSections();
+  };
+  useSocketEvent('billing:updated', refresh);
 
   const handleExport = async (format: 'xlsx' | 'pdf') => {
     try {
       const qs = new URLSearchParams({ format, mode: 'all' });
       if (locationId) qs.set('locationId', locationId);
+      if (departmentId) qs.set('departmentId', departmentId);
+      if (preset === 'custom') {
+        if (customFrom) qs.set('dateFrom', customFrom);
+        if (customTo) qs.set('dateTo', customTo);
+      } else if (preset !== 'all') qs.set('preset', preset);
       if (status) qs.set('status', status);
       if (search.trim()) qs.set('search', search.trim());
       await downloadFile(`/billing/export?${qs.toString()}`, `bsc-billing.${format}`);
@@ -195,9 +232,14 @@ export default function BillingPage() {
               </>
             )}
             {perms?.canCreate && (
-              <button type="button" className="btn-primary btn-sm" onClick={() => setCreateOpen(true)}>
-                + Create Bill
-              </button>
+              <>
+                <button type="button" className="btn-secondary btn-sm" onClick={() => setCreateOpen(true)}>
+                  + Create Bill
+                </button>
+                <button type="button" className="btn-primary btn-sm" onClick={() => setUploadFor({ sectionId: null })}>
+                  Upload Bill
+                </button>
+              </>
             )}
           </div>
         }
@@ -236,11 +278,29 @@ export default function BillingPage() {
             </div>
           )}
         </div>
+        <div className="flex flex-wrap gap-2">
+        <select
+          className="input w-auto text-sm"
+          aria-label="Section"
+          value={departmentId}
+          onChange={(e) => {
+            setDepartmentId(e.target.value);
+            setPage(1);
+          }}
+        >
+          <option value="">All Sections</option>
+          {sections.filter((s) => !locationId || String(s.locationId) === locationId).map((s) => (
+            <option key={s.id} value={s.id}>
+              {sectionLabel(s, locationId ? [] : locations)}
+            </option>
+          ))}
+        </select>
         <select
           className="input w-auto text-sm"
           value={locationId}
           onChange={(e) => {
             setLocationId(e.target.value);
+            setDepartmentId('');
             setPage(1);
           }}
         >
@@ -251,11 +311,12 @@ export default function BillingPage() {
             </option>
           ))}
         </select>
+        </div>
       </Card>
 
       {/* Dashboard KPI Cards */}
       {s && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 2xl:grid-cols-8">
           <StatCard label="Total Bills" value={s.totalBills} onClick={() => setStatus('')} />
           <StatCard label="Total Billed" value={formatINR(s.totalAmount)} tone="brand" />
           <StatCard label="Received" value={formatINR(s.receivedAmount)} tone="success" />
@@ -269,12 +330,47 @@ export default function BillingPage() {
 
       <Tabs
         value={tab}
-        onChange={(v) => setTab(v as 'overview' | 'reports')}
+        onChange={(v) => setTab(v as 'overview' | 'sections' | 'reports')}
         tabs={[
           { value: 'overview', label: 'Bills & Transactions', count: bills?.total },
+          { value: 'sections', label: 'Section-wise Upload' },
           { value: 'reports', label: 'Billing Reports' },
         ]}
       />
+
+      {tab === 'sections' && (
+        !sectionRows ? <Card className="card-pad"><Skeleton lines={6} /></Card>
+        : sectionRows.length === 0 ? <Card><EmptyState title="No sections yet" description="Sections are added under Floors and sections." /></Card>
+        : (
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {sectionRows.map((r) => (
+              <Card key={`${r.locationId}-${r.departmentId ?? 0}`} className="card-pad space-y-3">
+                <div>
+                  <h3 className="break-words text-sm font-semibold text-ink-900">{r.name}</h3>
+                  <p className="text-xs text-ink-600">{r.locationCode} · {r.billCount} {r.billCount === 1 ? 'bill' : 'bills'} · {r.fileCount} {r.fileCount === 1 ? 'file' : 'files'} uploaded</p>
+                </div>
+                <dl className="grid grid-cols-3 gap-2 text-xs">
+                  <div><dt className="text-ink-500">Total</dt><dd className="font-semibold text-ink-900">{formatINR(r.totalAmount)}</dd></div>
+                  <div><dt className="text-ink-500">Received</dt><dd className="font-semibold text-emerald-700">{formatINR(r.receivedAmount)}</dd></div>
+                  <div><dt className="text-ink-500">Pending ({r.pendingCount})</dt><dd className="font-semibold text-amber-700">{formatINR(r.pendingAmount)}</dd></div>
+                </dl>
+                <div className="flex flex-wrap gap-2">
+                  {r.canUpload && (
+                    <button type="button" className="btn-primary btn-sm" aria-label={`Upload bill: ${r.name}`} onClick={() => setUploadFor({ sectionId: r.departmentId })}>
+                      Upload Bill
+                    </button>
+                  )}
+                  {r.departmentId !== null && r.billCount > 0 && (
+                    <button type="button" className="btn-secondary btn-sm" aria-label={`See bills: ${r.name}`} onClick={() => { setDepartmentId(String(r.departmentId)); setStatus(''); setSearch(''); setPage(1); setTab('overview'); }}>
+                      See bills
+                    </button>
+                  )}
+                </div>
+              </Card>
+            ))}
+          </div>
+        )
+      )}
 
       {tab === 'overview' && (
         <div className="space-y-4">
@@ -304,7 +400,7 @@ export default function BillingPage() {
                 </option>
               ))}
             </select>
-            {(status || search || locationId) && (
+            {(status || search || locationId || departmentId) && (
               <button
                 type="button"
                 className="btn-secondary btn-sm"
@@ -312,6 +408,7 @@ export default function BillingPage() {
                   setStatus('');
                   setSearch('');
                   setLocationId('');
+                  setDepartmentId('');
                   setPage(1);
                 }}
               >
@@ -336,6 +433,7 @@ export default function BillingPage() {
                     <th>Date</th>
                     <th>Customer</th>
                     <th>Store</th>
+                    <th>Section</th>
                     <th>Total</th>
                     <th>Paid</th>
                     <th>Pending</th>
@@ -358,6 +456,7 @@ export default function BillingPage() {
                         {b.customerPhone && <div className="text-xs text-ink-500">{b.customerPhone}</div>}
                       </td>
                       <td>{b.locationCode}</td>
+                      <td className="text-xs">{b.departmentName ?? '—'}</td>
                       <td className="font-medium">{formatINR(b.grandTotal)}</td>
                       <td className="text-emerald-700 font-medium">{formatINR(b.paidAmount)}</td>
                       <td className="text-amber-700 font-semibold">{formatINR(b.pendingAmount)}</td>
@@ -554,7 +653,12 @@ export default function BillingPage() {
         onSaved={() => void loadAll()}
         locations={locations}
         employees={employees}
+        sections={sections}
+        uploadSectionIds={options.uploadSectionIds}
+        defaultSectionId={options.defaultSectionId}
       />
+
+      <UploadBillModal open={uploadFor !== null} onClose={() => setUploadFor(null)} onSaved={refresh} options={options} sectionId={uploadFor?.sectionId} />
 
       <PayBillModal
         bill={payTarget}

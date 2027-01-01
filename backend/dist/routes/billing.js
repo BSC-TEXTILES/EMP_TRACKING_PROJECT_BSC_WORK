@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
 import { authenticate, currentUser } from '../middleware/auth.js';
-import { BillingService } from '../services/BillingService.js';
+import { BillingService, resolveDateRange } from '../services/BillingService.js';
 export const billingRouter = Router();
 billingRouter.use(authenticate);
 const lineItemSchema = z.object({
@@ -30,14 +30,17 @@ const attachmentSchema = z.object({
 });
 const paymentMethodEnum = z.enum(['cash', 'upi', 'card', 'bank_transfer', 'cheque', 'other']);
 function parseListQuery(q) {
+    // The same period as the totals above the list.
+    const period = resolveDateRange(q.preset ? String(q.preset) : undefined);
     return {
+        departmentId: q.departmentId ? Number(q.departmentId) : undefined,
         mode: q.mode === 'pending' ? 'pending' : 'all',
         locationId: q.locationId ? Number(q.locationId) : undefined,
         status: q.status ? String(q.status) : undefined,
         search: q.search ? String(q.search) : undefined,
         employeeId: q.employeeId ? Number(q.employeeId) : undefined,
-        dateFrom: q.dateFrom ? String(q.dateFrom) : undefined,
-        dateTo: q.dateTo ? String(q.dateTo) : undefined,
+        dateFrom: q.dateFrom ? String(q.dateFrom) : period.dateFrom,
+        dateTo: q.dateTo ? String(q.dateTo) : period.dateTo,
         dueFrom: q.dueFrom ? String(q.dueFrom) : undefined,
         dueTo: q.dueTo ? String(q.dueTo) : undefined,
         dueOnly: q.dueOnly ? String(q.dueOnly) : undefined,
@@ -49,9 +52,21 @@ function parseListQuery(q) {
         pageSize: q.pageSize ? Number(q.pageSize) : 25,
     };
 }
+billingRouter.get('/options', asyncHandler(async (req, res) => {
+    res.json(await BillingService.getOptions(currentUser(req)));
+}));
+billingRouter.get('/sections', asyncHandler(async (req, res) => {
+    res.json(await BillingService.getSections(currentUser(req), {
+        locationId: req.query.locationId ? Number(req.query.locationId) : undefined,
+        preset: req.query.preset ? String(req.query.preset) : undefined,
+        from: req.query.from ? String(req.query.from) : undefined,
+        to: req.query.to ? String(req.query.to) : undefined,
+    }));
+}));
 billingRouter.get('/dashboard', asyncHandler(async (req, res) => {
     res.json(await BillingService.getDashboard(currentUser(req), {
         locationId: req.query.locationId ? Number(req.query.locationId) : undefined,
+        departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
         preset: req.query.preset ? String(req.query.preset) : undefined,
         from: req.query.from ? String(req.query.from) : undefined,
         to: req.query.to ? String(req.query.to) : undefined,
@@ -72,6 +87,7 @@ billingRouter.post('/bills', asyncHandler(async (req, res) => {
         billDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         locationId: z.coerce.number().int().positive(),
+        departmentId: z.coerce.number().int().positive().nullable().optional(),
         employeeId: z.coerce.number().int().positive().nullable().optional(),
         discountAmount: z.coerce.number().min(0).optional(),
         taxRate: z.coerce.number().min(0).max(100).optional(),
@@ -92,6 +108,7 @@ billingRouter.put('/bills/:id', asyncHandler(async (req, res) => {
         billDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         locationId: z.coerce.number().int().positive(),
+        departmentId: z.coerce.number().int().positive().nullable().optional(),
         employeeId: z.coerce.number().int().positive().nullable().optional(),
         discountAmount: z.coerce.number().min(0).optional(),
         taxRate: z.coerce.number().min(0).max(100).optional(),
@@ -137,8 +154,8 @@ billingRouter.delete('/attachments/:attachmentId', asyncHandler(async (req, res)
 billingRouter.get('/reports', asyncHandler(async (req, res) => {
     res.json(await BillingService.getReports(currentUser(req), {
         locationId: req.query.locationId ? Number(req.query.locationId) : undefined,
-        dateFrom: req.query.dateFrom ? String(req.query.dateFrom) : undefined,
-        dateTo: req.query.dateTo ? String(req.query.dateTo) : undefined,
+        departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
+        ...resolveDateRange(req.query.preset ? String(req.query.preset) : undefined, req.query.dateFrom ? String(req.query.dateFrom) : undefined, req.query.dateTo ? String(req.query.dateTo) : undefined),
     }));
 }));
 billingRouter.get('/export', asyncHandler(async (req, res) => {

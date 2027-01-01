@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, errorMessage, fileUrl } from '../../lib/api';
+import { photoUnderLimit } from '../../lib/photo';
 import { useToast } from '../../contexts/ToastContext';
 import { Field, Modal } from '../../components/ui';
 import { formatINR, PAYMENT_METHOD_LABEL, type AttachmentType, type PaymentMethod } from './types';
@@ -48,15 +49,17 @@ export default function PayBillModal({
     setRemarks('');
     setReceipts([]);
     setIdempotencyKey(`pay-${bill.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-  }, [bill]);
+    // Only for another bill: a reload of the page behind must not wipe what is being typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bill?.id]);
 
   if (!bill) return null;
 
   const numAmount = Number(amount) || 0;
   const remainingAfter = Math.max(0, Number(bill.pendingAmount) - numAmount);
 
-  const handleUploadReceipt = async (files: FileList | null) => {
-    if (!files?.length) return;
+  const handleUploadReceipt = async (files: File[]) => {
+    if (!files.length) return;
     setUploading(true);
     try {
       const attType: AttachmentType =
@@ -67,8 +70,8 @@ export default function PayBillModal({
             : paymentMethod === 'cheque'
               ? 'cheque_image'
               : 'payment_receipt';
-      for (const f of Array.from(files)) {
-        const up = await api.upload<{ id: number; name: string; mimeType: string }>(f);
+      for (const f of files) {
+        const up = await api.upload<{ id: number; name: string; mimeType: string }>(await photoUnderLimit(f));
         setReceipts((prev) => [...prev, { fileId: up.id, name: up.name, mimeType: up.mimeType, attachmentType: attType }]);
       }
       toast.success('Payment receipt uploaded.');
@@ -224,7 +227,11 @@ export default function PayBillModal({
                 multiple
                 accept="image/*,.pdf"
                 className="hidden"
-                onChange={(e) => void handleUploadReceipt(e.target.files)}
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = '';
+                  void handleUploadReceipt(files);
+                }}
               />
             </label>
           </div>

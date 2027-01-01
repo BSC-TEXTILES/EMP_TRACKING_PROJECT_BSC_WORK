@@ -260,7 +260,7 @@ export function App() {
           <Route path="consolidated-eod" element={<RequireAdmin><ConsolidatedEodDashboard /></RequireAdmin>} />
           <Route path="whatsapp-eod" element={<RequireAdmin><WhatsAppEodSharing /></RequireAdmin>} />
           <Route path="billing" element={<RequireBilling><BillingPage /></RequireBilling>} />
-          <Route path="pending-bills" element={<RequireBilling><PendingBillsPage /></RequireBilling>} />
+          <Route path="pending-bills" element={<PendingBillsPage />} />
           <Route path="billing/:id" element={<RequireBilling><BillDetailPage /></RequireBilling>} />
           <Route path="tasks" element={<Tasks />} />
           <Route path="daily-figures" element={<DailyFigures />} />

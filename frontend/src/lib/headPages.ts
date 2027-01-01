@@ -8,7 +8,6 @@ const HEAD_PAGES = [
   '/my-section', '/department-attendance', '/department-eod', '/department-issues',
   '/tasks', '/daily-figures', '/store-tasks', '/role-sop', '/mall/grooming', '/mall/checklist', '/mall/audit-issues', '/employee-requests', '/approvals', '/leaving', '/heads-work',
   '/attendance-report', '/health-report', '/support-requests', '/carry-bags', '/mall/store-directory',
-  // Only for billers; RequireBilling sends every other head back.
   '/billing', '/pending-bills',
   // Their own things, and what a notification or a call can open.
   '/attendance', '/my', '/leave', '/notifications', '/profile', '/settings', '/chat', '/calls', '/meetings', '/meet', '/issues', '/tickets', '/mailbox',

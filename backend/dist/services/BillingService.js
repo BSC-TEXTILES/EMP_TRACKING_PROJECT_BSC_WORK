@@ -25,6 +25,38 @@ function assertBillingPerm(user, perm, message) {
         throw ApiError.forbidden(message ?? `Missing required permission: ${perm}`);
     }
 }
+async function ownDepartments(user) {
+    const rows = await query(`SELECT COALESCE(sa.department_id, s.department_id) AS id
+     FROM supervisor_assignments sa LEFT JOIN mall_sections s ON s.id = sa.section_id
+     WHERE sa.employee_id = ? AND sa.is_active = 1 AND sa.scope_type IN ('department', 'section')`, [user.id]);
+    const ids = new Set(rows.filter((r) => r.id).map((r) => Number(r.id)));
+    if (ids.size === 0 && user.departmentId)
+        ids.add(Number(user.departmentId));
+    return [...ids];
+}
+const ownSectionsOnly = (user) => Boolean(user.headView && !user.biller);
+async function billScope(user) {
+    return {
+        locations: await allowedLocationIds(user),
+        own: ownSectionsOnly(user) ? { departments: await ownDepartments(user), userId: user.id } : null,
+    };
+}
+/** Refuses a bill of another store, and for a head a settled bill of another section. */
+async function assertBillAccess(user, bill) {
+    await assertLocationAccess(user, Number(bill.location_id));
+    if (!ownSectionsOnly(user) || Number(bill.pending_amount) > 0 || [bill.created_by, bill.updated_by].some((id) => Number(id) === user.id))
+        return;
+    if (!(await ownDepartments(user)).includes(Number(bill.department_id)))
+        throw ApiError.forbidden('This bill belongs to another section.');
+}
+/** The section of a bill must be one of its store. */
+async function assertSection(locationId, departmentId) {
+    if (!departmentId)
+        return;
+    const found = await queryOne('SELECT id FROM departments WHERE id = ? AND (location_id = ? OR location_id IS NULL)', [departmentId, locationId]);
+    if (!found)
+        throw ApiError.badRequest('Choose a section of this store.');
+}
 function computeLineItems(items, billDiscount = 0, billTaxRate = 0) {
     if (!items.length)
         throw ApiError.badRequest('At least one product or service line item is required.');
@@ -163,7 +195,7 @@ async function notifyStoreManagers(locationId, actorId, title, body, linkUrl) {
         // Non-fatal
     }
 }
-function resolveDateRange(preset, from, to) {
+export function resolveDateRange(preset, from, to) {
     const day = today();
     if (preset === 'today')
         return { dateFrom: day, dateTo: day };
@@ -177,9 +209,18 @@ function resolveDateRange(preset, from, to) {
         return { dateFrom: from || undefined, dateTo: to || undefined };
     return {};
 }
-function buildBillWhere(allowedLocs, filters) {
+function buildBillWhere(scope, filters) {
     const where = ['1=1'];
     const params = [];
+    const allowedLocs = scope.locations;
+    if (scope.own && filters.mode !== 'pending') {
+        where.push(`(b.created_by = ?${scope.own.departments.length ? ' OR b.department_id IN (?)' : ''})`);
+        params.push(scope.own.userId, ...(scope.own.departments.length ? [scope.own.departments] : []));
+    }
+    if (filters.departmentId) {
+        where.push('b.department_id = ?');
+        params.push(filters.departmentId);
+    }
     if (allowedLocs !== null) {
         if (allowedLocs.length === 0) {
             where.push('1=0');
@@ -251,31 +292,33 @@ export class BillingService {
     static async mayReadFile(user, fileId) {
         if (!hasBillingPerm(user, 'billing.view'))
             return false;
-        const bills = await query('SELECT DISTINCT b.location_id FROM bill_attachments ba JOIN bills b ON b.id = ba.bill_id WHERE ba.file_id = ?', [fileId]).catch((error) => {
+        const bills = await query('SELECT DISTINCT b.location_id, b.department_id, b.created_by, b.pending_amount FROM bill_attachments ba JOIN bills b ON b.id = ba.bill_id WHERE ba.file_id = ?', [fileId]).catch((error) => {
             // The bills are added when the server starts; until then no file belongs to one.
             if (error?.code === 'ER_NO_SUCH_TABLE')
                 return [];
             throw error;
         });
         for (const bill of bills) {
-            if (await assertLocationAccess(user, Number(bill.location_id)).then(() => true, () => false))
+            if (await assertBillAccess(user, bill).then(() => true, () => false))
                 return true;
         }
         return false;
     }
     static async getDashboard(user, filters) {
-        assertBillingPerm(user, 'billing.view');
         await syncOverdueBills();
-        const allowedLocs = await allowedLocationIds(user);
+        const allowedLocs = await billScope(user);
+        // Everybody sees the pending bills of their store; the takings are for the people who work with bills.
+        const full = hasBillingPerm(user, 'billing.view');
         if (filters.locationId)
             await assertLocationAccess(user, filters.locationId);
         const { dateFrom, dateTo } = resolveDateRange(filters.preset, filters.from, filters.to);
         const { whereSql, params } = buildBillWhere(allowedLocs, {
             locationId: filters.locationId,
+            departmentId: filters.departmentId,
             dateFrom,
             dateTo,
         });
-        const summary = await queryOne(`SELECT
+        const summary = !full ? null : await queryOne(`SELECT
          COUNT(*) AS totalBills,
          COALESCE(SUM(CASE WHEN b.status <> 'cancelled' THEN b.grand_total ELSE 0 END), 0) AS totalAmount,
          COALESCE(SUM(CASE WHEN b.status <> 'cancelled' THEN b.paid_amount ELSE 0 END), 0) AS receivedAmount,
@@ -293,6 +336,7 @@ export class BillingService {
         const pendingLoc = buildBillWhere(allowedLocs, {
             mode: 'pending',
             locationId: filters.locationId,
+            departmentId: filters.departmentId,
         });
         const pendingTotals = await queryOne(`SELECT
          COUNT(*) AS totalPendingBills,
@@ -303,7 +347,7 @@ export class BillingService {
          SUM(CASE WHEN b.due_date > '${today()}' THEN 1 ELSE 0 END) AS upcomingDuePendingCount
        FROM bills b
        WHERE ${pendingLoc.whereSql}`, pendingLoc.params);
-        const recentBills = await query(`SELECT b.id, b.bill_number AS billNumber, b.bill_date AS billDate, b.due_date AS dueDate,
+        const recentBills = !full ? [] : await query(`SELECT b.id, b.bill_number AS billNumber, b.bill_date AS billDate, b.due_date AS dueDate,
               b.customer_name AS customerName, b.customer_phone AS customerPhone,
               b.grand_total AS grandTotal, b.paid_amount AS paidAmount, b.pending_amount AS pendingAmount,
               b.status, b.updated_at AS updatedAt,
@@ -315,8 +359,8 @@ export class BillingService {
        WHERE ${whereSql}
        ORDER BY b.updated_at DESC
        LIMIT 8`, params);
-        const payWhere = buildBillWhere(allowedLocs, { locationId: filters.locationId });
-        const recentPayments = await query(`SELECT p.id, p.payment_number AS paymentNumber, p.bill_id AS billId,
+        const payWhere = buildBillWhere(allowedLocs, { locationId: filters.locationId, departmentId: filters.departmentId });
+        const recentPayments = !full ? [] : await query(`SELECT p.id, p.payment_number AS paymentNumber, p.bill_id AS billId,
               b.bill_number AS billNumber, b.customer_name AS customerName,
               p.amount, p.payment_date AS paymentDate, p.payment_method AS paymentMethod,
               p.reference_number AS referenceNumber, p.verification_status AS verificationStatus,
@@ -329,7 +373,7 @@ export class BillingService {
        ORDER BY p.payment_date DESC, p.id DESC
        LIMIT 10`, payWhere.params);
         return {
-            summary: {
+            summary: !full ? null : {
                 totalBills: Number(summary?.totalBills ?? 0),
                 totalAmount: Number(summary?.totalAmount ?? 0),
                 receivedAmount: Number(summary?.receivedAmount ?? 0),
@@ -354,6 +398,7 @@ export class BillingService {
             recentBills: recentBills.map(withIsoTimes),
             recentPayments: recentPayments.map(withIsoTimes),
             permissions: {
+                canView: full,
                 canCreate: hasBillingPerm(user, 'billing.create'),
                 canEdit: hasBillingPerm(user, 'billing.edit'),
                 canPay: hasBillingPerm(user, 'billing.pay'),
@@ -365,10 +410,74 @@ export class BillingService {
             },
         };
     }
-    static async listBills(user, filters, maxPageSize = 100) {
+    /** The stores and sections a person may choose on the billing pages, and their own section. */
+    static async getOptions(user) {
+        const scope = await billScope(user);
+        const none = scope.locations !== null && scope.locations.length === 0;
+        const only = (column) => (scope.locations === null ? '' : ` AND ${column} IN (?)`);
+        const params = scope.locations === null ? [] : [scope.locations];
+        const full = hasBillingPerm(user, 'billing.view');
+        const [locations, sections, employees] = none ? [[], [], []] : await Promise.all([
+            query(`SELECT l.id, l.code, l.name FROM locations l WHERE l.is_active = 1 AND l.code <> 'ALL'${only('l.id')} ORDER BY l.name`, params),
+            query(`SELECT d.id, d.name, d.location_id AS locationId FROM departments d WHERE d.is_active = 1 AND d.location_id IS NOT NULL${only('d.location_id')} ORDER BY d.name`, params),
+            // Who works with the bills of a store may put down anybody of the store; the others filter by who wrote a bill.
+            full && !scope.own ? query(`SELECT e.id, e.employee_code AS employeeCode, e.full_name AS fullName FROM employees e WHERE e.status = 'active'${only('e.location_id')} ORDER BY e.full_name`, params) : query(`SELECT DISTINCT e.id, e.employee_code AS employeeCode, e.full_name AS fullName FROM bills b JOIN employees e ON e.id = b.employee_id
+         WHERE 1 = 1${only('b.location_id')} ORDER BY e.full_name`, params),
+        ]);
+        const own = scope.own?.departments ?? [];
+        return {
+            locations,
+            sections,
+            employees,
+            // A head writes bills for their own sections only.
+            uploadSectionIds: hasBillingPerm(user, 'billing.create') ? (own.length ? own : sections.map((s) => Number(s.id))) : [],
+            defaultSectionId: own[0] ?? user.departmentId ?? null,
+            canView: full,
+        };
+    }
+    /** Every section of the stores with its bills, also the sections that have none yet. */
+    static async getSections(user, filters) {
         assertBillingPerm(user, 'billing.view');
+        if (filters.locationId)
+            await assertLocationAccess(user, filters.locationId);
         await syncOverdueBills();
-        const allowedLocs = await allowedLocationIds(user);
+        const scope = await billScope(user);
+        const { dateFrom, dateTo } = resolveDateRange(filters.preset, filters.from, filters.to);
+        const { whereSql, params } = buildBillWhere(scope, { locationId: filters.locationId, dateFrom, dateTo });
+        const totals = await query(`SELECT b.department_id AS departmentId, b.location_id AS locationId, COUNT(*) AS billCount,
+              COALESCE(SUM(CASE WHEN b.status <> 'cancelled' THEN b.grand_total ELSE 0 END), 0) AS totalAmount,
+              COALESCE(SUM(CASE WHEN b.status <> 'cancelled' THEN b.paid_amount ELSE 0 END), 0) AS receivedAmount,
+              COALESCE(SUM(CASE WHEN b.status IN ('pending','partially_paid','overdue') THEN b.pending_amount ELSE 0 END), 0) AS pendingAmount,
+              SUM(CASE WHEN b.status IN ('pending','partially_paid','overdue') AND b.pending_amount > 0 THEN 1 ELSE 0 END) AS pendingCount,
+              SUM((SELECT COUNT(*) FROM bill_attachments ba WHERE ba.bill_id = b.id)) AS fileCount
+       FROM bills b WHERE ${whereSql} GROUP BY b.department_id, b.location_id`, params);
+        const options = await this.getOptions(user);
+        const codes = new Map(options.locations.map((l) => [Number(l.id), String(l.code)]));
+        const line = (departmentId, name, locationId) => {
+            const t = totals.find((r) => Number(r.departmentId ?? 0) === (departmentId ?? 0) && Number(r.locationId) === locationId);
+            return {
+                departmentId, name, locationId, locationCode: codes.get(locationId) ?? '',
+                canUpload: departmentId !== null && options.uploadSectionIds.includes(departmentId),
+                billCount: Number(t?.billCount ?? 0), pendingCount: Number(t?.pendingCount ?? 0), fileCount: Number(t?.fileCount ?? 0),
+                totalAmount: Number(t?.totalAmount ?? 0), receivedAmount: Number(t?.receivedAmount ?? 0), pendingAmount: Number(t?.pendingAmount ?? 0),
+            };
+        };
+        const listed = options.sections
+            .filter((s) => (!filters.locationId || Number(s.locationId) === filters.locationId) && (!scope.own || scope.own.departments.includes(Number(s.id))))
+            .map((s) => line(Number(s.id), String(s.name), Number(s.locationId)));
+        // Bills without a section, or of a section that is closed now, are still counted.
+        const rest = totals.filter((t) => !listed.some((s) => s.departmentId === Number(t.departmentId ?? 0) && s.locationId === Number(t.locationId)));
+        const names = new Map((rest.some((t) => t.departmentId) ? await query('SELECT id, name FROM departments WHERE id IN (?)', [rest.filter((t) => t.departmentId).map((t) => Number(t.departmentId))]) : []).map((d) => [Number(d.id), d.name]));
+        return {
+            sections: [...listed, ...rest.map((t) => line(t.departmentId ? Number(t.departmentId) : null, t.departmentId ? names.get(Number(t.departmentId)) ?? 'Closed section' : 'No section', Number(t.locationId)))],
+        };
+    }
+    static async listBills(user, filters, maxPageSize = 100) {
+        const full = hasBillingPerm(user, 'billing.view');
+        if (!full && filters.mode !== 'pending')
+            throw ApiError.forbidden('Missing required permission: billing.view');
+        await syncOverdueBills();
+        const allowedLocs = await billScope(user);
         if (filters.locationId)
             await assertLocationAccess(user, filters.locationId);
         const { whereSql, params } = buildBillWhere(allowedLocs, filters);
@@ -392,6 +501,7 @@ export class BillingService {
               b.customer_id AS customerId, b.customer_name AS customerName,
               b.customer_phone AS customerPhone, b.customer_details AS customerDetails,
               b.location_id AS locationId, l.code AS locationCode, l.name AS locationName,
+              b.department_id AS departmentId, d.name AS departmentName,
               b.employee_id AS employeeId, e.full_name AS employeeName, e.employee_code AS employeeCode,
               b.subtotal, b.discount_amount AS discountAmount, b.tax_rate AS taxRate,
               b.tax_amount AS taxAmount, b.grand_total AS grandTotal,
@@ -402,12 +512,14 @@ export class BillingService {
               (SELECT COUNT(*) FROM bill_payments bp WHERE bp.bill_id = b.id AND bp.verification_status <> 'reversed') AS paymentCount
        FROM bills b
        JOIN locations l ON l.id = b.location_id
+       LEFT JOIN departments d ON d.id = b.department_id
        LEFT JOIN employees e ON e.id = b.employee_id
        WHERE ${whereSql}
        ORDER BY ${sortCol} ${sortDir}, b.id DESC
        LIMIT ? OFFSET ?`, [...params, pageSize, offset]);
         return {
-            items: items.map(withIsoTimes),
+            // The customer's number and address stay with the people who work with bills.
+            items: items.map((row) => (full ? withIsoTimes(row) : { ...withIsoTimes(row), customerPhone: null, customerDetails: null, notes: null })),
             total: Number(totalRow?.total ?? 0),
             page,
             pageSize,
@@ -420,6 +532,7 @@ export class BillingService {
               b.customer_id AS customerId, b.customer_name AS customerName,
               b.customer_phone AS customerPhone, b.customer_details AS customerDetails,
               b.location_id AS locationId, l.code AS locationCode, l.name AS locationName,
+              b.department_id AS departmentId, d.name AS departmentName,
               b.employee_id AS employeeId, e.full_name AS employeeName, e.employee_code AS employeeCode,
               b.subtotal, b.discount_amount AS discountAmount, b.tax_rate AS taxRate,
               b.tax_amount AS taxAmount, b.grand_total AS grandTotal,
@@ -427,16 +540,17 @@ export class BillingService {
               b.status, b.last_payment_date AS lastPaymentDate, b.notes,
               b.cancel_reason AS cancelReason, b.cancelled_at AS cancelledAt,
               cb.full_name AS createdByName, ub.full_name AS updatedByName,
-              b.created_at AS createdAt, b.updated_at AS updatedAt
+              b.created_by AS createdBy, b.updated_by AS updatedBy, b.created_at AS createdAt, b.updated_at AS updatedAt
        FROM bills b
        JOIN locations l ON l.id = b.location_id
+       LEFT JOIN departments d ON d.id = b.department_id
        LEFT JOIN employees e ON e.id = b.employee_id
        LEFT JOIN employees cb ON cb.id = b.created_by
        LEFT JOIN employees ub ON ub.id = b.updated_by
        WHERE b.id = ?`, [billId]);
         if (!bill)
             throw ApiError.notFound('Bill not found.');
-        await assertLocationAccess(user, Number(bill.locationId));
+        await assertBillAccess(user, { location_id: bill.locationId, department_id: bill.departmentId, created_by: bill.createdBy, updated_by: bill.updatedBy, pending_amount: bill.pendingAmount });
         const [lineItems, payments, attachments, activityLogs] = await Promise.all([
             query(`SELECT id, item_order AS itemOrder, description, quantity,
                 unit_price AS unitPrice, discount_amount AS discountAmount,
@@ -488,6 +602,12 @@ export class BillingService {
     static async createBill(user, input, ip) {
         assertBillingPerm(user, 'billing.create');
         await assertLocationAccess(user, input.locationId);
+        await assertSection(input.locationId, input.departmentId);
+        if (ownSectionsOnly(user)) {
+            const own = await ownDepartments(user);
+            if (own.length && (!input.departmentId || !own.includes(input.departmentId)))
+                throw ApiError.badRequest('Choose your own section.');
+        }
         await assertFilesReadable(user, input.attachments);
         const calc = computeLineItems(input.lineItems, input.discountAmount ?? 0, input.taxRate ?? 0);
         const initialPaid = round2(Math.max(0, input.initialPaidAmount ?? 0));
@@ -515,10 +635,10 @@ export class BillingService {
                 : await generateBillNumber(conn, input.locationId, input.billDate);
             const [billIns] = (await conn.query(`INSERT INTO bills
            (bill_number, customer_id, customer_name, customer_phone, customer_details,
-            bill_date, due_date, location_id, employee_id,
+            bill_date, due_date, location_id, department_id, employee_id,
             subtotal, discount_amount, tax_rate, tax_amount, grand_total,
             paid_amount, pending_amount, status, last_payment_date, notes, created_by, updated_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
                 billNumber,
                 customerId,
                 input.customerName.trim(),
@@ -527,6 +647,7 @@ export class BillingService {
                 input.billDate,
                 input.dueDate,
                 input.locationId,
+                input.departmentId ?? null,
                 operatorId,
                 calc.subtotal,
                 calc.discountAmount,
@@ -601,13 +722,14 @@ export class BillingService {
     static async updateBill(user, billId, input, ip) {
         assertBillingPerm(user, 'billing.edit');
         await assertLocationAccess(user, input.locationId);
+        await assertSection(input.locationId, input.departmentId);
         const calc = computeLineItems(input.lineItems, input.discountAmount ?? 0, input.taxRate ?? 0);
         const updated = await transaction(async (conn) => {
             const [rows] = (await conn.query('SELECT * FROM bills WHERE id = ? FOR UPDATE', [billId]));
             const prev = rows[0];
             if (!prev)
                 throw ApiError.notFound('Bill not found.');
-            await assertLocationAccess(user, Number(prev.location_id));
+            await assertBillAccess(user, prev);
             if (prev.status === 'cancelled' || prev.status === 'refunded') {
                 throw ApiError.badRequest(`Cannot edit a ${prev.status} bill.`);
             }
@@ -619,7 +741,7 @@ export class BillingService {
             const nextStatus = resolveBillStatus(calc.grandTotal, paidAmount, input.dueDate);
             await conn.query(`UPDATE bills
          SET customer_name = ?, customer_phone = ?, customer_details = ?,
-             bill_date = ?, due_date = ?, location_id = ?, employee_id = ?,
+             bill_date = ?, due_date = ?, location_id = ?, department_id = ?, employee_id = ?,
              subtotal = ?, discount_amount = ?, tax_rate = ?, tax_amount = ?, grand_total = ?,
              pending_amount = ?, status = ?, notes = ?, updated_by = ?
          WHERE id = ?`, [
@@ -629,6 +751,8 @@ export class BillingService {
                 input.billDate,
                 input.dueDate,
                 input.locationId,
+                // Left out: the section stays, unless the bill moves to another store.
+                input.departmentId !== undefined ? input.departmentId : Number(prev.location_id) === input.locationId ? prev.department_id : null,
                 input.employeeId ?? prev.employee_id,
                 calc.subtotal,
                 calc.discountAmount,
@@ -700,7 +824,7 @@ export class BillingService {
             const bill = rows[0];
             if (!bill)
                 throw ApiError.notFound('Bill not found.');
-            await assertLocationAccess(user, Number(bill.location_id));
+            await assertBillAccess(user, bill);
             if (bill.status === 'cancelled' || bill.status === 'refunded') {
                 throw ApiError.badRequest(`Cannot record payment on a ${bill.status} bill.`);
             }
@@ -800,7 +924,7 @@ export class BillingService {
             const bill = bRows[0];
             if (!bill)
                 throw ApiError.notFound('Bill not found.');
-            await assertLocationAccess(user, Number(bill.location_id));
+            await assertBillAccess(user, bill);
             if (bill.status === 'cancelled' || bill.status === 'refunded') {
                 throw ApiError.badRequest(`Cannot change a payment of a ${bill.status} bill.`);
             }
@@ -846,7 +970,7 @@ export class BillingService {
             const bill = rows[0];
             if (!bill)
                 throw ApiError.notFound('Bill not found.');
-            await assertLocationAccess(user, Number(bill.location_id));
+            await assertBillAccess(user, bill);
             if (bill.status === 'cancelled')
                 throw ApiError.badRequest('Bill is already cancelled.');
             if (Number(bill.paid_amount ?? 0) > 0) {
@@ -872,7 +996,7 @@ export class BillingService {
             const bill = rows[0];
             if (!bill)
                 throw ApiError.notFound('Bill not found.');
-            await assertLocationAccess(user, Number(bill.location_id));
+            await assertBillAccess(user, bill);
             if (bill.status === 'refunded')
                 throw ApiError.badRequest('Bill is already refunded.');
             if (Number(bill.paid_amount ?? 0) <= 0) {
@@ -901,10 +1025,10 @@ export class BillingService {
         assertBillingPerm(user, 'billing.view');
         if (!items.length)
             throw ApiError.badRequest('At least one attachment is required.');
-        const bill = await queryOne('SELECT id, location_id, bill_number FROM bills WHERE id = ?', [billId]);
+        const bill = await queryOne('SELECT id, location_id, department_id, created_by, pending_amount, bill_number FROM bills WHERE id = ?', [billId]);
         if (!bill)
             throw ApiError.notFound('Bill not found.');
-        await assertLocationAccess(user, Number(bill.location_id));
+        await assertBillAccess(user, bill);
         await assertFilesReadable(user, items);
         for (const item of items) {
             if (item.paymentId && !(await queryOne('SELECT id FROM bill_payments WHERE id = ? AND bill_id = ?', [item.paymentId, billId]))) {
@@ -939,11 +1063,12 @@ export class BillingService {
     static async getReports(user, filters) {
         assertBillingPerm(user, 'billing.view');
         await syncOverdueBills();
-        const allowedLocs = await allowedLocationIds(user);
+        const allowedLocs = await billScope(user);
         if (filters.locationId)
             await assertLocationAccess(user, filters.locationId);
         const { whereSql, params } = buildBillWhere(allowedLocs, {
             locationId: filters.locationId,
+            departmentId: filters.departmentId,
             dateFrom: filters.dateFrom,
             dateTo: filters.dateTo,
         });
@@ -1019,6 +1144,7 @@ export class BillingService {
                 { header: 'Customer Name', key: 'customerName', width: 24 },
                 { header: 'Phone', key: 'customerPhone', width: 15 },
                 { header: 'Store', key: 'locationCode', width: 10 },
+                { header: 'Section', key: 'departmentName', width: 22 },
                 { header: 'Employee', key: 'employeeName', width: 22 },
                 { header: 'Total (₹)', key: 'grandTotal', width: 14 },
                 { header: 'Paid (₹)', key: 'paidAmount', width: 14 },
@@ -1034,6 +1160,7 @@ export class BillingService {
                     customerName: r.customerName,
                     customerPhone: r.customerPhone ?? '',
                     locationCode: r.locationCode,
+                    departmentName: r.departmentName ?? '',
                     employeeName: r.employeeName ?? '',
                     grandTotal: Number(r.grandTotal ?? 0),
                     paidAmount: Number(r.paidAmount ?? 0),
@@ -1062,7 +1189,7 @@ export class BillingService {
         doc.moveDown(0.6);
         doc.fontSize(8).font('Helvetica');
         for (const r of rows) {
-            doc.text(`${r.billNumber} | ${String(r.billDate).slice(0, 10)} | ${r.locationCode} | ${r.customerName} (${r.customerPhone ?? '-'}) | Total: ${Number(r.grandTotal).toFixed(2)} | Paid: ${Number(r.paidAmount).toFixed(2)} | Pending: ${Number(r.pendingAmount).toFixed(2)} | ${String(r.status).toUpperCase()}`);
+            doc.text(`${r.billNumber} | ${String(r.billDate).slice(0, 10)} | ${r.locationCode}${r.departmentName ? ` / ${r.departmentName}` : ''} | ${r.customerName} (${r.customerPhone ?? '-'}) | Total: ${Number(r.grandTotal).toFixed(2)} | Paid: ${Number(r.paidAmount).toFixed(2)} | Pending: ${Number(r.pendingAmount).toFixed(2)} | ${String(r.status).toUpperCase()}`);
         }
         doc.end();
         const buffer = await done;

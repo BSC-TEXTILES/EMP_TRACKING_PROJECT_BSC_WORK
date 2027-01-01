@@ -15,6 +15,8 @@ import {
   type BillingPermissions,
   type BillListItem,
 } from './types';
+import UploadBillModal from './UploadBillModal';
+import { sectionLabel, useBillingOptions } from './useBillingOptions';
 
 interface PendingSummaryResponse {
   pendingSummary: {
@@ -34,6 +36,7 @@ export default function PendingBillsPage() {
   const [params] = useSearchParams();
 
   const [locationId, setLocationId] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
   const [status, setStatus] = useState('');
   const [dueOnly, setDueOnly] = useState(() => params.get('dueOnly') ?? '');
   const [employeeId, setEmployeeId] = useState('');
@@ -46,30 +49,22 @@ export default function PendingBillsPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
-  const [locations, setLocations] = useState<{ id: number; code: string; name: string }[]>([]);
-  const [employees, setEmployees] = useState<{ id: number; employeeCode: string; fullName: string }[]>([]);
+  const options = useBillingOptions();
+  const { locations, employees, sections } = options;
   const [dash, setDash] = useState<PendingSummaryResponse | null>(null);
   const [data, setData] = useState<{ items: BillListItem[]; total: number } | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [payTarget, setPayTarget] = useState<BillListItem | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-
-  useEffect(() => {
-    Promise.all([
-      api.get<{ locations: { id: number; code: string; name: string }[] }>('/store-org/locations').catch(() => ({ locations: [] })),
-      api.get<{ items: { id: number; employeeCode: string; fullName: string }[] }>('/employees?pageSize=200').catch(() => ({ items: [] })),
-    ]).then(([locRes, empRes]) => {
-      setLocations(locRes.locations ?? []);
-      setEmployees(empRes.items ?? []);
-    });
-  }, []);
+  const [uploadOpen, setUploadOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const dashQs = new URLSearchParams();
       if (locationId) dashQs.set('locationId', locationId);
+      if (departmentId) dashQs.set('departmentId', departmentId);
 
       const qs = new URLSearchParams({
         mode: 'pending',
@@ -79,6 +74,7 @@ export default function PendingBillsPage() {
         pageSize: String(pageSize),
       });
       if (locationId) qs.set('locationId', locationId);
+      if (departmentId) qs.set('departmentId', departmentId);
       if (status) qs.set('status', status);
       if (dueOnly) qs.set('dueOnly', dueOnly);
       if (employeeId) qs.set('employeeId', employeeId);
@@ -98,7 +94,7 @@ export default function PendingBillsPage() {
     } finally {
       setLoading(false);
     }
-  }, [locationId, status, dueOnly, employeeId, search, dateFrom, dateTo, minOutstanding, sortBy, sortDir, page, pageSize, toast]);
+  }, [locationId, departmentId, status, dueOnly, employeeId, search, dateFrom, dateTo, minOutstanding, sortBy, sortDir, page, pageSize, toast]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void load(), 150);
@@ -113,6 +109,7 @@ export default function PendingBillsPage() {
     try {
       const qs = new URLSearchParams({ format, mode: 'pending', sortBy, sortDir });
       if (locationId) qs.set('locationId', locationId);
+      if (departmentId) qs.set('departmentId', departmentId);
       if (status) qs.set('status', status);
       if (dueOnly) qs.set('dueOnly', dueOnly);
       if (employeeId) qs.set('employeeId', employeeId);
@@ -128,6 +125,7 @@ export default function PendingBillsPage() {
 
   const clearFilters = () => {
     setLocationId('');
+    setDepartmentId('');
     setStatus('');
     setDueOnly('');
     setEmployeeId('');
@@ -145,12 +143,14 @@ export default function PendingBillsPage() {
     <div className="touch space-y-5">
       <PageHeader
         title="Pending Bills"
-        description="Track unpaid, partially paid, and overdue bills across permitted stores and collect remaining balances."
+        description="Unpaid, partly paid and overdue bills of your store, section by section."
         actions={
           <div className="flex flex-wrap gap-2">
-            <Link to="/billing" className="btn-secondary btn-sm">
-              Billing Dashboard
-            </Link>
+            {perms?.canView && (
+              <Link to="/billing" className="btn-secondary btn-sm">
+                Billing Dashboard
+              </Link>
+            )}
             {perms?.canExport && (
               <>
                 <button type="button" className="btn-secondary btn-sm" onClick={() => void handleExport('xlsx')}>
@@ -162,9 +162,14 @@ export default function PendingBillsPage() {
               </>
             )}
             {perms?.canCreate && (
-              <button type="button" className="btn-primary btn-sm" onClick={() => setCreateOpen(true)}>
-                + Create Bill
-              </button>
+              <>
+                <button type="button" className="btn-secondary btn-sm" onClick={() => setCreateOpen(true)}>
+                  + Create Bill
+                </button>
+                <button type="button" className="btn-primary btn-sm" onClick={() => setUploadOpen(true)}>
+                  Upload Bill
+                </button>
+              </>
             )}
           </div>
         }
@@ -219,10 +224,11 @@ export default function PendingBillsPage() {
 
       {/* Filter Bar */}
       <Card className="card-pad space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-7">
           <input
             className="input text-sm lg:col-span-2"
             placeholder="Search bill #, customer name, or phone..."
+            aria-label="Search bills"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -234,6 +240,7 @@ export default function PendingBillsPage() {
             value={locationId}
             onChange={(e) => {
               setLocationId(e.target.value);
+              setDepartmentId('');
               setPage(1);
             }}
           >
@@ -244,6 +251,22 @@ export default function PendingBillsPage() {
               </option>
             ))}
           </select>
+          <select
+          className="input text-sm"
+          aria-label="Section"
+          value={departmentId}
+          onChange={(e) => {
+            setDepartmentId(e.target.value);
+            setPage(1);
+          }}
+        >
+          <option value="">All Sections</option>
+          {sections.filter((s) => !locationId || String(s.locationId) === locationId).map((s) => (
+            <option key={s.id} value={s.id}>
+              {sectionLabel(s, locationId ? [] : locations)}
+            </option>
+          ))}
+        </select>
           <select
             className="input text-sm"
             value={status}
@@ -342,8 +365,9 @@ export default function PendingBillsPage() {
                 <th>Bill Number</th>
                 <th>Bill Date</th>
                 <th>Customer Name</th>
-                <th>Phone Number</th>
+                {perms?.canView && <th>Phone Number</th>}
                 <th>Store</th>
+                <th>Section</th>
                 <th>Employee</th>
                 <th>Total</th>
                 <th>Paid</th>
@@ -352,21 +376,24 @@ export default function PendingBillsPage() {
                 <th>Last Payment</th>
                 <th>Status</th>
                 <th>Attachments</th>
-                <th>Actions</th>
+                {perms?.canView && <th>Actions</th>}
               </tr>
             </thead>
             <tbody>
               {data?.items.map((b) => (
                 <tr key={b.id}>
                   <td className="font-mono font-semibold text-brand-700">
-                    <Link to={`/billing/${b.id}`} className="hover:underline">
-                      {b.billNumber}
-                    </Link>
+                    {perms?.canView ? (
+                      <Link to={`/billing/${b.id}`} className="hover:underline">
+                        {b.billNumber}
+                      </Link>
+                    ) : b.billNumber}
                   </td>
                   <td className="whitespace-nowrap">{String(b.billDate).slice(0, 10)}</td>
                   <td className="font-medium text-ink-900">{b.customerName}</td>
-                  <td className="whitespace-nowrap">{b.customerPhone ?? '—'}</td>
+                  {perms?.canView && <td className="whitespace-nowrap">{b.customerPhone ?? '—'}</td>}
                   <td>{b.locationCode}</td>
+                  <td className="text-xs">{b.departmentName ?? '—'}</td>
                   <td className="text-xs">{b.employeeName ?? '—'}</td>
                   <td className="whitespace-nowrap font-medium">{formatINR(b.grandTotal)}</td>
                   <td className="whitespace-nowrap text-emerald-700 font-medium">{formatINR(b.paidAmount)}</td>
@@ -379,7 +406,7 @@ export default function PendingBillsPage() {
                     <Badge tone={BILL_STATUS_TONE[b.status]}>{BILL_STATUS_LABEL[b.status]}</Badge>
                   </td>
                   <td className="text-center text-xs">{b.attachmentCount || 0}</td>
-                  <td>
+                  {perms?.canView && <td>
                     <div className="flex flex-wrap gap-1.5">
                       <Link to={`/billing/${b.id}`} className="btn-secondary btn-xs">
                         View
@@ -393,7 +420,7 @@ export default function PendingBillsPage() {
                         History
                       </Link>
                     </div>
-                  </td>
+                  </td>}
                 </tr>
               ))}
             </tbody>
@@ -440,7 +467,12 @@ export default function PendingBillsPage() {
         onSaved={() => void load()}
         locations={locations}
         employees={employees}
+        sections={sections}
+        uploadSectionIds={options.uploadSectionIds}
+        defaultSectionId={options.defaultSectionId}
       />
+
+      <UploadBillModal open={uploadOpen} onClose={() => setUploadOpen(false)} onSaved={() => void load()} options={options} />
 
       <PayBillModal
         bill={payTarget}

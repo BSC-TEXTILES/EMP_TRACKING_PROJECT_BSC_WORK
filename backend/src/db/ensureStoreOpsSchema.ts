@@ -1143,6 +1143,10 @@ async function ensureTaskAssignment(): Promise<void> {
     CONSTRAINT fk_bills_employee FOREIGN KEY (employee_id) REFERENCES employees (id) ON DELETE SET NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
+  // The section (department) a bill belongs to. Bills from before this have none.
+  await safeAlter('ALTER TABLE bills ADD COLUMN department_id BIGINT UNSIGNED NULL AFTER location_id');
+  await safeAlter('ALTER TABLE bills ADD KEY idx_bills_department (department_id, status)');
+
   await safeExec(`CREATE TABLE IF NOT EXISTS bill_line_items (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     bill_id BIGINT UNSIGNED NOT NULL,

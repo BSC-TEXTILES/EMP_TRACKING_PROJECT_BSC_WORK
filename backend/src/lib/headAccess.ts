@@ -42,8 +42,9 @@ export function headAccess(input: { isHead: boolean; roleSlug: string; roleLevel
   if (!input.isHead || !(roleLevel < 40 || departmentHead) || administers) {
     return { headView: false, roleLevel, permissions };
   }
-  // Bills are the work of a biller, and of no other head.
-  const allowed = permissions.filter((p) => HEAD_PERMISSIONS.has(p) || (input.biller && p.startsWith('billing.')));
+  const allowed = permissions.filter((p) => HEAD_PERMISSIONS.has(p) || p.startsWith('billing.'));
+  // Every head uploads the bills of their own section (BillingService.billScope).
+  allowed.push('billing.view', 'billing.create');
   // This role marks attendance and stock through its level, which is lowered here.
   if (departmentHead) allowed.push('attendance.manage', ...(input.biller ? [] : ['stock.view', 'stock.manage']));
   // Every head can write down work for their own people; who those are is checked with each task.

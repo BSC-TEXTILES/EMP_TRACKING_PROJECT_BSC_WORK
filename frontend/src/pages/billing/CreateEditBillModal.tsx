@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, errorMessage, fileUrl } from '../../lib/api';
 import { todayDateString } from '../../lib/format';
+import { photoUnderLimit } from '../../lib/photo';
 import { useToast } from '../../contexts/ToastContext';
 import { Field, Modal } from '../../components/ui';
 import {
@@ -11,6 +12,7 @@ import {
   type BillLineItem,
   type PaymentMethod,
 } from './types';
+import type { BillingSection } from './useBillingOptions';
 
 interface UploadedDraftFile {
   fileId: number;
@@ -28,6 +30,7 @@ interface InitialBillData {
   billDate: string;
   dueDate: string;
   locationId: number;
+  departmentId: number | null;
   employeeId: number | null;
   discountAmount: number;
   taxRate: number;
@@ -41,6 +44,9 @@ export default function CreateEditBillModal({
   onSaved,
   locations,
   employees,
+  sections,
+  uploadSectionIds,
+  defaultSectionId,
   initialBill,
 }: {
   open: boolean;
@@ -48,6 +54,9 @@ export default function CreateEditBillModal({
   onSaved: (billId: number) => void;
   locations: { id: number; code: string; name: string }[];
   employees: { id: number; employeeCode: string; fullName: string }[];
+  sections: BillingSection[];
+  uploadSectionIds: number[];
+  defaultSectionId: number | null;
   initialBill?: InitialBillData | null;
 }) {
   const toast = useToast();
@@ -63,7 +72,9 @@ export default function CreateEditBillModal({
   const [billDate, setBillDate] = useState(today);
   const [dueDate, setDueDate] = useState(today);
   const [locationId, setLocationId] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
   const [employeeId, setEmployeeId] = useState('');
+  const storeSections = sections.filter((s) => String(s.locationId) === locationId && (isEdit || uploadSectionIds.includes(s.id)));
   const [discountAmount, setDiscountAmount] = useState('0');
   const [taxRate, setTaxRate] = useState('0');
   const [initialPaidAmount, setInitialPaidAmount] = useState('0');
@@ -85,6 +96,7 @@ export default function CreateEditBillModal({
       setBillDate(String(initialBill.billDate).slice(0, 10));
       setDueDate(String(initialBill.dueDate).slice(0, 10));
       setLocationId(String(initialBill.locationId));
+      setDepartmentId(initialBill.departmentId ? String(initialBill.departmentId) : '');
       setEmployeeId(initialBill.employeeId ? String(initialBill.employeeId) : '');
       setDiscountAmount(String(initialBill.discountAmount ?? 0));
       setTaxRate(String(initialBill.taxRate ?? 0));
@@ -108,7 +120,9 @@ export default function CreateEditBillModal({
       setCustomerDetails('');
       setBillDate(today);
       setDueDate(today);
-      setLocationId(locations[0] ? String(locations[0].id) : '');
+      const own = sections.find((s) => s.id === defaultSectionId && uploadSectionIds.includes(s.id));
+      setLocationId(own ? String(own.locationId) : locations[0] ? String(locations[0].id) : '');
+      setDepartmentId(own ? String(own.id) : '');
       setEmployeeId('');
       setDiscountAmount('0');
       setTaxRate('0');
@@ -119,7 +133,9 @@ export default function CreateEditBillModal({
       setLineItems([{ description: '', quantity: 1, unitPrice: 0, discountAmount: 0, taxRate: 0 }]);
       setAttachments([]);
     }
-  }, [open, initialBill, locations, today]);
+    // Only when the form opens: news of other bills must not wipe what is being typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialBill?.id]);
 
   const totals = useMemo(() => {
     let subtotal = 0;
@@ -144,12 +160,12 @@ export default function CreateEditBillModal({
     return { subtotal, totalDisc, totalTax, grandTotal, pending: Math.max(0, grandTotal - paid) };
   }, [lineItems, discountAmount, taxRate, initialPaidAmount, isEdit]);
 
-  const handleFileUpload = async (files: FileList | null, attachmentType: AttachmentType = 'bill_image') => {
-    if (!files?.length) return;
+  const handleFileUpload = async (files: File[], attachmentType: AttachmentType = 'bill_image') => {
+    if (!files.length) return;
     setUploading(true);
     try {
-      for (const file of Array.from(files)) {
-        const uploaded = await api.upload<{ id: number; name: string; mimeType: string }>(file);
+      for (const file of files) {
+        const uploaded = await api.upload<{ id: number; name: string; mimeType: string }>(await photoUnderLimit(file));
         setAttachments((prev) => [
           ...prev,
           { fileId: uploaded.id, name: uploaded.name, mimeType: uploaded.mimeType, attachmentType },
@@ -192,6 +208,7 @@ export default function CreateEditBillModal({
         billDate,
         dueDate,
         locationId: Number(locationId),
+        departmentId: departmentId ? Number(departmentId) : null,
         employeeId: employeeId ? Number(employeeId) : null,
         discountAmount: Number(discountAmount) || 0,
         taxRate: Number(taxRate) || 0,
@@ -243,11 +260,21 @@ export default function CreateEditBillModal({
             </Field>
           )}
           <Field label="Store Location" required>
-            <select className="input text-sm" value={locationId} onChange={(e) => setLocationId(e.target.value)} required>
+            <select className="input text-sm" value={locationId} onChange={(e) => { setLocationId(e.target.value); setDepartmentId(''); }} required>
               <option value="">Select Store…</option>
               {locations.map((l) => (
                 <option key={l.id} value={l.id}>
                   {l.code} – {l.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Section">
+            <select className="input text-sm" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
+              <option value="">No section</option>
+              {storeSections.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
                 </option>
               ))}
             </select>
@@ -424,7 +451,12 @@ export default function CreateEditBillModal({
                   multiple
                   accept="image/*,.pdf"
                   className="hidden"
-                  onChange={(e) => void handleFileUpload(e.target.files, 'bill_image')}
+                  onChange={(e) => {
+                    // A copy: emptying the field lets the same file be chosen again.
+                    const files = Array.from(e.target.files ?? []);
+                    e.target.value = '';
+                    void handleFileUpload(files, 'bill_image');
+                  }}
                 />
               </label>
             </div>

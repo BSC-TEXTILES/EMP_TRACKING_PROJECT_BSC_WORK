@@ -12,6 +12,9 @@ const tag = Date.now().toString().slice(-6);
 const as: Record<string, Agent> = {};
 let store: number;
 let other: number;
+let bills: number;
+let sarees: number;
+let mens: number;
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const upload = async (key: string) => Number((await as[key].post('/api/files/upload').attach('file', PNG, { filename: 'bill.png', contentType: 'image/png' })).body.id);
 const bill = (key: string, more: object = {}) => as[key].post('/api/billing/bills').send({
@@ -31,7 +34,9 @@ beforeAll(async () => {
   store = await place('BA');
   other = await place('BB');
   const dept = async (name: string, i: number) => (await execute('INSERT INTO departments (name, code, location_id, is_active) VALUES (?, ?, ?, 1)', [name, `BG${tag}${i}`, store])).insertId;
-  const [bills, sarees] = [await dept('BILLERS', 1), await dept('GF – SAREES', 2)];
+  bills = await dept('BILLERS', 1);
+  sarees = await dept('GF – SAREES', 2);
+  mens = await dept('FF – MENS', 3);
   const add = async (key: string, role: string, location: number, department?: number) => {
     const p = await addEmployee(role, { location, department });
     if (department) await makeHead(p.id, store, { department });
@@ -41,17 +46,73 @@ beforeAll(async () => {
   await add('far', 'store_manager', other);
   await add('biller', 'billing_supervisor', store, bills);
   await add('head', 'section_supervisor', store, sarees);
+  await add('mensHead', 'mens_supervisor', store, mens);
   await add('assistant', 'assistant_store_manager', store);
+  await add('staff', 'employee', store);
+  await add('farStaff', 'employee', other);
 });
 afterAll(closePool);
 
 describe('billing', () => {
-  it('opens for the store manager and the biller, and for nobody else by default', async () => {
-    for (const key of ['manager', 'biller']) {
-      expect((await as[key].get('/api/billing/dashboard?preset=30d')).status, key).toBe(200);
-      expect((await as[key].get('/api/billing/bills?mode=pending&sortBy=due_date&sortDir=asc')).status, key).toBe(200);
+  it('opens for the store manager, the biller and the heads, and for nobody else by default', async () => {
+    for (const key of ['manager', 'biller', 'head', 'mensHead']) {
+      expect((await as[key].get('/api/billing/dashboard?preset=30d')).body.summary, key).toBeTruthy();
+      expect((await as[key].get('/api/billing/bills?mode=all')).status, key).toBe(200);
     }
-    for (const key of ['head', 'assistant']) expect((await as[key].get('/api/billing/dashboard')).status, key).toBe(403);
+    for (const key of ['staff', 'assistant']) {
+      expect((await as[key].get('/api/billing/bills?mode=all')).status, key).toBe(403);
+      for (const page of ['reports', 'sections', 'export?mode=pending']) expect((await as[key].get(`/api/billing/${page}`)).status, page).toBe(403);
+    }
+  });
+
+  it('shows the pending bills of a store to everybody in it, without the takings or the customer number', async () => {
+    const id = await newBill({ customerPhone: '9999900000', departmentId: sarees });
+    for (const key of ['staff', 'assistant', 'mensHead']) {
+      const list = await as[key].get('/api/billing/bills?mode=pending&sortBy=updated_at&pageSize=100');
+      expect(list.status, key).toBe(200);
+      expect(list.body.items.find((b: { id: number }) => b.id === id), key).toMatchObject({ pendingAmount: expect.anything(), departmentName: 'GF – SAREES', customerPhone: key === 'mensHead' ? '9999900000' : null });
+    }
+    const dash = (await as.staff.get('/api/billing/dashboard')).body;
+    expect(dash).toMatchObject({ summary: null, recentBills: [], recentPayments: [], permissions: { canView: false, canCreate: false, canPay: false } });
+    expect(dash.pendingSummary.totalPendingBills).toBeGreaterThan(0);
+    expect((await as.staff.get(`/api/billing/bills/${id}`)).status).toBe(403);
+    expect((await pay('staff', id, 10)).status).toBe(403);
+    expect((await bill('staff')).status).toBe(403);
+    expect((await as.farStaff.get('/api/billing/bills?mode=pending')).body.items.map((b: { id: number }) => b.id)).not.toContain(id);
+    await pay('manager', id, 1000);
+    expect((await as.staff.get('/api/billing/bills?mode=pending&pageSize=100')).body.items.map((b: { id: number }) => b.id)).not.toContain(id);
+  });
+
+  it('lets every head upload for their own section only, and lists every section', async () => {
+    expect((await as.head.get('/api/billing/options')).body).toMatchObject({ uploadSectionIds: [sarees], defaultSectionId: sarees });
+    const made = await bill('head', { departmentId: sarees, attachments: [{ fileId: await upload('head') }] });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect((await bill('mensHead', { departmentId: mens, attachments: [{ fileId: await upload('mensHead') }] })).status).toBe(201);
+    expect((await bill('head', { departmentId: mens })).status).toBe(400);
+    expect((await bill('far', { locationId: other, departmentId: sarees })).status).toBe(400);
+    const rows = async (key: string) => (await as[key].get(`/api/billing/sections?preset=30d`)).body.sections as { departmentId: number | null; billCount: number; fileCount: number; canUpload: boolean }[];
+    const all = await rows('manager');
+    expect(all.map((r) => r.departmentId)).toEqual(expect.arrayContaining([bills, sarees, mens]));
+    expect(all.find((r) => r.departmentId === mens)).toMatchObject({ billCount: 1, fileCount: 1, canUpload: true });
+    expect((await rows('head')).filter((r) => r.departmentId).map((r) => r.departmentId)).toEqual([sarees]);
+    // A settled bill is seen by its own section, not by another one.
+    await pay('manager', made.body.billId, 1000);
+    expect((await as.head.get(`/api/billing/bills/${made.body.billId}`)).body.bill.departmentName).toBe('GF – SAREES');
+    expect((await as.mensHead.get(`/api/billing/bills/${made.body.billId}`)).status).toBe(403);
+    const ids = async (key: string) => (await as[key].get('/api/billing/bills?mode=all&pageSize=100')).body.items.map((b: { id: number }) => b.id);
+    expect(await ids('head')).toContain(made.body.billId);
+    expect(await ids('mensHead')).not.toContain(made.body.billId);
+    expect((await as.manager.get(`/api/billing/bills?mode=all&departmentId=${mens}`)).body.total).toBe(1);
+  });
+
+  it('keeps the section when a bill is changed without naming one, and lists the period that was asked for', async () => {
+    const id = await newBill({ departmentId: mens, billDate: addDays(today(), -60), dueDate: today() });
+    const change = { customerName: 'Changed', billDate: addDays(today(), -60), dueDate: today(), locationId: store, lineItems: [{ description: 'Shirt', quantity: 1, unitPrice: 500 }] };
+    expect((await as.manager.put(`/api/billing/bills/${id}`).send(change)).status).toBe(200);
+    expect((await as.manager.get(`/api/billing/bills/${id}`)).body.bill).toMatchObject({ customerName: 'Changed', departmentId: mens });
+    const ids = async (preset: string) => (await as.manager.get(`/api/billing/bills?preset=${preset}&pageSize=100`)).body.items.map((b: { id: number }) => b.id);
+    expect(await ids('30d')).not.toContain(id);
+    expect(await ids('all')).toContain(id);
   });
 
   it('lets a biller who is a head write a bill and take the payment', async () => {
@@ -74,7 +135,7 @@ describe('billing', () => {
     const made = await bill('biller', { attachments: [{ fileId: mine }] });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     expect((await as.manager.get(`/api/files/${mine}`)).status).toBe(200);
-    for (const key of ['far', 'head']) expect((await as[key].get(`/api/files/${mine}`)).status, key).toBe(404);
+    for (const key of ['far', 'staff']) expect((await as[key].get(`/api/files/${mine}`)).status, key).toBe(404);
     const secret = await upload('head');
     expect((await bill('manager', { attachments: [{ fileId: secret }] })).status).toBe(403);
     expect((await as.manager.post(`/api/billing/bills/${await newBill()}/attachments`).send({ attachments: [{ fileId: secret }] })).status).toBe(403);

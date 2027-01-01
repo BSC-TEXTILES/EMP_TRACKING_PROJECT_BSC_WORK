@@ -4,6 +4,7 @@ import { api, errorMessage, fileUrl } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/hooks';
 import { useSocketEvent } from '../../contexts/RealtimeContext';
+import { photoUnderLimit } from '../../lib/photo';
 import { useToast } from '../../contexts/ToastContext';
 import { Badge, Card, EmptyState, PageHeader, Skeleton } from '../../components/ui';
 import CreateEditBillModal from './CreateEditBillModal';
@@ -22,6 +23,7 @@ import {
   type BillPayment,
   type BillStatus,
 } from './types';
+import { useBillingOptions } from './useBillingOptions';
 
 interface BillDetailResponse {
   bill: {
@@ -35,6 +37,8 @@ interface BillDetailResponse {
     locationId: number;
     locationCode: string;
     locationName: string;
+    departmentId: number | null;
+    departmentName: string | null;
     employeeId: number | null;
     employeeName: string | null;
     employeeCode: string | null;
@@ -67,8 +71,8 @@ export default function BillDetailPage() {
 
   const [detail, setDetail] = useState<BillDetailResponse | null>(null);
   const [perms, setPerms] = useState<BillingPermissions | null>(null);
-  const [locations, setLocations] = useState<{ id: number; code: string; name: string }[]>([]);
-  const [employees, setEmployees] = useState<{ id: number; employeeCode: string; fullName: string }[]>([]);
+  const options = useBillingOptions();
+  const { locations, employees, sections } = options;
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [uploadType, setUploadType] = useState<AttachmentType>('bill_image');
@@ -97,13 +101,6 @@ export default function BillDetailPage() {
 
   useEffect(() => {
     void load();
-    Promise.all([
-      api.get<{ locations: { id: number; code: string; name: string }[] }>('/store-org/locations').catch(() => ({ locations: [] })),
-      api.get<{ items: { id: number; employeeCode: string; fullName: string }[] }>('/employees?pageSize=200').catch(() => ({ items: [] })),
-    ]).then(([locRes, empRes]) => {
-      setLocations(locRes.locations ?? []);
-      setEmployees(empRes.items ?? []);
-    });
   }, [load]);
 
   useSocketEvent('billing:updated', (payload: unknown) => {
@@ -111,13 +108,13 @@ export default function BillDetailPage() {
     if (!p?.billId || p.billId === billId) void load();
   });
 
-  const handleUploadAttachments = async (files: FileList | null) => {
-    if (!files?.length) return;
+  const handleUploadAttachments = async (files: File[]) => {
+    if (!files.length) return;
     setUploading(true);
     try {
       const uploaded: { fileId: number; attachmentType: AttachmentType }[] = [];
-      for (const f of Array.from(files)) {
-        const up = await api.upload<{ id: number }>(f);
+      for (const f of files) {
+        const up = await api.upload<{ id: number }>(await photoUnderLimit(f));
         uploaded.push({ fileId: up.id, attachmentType: uploadType });
       }
       await api.post(`/billing/bills/${billId}/attachments`, { attachments: uploaded });
@@ -228,6 +225,7 @@ export default function BillDetailPage() {
             <div><span className="text-ink-500">Customer:</span> <strong>{bill.customerName}</strong></div>
             <div><span className="text-ink-500">Phone:</span> {bill.customerPhone ?? '—'}</div>
             <div><span className="text-ink-500">Store:</span> {bill.locationCode} – {bill.locationName}</div>
+            <div><span className="text-ink-500">Section:</span> {bill.departmentName ?? '—'}</div>
             <div><span className="text-ink-500">Operator:</span> {bill.employeeName ?? '—'}</div>
             <div><span className="text-ink-500">Created By:</span> {bill.createdByName ?? '—'}</div>
             <div><span className="text-ink-500">Last Updated By:</span> {bill.updatedByName ?? '—'}</div>
@@ -364,7 +362,11 @@ export default function BillDetailPage() {
                 multiple
                 accept="image/*,.pdf"
                 className="hidden"
-                onChange={(e) => void handleUploadAttachments(e.target.files)}
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = '';
+                  void handleUploadAttachments(files);
+                }}
               />
             </label>
           </div>
@@ -444,6 +446,9 @@ export default function BillDetailPage() {
         onSaved={() => void load()}
         locations={locations}
         employees={employees}
+        sections={sections}
+        uploadSectionIds={options.uploadSectionIds}
+        defaultSectionId={options.defaultSectionId}
         initialBill={{
           id: bill.id,
           billNumber: bill.billNumber,
@@ -453,6 +458,7 @@ export default function BillDetailPage() {
           billDate: bill.billDate,
           dueDate: bill.dueDate,
           locationId: bill.locationId,
+          departmentId: bill.departmentId,
           employeeId: bill.employeeId,
           discountAmount: Number(bill.discountAmount),
           taxRate: Number(bill.taxRate),
