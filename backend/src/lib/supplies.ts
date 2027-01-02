@@ -58,6 +58,24 @@ const HOUSEKEEPING: DailyTask[] = [
   { slot: 'closing', title: 'Tell maintenance about anything broken', description: 'Taps, lights, doors or tiles you saw during the day: send it under Requests, Maintenance.' },
 ];
 
+/** The housekeeping checklist of the company, in its order. */
+export const HOUSEKEEPING_CHECKS = [
+  'Gardening', 'Dry mopping', 'Wet mopping', 'Mirror cleaning', 'Glass cleaning', 'Dusting', 'Lift cleaning', 'Wall cleaning', 'Washroom cleaning',
+  'Back office cleaning (storage room)', 'Room fragrance', 'Staircase cleaning', 'Podium cleaning', 'Mannequin cleaning', 'Racks cleaning', 'Tables, chairs and stands cleaning',
+];
+
+/** The packing checklist of the company, in the order of the day. Every point is answered Completed, WIP or Not completed. */
+export const PACKING_CHECKS = [
+  "Packers' opening time (10:00 AM)", 'Counter cleaning and packing pending items', 'Bag setting', 'Stationery items check', 'Saree box check', 'Attendance check', 'Grooming check',
+  'Staff work allocation (weekly shuffling)', 'Lunch break (1:00 to 4:00 PM, all floors)', 'Repeat bag setting', 'Jowli counter checking and cleaning',
+  'Tea break (5:00 to 6:00 PM, 15–20 minutes only)', "Watch packers' work", 'Packing quality check', 'Customer service monitoring', 'All floors cleanliness and discipline',
+  'Stock availability and staff management', 'Floor inspection and pending work follow-up', 'Staff attendance follow-up (9:00 PM)',
+  'End-of-day check of all counters: transactions, materials, bags, stationery and supplies ready for next day', 'Daily report to SM/ASM: completed work, pending work, issues and follow-up',
+];
+/** Of the units such a supervisor heads, the one the checklist is for. Stores also call it "Stock & Packing". */
+export const namesPacking = (unit: string | null | undefined): boolean => /\bpack(ing|ers?)\b/i.test(unit ?? '');
+export const namesHousekeeping = (unit: string | null | undefined): boolean => /\bhouse\s*-?\s*keep(ing|ers?)\b/i.test(unit ?? '');
+
 const list = (set: string, key: string, tasks: DailyTask[]) => tasks.map((t, i) => ({
   // The key stays with its task for good. New tasks go to the end of a list, so that no key moves.
   key: `${key}:daily:${i + 1}`,

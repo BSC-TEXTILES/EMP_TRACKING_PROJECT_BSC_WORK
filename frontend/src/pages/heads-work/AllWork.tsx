@@ -6,16 +6,16 @@ import { useSocketEvent } from '../../contexts/RealtimeContext';
 import { Avatar, Badge, EmptyState, ProgressBar, Skeleton } from '../../components/ui';
 import { Icon } from '../../components/icons';
 
-type State = 'done' | 'not_done' | 'na' | 'open';
+type State = 'done' | 'wip' | 'not_done' | 'na' | 'open';
 type Kind = 'task' | 'sop' | 'checklist';
 interface Item { kind: Kind; id: number; title: string; people: number[]; state: State; at: string | null; late: boolean; due: string | null; value: string | null; note: string | null; photoId: number | null; photoIsImage: boolean; photoIds: number[]; checkedBy: string | null; toCheck: boolean }
 interface Person { id: number; name: string; photoUrl: string | null; kind: string; role: string; store: string | null; units: { scope: string; name: string; department: string | null }[] }
 interface Work { people: Person[]; items: Item[] }
-type Show = '' | 'done' | 'open' | 'late' | 'not_done' | 'check';
+type Show = '' | 'done' | 'wip' | 'open' | 'late' | 'not_done' | 'check';
 
 const KIND: Record<Kind, string> = { task: 'Task', sop: 'Daily SOP', checklist: 'Checklist' };
 const SHOW: [Show, string, (i: Item) => boolean][] = [
-  ['', 'Everything', () => true], ['done', 'Done', (i) => i.state === 'done'], ['open', 'Not done yet', (i) => i.state === 'open'], ['late', 'Late', (i) => i.late],
+  ['', 'Everything', () => true], ['done', 'Done', (i) => i.state === 'done'], ['wip', 'WIP', (i) => i.state === 'wip'], ['open', 'Not done yet', (i) => i.state === 'open'], ['late', 'Late', (i) => i.late],
   ['not_done', 'Could not do', (i) => i.state === 'not_done'], ['check', 'To check', (i) => i.toCheck],
 ];
 const PARTS: [string, number, number][] = [['Evening', 16, 24], ['Afternoon', 12, 16], ['Morning', 0, 12]];
@@ -129,7 +129,7 @@ function Row({ item: i, people, onPerson }: { item: Item; people: Person[]; onPe
   return (
     <li className="flex gap-3 px-4 py-3">
       <span className="w-12 shrink-0 pt-0.5 text-sm tabular-nums text-ink-700">{i.at ? formatTime(i.at).slice(0, 5) : i.due ?? ''}</span>
-      <span className={cx('mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full', i.state === 'done' ? 'bg-emerald-100 text-emerald-700' : i.state === 'not_done' || i.late ? 'bg-red-100 text-red-700' : 'bg-ink-100 text-ink-500')}>
+      <span className={cx('mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full', i.state === 'done' ? 'bg-emerald-100 text-emerald-700' : i.state === 'wip' ? 'bg-amber-100 text-amber-800' : i.state === 'not_done' || i.late ? 'bg-red-100 text-red-700' : 'bg-ink-100 text-ink-500')}>
         <Icon name={i.state === 'done' ? 'check' : i.state === 'not_done' ? 'close' : i.state === 'na' ? 'minus' : 'clock'} size={14} />
       </span>
       <div className="min-w-0 flex-1 space-y-0.5">

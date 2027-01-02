@@ -104,6 +104,7 @@ export function AppShell() {
   }, []);
   const [profileOpen, setProfileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('wfm_sidebar_collapsed') === '1');
+  const [navSearch, setNavSearch] = useState('');
   const panelRef = useRef<HTMLDivElement | null>(null);
   const profileRef = useRef<HTMLDivElement | null>(null);
   const mobileDrawerRef = useRef<HTMLDivElement | null>(null);
@@ -665,46 +666,90 @@ export function AppShell() {
           <Icon name={isMobileDrawer ? 'x' : 'menu'} size={16} />
         </button>
       </div>
+      {!collapsedMode && (
+        <div className="px-3 pb-3">
+          <div className="relative">
+            <Icon name="search" size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-white/60" />
+            <input
+              type="search"
+              value={navSearch}
+              onChange={(e) => setNavSearch(e.target.value)}
+              placeholder="Search menu..."
+              aria-label="Search navigation menu"
+              className="w-full rounded-lg border border-white/15 bg-white/10 py-1.5 pl-8 pr-7 text-xs text-white placeholder-white/60 outline-none focus:border-white/40 focus:bg-white/15"
+            />
+            {navSearch && (
+              <button
+                type="button"
+                onClick={() => setNavSearch('')}
+                aria-label="Clear menu search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-white/70 hover:text-white"
+              >
+                <Icon name="x" size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       <nav className="scroll-area flex-1 space-y-3 px-2.5 pb-4">
-        {nav.map((group) => {
-          const items = group.items.filter((item) => item.show);
-          if (items.length === 0) return null;
-          const isGroupCollapsed = !collapsedMode && Boolean(collapsedGroups[group.label]);
-          return (
-            <div key={group.label}>
-              {!collapsedMode && (
-                <button
-                  type="button"
-                  onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.label]: !prev[group.label] }))}
-                  className="flex w-full items-center justify-between px-2.5 pb-1.5 text-[11px] font-medium text-white/70 hover:text-white"
-                >
-                  <span>{group.label}</span>
-                  <span className="text-[10px] opacity-75">{isGroupCollapsed ? '▸' : '▾'}</span>
-                </button>
-              )}
-              {!isGroupCollapsed && (
-                <div className="space-y-0.5">
-                  {items.map((item) => (
-                    <Link
-                      key={item.to}
-                      to={item.to}
-                      aria-current={current?.item === item ? 'page' : undefined}
-                      title={collapsedMode ? item.label : undefined}
-                      className={cx('nav-link', current?.item === item && 'nav-link-active', collapsedMode && 'justify-center px-2')}
-                    >
-                      <Icon name={item.icon} size={16} />
-                      {!collapsedMode && <span className="flex-1 truncate" title={item.label}>{item.label}</span>}
-                      {!collapsedMode && Boolean(item.badge) && <span className="rounded-full bg-amber-400 px-1.5 text-[11px] font-semibold tabular-nums text-ink-900">{item.badge}</span>}
-                      {!collapsedMode && item.to === '/chat' && user && (
-                        <span className="text-[11px] tabular-nums text-white/75">{onlineIds.length}</span>
-                      )}
-                    </Link>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
+        {(() => {
+          const q = navSearch.trim().toLowerCase();
+          const filteredGroups = nav
+            .map((group) => {
+              const items = group.items.filter((item) => {
+                if (!item.show) return false;
+                if (!q) return true;
+                if (item.label.toLowerCase().includes(q)) return true;
+                return Boolean(item.tabs?.some((t) => t.label.toLowerCase().includes(q)));
+              });
+              return { group, items };
+            })
+            .filter(({ items }) => items.length > 0);
+
+          if (filteredGroups.length === 0) {
+            return !collapsedMode ? (
+              <p className="px-2.5 py-2 text-xs text-white/60">No matching menu items</p>
+            ) : null;
+          }
+
+          return filteredGroups.map(({ group, items }) => {
+            const isGroupCollapsed = !collapsedMode && !q && Boolean(collapsedGroups[group.label]);
+            return (
+              <div key={group.label}>
+                {!collapsedMode && (
+                  <button
+                    type="button"
+                    onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.label]: !prev[group.label] }))}
+                    className="flex w-full items-center justify-between px-2.5 pb-1.5 text-[11px] font-medium text-white/70 hover:text-white"
+                  >
+                    <span>{group.label}</span>
+                    <span className="text-[10px] opacity-75">{isGroupCollapsed ? '▸' : '▾'}</span>
+                  </button>
+                )}
+                {!isGroupCollapsed && (
+                  <div className="space-y-0.5">
+                    {items.map((item) => (
+                      <Link
+                        key={item.to}
+                        to={item.to}
+                        aria-current={current?.item === item ? 'page' : undefined}
+                        title={collapsedMode ? item.label : undefined}
+                        className={cx('nav-link', current?.item === item && 'nav-link-active', collapsedMode && 'justify-center px-2')}
+                      >
+                        <Icon name={item.icon} size={16} />
+                        {!collapsedMode && <span className="flex-1 truncate" title={item.label}>{item.label}</span>}
+                        {!collapsedMode && Boolean(item.badge) && <span className="rounded-full bg-amber-400 px-1.5 text-[11px] font-semibold tabular-nums text-ink-900">{item.badge}</span>}
+                        {!collapsedMode && item.to === '/chat' && user && (
+                          <span className="text-[11px] tabular-nums text-white/75">{onlineIds.length}</span>
+                        )}
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          });
+        })()}
       </nav>
       <div className="border-t border-white/10 p-3 space-y-1">
         <Link

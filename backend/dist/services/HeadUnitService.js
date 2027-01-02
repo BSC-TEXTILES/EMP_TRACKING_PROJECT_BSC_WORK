@@ -1,14 +1,16 @@
 import ExcelJS from 'exceljs';
-import { execute, query, queryOne } from '../db/index.js';
+import { execute, query, queryOne, transaction } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
 import { isValidIsoDate } from '../lib/calendar.js';
 import { ANSWER_TYPES, checkAnswer, NA, readAnswer } from '../lib/checklistAnswers.js';
 import { formatDateDDMMYYYY, formatDateTime24, formatTime24, toIso, today } from '../lib/dates.js';
 import { ApiError } from '../lib/http.js';
 import { pdfReport } from '../lib/pdfReport.js';
-import { headUnitEmployeeIds } from '../lib/scope.js';
+import { headUnitEmployeeIds, storeManagerIds } from '../lib/scope.js';
+import { HOUSEKEEPING_CHECKS, namesHousekeeping, namesPacking, PACKING_CHECKS } from '../lib/supplies.js';
 import { broadcastEvent } from '../realtime/io.js';
 import { EmployeeMasterService } from './EmployeeMasterService.js';
+import { NotificationService } from './NotificationService.js';
 import { normalizeSectionName } from './SectionImportService.js';
 import { StoreOrgService } from './StoreOrgService.js';
 const num = (v) => (v === null || v === undefined ? null : Number(v));
@@ -34,6 +36,28 @@ const USUAL_CHECKS = [
 ];
 /** Billing counters have no goods to arrange. */
 const BILLER_CHECKS = USUAL_CHECKS.filter((c) => /clean and swept|Lights and fans/.test(c));
+/** The checklist of the company for the Kids sections and departments. */
+export const KIDS_SECTION_CHECKS = [
+    'Ensure all racks are neat and properly arranged.',
+    'Check size-wise product arrangement.',
+    'Ensure proper folding of garments.',
+    'Check price tags and barcode labels.',
+    'Check stock availability.',
+    'Refill empty shelves and racks.',
+    'Ensure all products are properly displayed.',
+    'Check for damaged or defective products.',
+    'Maintain cleanliness in the section.',
+    'Ensure trial room cleanliness.',
+    'Check promotional displays and offers.',
+    'Maintain proper customer service.',
+    'Complete daily stock replenishment.',
+    'Ensure closing activities are completed.',
+];
+const READY_LISTS = {
+    packing: { titles: PACKING_CHECKS, answerType: 'progress' },
+    housekeeping: { titles: HOUSEKEEPING_CHECKS, answerType: 'done' },
+    kids: { titles: KIDS_SECTION_CHECKS, answerType: 'done' },
+};
 export class HeadUnitService {
     // ---------------------------------------------------------------- sections
     static async sections(user, unitId) {
@@ -209,18 +233,63 @@ export class HeadUnitService {
     static listOf(u) {
         return u.scope === 'section' ? { clause: 'i.section_id = ?', params: [u.sectionId] } : { clause: 'i.location_id = ? AND i.department_id = ? AND i.section_id IS NULL', params: [u.locationId, u.departmentId] };
     }
+    /** Packing and housekeeping go by the supervisor and, when they head several units, by its name; Kids by the name alone. */
+    static async readyListOf(user, u) {
+        const units = await query(`SELECT sa.id, COALESCE(s.name, d.name) AS name FROM supervisor_assignments sa LEFT JOIN mall_sections s ON s.id = sa.section_id AND sa.scope_type = 'section' LEFT JOIN departments d ON d.id = sa.department_id AND sa.scope_type = 'department'
+       WHERE sa.employee_id = ? AND sa.is_active = 1 AND sa.scope_type IN ('department','section')`, [user.id]);
+        const name = units.find((x) => Number(x.id) === u.id)?.name;
+        const isFor = (duty, named) => Boolean(duty) && (named(name) || !units.some((x) => named(x.name)));
+        if (isFor(user.packing, namesPacking))
+            return 'packing';
+        if (isFor(user.housekeeping, namesHousekeeping))
+            return 'housekeeping';
+        return /\bkids?\b/i.test(name ?? '') ? 'kids' : null;
+    }
+    /** Puts the list of the company into a unit, once: what its head changes or takes off afterwards stays that way. */
+    static async giveReadyList(user, u, ready) {
+        const key = `${ready}_checklist:${HeadUnitService.keyOf(u)}`;
+        const { titles, answerType } = READY_LISTS[ready];
+        if (await queryOne('SELECT 1 AS given FROM system_settings WHERE setting_key = ?', [key]))
+            return;
+        const list = HeadUnitService.listOf(u);
+        await transaction(async (conn) => {
+            // Two phones can open the page at once; the second waits here and then finds it given.
+            const [claim] = await conn.query("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, 'true')", [key]);
+            if (claim.affectedRows === 0)
+                return;
+            const [rows] = await conn.query(`SELECT i.title FROM section_checklist_items i WHERE ${list.clause} AND i.is_active = 1`, list.params);
+            const have = new Set(rows.map((r) => r.title.toLowerCase()));
+            const lines = titles.filter((t) => !have.has(t.toLowerCase())).map((t) => [u.locationId, u.departmentId, u.sectionId, t, answerType, user.id]);
+            if (lines.length > 0)
+                await conn.query('INSERT INTO section_checklist_items (location_id, department_id, section_id, title, answer_type, created_by) VALUES ?', [lines]);
+        });
+    }
+    /** Who the packing report goes to: the Assistant Store Managers and Store Managers of the store. */
+    static async reportReaders(user, locationId) {
+        const ids = (await storeManagerIds(locationId)).filter((id) => id !== user.id);
+        if (ids.length === 0)
+            return [];
+        const names = new Map((await query('SELECT id, full_name FROM employees WHERE id IN (?)', [ids])).map((e) => [Number(e.id), e.full_name]));
+        return ids.map((id) => ({ id, name: names.get(id) ?? '' }));
+    }
     static async checklist(user, unitId, date) {
         if (!isValidIsoDate(date))
             throw ApiError.badRequest('Select a valid date.');
         const u = await ownUnit(user, unitId);
         const list = HeadUnitService.listOf(u);
         const submission = await HeadUnitService.submissionOf(u, date);
+        const ready = await HeadUnitService.readyListOf(user, u);
+        if (ready && date === today() && !submission)
+            await HeadUnitService.giveReadyList(user, u, ready);
+        const packing = ready === 'packing';
         const rows = await query(`SELECT i.id, i.title, i.answer_type, i.is_active, m.done, m.answer, m.note, m.marked_at, e.full_name AS marked_by
        FROM section_checklist_items i LEFT JOIN section_checklist_marks m ON m.item_id = i.id AND m.work_date = ? LEFT JOIN employees e ON e.id = m.marked_by
        WHERE ${list.clause} AND (i.is_active = 1 OR m.done = 1 OR m.answer IS NOT NULL) ORDER BY i.id`, [date, ...list.params]);
+        const suggestedChecks = ready ? READY_LISTS[ready].titles : user.biller ? BILLER_CHECKS : USUAL_CHECKS;
         return {
             date, submission, canMark: date === today() && !submission, answerTypes: ANSWER_TYPES,
-            usual: (user.biller ? BILLER_CHECKS : USUAL_CHECKS).filter((title) => !rows.some((r) => String(r.title).toLowerCase() === title.toLowerCase())),
+            remarks: submission ? submission.remarks : await HeadUnitService.remarksOf(u, date), ready, packing, reportTo: packing ? (await HeadUnitService.reportReaders(user, u.locationId)).map((p) => p.name) : [],
+            usual: suggestedChecks.filter((title) => !rows.some((r) => String(r.title).toLowerCase() === title.toLowerCase())),
             items: rows.map((r) => {
                 const read = readAnswer(String(r.answer_type), Number(r.done ?? 0) === 1, r.answer ? String(r.answer) : null);
                 const open = read.result === 'open';
@@ -237,6 +306,10 @@ export class HeadUnitService {
         const row = await queryOne('SELECT d.remarks, d.submitted_at, e.full_name FROM section_checklist_days d LEFT JOIN employees e ON e.id = d.submitted_by WHERE d.unit_key = ? AND d.work_date = ? AND d.submitted_at IS NOT NULL', [HeadUnitService.keyOf(u), date]);
         return row ? { at: toIso(row.submitted_at) ?? '', by: row.full_name ?? '', remarks: row.remarks } : null;
     }
+    /** What was written when the day was sent, also after it was opened again. */
+    static async remarksOf(u, date) {
+        return (await queryOne('SELECT remarks FROM section_checklist_days WHERE unit_key = ? AND work_date = ?', [HeadUnitService.keyOf(u), date]))?.remarks ?? null;
+    }
     /** A submitted day stays as it was reported until its head opens it again. */
     static async assertOpen(u) {
         if (await HeadUnitService.submissionOf(u, today()))
@@ -245,13 +318,26 @@ export class HeadUnitService {
     static async submitChecklist(user, unitId, remarks, ip) {
         const u = await ownUnit(user, unitId);
         await HeadUnitService.assertOpen(u);
-        const { items } = await HeadUnitService.checklist(user, unitId, today());
+        const { items, packing } = await HeadUnitService.checklist(user, unitId, today());
         if (items.length === 0)
             throw ApiError.badRequest('Your checklist is empty.');
         await execute(`INSERT INTO section_checklist_days (unit_key, work_date, remarks, submitted_by, submitted_at) VALUES (?, ?, ?, ?, NOW(3))
        ON DUPLICATE KEY UPDATE remarks = VALUES(remarks), submitted_by = VALUES(submitted_by), submitted_at = VALUES(submitted_at)`, [HeadUnitService.keyOf(u), today(), remarks?.trim() || null, user.id]);
-        await recordAudit({ actorId: user.id, action: 'section_checklist.submitted', entityType: 'supervisor_assignment', entityId: u.id, after: { date: today(), done: items.filter((i) => i.done).length, na: items.filter((i) => i.result === 'na').length, open: items.filter((i) => i.result === 'open').length, lines: items.length }, ip });
+        await recordAudit({ actorId: user.id, action: 'section_checklist.submitted', entityType: 'supervisor_assignment', entityId: u.id, after: { date: today(), done: items.filter((i) => i.done).length, wip: items.filter((i) => i.result === 'wip').length, na: items.filter((i) => i.result === 'na').length, open: items.filter((i) => i.result === 'open').length, lines: items.length }, ip });
+        if (packing)
+            await HeadUnitService.sendPackingReport(user, u, items, remarks?.trim() || null);
         return HeadUnitService.checklist(user, unitId, today());
+    }
+    /** Tells the managers of the store; the link opens the whole day with every answer and remark. */
+    static async sendPackingReport(user, u, items, issues) {
+        const count = (result) => items.filter((i) => i.result === result).length;
+        const store = await queryOne('SELECT name FROM locations WHERE id = ?', [u.locationId]);
+        await NotificationService.notify({
+            employeeIds: (await HeadUnitService.reportReaders(user, u.locationId)).map((p) => p.id), type: 'daily_report_packing', actorId: user.id,
+            title: `Packing report: ${store?.name ?? ''}, ${formatDateDDMMYYYY(today())}`,
+            body: [`${user.fullName}: ${count('done')} completed, ${count('wip')} WIP, ${count('not_done')} not completed${count('open') ? `, ${count('open')} not answered` : ''}.`, issues && `Issues and follow-up: ${issues}`].filter(Boolean).join(' '),
+            link: `/heads-work?view=people&person=${user.id}&date=${today()}`,
+        });
     }
     static async reopenChecklist(user, unitId, ip) {
         const u = await ownUnit(user, unitId);
@@ -275,11 +361,14 @@ export class HeadUnitService {
         const name = place?.section ?? place?.department ?? 'Checklist';
         const done = day.items.filter((i) => i.done);
         const notDone = day.items.filter((i) => i.result === 'not_done' || i.result === 'open');
+        const started = day.items.filter((i) => i.result === 'wip');
         const left = day.items.filter((i) => i.result === NA);
-        const counted = done.length + notDone.length;
-        const score = `${done.length} of ${counted} done${left.length ? `, ${left.length} NA` : ''}`;
+        const counted = done.length + started.length + notDone.length;
+        const score = `${done.length} of ${counted} done${started.length ? `, ${started.length} WIP` : ''}${left.length ? `, ${left.length} NA` : ''}`;
         const word = (i) => i.label ?? 'Not answered';
         const { submission } = day;
+        const noted = day.items.some((i) => i.note);
+        const remarks = day.packing ? 'Issues and follow-up' : 'Remarks';
         const sent = submission ? `Submitted by ${submission.by}, ${formatDateTime24(submission.at)}` : 'Not submitted';
         const time = (at) => (at ? formatTime24(at).slice(0, 5) : '');
         const filename = `BSC-checklist-${name.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${date}.${format}`;
@@ -290,28 +379,29 @@ export class HeadUnitService {
             ws.addRow([`BSC Textiles, daily checklist: ${name}, ${place?.store ?? ''}`]).font = { bold: true, size: 13 };
             ws.addRow([`${formatDateDDMMYYYY(date)}. ${score}. ${sent}`]);
             if (submission?.remarks)
-                ws.addRow([`Remarks: ${submission.remarks}`]);
+                ws.addRow([`${remarks}: ${submission.remarks}`]);
             ws.addRow([]);
-            ws.addRow(['No.', 'What to check', 'Answer', 'Time', 'By']).font = { bold: true };
-            day.items.forEach((i, n) => ws.addRow([n + 1, i.title, word(i), time(i.markedAt), i.markedBy ?? '']));
-            [6, 60, 24, 10, 30].forEach((w, n) => { ws.getColumn(n + 1).width = w; });
+            ws.addRow(['No.', 'What to check', 'Answer', 'Time', 'By', ...(noted ? ['Remark'] : [])]).font = { bold: true };
+            day.items.forEach((i, n) => ws.addRow([n + 1, i.title, word(i), time(i.markedAt), i.markedBy ?? '', ...(noted ? [i.note ?? ''] : [])]));
+            [6, 60, 24, 10, 30, ...(noted ? [50] : [])].forEach((w, n) => { ws.getColumn(n + 1).width = w; });
             return { buffer: Buffer.from(await wb.xlsx.writeBuffer()), filename, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
         }
         const buffer = await pdfReport('portrait', (r) => {
-            r.title(name, [[place?.store, place?.section ? place.department : null].filter(Boolean).join('   ·   '), `${formatDateDDMMYYYY(date)}   ·   ${sent}`], submission ? 'Submitted' : 'Not submitted', 'DAILY CHECKLIST');
+            r.title(name, [[place?.store, place?.section ? place.department : null].filter(Boolean).join('   ·   '), `${formatDateDDMMYYYY(date)}   ·   ${sent}`], submission ? 'Submitted' : 'Not submitted', day.packing ? 'DAILY PACKING REPORT' : 'DAILY CHECKLIST');
             r.rings([{ label: 'Checklist done', percent: counted ? (done.length / counted) * 100 : 100, note: score }]);
             if (submission?.remarks)
-                r.quote('Remarks', submission.remarks);
+                r.quote(remarks, submission.remarks);
             // A typed answer can be long, so only the fixed answers are shown as a coloured label.
             const list = (heading, note, lines, tone) => {
                 if (lines.length === 0)
                     return;
                 r.heading(heading, note);
-                r.table([['What to check', 46], ['Answer', 20], ['Time', 9], ['By', 25]], lines.map((i) => [
-                    i.title, tone === 'good' && ['number', 'text'].includes(i.answerType) ? word(i) : { chip: word(i), tone }, time(i.markedAt), i.markedBy ?? ''
+                r.table(noted ? [['What to check', 36], ['Answer', 15], ['Time', 8], ['By', 16], ['Remark', 25]] : [['What to check', 46], ['Answer', 20], ['Time', 9], ['By', 25]], lines.map((i) => [
+                    i.title, tone === 'good' && ['number', 'text'].includes(i.answerType) ? word(i) : { chip: word(i), tone }, time(i.markedAt), i.markedBy ?? '', ...(noted ? [i.note ?? ''] : [])
                 ]));
             };
             list('Not done', `${notDone.length} open`, notDone, 'bad');
+            list('Work in progress', `${started.length} WIP`, started, 'warn');
             list('Done', `${done.length} done`, done, 'good');
             list('Not applicable today', `${left.length} NA`, left, 'quiet');
         });
@@ -348,12 +438,19 @@ export class HeadUnitService {
     }
     static async markCheck(user, unitId, itemId, input) {
         const item = await HeadUnitService.check(user, unitId, itemId);
+        const note = input.note?.trim() || null;
+        if (input.note !== undefined && input.answer === undefined && input.done === undefined) {
+            // Only the remark: the answer, its time and who gave it stay.
+            await execute(`INSERT INTO section_checklist_marks (item_id, work_date, done, note, marked_by) VALUES (?, ?, 0, ?, ?)
+         ON DUPLICATE KEY UPDATE note = VALUES(note), marked_at = marked_at`, [itemId, today(), note, user.id]);
+            return { ok: true };
+        }
         // A phone that still has the page of before only sends done or not.
         const mark = input.answer === undefined ? { answer: null, done: input.done === true } : checkAnswer(item.answer_type, input.answer);
         if (typeof mark === 'string')
             throw ApiError.badRequest(mark);
         await execute(`INSERT INTO section_checklist_marks (item_id, work_date, done, answer, note, marked_by) VALUES (?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE done = VALUES(done), answer = VALUES(answer), note = VALUES(note), marked_by = VALUES(marked_by)`, [itemId, today(), mark.done ? 1 : 0, mark.answer, input.note?.trim() || null, user.id]);
+       ON DUPLICATE KEY UPDATE done = VALUES(done), answer = VALUES(answer), ${input.note === undefined ? '' : 'note = VALUES(note), '}marked_by = VALUES(marked_by)`, [itemId, today(), mark.done ? 1 : 0, mark.answer, note, user.id]);
         return { ok: true };
     }
 }

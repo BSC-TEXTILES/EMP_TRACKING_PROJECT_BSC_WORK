@@ -598,7 +598,7 @@ export class DailyReportService {
         for (const row of rows) {
             await NotificationService.notify({
                 employeeIds: [Number(row.id)],
-                type: 'daily_report',
+                type: 'daily_report_reminder',
                 title: 'End-of-Day report pending',
                 body: 'Please submit your End-of-Day work report before signing off.',
                 link: '/reports',
@@ -608,7 +608,7 @@ export class DailyReportService {
             if (row.manager_id) {
                 await NotificationService.notify({
                     employeeIds: [Number(row.manager_id)],
-                    type: 'daily_report',
+                    type: 'daily_report_reminder',
                     title: 'Missing EOD report reminder',
                     body: `${row.full_name} has not submitted their End-of-Day report for today.`,
                     link: '/reports?tab=missing',

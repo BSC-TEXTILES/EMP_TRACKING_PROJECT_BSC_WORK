@@ -122,7 +122,7 @@ export function InstallAppButton({ onClose, variant = 'profile' }: InstallAppBut
         type="button"
         onClick={() => handleDownload('release')}
         disabled={downloading || !androidOnly}
-        className="flex items-center justify-between px-4 py-2.5 text-sm font-medium text-emerald-700 hover:bg-emerald-50 cursor-pointer transition disabled:opacity-50 disabled:cursor-not-allowed"
+        className="flex w-full items-center justify-between px-4 py-2.5 text-sm font-medium text-emerald-700 hover:bg-emerald-50 cursor-pointer transition disabled:opacity-50 disabled:cursor-not-allowed"
       >
         <div className="flex items-center gap-2.5">
           <Icon name="smartphone" size={16} className="text-emerald-600" />

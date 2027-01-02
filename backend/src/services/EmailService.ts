@@ -22,12 +22,14 @@ import {
 const TEMPLATE_BY_TYPE: Array<{ match: RegExp; template: string }> = [
   { match: /^task_assigned$|^task_update$/, template: 'task_assigned' },
   { match: /^task_due$|^task_overdue$|^task_reminder$/, template: 'task_reminder' },
-  { match: /^daily_report/, template: 'report_reminder' },
+  // Reports that arrived or were answered are no reminders; they go out as a general notice.
+  { match: /^daily_report_reminder$/, template: 'report_reminder' },
   { match: /^ticket_/, template: 'ticket_update' },
   { match: /^meeting/, template: 'meeting_invite' },
   { match: /^leave/, template: 'leave_update' },
   { match: /^kpi/, template: 'kpi_published' },
-  { match: /^account$|^registration$/, template: 'welcome' },
+  // 'registration' tells HR about somebody new; only 'account' is for the person themselves.
+  { match: /^account$/, template: 'welcome' },
   { match: /^announcement$/, template: 'announcement' },
 ];
 

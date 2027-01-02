@@ -29,6 +29,23 @@ for (const key of Object.keys(APK_FILES)) {
         APK_FILES[key].size = 0;
     }
 }
+// Whether there is an app to download. Before '/apk/:variant', which would take 'info' for a variant.
+publicDownloadsRouter.get('/apk/info', asyncHandler(async (req, res) => {
+    res.json({
+        release: {
+            filename: APK_FILES.release.filename,
+            label: APK_FILES.release.label,
+            size: APK_FILES.release.size,
+            available: APK_FILES.release.size > 0,
+        },
+        debug: {
+            filename: APK_FILES.debug.filename,
+            label: APK_FILES.debug.label,
+            size: APK_FILES.debug.size,
+            available: APK_FILES.debug.size > 0,
+        },
+    });
+}));
 publicDownloadsRouter.get('/apk/:variant', asyncHandler(async (req, res) => {
     const variant = req.params.variant;
     const apk = APK_FILES[variant];
@@ -78,22 +95,5 @@ publicDownloadsRouter.get('/apk/:variant', asyncHandler(async (req, res) => {
         }
     }
     res.sendFile(apk.path);
-}));
-// Info endpoint to check APK availability
-publicDownloadsRouter.get('/apk/info', asyncHandler(async (req, res) => {
-    res.json({
-        release: {
-            filename: APK_FILES.release.filename,
-            label: APK_FILES.release.label,
-            size: APK_FILES.release.size,
-            available: APK_FILES.release.size > 0,
-        },
-        debug: {
-            filename: APK_FILES.debug.filename,
-            label: APK_FILES.debug.label,
-            size: APK_FILES.debug.size,
-            available: APK_FILES.debug.size > 0,
-        },
-    });
 }));
 //# sourceMappingURL=publicDownloads.js.map

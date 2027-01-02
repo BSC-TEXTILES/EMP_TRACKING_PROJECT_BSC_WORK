@@ -77,7 +77,7 @@ export default function MySection() {
 
   // The SOPs and the tasks used to be two pages; the old address opens the same one.
   const active = step === 'sop' ? 'tasks' : step === 'attendance' || step === 'tasks' || step === 'team' || step === 'documents' || step === 'sections' || step === 'checklist' ? step : 'home';
-  const titles = { home: unit.name, attendance: 'Attendance', tasks: user?.biller ? 'Billing tasks' : 'Daily SOPs and tasks', team: 'My team', documents: 'Employee documents', sections: 'Sections', checklist: 'Checklist' };
+  const titles = { home: unit.name, attendance: 'Attendance', tasks: user?.biller ? 'Billing tasks' : 'Daily SOPs and tasks', team: 'My team', documents: 'Employee documents', sections: 'Sections', checklist: user?.packing && mine.units.length === 1 ? 'Packing checklist' : 'Checklist' };
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">

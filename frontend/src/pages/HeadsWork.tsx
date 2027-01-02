@@ -13,9 +13,10 @@ interface Head {
   checkInAt: string | null; checkOutAt: string | null; dayStatus: string | null; team: { all: number; marked: number; present: number; submittedAt: string | null; submittedBy: string | null } | null; marked: number;
   checklist: (Count & { submittedAt: string | null }) | null; sops: Count; tasks: Count; eodAt: string | null; eodBy: string | null; lastAt: string | null;
 }
-type Result = 'done' | 'not_done' | 'na' | 'open';
+type Result = 'done' | 'wip' | 'not_done' | 'na' | 'open';
 interface Detail {
   person: Head;
+  submissions: { at: string | null; by: string | null; remarks: string | null }[];
   checklist: { id: number; title: string; label: string | null; result: Result; note: string | null; at: string | null }[];
   sops: { id: number; title: string; status: string; remarks: string | null; at: string | null }[];
   tasks: { id: number; title: string; status: string; at: string | null }[];
@@ -54,6 +55,9 @@ export default function HeadsWork() {
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('');
   const open = Number(params.get('person')) || null;
+  // The message about a report opens the day of that report, also when it is read later.
+  const asked = params.get('date');
+  useEffect(() => { if (asked && /^\d{4}-\d{2}-\d{2}$/.test(asked) && asked <= todayDateString()) setDate(asked); }, [asked]);
   const view = params.get('view') === 'people' ? 'people' : 'work';
   const go = (next: { view?: string; person?: number | null }) => {
     const v = next.view ?? view;
@@ -140,7 +144,14 @@ function HeadDay({ id, date, onClose }: { id: number; date: string; onClose: () 
             <span><span className="block text-xs text-ink-600">Check in and out</span><span className="block text-sm font-semibold text-ink-900">{p.checkInAt ? `${formatTime(p.checkInAt)} to ${p.checkOutAt ? formatTime(p.checkOutAt) : 'now'}` : 'Not checked in'}</span></span>
             {partsOf(p).map((x) => <span key={x.label}><span className="block text-xs text-ink-600">{x.label}</span><span className={cx('block text-sm font-semibold', PART_TONE[x.tone])}>{x.value}</span></span>)}
           </div>
-          <Lines title="Checklist" rows={data.checklist.map((c) => ({ id: c.id, title: c.title, value: c.label ?? 'Not answered', note: c.note, tone: c.result === 'done' ? 'good' : c.result === 'not_done' ? 'bad' : 'none' }))} />
+          {data.submissions.map((s, n) => (
+            <section key={n} className="space-y-1 rounded-lg border border-ink-200 px-3 py-2.5 text-sm text-ink-800">
+              <p><strong className="font-semibold text-emerald-800">Checklist sent</strong> {s.at && formatTime(s.at)}{s.by && `, ${s.by}`}</p>
+              {n === 0 && <p>{([['completed', 'done'], ['WIP', 'wip'], ['not completed', 'not_done'], ['NA', 'na'], ['not answered', 'open']] as const).map(([label, result]) => [label, data.checklist.filter((c) => c.result === result).length] as const).filter(([, count]) => count > 0).map(([label, count]) => `${count} ${label}`).join(', ')}</p>}
+              {s.remarks && <p className="whitespace-pre-line break-words"><span className="block text-xs text-ink-600">Remarks, issues and follow-up</span>{s.remarks}</p>}
+            </section>
+          ))}
+          <Lines title="Checklist" rows={data.checklist.map((c) => ({ id: c.id, title: c.title, value: c.label ?? 'Not answered', note: c.note, tone: c.result === 'done' ? 'good' : c.result === 'wip' ? 'part' : c.result === 'not_done' ? 'bad' : 'none' }))} />
           <Lines title="Daily SOPs" rows={data.sops.map((s) => ({ id: s.id, title: s.title, value: SOP_WORD[s.status] ?? s.status, note: s.remarks, tone: s.status === 'completed' ? 'good' : s.status === 'not_completed' ? 'bad' : 'none' }))} />
           <Lines title="Tasks" rows={data.tasks.map((t) => ({ id: t.id, title: t.title, value: isDone(t.status) ? 'Done' : 'Open', note: null, tone: isDone(t.status) ? 'good' : 'none' }))} />
           <section>
@@ -159,7 +170,7 @@ function HeadDay({ id, date, onClose }: { id: number; date: string; onClose: () 
   );
 }
 
-function Lines({ title, rows }: { title: string; rows: { id: number; title: string; value: string; note: string | null; tone: 'good' | 'bad' | 'none' }[] }) {
+function Lines({ title, rows }: { title: string; rows: { id: number; title: string; value: string; note: string | null; tone: 'good' | 'part' | 'bad' | 'none' }[] }) {
   if (rows.length === 0) return null;
   return (
     <section>
@@ -168,7 +179,7 @@ function Lines({ title, rows }: { title: string; rows: { id: number; title: stri
         {rows.map((r) => (
           <li key={r.id} className="flex items-start justify-between gap-3 px-3 py-2 text-sm">
             <span className="min-w-0 break-words text-ink-900">{r.title}{r.note && <span className="block text-ink-600">{r.note}</span>}</span>
-            <span className={cx('max-w-[45%] shrink-0 break-words text-right font-semibold', r.tone === 'good' ? 'text-emerald-800' : r.tone === 'bad' ? 'text-red-700' : 'text-ink-700')}>{r.value}</span>
+            <span className={cx('max-w-[45%] shrink-0 break-words text-right font-semibold', r.tone === 'good' ? 'text-emerald-800' : r.tone === 'part' ? 'text-amber-800' : r.tone === 'bad' ? 'text-red-700' : 'text-ink-700')}>{r.value}</span>
           </li>
         ))}
       </ul>

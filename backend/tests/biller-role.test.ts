@@ -310,6 +310,8 @@ describe('the switch from the old list', () => {
   });
   it('gives the new list on the same day, although the daily run is over', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${today()}T12:00:00+05:30`) });
+    // A sign-in lasts 15 minutes: one from before would be over at noon when this runs in the morning.
+    who.biller.agent = await signIn(app, (await queryOne<{ email: string }>('SELECT email FROM employees WHERE id = ?', [who.biller.id]))!.email);
     await runDailyTasksJob();
     const fresh = await addEmployee('section_supervisor', { location: store, department: sarees });
     await execute('UPDATE supervisor_assignments SET is_active = 0 WHERE employee_id = ?', [who.saree.id]);

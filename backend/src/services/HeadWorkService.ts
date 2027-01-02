@@ -183,7 +183,7 @@ export class HeadWorkService {
     ]);
     const text = (v: unknown) => (v ? String(v) : null);
     const now = localTime().slice(0, 5);
-    type State = 'done' | 'not_done' | 'na' | 'open';
+    type State = 'done' | 'wip' | 'not_done' | 'na' | 'open';
     interface Item { kind: 'task' | 'sop' | 'checklist'; id: number; title: string; people: number[]; state: State; at: string | null; late: boolean; due: string | null; value: string | null; note: string | null; photoId: number | null; photoIsImage: boolean; photoIds: number[]; checkedBy: string | null; toCheck: boolean }
     const none = { late: false, due: null, value: null, note: null, photoId: null, photoIsImage: false, photoIds: [], checkedBy: null, toCheck: false };
     const items: Item[] = [];
@@ -235,7 +235,8 @@ export class HeadWorkService {
     if (!person) throw ApiError.forbidden('You cannot see the work of this person.');
     const day = dayBounds(date);
     const lists = person.units.map((u) => (u.scope === 'section' ? { sql: 'i.section_id = ?', params: [u.sectionId] } : { sql: '(i.location_id = ? AND i.department_id = ? AND i.section_id IS NULL)', params: [u.locationId, u.departmentId] }));
-    const [[figures], checks, sops, tasks, actions, marked] = await Promise.all([
+    const keys = person.units.map((u) => (u.scope === 'section' ? `section:${u.sectionId}` : `department:${u.locationId}:${u.departmentId}`));
+    const [[figures], checks, sops, tasks, actions, marked, sent] = await Promise.all([
       HeadWorkService.figures([person], date),
       lists.length === 0 ? [] : query<Row>(
         `SELECT i.id, i.title, i.answer_type, m.done, m.answer, m.note, m.marked_at FROM section_checklist_items i LEFT JOIN section_checklist_marks m ON m.item_id = i.id AND m.work_date = ?
@@ -254,6 +255,9 @@ export class HeadWorkService {
       query<Row>(
         `SELECT DATE_FORMAT(created_at, '%Y-%m-%d %H:%i') AS minute, MAX(created_at) AS at, COUNT(DISTINCT employee_id) AS n FROM attendance_change_log
          WHERE changed_by = ? AND employee_id <> changed_by AND created_at >= ? AND created_at < ? GROUP BY minute ORDER BY minute DESC LIMIT 100`, [employeeId, day.start, day.end]),
+      keys.length === 0 ? [] : query<Row>(
+        `SELECT d.remarks, d.submitted_at, e.full_name FROM section_checklist_days d LEFT JOIN employees e ON e.id = d.submitted_by
+         WHERE d.unit_key IN (?) AND d.work_date = ? AND d.submitted_at IS NOT NULL ORDER BY d.submitted_at`, [keys, date]),
     ]);
     const text = (v: unknown) => (v ? String(v) : null);
     const steps = [
@@ -262,6 +266,7 @@ export class HeadWorkService {
     ].sort((a, b) => b.at.localeCompare(a.at));
     return {
       date, isToday: date === today(), person: figures,
+      submissions: sent.map((s) => ({ at: toIso(s.submitted_at as string), by: text(s.full_name), remarks: text(s.remarks) })),
       checklist: checks.map((c) => {
         const read = readAnswer(String(c.answer_type), Number(c.done ?? 0) === 1, text(c.answer));
         return { id: Number(c.id), title: String(c.title), label: read.label, result: read.result, note: text(c.note), at: read.result === 'open' ? null : toIso(c.marked_at as string | null) };

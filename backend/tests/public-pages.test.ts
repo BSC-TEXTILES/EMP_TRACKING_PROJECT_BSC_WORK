@@ -6,6 +6,7 @@ import express, { type Express } from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cacheControlFor, isAppRoute, servePages } from '../src/lib/publicPages.js';
+import { publicDownloadsRouter } from '../src/routes/publicDownloads.js';
 
 const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../frontend');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'public-pages-'));
@@ -67,5 +68,14 @@ describe('public pages', () => {
     expect(cacheControlFor('/x/dist/assets/index-AbC.js')).toContain('immutable');
     expect(cacheControlFor('C:\\x\\dist\\index.html')).toContain('no-store');
     expect(cacheControlFor('/x/dist/robots.txt')).toBe('public, max-age=3600');
+  });
+
+  it('says whether there is an Android app to download', async () => {
+    const downloads = express().use('/api/downloads', publicDownloadsRouter);
+    const info = await request(downloads).get('/api/downloads/apk/info');
+    expect(info.status).toBe(200);
+    expect(info.body.release).toMatchObject({ filename: 'bsc-hrms-release.apk', available: expect.any(Boolean) });
+    expect(info.body.debug).toMatchObject({ filename: 'bsc-hrms-debug.apk', available: expect.any(Boolean) });
+    expect((await request(downloads).get('/api/downloads/apk/other')).status).toBe(404);
   });
 });

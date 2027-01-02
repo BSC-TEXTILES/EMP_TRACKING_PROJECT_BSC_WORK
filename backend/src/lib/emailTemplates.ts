@@ -127,11 +127,12 @@ function notificationSubject(data: EmailTemplateData): string {
   return data.title ? `${appName}: ${data.title}` : `${appName} notification`;
 }
 
+/** Headed by the title of the message itself: one template serves "Task allocated" and "Task cancelled". `heading` is for a mail without one. */
 function generic(data: EmailTemplateData, appName: string, heading: string, intro: string): RenderedEmail {
   const link = data.link ? `${appBase(data)}${data.link.startsWith('/') ? data.link : `/${data.link}`}` : `${appBase(data)}/notifications`;
   const html = shell({
     appName,
-    heading,
+    heading: data.title ?? heading,
     intro,
     content: `${data.body ? paragraph(data.body) : ''}${metaTable(data.meta)}`,
     cta: { label: data.linkLabel ?? 'Open in Workforce', url: link },

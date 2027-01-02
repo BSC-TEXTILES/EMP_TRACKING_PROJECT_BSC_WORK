@@ -274,7 +274,7 @@ export class DepartmentEodService {
     };
     const work: Work[] = [
       ...daySops.filter((x) => x.status === 'completed').map((x) => ({ at: at(x.completed_at), kind: 'SOP' as const, title: String(x.title), person: String(x.person) })),
-      ...checks.map((x) => ({ at: at(x.marked_at), kind: 'Checklist' as const, title: ['done', 'yesno'].includes(x.answer_type) || !x.answer ? x.title : `${x.title}: ${readAnswer(x.answer_type, true, x.answer).label}`, person: x.person })),
+      ...checks.map((x) => ({ at: at(x.marked_at), kind: 'Checklist' as const, title: ['done', 'yesno', 'progress'].includes(x.answer_type) || !x.answer ? x.title : `${x.title}: ${readAnswer(x.answer_type, true, x.answer).label}`, person: x.person })),
       ...tasks.items.filter((x) => x.status === 'completed' && at(x.doneAt)).map((x) => ({ at: at(x.doneAt), kind: 'Task' as const, title: x.title, person: x.people })),
       ...moves.map((x) => ({ at: at(x.tx_timestamp), kind: 'Stock' as const, title: moved(x), person: x.person })),
     ];
