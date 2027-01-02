@@ -3,7 +3,7 @@ import { api, errorMessage } from '../lib/api';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { Avatar, Badge, Card, Field, Modal, PageHeader, Skeleton, Tabs } from '../components/ui';
+import { Avatar, Badge, Card, EmptyState, Field, Modal, PageHeader, Skeleton, Tabs } from '../components/ui';
 import { Icon } from '../components/icons';
 import { cx, formatDateTime, titleize } from '../lib/format';
 
@@ -108,6 +108,7 @@ export default function RolesAdmin() {
   const toast = useToast();
 
   const [roles, setRoles] = useState<Role[] | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [locations, setLocations] = useState<LocationItem[]>([]);
   const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null);
@@ -149,6 +150,7 @@ export default function RolesAdmin() {
         api.get<{ locations: LocationItem[] }>('/employees/allowed-locations').catch(() => ({ locations: [] })),
       ]);
       setRoles(roleData.roles);
+      setLoadError('');
       setPermissions(roleData.permissions);
       if (locData.locations?.length) setLocations(locData.locations);
 
@@ -160,6 +162,7 @@ export default function RolesAdmin() {
         setSelectedRoleId(roleData.roles[0].id);
       }
     } catch (caught) {
+      setLoadError(errorMessage(caught));
       toast.error(errorMessage(caught));
     }
   };
@@ -422,7 +425,9 @@ export default function RolesAdmin() {
         }
       />
 
-      {!roles ? (
+      {!roles && loadError ? (
+        <EmptyState title="Roles could not be loaded" description={loadError} action={<button type="button" className="btn-secondary" onClick={() => void loadData()}>Try again</button>} />
+      ) : !roles ? (
         <Card className="card-pad"><Skeleton lines={8} /></Card>
       ) : (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">

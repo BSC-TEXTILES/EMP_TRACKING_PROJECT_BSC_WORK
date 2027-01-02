@@ -403,16 +403,17 @@ export async function ensureStoreAuditSchema() {
 ('bsc-open-43','Floor Maintenance & Facility','Fixtures & Hardware','Racks, Gondolas, Trial Room Locks & Mirrors Stability Check','Check all garment display rods, wooden shelving, trial room door latches, curtain tracks, and mirrors for structural stability or loose fittings; log any repair tickets immediately.','morning',43,1),
 ('bsc-open-44','Floor Maintenance & Facility','Safety & Civil Maintenance','Electrical Panels, Fire Extinguishers & Escalator Landing Safety','Inspect the floor fire extinguishers (pressure needle in green zone), illuminated emergency exit signs, escalator landing plates, and electrical panels for safe operation.','morning',44,1)`).catch(() => { });
 }
-let qrSchemaEnsured = false;
+let qrSchemaReady = null;
 /**
  * Ensures all QR Management tables, columns, indexes and default storefront
  * settings from migrations 070, 071 and 072 exist. Idempotent and safe on
- * every boot / first request.
+ * every boot / first request. Simultaneous first requests wait for the same setup.
  */
-export async function ensureQrSchema() {
-    if (qrSchemaEnsured)
-        return;
-    qrSchemaEnsured = true;
+export function ensureQrSchema() {
+    qrSchemaReady ??= createQrSchema();
+    return qrSchemaReady;
+}
+async function createQrSchema() {
     await execute(`CREATE TABLE IF NOT EXISTS qr_campaigns (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(160) NOT NULL,

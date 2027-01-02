@@ -1,3 +1,4 @@
+import { today } from '../lib/dates.js';
 import { isBiller } from '../lib/billing.js';
 import { seesCarryBags, supplyDuty } from '../lib/supplies.js';
 import { decidesEmployeeRequests, followsHeads, headAccess, seesHeadLocations } from '../lib/headAccess.js';
@@ -1051,7 +1052,7 @@ export class AuthService {
           input.managerId ?? null,
           input.locationId ?? null,
           input.employmentType ?? 'full_time',
-          new Date().toISOString().slice(0, 10),
+          today(),
         ],
       );
       return { id: Number((result as { insertId: number }).insertId), code };

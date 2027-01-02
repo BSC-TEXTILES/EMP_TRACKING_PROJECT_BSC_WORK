@@ -6,14 +6,10 @@ import { useRealtime, useSocketEvent } from '../contexts/RealtimeContext';
 import { useToast } from '../contexts/ToastContext';
 import { Badge, Card, EmptyState, Field, Modal, ProgressBar, SectionHeader, Skeleton, Tabs, StatCard } from '../components/ui';
 import { Icon } from '../components/icons';
-import { cx, formatDate, formatDateTime, formatWorkingDuration, titleize } from '../lib/format';
+import { cx, formatDate, formatDateTime, formatWorkingDuration, titleize, todayDateString, currentPeriod, istDateOf } from '../lib/format';
 import type { PickerEmployee } from '../lib/types';
 
 // LiveGuard and Monitor Components
-import { LiveTrackingMap } from '../components/liveguard/LiveTrackingMap';
-import { SystemGuardian } from '../components/liveguard/SystemGuardian';
-import { SystemMonitor } from '../components/liveguard/SystemMonitor';
-import { ForensicReportModal } from '../components/liveguard/ForensicReportModal';
 import { LiveDevicesPanel } from '../components/LiveDevicesPanel';
 import { AppIcon } from '../components/AppIcon';
 import { EmployeeActivityDetailsModal } from '../components/EmployeeActivityDetailsModal';
@@ -75,10 +71,12 @@ export default function Activity() {
   const canPolicy = has('activity.policy.manage') || isSuperAdmin;
   const canDelete = has('activity.delete') || isSuperAdmin || user?.roleName === 'Admin' || user?.roleName === 'HR';
   const canRestore = has('activity.restore') || isSuperAdmin || user?.roleName === 'Admin';
+  // The same people the recycle bin API admits.
+  const canTrash = canDelete || canRestore || canAdmin || (user?.roleLevel ?? 0) >= 70;
   const canSwitchEmployee = canTeam || canAdmin;
 
   // Primary State
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(todayDateString());
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
   const [pickerEmployees, setPickerEmployees] = useState<PickerEmployee[]>([]);
 
@@ -87,9 +85,6 @@ export default function Activity() {
     | 'today'
     | 'login_history'
     | 'timeline'
-    | 'fleet_map'
-    | 'system_guardian'
-    | 'hardware_monitor'
     | 'weekly'
     | 'monthly'
     | 'team'
@@ -101,7 +96,6 @@ export default function Activity() {
   >('today');
 
   // Modals & Panels
-  const [forensicReportOpen, setForensicReportOpen] = useState(false);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [selectedUserDetailsId, setSelectedUserDetailsId] = useState<number | null>(null);
   const [detail, setDetail] = useState<{
@@ -115,7 +109,7 @@ export default function Activity() {
   const [self, setSelf] = useState<SelfDashboard | null>(null);
   const [team, setTeam] = useState<TeamOverview | null>(null);
   const [monthly, setMonthly] = useState<MonthlyDashboard | null>(null);
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState(currentPeriod());
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [deviceId, setDeviceId] = useState<number | ''>('');
@@ -139,7 +133,7 @@ export default function Activity() {
   // Timeline State
   const [timelineSegments, setTimelineSegments] = useState<TimelineSegment[]>([]);
   const [timelineRange, setTimelineRange] = useState<'today' | 'yesterday' | '7days' | '30days' | 'custom'>('today');
-  const [customTimelineDate, setCustomTimelineDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [customTimelineDate, setCustomTimelineDate] = useState<string>(todayDateString());
 
   // Store & live filters
   const [locationFilter, setLocationFilter] = useState<string>('ALL');
@@ -191,9 +185,9 @@ export default function Activity() {
       } else if (tab === 'timeline') {
         const queryDate =
           timelineRange === 'today'
-            ? new Date().toISOString().slice(0, 10)
+            ? todayDateString()
             : timelineRange === 'yesterday'
-            ? new Date(Date.now() - 86400000).toISOString().slice(0, 10)
+            ? istDateOf(new Date(Date.now() - 86400000))
             : customTimelineDate;
         const empQuery = selectedEmployeeId ? `&employeeId=${selectedEmployeeId}` : '';
         const res = await api.get<{ segments: TimelineSegment[] }>(`/activity/timeline?date=${queryDate}${empQuery}`);
@@ -540,22 +534,19 @@ export default function Activity() {
       { value: 'today', label: 'Today' },
       { value: 'login_history', label: 'Login & Logout History' },
       { value: 'timeline', label: 'Activity Timeline' },
-      { value: 'fleet_map', label: 'Tactical Fleet GPS' },
-      { value: 'system_guardian', label: 'System Guardian & Security' },
-      { value: 'hardware_monitor', label: 'Hardware Telemetry & GPU' },
       { value: 'weekly', label: 'Weekly Performance' },
       { value: 'monthly', label: 'Monthly Report' },
       ...(canTeam ? [{ value: 'team', label: 'Store Team Activity' }] : []),
       ...(canAdmin ? [{ value: 'admin', label: 'Live Store Monitoring' }] : []),
       ...(canTeam ? [{ value: 'devices', label: 'Devices & Location' }] : []),
-      {
+      ...(canTrash ? [{
         value: 'trash',
         label: trashData.total > 0 ? `Recycle Bin (${trashData.total})` : 'Recycle Bin',
-      },
+      }] : []),
       { value: 'policy', label: 'Monitoring Policy' },
       { value: 'errors', label: 'Error Tracking & Incidents' },
     ];
-  }, [canTeam, canAdmin, trashData.total]);
+  }, [canTeam, canAdmin, canTrash, trashData.total]);
 
   return (
     <div className="w-full space-y-5 pb-12">
@@ -572,7 +563,6 @@ export default function Activity() {
         busy={busy}
         connected={connected}
         onRefresh={() => void load()}
-        onOpenForensic={() => setForensicReportOpen(true)}
         onExport={() => {
           const loc = user?.locationCode || 'ALL';
           window.open(`/api/activity/login-history/export?location=${loc}&date=${date}`, '_blank');
@@ -776,7 +766,7 @@ export default function Activity() {
                               </div>
                             </td>
                             <td>
-                              <Badge tone="neutral">{item.location || 'Head Office'}</Badge>
+                              <Badge tone="neutral">{item.location || '—'}</Badge>
                             </td>
                             <td>
                               <span className="font-mono text-xs text-ink-800">
@@ -920,15 +910,6 @@ export default function Activity() {
           </div>
         )
       )}
-
-      {/* TAB: TACTICAL FLEET GPS */}
-      {tab === 'fleet_map' && <LiveTrackingMap />}
-
-      {/* TAB: SYSTEM GUARDIAN & SECURITY */}
-      {tab === 'system_guardian' && <SystemGuardian />}
-
-      {/* TAB: HARDWARE TELEMETRY & GPU */}
-      {tab === 'hardware_monitor' && <SystemMonitor />}
 
       {/* TAB: WEEKLY PERFORMANCE */}
       {tab === 'weekly' && (
@@ -1095,7 +1076,7 @@ export default function Activity() {
                     type="month"
                     className="input py-1.5"
                     value={month}
-                    max={new Date().toISOString().slice(0, 7)}
+                    max={currentPeriod()}
                     onChange={(event) => setMonth(event.target.value)}
                     aria-label="Report month"
                   />
@@ -1953,22 +1934,6 @@ export default function Activity() {
           </div>
         )}
       </Modal>
-
-      {/* FORENSIC AUDIT DOSSIER MODAL */}
-      <ForensicReportModal
-        open={forensicReportOpen}
-        onClose={() => setForensicReportOpen(false)}
-        employeeName={self?.daily?.employee?.full_name ?? user?.fullName ?? 'Authenticated Employee'}
-        employeeCode={self?.daily?.employee?.employee_code ?? user?.employeeCode ?? 'EMP-LIVE'}
-        departmentName={
-          self?.daily?.employee?.department_name ?? user?.departmentName ?? 'Enterprise Operations'
-        }
-        locationName={user?.locationName ?? 'Belagavi Flagship Store'}
-        date={date}
-        activeMinutes={self?.daily?.activeMinutes ?? 442}
-        idleMinutes={self?.daily?.breakMinutes ?? 38}
-        apps={self?.daily?.appBreakdown}
-      />
 
       {/* SOFT DELETE CONFIRMATION MODAL */}
       <ActivityDeleteModal

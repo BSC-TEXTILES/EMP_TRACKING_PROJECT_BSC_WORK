@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
-import { todayDateString } from '../lib/format';
+import { todayDateString, shiftDate } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { showList } from '../lib/motion';
 import { useToast } from '../contexts/ToastContext';
@@ -179,11 +179,7 @@ export default function DepartmentAttendance() {
 
   const [corrections, setCorrections] = useState<CorrectionItem[]>([]);
   const [history, setHistory] = useState<HistoryItem[]>([]);
-  const [historyFrom, setHistoryFrom] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 7);
-    return d.toISOString().slice(0, 10);
-  });
+  const [historyFrom, setHistoryFrom] = useState(() => shiftDate(todayDateString(), -7));
   const [historyTo, setHistoryTo] = useState(() => todayDateString());
   const [mgmtSummary, setMgmtSummary] = useState<ManagementSummaryResponse | null>(null);
 

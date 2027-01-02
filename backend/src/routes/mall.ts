@@ -1,3 +1,4 @@
+import { today } from '../lib/dates.js';
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
@@ -636,7 +637,7 @@ mallRouter.get(
   asyncHandler(async (req: AuthedRequest, res) => {
     const q = req.query as Record<string, string | undefined>;
     const reportType = (q.reportType ?? 'attendance') as 'employee' | 'attendance' | 'checklist' | 'stock' | 'sales' | 'stock_vs_sales';
-    const fromDate = q.fromDate ?? new Date().toISOString().slice(0, 10);
+    const fromDate = q.fromDate ?? today();
     const toDate = q.toDate ?? fromDate;
     res.json(
       await MallOperationsService.generateReportData(currentUser(req), {
@@ -657,7 +658,7 @@ mallRouter.get(
     const q = req.query as Record<string, string | undefined>;
     const reportType = (q.reportType ?? 'attendance') as 'employee' | 'attendance' | 'checklist' | 'stock' | 'sales' | 'stock_vs_sales';
     const format = (q.format === 'excel' || q.format === 'pdf' ? q.format : 'csv') as 'csv' | 'excel' | 'pdf';
-    const fromDate = q.fromDate ?? new Date().toISOString().slice(0, 10);
+    const fromDate = q.fromDate ?? today();
     const toDate = q.toDate ?? fromDate;
     const out = await MallOperationsService.exportReport(
       currentUser(req),

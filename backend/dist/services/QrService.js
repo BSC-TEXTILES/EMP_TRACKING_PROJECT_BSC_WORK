@@ -6,6 +6,7 @@ import { ensureQrSchema } from '../db/ensureMallSchema.js';
 import { config } from '../config.js';
 import { ApiError } from '../lib/http.js';
 import { recordAudit } from '../lib/audit.js';
+import { retryDeadlock } from '../lib/deadlockRetry.js';
 export const LANDING_PAGES = ['home', 'collections', 'stores', 'about', 'follow'];
 export const PRODUCT_CATEGORIES = [
     { slug: 'womens-wear', name: "Women's Wear", description: 'Everyday elegance and festive wear for every generation.' },
@@ -160,25 +161,34 @@ export class QrService {
             query('SELECT id, location_id, name FROM mall_floors WHERE is_active = 1'),
             query('SELECT id, floor_id, name FROM mall_sections WHERE is_active = 1'),
         ]);
+        // Only what is missing is written: an INSERT for every unit locks the table against other requests.
+        const existing = new Set((await query("SELECT entity_type, entity_id FROM qr_codes WHERE entity_type IN ('location','floor','section')")).map((q) => `${q.entity_type}:${q.entity_id}`));
+        const add = (sql, params) => retryDeadlock(() => execute(sql, params));
         for (const l of locations) {
             // Do not recreate a QR row that was regenerated (its code is intentionally different).
-            const res = await execute(`INSERT INTO qr_codes (unique_code, entity_type, entity_id, location_id, label, generated_by)
+            if (existing.has(`location:${l.id}`))
+                continue;
+            const res = await add(`INSERT IGNORE INTO qr_codes (unique_code, entity_type, entity_id, location_id, label, generated_by)
          SELECT ?, 'location', ?, ?, ?, ? FROM DUAL
          WHERE NOT EXISTS (SELECT 1 FROM qr_codes WHERE entity_type = 'location' AND entity_id = ?)`, [codeFor('location', l.id), l.id, l.id, `${l.name} (${l.code})`, actor?.id ?? null, l.id]);
             created += res.affectedRows;
         }
         const floorById = new Map(floors.map((f) => [Number(f.id), f]));
         for (const f of floors) {
+            if (existing.has(`floor:${f.id}`))
+                continue;
             const loc = locations.find((l) => Number(l.id) === Number(f.location_id));
-            const res = await execute(`INSERT INTO qr_codes (unique_code, entity_type, entity_id, location_id, floor_id, label, generated_by)
+            const res = await add(`INSERT IGNORE INTO qr_codes (unique_code, entity_type, entity_id, location_id, floor_id, label, generated_by)
          SELECT ?, 'floor', ?, ?, ?, ?, ? FROM DUAL
          WHERE NOT EXISTS (SELECT 1 FROM qr_codes WHERE entity_type = 'floor' AND entity_id = ?)`, [codeFor('floor', f.id), f.id, f.location_id, f.id, `${loc?.code ?? 'STORE'} · ${f.name}`, actor?.id ?? null, f.id]);
             created += res.affectedRows;
         }
         for (const s of sections) {
+            if (existing.has(`section:${s.id}`))
+                continue;
             const floor = s.floor_id ? floorById.get(Number(s.floor_id)) : undefined;
             const loc = floor ? locations.find((l) => Number(l.id) === Number(floor.location_id)) : undefined;
-            const res = await execute(`INSERT INTO qr_codes (unique_code, entity_type, entity_id, location_id, floor_id, section_id, label, generated_by)
+            const res = await add(`INSERT IGNORE INTO qr_codes (unique_code, entity_type, entity_id, location_id, floor_id, section_id, label, generated_by)
          SELECT ?, 'section', ?, ?, ?, ?, ?, ? FROM DUAL
          WHERE NOT EXISTS (SELECT 1 FROM qr_codes WHERE entity_type = 'section' AND entity_id = ?)`, [codeFor('section', s.id), s.id, loc?.id ?? null, s.floor_id, s.id, `${loc?.code ?? 'STORE'} · ${floor?.name ?? 'Floor'} · ${s.name}`, actor?.id ?? null, s.id]);
             created += res.affectedRows;
@@ -531,13 +541,22 @@ export class QrService {
     static async recordScan(row, ip, userAgent, referrer) {
         await execute('INSERT INTO qr_scan_history (qr_id, ip, visitor_hash, device_category, referrer, user_agent) VALUES (?, ?, ?, ?, ?, ?)', [row.id, ip?.slice(0, 60) ?? null, visitorHash(ip, userAgent), deviceCategory(userAgent ?? ''), referrer?.slice(0, 255) ?? null, userAgent?.slice(0, 250) ?? null]);
     }
+    /** A customer's scan only reads. Codes are created here only when the scanned one is not stored yet. */
+    static async scannedRow(code) {
+        await ensureQrSchema();
+        const find = () => queryOne(`${this.selectSql()} WHERE q.unique_code = ?`, [code]);
+        const row = await find();
+        if (row)
+            return row;
+        await this.syncCodes();
+        return find();
+    }
     /**
      * Public directory endpoint retained for compatibility. Returns only approved
      * location/floor/section structure; never employee or HR data.
      */
     static async publicScan(code, ip, userAgent) {
-        await this.syncCodes();
-        const row = await queryOne(`${this.selectSql()} WHERE q.unique_code = ?`, [code]);
+        const row = await this.scannedRow(code);
         if (!row)
             throw ApiError.notFound('This QR code does not exist.');
         if (row.status !== 'active')
@@ -559,8 +578,7 @@ export class QrService {
     }
     /** Landing configuration for the cinematic public experience. */
     static async landing(code, ip, userAgent, referrer) {
-        await this.syncCodes();
-        const row = await queryOne(`${this.selectSql()} WHERE q.unique_code = ?`, [code]);
+        const row = await this.scannedRow(code);
         if (!row)
             throw ApiError.notFound('This QR code does not exist.');
         if (row.status !== 'active')

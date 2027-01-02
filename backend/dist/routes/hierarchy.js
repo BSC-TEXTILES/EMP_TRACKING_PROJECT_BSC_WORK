@@ -1,3 +1,4 @@
+import { today } from '../lib/dates.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler, clientIp, intParam, parseBody } from '../lib/http.js';
@@ -33,7 +34,7 @@ hierarchyRouter.get('/history', asyncHandler(async (req, res) => {
 hierarchyRouter.get('/history/export', asyncHandler(async (req, res) => {
     const csv = await HierarchyService.historyExport(currentUser(req), req.query);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="organisation-history-${new Date().toISOString().slice(0, 10)}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="organisation-history-${today()}.csv"`);
     res.send(csv);
 }));
 hierarchyRouter.put('/reorder', requireAny('hierarchy.manage', 'locations.manage'), asyncHandler(async (req, res) => {

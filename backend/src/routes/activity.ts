@@ -434,7 +434,7 @@ activityRouter.get(
   asyncHandler(async (req: AuthedRequest, res) => {
     const month = typeof req.query.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(req.query.month)
       ? req.query.month
-      : new Date().toISOString().slice(0, 7);
+      : today().slice(0, 7);
     res.json(await ActivityAnalyticsService.monthlyDashboard(currentUser(req), month));
   }),
 );

@@ -1651,7 +1651,7 @@ function CreateTaskModal({
   useEffect(() => {
     if (open) {
       if (!form.dueDate) {
-        setForm((prev) => ({ ...prev, dueDate: new Date().toISOString().slice(0, 10) }));
+        setForm((prev) => ({ ...prev, dueDate: todayDateString() }));
       }
       if (selected.length === 0) {
         if (user?.id && assignees.some((e) => e.id === user.id)) {

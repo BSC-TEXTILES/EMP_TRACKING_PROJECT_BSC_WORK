@@ -603,7 +603,7 @@ export default function Leave() {
                             )}
                           </div>
                           <p className="text-xs text-ink-500 mt-0.5">
-                            Department: {leave.departmentName ?? 'Retail & Store Operations'} · Manager: {leave.managerName ?? 'Manager'} · HR: {leave.hrName ?? 'HR'}
+                            Department: {leave.departmentName ?? '—'} · Manager: {leave.managerName ?? 'Manager'} · HR: {leave.hrName ?? 'HR'}
                           </p>
                         </div>
                       </div>
@@ -1762,7 +1762,7 @@ export default function Leave() {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-ink-500">Department:</span>
-                    <span className="font-medium text-ink-800">{viewingLeave.departmentName ?? 'General Operations'}</span>
+                    <span className="font-medium text-ink-800">{viewingLeave.departmentName ?? '—'}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-ink-500">Store / Location:</span>

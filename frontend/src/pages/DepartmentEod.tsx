@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, downloadFile, errorMessage } from '../lib/api';
-import { formatDate, todayDateString } from '../lib/format';
+import { formatDate, todayDateString, shiftDate } from '../lib/format';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -64,11 +64,7 @@ export default function DepartmentEod() {
   const [exceptionReason, setExceptionReason] = useState('');
 
   const [history, setHistory] = useState<EodHistoryItem[]>([]);
-  const [histFrom, setHistFrom] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 14);
-    return d.toISOString().slice(0, 10);
-  });
+  const [histFrom, setHistFrom] = useState(() => shiftDate(todayDateString(), -14));
   const [histTo, setHistTo] = useState(() => todayDateString());
   const [histStatus, setHistStatus] = useState('');
   const [histLocation, setHistLocation] = useState('');

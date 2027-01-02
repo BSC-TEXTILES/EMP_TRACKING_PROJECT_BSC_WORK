@@ -120,10 +120,24 @@ function RequireAdmin({ children }: { children: ReactNode }) {
 }
 
 /** The API decides as well; this only keeps the page away from people it refuses. */
-function RequireFlag({ flag, children }: { flag: 'decidesEmployeeRequests' | 'seesHeadLocations' | 'seesHeadsWork'; children: ReactNode }) {
+function RequireFlag({ flag, children }: { flag: 'decidesEmployeeRequests' | 'seesHeadLocations' | 'seesHeadsWork' | 'seesCarryBags'; children: ReactNode }) {
   const { loading, user } = useAuth();
   if (loading) return <FullPageLoader />;
   return user?.[flag] ? <>{children}</> : <Navigate to="/" replace />;
+}
+
+/** Pages whose API asks for one of these permissions, or for one of these roles. */
+function RequireAny({ of, roles = [], heads = false, children }: { of: string[]; roles?: string[]; heads?: boolean; children: ReactNode }) {
+  const { loading, canAny, user } = useAuth();
+  if (loading) return <FullPageLoader />;
+  return canAny('*', ...of) || (user && roles.includes(user.roleSlug)) || (heads && user?.isSectionHead) ? <>{children}</> : <Navigate to="/" replace />;
+}
+
+/** The API gives backups to the Super Admin only. */
+function RequireSuperAdmin({ children }: { children: ReactNode }) {
+  const { loading, user } = useAuth();
+  if (loading) return <FullPageLoader />;
+  return user?.roleSlug === 'super_admin' ? <>{children}</> : <Navigate to="/" replace />;
 }
 
 /** Bills are for the roles the billing API accepts; it answers 403 to everyone else. */
@@ -219,11 +233,11 @@ export function App() {
           <Route path="approvals" element={<Approvals />} />
           <Route path="leaving" element={<PeopleLeaving />} />
           <Route path="support-requests" element={<SupportRequests />} />
-          <Route path="carry-bags" element={<CarryBags />} />
+          <Route path="carry-bags" element={<RequireFlag flag="seesCarryBags"><CarryBags /></RequireFlag>} />
           {/* Everybody gets only the people they see in the attendance register. */}
           <Route path="attendance-report" element={<AttendanceReport />} />
-          <Route path="health-report" element={<HealthReport />} />
-          <Route path="admin/backups" element={<RequireAdmin><Backups /></RequireAdmin>} />
+          <Route path="health-report" element={<RequireAny of={['attendance.view.team', 'attendance.view.all', 'attendance.manage']}><HealthReport /></RequireAny>} />
+          <Route path="admin/backups" element={<RequireSuperAdmin><Backups /></RequireSuperAdmin>} />
           <Route path="employee-requests" element={<RequireFlag flag="decidesEmployeeRequests"><EmployeeRequests /></RequireFlag>} />
           <Route path="heads-work" element={<RequireFlag flag="seesHeadsWork"><HeadsWork /></RequireFlag>} />
           <Route path="head-locations" element={<RequireFlag flag="seesHeadLocations"><HeadLocations /></RequireFlag>} />
@@ -281,7 +295,7 @@ export function App() {
           <Route path="leave" element={<Leave />} />
           <Route path="groups" element={<RequireAdmin><Groups /></RequireAdmin>} />
           <Route path="admin/employees" element={<RequireAdmin><Employees /></RequireAdmin>} />
-          <Route path="employee-documents" element={<RequireAdmin><EmployeeDocuments /></RequireAdmin>} />
+          <Route path="employee-documents" element={<RequireAny of={['employees.manage']} heads><EmployeeDocuments /></RequireAny>} />
           {/* The Human Resources pages were removed; old links still lead somewhere. */}
           <Route path="hr/documents" element={<Navigate to="/employee-documents" replace />} />
           <Route path="hr/*" element={<Navigate to="/" replace />} />
@@ -289,12 +303,12 @@ export function App() {
           <Route path="organization" element={<RequireAdmin><Organization /></RequireAdmin>} />
           <Route path="admin/organization" element={<RequireAdmin><OrganizationSettings /></RequireAdmin>} />
           <Route path="admin/store-structure" element={<RequireAdmin><StoreStructureAdmin /></RequireAdmin>} />
-          <Route path="admin/office-times" element={<RequireAdmin><OfficeTimesAdmin /></RequireAdmin>} />
+          <Route path="admin/office-times" element={<RequireAny of={['settings.manage', 'org.manage', 'admin.dashboard', 'locations.manage']}><OfficeTimesAdmin /></RequireAny>} />
           <Route path="analytics" element={<RequireAdmin><Analytics /></RequireAdmin>} />
-          <Route path="admin/roles" element={<RequireAdmin><RolesAdmin /></RequireAdmin>} />
-          <Route path="admin/user-access" element={<RequireAdmin><UserAccessManagement /></RequireAdmin>} />
+          <Route path="admin/roles" element={<RequireAny of={['roles.manage', 'roles.view', 'org.manage', 'admin.dashboard']}><RolesAdmin /></RequireAny>} />
+          <Route path="admin/user-access" element={<RequireAny of={['roles.manage', 'employees.manage', 'admin.dashboard']} roles={['store_manager', 'location_manager', 'hr_manager', 'hr']}><UserAccessManagement /></RequireAny>} />
           <Route path="admin/settings" element={<Navigate to="/" replace />} />
-          <Route path="admin/email" element={<RequireAdmin><EmailConfiguration /></RequireAdmin>} />
+          <Route path="admin/email" element={<RequireAny of={['settings.manage', 'admin.dashboard']}><EmailConfiguration /></RequireAny>} />
           <Route path="notifications" element={<Notifications />} />
           <Route path="calls" element={<Calls />} />
           <Route path="settings" element={<Settings />} />

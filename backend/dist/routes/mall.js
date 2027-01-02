@@ -1,3 +1,4 @@
+import { today } from '../lib/dates.js';
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
@@ -417,7 +418,7 @@ mallRouter.post('/sales', asyncHandler(async (req, res) => {
 mallRouter.get('/reports/preview', asyncHandler(async (req, res) => {
     const q = req.query;
     const reportType = (q.reportType ?? 'attendance');
-    const fromDate = q.fromDate ?? new Date().toISOString().slice(0, 10);
+    const fromDate = q.fromDate ?? today();
     const toDate = q.toDate ?? fromDate;
     res.json(await MallOperationsService.generateReportData(currentUser(req), {
         reportType,
@@ -432,7 +433,7 @@ mallRouter.get('/reports/export', asyncHandler(async (req, res) => {
     const q = req.query;
     const reportType = (q.reportType ?? 'attendance');
     const format = (q.format === 'excel' || q.format === 'pdf' ? q.format : 'csv');
-    const fromDate = q.fromDate ?? new Date().toISOString().slice(0, 10);
+    const fromDate = q.fromDate ?? today();
     const toDate = q.toDate ?? fromDate;
     const out = await MallOperationsService.exportReport(currentUser(req), {
         reportType,

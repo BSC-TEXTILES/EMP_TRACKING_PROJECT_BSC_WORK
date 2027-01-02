@@ -1,7 +1,8 @@
+import { useAuth } from '../../contexts/AuthContext';
 import React from 'react';
 import { Avatar, PageHeader, StatCard } from '../../components/ui';
 import { Icon } from '../../components/icons';
-import { cx, formatDateTime } from '../../lib/format';
+import { cx, formatDateTime, todayDateString } from '../../lib/format';
 import type { PickerEmployee } from '../../lib/types';
 import { formatMinutes, type Device, type SelfDashboard } from './activityTypes';
 
@@ -17,7 +18,6 @@ interface ActivityOverviewProps {
   busy: boolean;
   connected: boolean;
   onRefresh: () => void;
-  onOpenForensic: () => void;
   onExport: () => void;
   // Monitoring controls
   deviceId: number | '';
@@ -43,7 +43,6 @@ export function ActivityOverview({
   busy,
   connected,
   onRefresh,
-  onOpenForensic,
   onExport,
   deviceId,
   onDeviceIdChange,
@@ -55,11 +54,14 @@ export function ActivityOverview({
   onRevokeDevice,
   onSummaryCardClick,
 }: ActivityOverviewProps) {
-  const activeEmployeeName = self?.targetEmployee?.full_name ?? self?.daily?.employee?.full_name ?? 'My Activity';
-  const activeEmployeeCode = self?.targetEmployee?.employee_code ?? self?.daily?.employee?.employee_code ?? 'EMP-AUTH';
-  const activeDepartment = self?.targetEmployee?.department_name ?? self?.daily?.employee?.department_name ?? 'Store Operations';
-  const activeDesignation = self?.targetEmployee?.designation_title ?? self?.daily?.employee?.designation_title ?? 'Employee';
-  const activeLocation = self?.targetEmployee?.location_name ?? 'Belagavi Flagship Store';
+  // The API names the employee only when looking at someone else; otherwise this is the signed-in person.
+  const { user } = useAuth();
+  const target = self?.targetEmployee;
+  const activeEmployeeName = (target ? target.full_name : user?.fullName) ?? '—';
+  const activeEmployeeCode = (target ? target.employee_code : user?.employeeCode) ?? '—';
+  const activeDepartment = (target ? target.department_name : user?.departmentName) ?? '—';
+  const activeDesignation = (target ? target.designation_title : user?.designationTitle ?? user?.roleName) ?? '—';
+  const activeLocation = (target ? target.location_name : user?.locationName) ?? '—';
 
   // Summary counts
   const activeMinutes = self?.daily?.activeMinutes ?? 0;
@@ -96,15 +98,6 @@ export function ActivityOverview({
               <span>Export CSV</span>
             </button>
 
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={onOpenForensic}
-              title="Generate forensic workstation audit dossier"
-            >
-              <Icon name="shield" size={14} />
-              <span>Forensic Audit Dossier</span>
-            </button>
           </>
         }>
               {/* Employee display: strictly their own user name */}
@@ -136,7 +129,7 @@ export function ActivityOverview({
                   type="date"
                   className="h-8 rounded-md border border-ink-200 bg-surface px-2 text-xs font-medium text-ink-800 focus:outline-none focus:ring-2 focus:ring-brand-500/30"
                   value={date}
-                  max={new Date().toISOString().slice(0, 10)}
+                  max={todayDateString()}
                   onChange={(event) => onDateChange(event.target.value)}
                   aria-label="Activity date"
                 />

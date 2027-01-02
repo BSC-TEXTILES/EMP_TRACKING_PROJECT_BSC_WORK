@@ -4,7 +4,7 @@ import { today } from '../src/lib/dates.js';
 import { syncRbac } from '../src/lib/rbacSync.js';
 import { createApp } from '../src/index.js';
 import { dayInParts } from '../src/services/DepartmentEodService.js';
-import { addEmployee, sectionOf, signIn, storeId, type Agent, type Unit } from './helpers.js';
+import { addEmployee, clearEodReports, sectionOf, signIn, storeId, type Agent, type Unit } from './helpers.js';
 
 const app = createApp();
 const day = today();
@@ -28,6 +28,7 @@ beforeAll(async () => {
   await syncRbac();
   dav = await storeId('DAV');
   unit = await sectionOf(dav, 'Saree');
+  await clearEodReports(unit.department_id, day);
   const place = { location: dav, department: unit.department_id, section: unit.id };
   for (const key of ['late', 'half', 'absent', 'leave', 'off', 'none']) who[key] = await addEmployee('employee', place);
   who.loose = await addEmployee('employee', { location: dav });

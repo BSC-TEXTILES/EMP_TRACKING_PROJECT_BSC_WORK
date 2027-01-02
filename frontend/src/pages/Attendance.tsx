@@ -8,7 +8,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useAttendance } from '../lib/useAttendance';
 import { AttendanceTimer } from '../components/AttendanceTimer';
 import { Badge, Card, EmptyState, Field, Modal, PageHeader, SectionHeader, Skeleton, StatCard, StatusBadge, Tabs } from '../components/ui';
-import { formatTime, minutesToHours } from '../lib/format';
+import { formatTime, minutesToHours, todayDateString, currentPeriod } from '../lib/format';
 import type { AttendanceState } from '../lib/types';
 import { WeeklyOffPanel } from '../components/WeeklyOffPanel';
 
@@ -85,7 +85,7 @@ export default function Attendance() {
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') ?? 'history';
   const attendance = useAttendance({ poll: true });
-  const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState(() => currentPeriod());
   const [history, setHistory] = useState<HistoryRecord[] | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [corrections, setCorrections] = useState<Correction[] | null>(null);
@@ -446,7 +446,7 @@ export default function Attendance() {
             <input
               type="date"
               className="input"
-              max={new Date().toISOString().slice(0, 10)}
+              max={todayDateString()}
               value={correctionForm.workDate}
               onChange={(event) => setCorrectionForm({ ...correctionForm, workDate: event.target.value })}
               required

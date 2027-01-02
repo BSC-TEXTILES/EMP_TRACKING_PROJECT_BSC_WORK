@@ -465,7 +465,7 @@ export function AppShell() {
               { to: '/organization', label: 'Reporting lines', show: isAdministrative && canAny('org.manage', 'locations.manage', 'hierarchy.view.all', 'employees.view.all') },
               { to: '/admin/store-structure', label: 'Store structure', show: isAdministrative && canAny('org.manage', 'locations.manage', 'hierarchy.manage', 'employees.manage') },
               { to: '/groups', label: 'Groups and teams', show: isAdministrative && (viewTeam || canAny('groups.view.own', 'groups.view.all', 'groups.manage')) },
-              { to: '/admin/office-times', label: 'Office times', show: isAdministrative && (canAny('settings.manage', 'org.manage') || level >= 60) },
+              { to: '/admin/office-times', label: 'Office times', show: isAdministrative && canAny('settings.manage', 'org.manage', 'locations.manage', 'admin.dashboard') },
             ]),
             { to: '/mall/store-directory', label: 'Store Directory', icon: 'building', show: canAny('mall.overview.view', 'checklist.view.all', 'checklist.view.own') || isAdministrative },
           ],

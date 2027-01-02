@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
-import { closePool, queryOne } from '../src/db/index.js';
+import { closePool, execute, query, queryOne } from '../src/db/index.js';
 import { createApp } from '../src/index.js';
 
 const app = createApp();
@@ -217,5 +217,13 @@ describe('Cinematic BSC QR experience API', () => {
     expect((await agent.patch('/api/qr/1/destination').send({ landingPage: 'home' })).status).toBe(403);
     // Public landing does not need a session.
     expect((await request(app).get('/api/qr/landing/BSC-GENERAL-WEBSITE')).status).toBe(200);
+  });
+
+  it('answers many customers at once, also while the codes are still being created', async () => {
+    const section = (await queryOne<{ unique_code: string }>("SELECT unique_code FROM qr_codes WHERE entity_type = 'section' AND status = 'active' AND unique_code LIKE 'BSC-S-%' ORDER BY id DESC LIMIT 1"))!;
+    await execute("DELETE FROM qr_codes WHERE entity_type IN ('floor', 'section')");
+    const scan = () => request(app).get(`/api/qr/landing/${section.unique_code}`).set('User-Agent', IPHONE_UA);
+    expect((await Promise.all(Array.from({ length: 12 }, scan))).map((r) => r.status)).toEqual(Array(12).fill(200));
+    expect(await query("SELECT entity_type, entity_id FROM qr_codes WHERE entity_type IN ('floor', 'section') GROUP BY entity_type, entity_id HAVING COUNT(*) > 1")).toEqual([]);
   });
 });

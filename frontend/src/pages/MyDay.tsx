@@ -11,7 +11,7 @@ import { WeeklyOffPanel } from '../components/WeeklyOffPanel';
 import { Avatar, Badge, Card, EmptyState, PriorityBadge, ProgressBar, SectionHeader, Skeleton, StatCard, StatusBadge, PageHeader } from '../components/ui';
 import { BarChart, Donut } from '../components/Charts';
 import { Icon } from '../components/icons';
-import { cx, formatDate, formatTime, minutesToHours, titleize, weekday } from '../lib/format';
+import { cx, formatDate, formatTime, minutesToHours, titleize, weekday, todayDateString } from '../lib/format';
 import type { DashboardData } from '../lib/types';
 
 interface TeamSnapshot {
@@ -119,7 +119,7 @@ export default function MyDay({ tabs }: { tabs?: ReactNode }) {
       const summary = window.prompt('Describe the work you completed today (min 10 characters):');
       if (!summary) return;
       await api.post('/reports', {
-        reportDate: new Date().toISOString().slice(0, 10),
+        reportDate: todayDateString(),
         summary,
         tasksCompleted: suggestions.tasksCompleted,
         tasksInProgress: suggestions.tasksInProgress,

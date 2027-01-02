@@ -7,7 +7,7 @@ import { useToast } from '../contexts/ToastContext';
 import { Badge, Card, EmptyState, Field, Modal, PageHeader, ProgressBar, SectionHeader, Skeleton, StatusBadge, Tabs } from '../components/ui';
 import { Icon } from '../components/icons';
 import { downloadReport } from '../lib/api';
-import { formatDateTime, titleize } from '../lib/format';
+import { formatDateTime, titleize, currentPeriod } from '../lib/format';
 import type { KpiItem } from '../lib/types';
 
 interface ParameterScore {
@@ -61,7 +61,7 @@ export default function Kpi() {
     if (requested === 'team' && has('kpi.view.team', 'kpi.view.all')) return 'team';
     return 'mine';
   });
-  const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState(() => currentPeriod());
   const [items, setItems] = useState<KpiItem[] | null>(null);
   const [detail, setDetail] = useState<KpiDetail | null>(null);
   const [parameters, setParameters] = useState<KpiParameter[]>([]);

@@ -1,3 +1,4 @@
+import { todayDateString } from '../lib/format';
 import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../lib/api';
 import { useToast } from '../contexts/ToastContext';
@@ -45,7 +46,7 @@ export default function AddEmployeeModal({
     designationId: '',
     roleId: '',
     managerId: '',
-    joiningDate: new Date().toISOString().slice(0, 10),
+    joiningDate: todayDateString(),
     employmentType: 'full_time',
     password: '',
     giveAccess: false,
@@ -150,7 +151,7 @@ export default function AddEmployeeModal({
         designationId: '',
         roleId: '',
         managerId: '',
-        joiningDate: new Date().toISOString().slice(0, 10),
+        joiningDate: todayDateString(),
         employmentType: 'full_time',
         password: '',
         giveAccess: false,

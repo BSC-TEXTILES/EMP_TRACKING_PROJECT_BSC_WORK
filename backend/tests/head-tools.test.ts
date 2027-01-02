@@ -97,12 +97,14 @@ describe('own checklist with own questions', () => {
 
 describe('end-of-day report', () => {
   it('goes out without a stock entry and without a reason', async () => {
-    await execute("UPDATE role_sop_templates SET is_active = 0");
+    const active = (await query<{ id: number }>('SELECT id FROM role_sop_templates WHERE is_active = 1')).map((t) => t.id);
+    await execute('UPDATE role_sop_templates SET is_active = 0');
     await execute("INSERT INTO attendance (employee_id, work_date, status, source, marked_by) SELECT id, ?, 'present', 'register', ? FROM employees WHERE location_id = ? AND department_id = ? AND status = 'active' ON DUPLICATE KEY UPDATE status = 'present'", [day, who.head.id, dav, unit.department_id]);
     const draft = await as.head.post('/api/department-eod/generate').send({ businessDate: day, locationId: dav, departmentId: unit.department_id });
     expect(draft.status, JSON.stringify(draft.body)).toBeLessThan(300);
     expect(JSON.stringify(draft.body.warnings ?? draft.body.validationWarnings ?? [])).not.toMatch(/stock/i);
-    await execute("UPDATE role_sop_templates SET is_active = 1");
+    // Only what was on before: some lists are switched off on purpose.
+    await execute('UPDATE role_sop_templates SET is_active = 1 WHERE id IN (?)', [active]);
   });
 });
 

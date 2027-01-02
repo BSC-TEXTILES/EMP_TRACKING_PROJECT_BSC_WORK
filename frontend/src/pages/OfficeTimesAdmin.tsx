@@ -3,7 +3,7 @@ import { api, errorMessage } from '../lib/api';
 import { useDocumentTitle } from '../lib/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { Badge, Card, Field, Modal, PageHeader, SectionHeader, Skeleton, Tabs } from '../components/ui';
+import { Badge, Card, EmptyState, Field, Modal, PageHeader, SectionHeader, Skeleton, Tabs } from '../components/ui';
 import { Icon } from '../components/icons';
 
 interface GeneralSettings {
@@ -76,6 +76,7 @@ export default function OfficeTimesAdmin() {
   const canManage = has('settings.manage') || has('org.manage') || (user?.roleLevel ?? 0) >= 60 || user?.roleSlug === 'super_admin';
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [data, setData] = useState<OfficeTimesData | null>(null);
   const [tab, setTab] = useState<'general' | 'locations' | 'shifts' | 'schedule'>('general');
@@ -117,7 +118,9 @@ export default function OfficeTimesAdmin() {
       setGeneral(res.general);
       setLocations(res.locations);
       setShifts(res.shifts);
+      setLoadError('');
     } catch (err) {
+      setLoadError(errorMessage(err));
       toast.error(errorMessage(err));
     } finally {
       setLoading(false);
@@ -341,7 +344,9 @@ export default function OfficeTimesAdmin() {
         onChange={(val) => setTab(val as typeof tab)}
       />
 
-      {loading || !general ? (
+      {!loading && !general ? (
+        <EmptyState title="Office times could not be loaded" description={loadError} action={<button type="button" className="btn-secondary" onClick={() => void loadData()}>Try again</button>} />
+      ) : loading || !general ? (
         <Card className="card-pad">
           <Skeleton lines={8} />
         </Card>

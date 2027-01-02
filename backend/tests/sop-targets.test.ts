@@ -30,7 +30,11 @@ beforeAll(async () => {
   who.nowhere = await addEmployee('employee', {});
   who.manager = await addEmployee('store_manager', { location: dav });
 });
-afterAll(async () => { await closePool(); });
+afterAll(async () => {
+  // SOPs for everyone would otherwise show up for the people of the test files that run later.
+  await execute("UPDATE role_sop_templates SET is_active = 0 WHERE category = 'Test'");
+  await closePool();
+});
 
 let n = 0;
 const body = (targets: Target[] | 'everyone') => ({

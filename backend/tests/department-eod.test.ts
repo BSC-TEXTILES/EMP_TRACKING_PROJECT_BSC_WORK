@@ -6,6 +6,7 @@ import { closePool, queryOne } from '../src/db/index.js';
 import { assertNonDestructive } from '../src/db/migrate.js';
 import { today } from '../src/lib/dates.js';
 import { createApp } from '../src/index.js';
+import { clearEodReports } from './helpers.js';
 
 const app = createApp();
 afterAll(async () => {
@@ -36,6 +37,7 @@ describe('Phase 7: Automated Department-Wise EOD Report', () => {
     const dept = await queryOne<{ id: number }>('SELECT id FROM departments WHERE location_id = ? LIMIT 1', [loc!.id]);
     expect(loc).toBeDefined();
     expect(dept).toBeDefined();
+    await clearEodReports(dept!.id, businessDate);
 
     // 1. Generate draft
     const genRes = await admin.post('/api/department-eod/generate').send({

@@ -430,17 +430,19 @@ export async function ensureStoreAuditSchema(): Promise<void> {
 ('bsc-open-44','Floor Maintenance & Facility','Safety & Civil Maintenance','Electrical Panels, Fire Extinguishers & Escalator Landing Safety','Inspect the floor fire extinguishers (pressure needle in green zone), illuminated emergency exit signs, escalator landing plates, and electrical panels for safe operation.','morning',44,1)`).catch(() => {});
 }
 
-let qrSchemaEnsured = false;
+let qrSchemaReady: Promise<void> | null = null;
 
 /**
  * Ensures all QR Management tables, columns, indexes and default storefront
  * settings from migrations 070, 071 and 072 exist. Idempotent and safe on
- * every boot / first request.
+ * every boot / first request. Simultaneous first requests wait for the same setup.
  */
-export async function ensureQrSchema(): Promise<void> {
-  if (qrSchemaEnsured) return;
-  qrSchemaEnsured = true;
+export function ensureQrSchema(): Promise<void> {
+  qrSchemaReady ??= createQrSchema();
+  return qrSchemaReady;
+}
 
+async function createQrSchema(): Promise<void> {
   await execute(`CREATE TABLE IF NOT EXISTS qr_campaigns (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(160) NOT NULL,

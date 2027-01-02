@@ -1176,7 +1176,8 @@ export class TaskService {
             throw new ApiError(403, 'Only the Super Admin can clear all task records.');
         }
         await transaction(async (conn) => {
-            await conn.query('SET FOREIGN_KEY_CHECKS = 0');
+            // Foreign keys stay on: deleting the tasks then also removes their history and deadline
+            // extensions, and a failure cannot leave a pooled connection with the checks switched off.
             await conn.query('DELETE FROM task_time_logs WHERE id > 0');
             await conn.query('DELETE FROM task_attachments WHERE id > 0');
             await conn.query('DELETE FROM task_comments WHERE id > 0');
@@ -1184,7 +1185,6 @@ export class TaskService {
             await conn.query('DELETE FROM task_assignments WHERE task_id > 0');
             await conn.query('DELETE FROM store_daily_checkpoints WHERE id > 0');
             await conn.query('DELETE FROM employee_daily_performance WHERE id > 0');
-            await conn.query('DELETE FROM tasks WHERE id > 0');
             await conn.query('UPDATE tickets SET related_task_id = NULL WHERE related_task_id IS NOT NULL');
             try {
                 await conn.query('UPDATE internal_module_activity SET related_task_id = NULL WHERE related_task_id IS NOT NULL');
@@ -1192,7 +1192,8 @@ export class TaskService {
             catch {
                 // Table internal_module_activity might be absent in some database environments
             }
-            await conn.query('SET FOREIGN_KEY_CHECKS = 1');
+            await conn.query('UPDATE tasks SET parent_task_id = NULL WHERE parent_task_id IS NOT NULL');
+            await conn.query('DELETE FROM tasks WHERE id > 0');
         });
         await recordAudit({
             actorId: actor.id,

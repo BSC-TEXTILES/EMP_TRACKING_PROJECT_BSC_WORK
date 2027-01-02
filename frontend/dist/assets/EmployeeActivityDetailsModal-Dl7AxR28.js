@@ -1,1 +1,0 @@
-import{e as c,a as i}from"./language-BD4INJHs.js";function s({open:a,onClose:e,employeeId:t,initialDate:r}){const n=c();return i.useEffect(()=>{!a||!t||(n(`/activity-tracking/${t}${r?`?date=${encodeURIComponent(r)}`:""}`),e())},[a,t]),null}export{s as E};

@@ -20,7 +20,8 @@ export function AttendanceTimer({ state, loading, pending, onAction, compact }: 
   const [locating, setLocating] = useState(false);
   const [checkoutConfirmOpen, setCheckoutConfirmOpen] = useState(false);
   const running = Boolean(state?.checkInAt && !state?.checkOutAt);
-  const elapsed = useServerClock(state?.serverNow ?? null, state?.elapsedSeconds ?? 0, running);
+  // A break does not count as work, so the clock stands still until work goes on.
+  const elapsed = useServerClock(state?.serverNow ?? null, state?.elapsedSeconds ?? 0, running && !state?.isOnBreak);
 
   const handle = async (action: 'check-in' | 'check-out' | 'break/start' | 'break/end') => {
     if (action === 'check-out') {

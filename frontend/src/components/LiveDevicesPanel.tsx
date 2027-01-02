@@ -4,7 +4,7 @@ import { api, errorMessage } from '../lib/api';
 import { useToast } from '../contexts/ToastContext';
 import { useSocketEvent } from '../contexts/RealtimeContext';
 import { Avatar, Badge, Card, EmptyState, ProgressBar, SectionHeader, Skeleton, StatCard } from './ui';
-import { formatDateTime, relativeTime } from '../lib/format';
+import { formatDateTime, relativeTime, todayDateString } from '../lib/format';
 import { Icon } from './icons';
 import { AppIcon } from './AppIcon';
 
@@ -82,7 +82,7 @@ export function LiveDevicesPanel() {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'online' | 'at_risk' | 'located'>('all');
   const [selected, setSelected] = useState<number | null>(null);
-  const [trailDate, setTrailDate] = useState(new Date().toISOString().slice(0, 10));
+  const [trailDate, setTrailDate] = useState(todayDateString());
   const [trail, setTrail] = useState<TrailPoint[] | null>(null);
 
   const load = async () => {
@@ -277,7 +277,7 @@ export function LiveDevicesPanel() {
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-sm font-semibold text-ink-800">Location</p>
-                <input type="date" className="input h-8 w-40 text-sm" value={trailDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setTrailDate(e.target.value)} />
+                <input type="date" className="input h-8 w-40 text-sm" value={trailDate} max={todayDateString()} onChange={(e) => setTrailDate(e.target.value)} />
               </div>
               {current.location ? (
                 <>

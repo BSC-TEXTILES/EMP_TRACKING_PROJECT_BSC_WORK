@@ -1,3 +1,4 @@
+import { today } from '../lib/dates.js';
 import ExcelJS from 'exceljs';
 import { execute, pool, query, queryOne, transaction, txExecute, txQuery } from '../db/index.js';
 import type { PoolConnection } from 'mysql2/promise';
@@ -247,7 +248,7 @@ export function normalizeDate(raw: unknown): string | null {
   return date.toISOString().slice(0, 10);
 }
 
-const isFuture = (date: string) => date > new Date().toISOString().slice(0, 10);
+const isFuture = (date: string) => date > today();
 
 export function normalizeGender(raw: unknown): Gender | null {
   const s = lc(raw).replace(/\.$/, '');

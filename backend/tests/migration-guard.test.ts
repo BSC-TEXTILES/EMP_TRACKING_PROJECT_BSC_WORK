@@ -11,6 +11,7 @@ describe('migration safety guard', () => {
     expect(() => assertNonDestructive('x.sql', 'SET FOREIGN_KEY_CHECKS = 0;\nTRUNCATE tickets;')).toThrow(/destructive/);
     expect(() => assertNonDestructive('x.sql', 'DROP TABLE employees;')).toThrow(/destructive/);
     expect(() => assertNonDestructive('021_clear_all_legacy_data.sql', 'DELETE FROM employees;')).toThrow(/destructive/);
+    expect(() => assertNonDestructive('040_clear_all_tasks_data.sql', 'DELETE FROM tasks WHERE id > 0;')).toThrow(/destructive/);
     // Always-true conditions are full deletes in disguise.
     expect(() => assertNonDestructive('x.sql', 'DELETE FROM messages WHERE id > 0;')).toThrow(/destructive/);
     expect(() => assertNonDestructive('x.sql', 'DELETE FROM files WHERE 1 = 1;')).toThrow(/destructive/);

@@ -28,7 +28,7 @@ export function assertNonDestructive(file, sql) {
         || (/^DELETE\s+FROM\b/i.test(statement) && (!/\bWHERE\b/i.test(statement) || tautology.test(statement))));
     if (offending.length === 0)
         return;
-    if (process.env.ALLOW_DESTRUCTIVE_MIGRATION === file || file === '040_clear_all_tasks_data.sql') {
+    if (process.env.ALLOW_DESTRUCTIVE_MIGRATION === file) {
         console.warn(`[migrate] ${file}: running ${offending.length} cleanup statement(s) as requested`);
         return;
     }

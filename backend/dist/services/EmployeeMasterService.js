@@ -1,3 +1,4 @@
+import { today } from '../lib/dates.js';
 import ExcelJS from 'exceljs';
 import { execute, pool, query, queryOne, transaction, txExecute, txQuery } from '../db/index.js';
 import { recordAudit } from '../lib/audit.js';
@@ -205,7 +206,7 @@ export function normalizeDate(raw) {
         return null;
     return date.toISOString().slice(0, 10);
 }
-const isFuture = (date) => date > new Date().toISOString().slice(0, 10);
+const isFuture = (date) => date > today();
 export function normalizeGender(raw) {
     const s = lc(raw).replace(/\.$/, '');
     if (['m', 'male', 'man', 'gents'].includes(s))

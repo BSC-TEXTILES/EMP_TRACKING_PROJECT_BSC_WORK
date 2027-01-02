@@ -1,3 +1,4 @@
+import { today } from '../lib/dates.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { ApiError, asyncHandler, intParam, parseBody } from '../lib/http.js';
@@ -178,7 +179,7 @@ travelRouter.get(
       search,
     });
 
-    const filename = `BSC_Daily_Ticket_Booking_Report_${new Date().toISOString().split('T')[0]}.csv`;
+    const filename = `BSC_Daily_Ticket_Booking_Report_${today()}.csv`;
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(csv);
@@ -403,7 +404,7 @@ travelRouter.get(
       search,
     });
 
-    const filename = `BSC_Travel_Bookings_${new Date().toISOString().split('T')[0]}.csv`;
+    const filename = `BSC_Travel_Bookings_${today()}.csv`;
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(csv);

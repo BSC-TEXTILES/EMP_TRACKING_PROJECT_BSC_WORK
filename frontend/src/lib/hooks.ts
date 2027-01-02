@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, errorMessage } from './api';
 
 export function useApi<T>(path: string | null, deps: unknown[] = []) {
@@ -7,23 +7,28 @@ export function useApi<T>(path: string | null, deps: unknown[] = []) {
   const [error, setError] = useState<string | null>(null);
   const pathRef = useRef(path);
   pathRef.current = path;
+  const latest = useRef(0);
 
   const reload = useCallback(async () => {
     if (!pathRef.current) return;
+    // After a quick change of store or date, a slow earlier answer must not replace the newer one.
+    const mine = ++latest.current;
     setLoading(true);
     try {
       const result = await api.get<T>(pathRef.current);
+      if (mine !== latest.current) return;
       setData(result);
       setError(null);
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (mine === latest.current) setError(errorMessage(caught));
     } finally {
-      setLoading(false);
+      if (mine === latest.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (!path) {
+      latest.current += 1;
       setData(null);
       setLoading(false);
       return;
@@ -50,16 +55,14 @@ export function useDocumentTitle(title: string): void {
   }, [title]);
 }
 
-/** Authoritative server-anchored clock for the live attendance timer. */
+/**
+ * Clock for the live attendance timer: the seconds the server counted, plus the time since they
+ * arrived. The device's own time of day is never compared with the server's, as it may be wrong.
+ */
 export function useServerClock(serverNow: string | null, elapsedSeconds: number, running: boolean) {
-  const anchor = useRef<{ at: number; seconds: number }>({ at: 0, seconds: 0 });
   const [, setTick] = useState(0);
-
-  useEffect(() => {
-    if (!serverNow) return;
-    const at = new Date(serverNow).getTime();
-    anchor.current = { at, seconds: elapsedSeconds };
-  }, [serverNow, elapsedSeconds]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const receivedAt = useMemo(() => Date.now(), [serverNow, elapsedSeconds]);
 
   useEffect(() => {
     if (!running) return;
@@ -68,6 +71,5 @@ export function useServerClock(serverNow: string | null, elapsedSeconds: number,
   }, [running]);
 
   if (!running) return elapsedSeconds;
-  const drift = (Date.now() - anchor.current.at) / 1000;
-  return Math.max(0, Math.floor(anchor.current.seconds + drift));
+  return elapsedSeconds + Math.max(0, Math.floor((Date.now() - receivedAt) / 1000));
 }
